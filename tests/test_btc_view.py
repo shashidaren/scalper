@@ -351,6 +351,14 @@ def main() -> int:
           and g_pb["confluence_passed"] == 5
           and g_pb["sell_reference"]["active"] is False,
           f"{g_pb['status']} conf={g_pb['confluence_passed']}")
+    check("BUY READY alert metadata exposes canonical dedup_key and flags",
+          g_pb["alert"]["buy_ready"] is True
+          and g_pb["alert"]["bearish_active"] is False
+          and g_pb["alert"]["in_entry_zone"] is True
+          and g_pb["alert"]["dedup_key"] == f"{g_pb['last_bar_time']}|BUY READY|pullback"
+          and g_pb["alert"]["last_bar_high"] == pb_5m[-1]["high"]
+          and g_pb["alert"]["last_bar_low"] == pb_5m[-1]["low"],
+          f"{g_pb['alert']}")
 
     # Breakout at 20-bar high inside bullish MTF -> BUY READY (breakout)
     bo_5m = make_bars(80, start=94000.0, step=14.0, wobble=35.0, delta=timedelta(minutes=5))
@@ -381,6 +389,11 @@ def main() -> int:
           and sr["active"] is True
           and sr["tp2"] < sr["tp1"] < sr["be_trigger"] < sr["entry"] < sr["sl"],
           f"{g_dn['status']} sr={sr['entry']}->{sr['tp2']} sl={sr['sl']}")
+    check("bearish alert metadata flags bearish_active and dedup_key",
+          g_dn["alert"]["buy_ready"] is False
+          and g_dn["alert"]["bearish_active"] is True
+          and g_dn["alert"]["dedup_key"] == f"{g_dn['last_bar_time']}|STAND ASIDE — BEARISH|{g_dn['recommended_key']}",
+          f"{g_dn['alert']}")
 
     # Tight ATR spread-viability warning
     tight_5m = [
@@ -404,7 +417,10 @@ def main() -> int:
     # Short (<20 bars) 5m history fails closed without inventing levels
     g_short = btc_view.compute_manual_5m_guide(short_bars, {})
     check("<20 5m bars fails closed for manual_5m",
-          g_short["available"] is False and "Need at least 20" in g_short["reason"],
+          g_short["available"] is False and "Need at least 20" in g_short["reason"]
+          and g_short["alert"]["dedup_key"] is None
+          and g_short["alert"]["buy_ready"] is False
+          and g_short["alert"]["bearish_active"] is False,
           g_short["reason"])
 
     passed = sum(1 for r in RESULTS if r)

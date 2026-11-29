@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{ title }} — Bitcoin Price Movements</title>
-  <meta http-equiv="refresh" content="60; url=/btc?tf={{ btc.tf }}" />
+  <noscript><meta http-equiv="refresh" content="60; url=/btc?tf={{ btc.tf }}" /></noscript>
   {% include "_style.html" %}
   <style>
     .mono { font-family: ui-monospace, monospace; }
@@ -333,6 +333,126 @@
       color: #93c5fd;
       border-color: rgba(59,130,246,0.65);
     }
+    .alert-bar {
+      margin-top: 0.6rem;
+      padding: 0.65rem 0.85rem;
+      background: rgba(15,23,42,0.62);
+      border: 1px solid var(--border);
+      border-radius: 0.65rem;
+      transition: border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+    .alert-bar.alerts-on {
+      border-color: rgba(34,197,94,0.45);
+    }
+    .alert-bar.flash-buy {
+      border-color: var(--green);
+      box-shadow: 0 0 0 2px rgba(34,197,94,0.28);
+    }
+    .alert-bar.flash-bear {
+      border-color: var(--red);
+      box-shadow: 0 0 0 2px rgba(239,68,68,0.28);
+    }
+    .alert-bar.flash-level {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 2px rgba(59,130,246,0.28);
+    }
+    .alert-bar-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.55rem 0.85rem;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .alert-controls,
+    .alert-triggers {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      align-items: center;
+    }
+    .alert-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      background: rgba(148,163,184,0.12);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9999px;
+      padding: 0.26rem 0.72rem;
+      font-size: 0.76rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .alert-toggle:hover { border-color: rgba(59,130,246,0.65); }
+    .alert-toggle.on {
+      background: rgba(34,197,94,0.18);
+      color: #86efac;
+      border-color: rgba(34,197,94,0.55);
+    }
+    .alert-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      display: inline-block;
+    }
+    .alert-toggle.on .alert-dot {
+      background: var(--green);
+      box-shadow: 0 0 6px rgba(34,197,94,0.75);
+    }
+    .alert-vol-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.72rem;
+      color: var(--muted);
+      padding: 0.14rem 0.48rem;
+      border: 1px solid var(--border);
+      border-radius: 9999px;
+      background: rgba(15,23,42,0.55);
+    }
+    .alert-vol-wrap input[type="range"] {
+      width: 66px;
+      accent-color: var(--blue);
+      cursor: pointer;
+    }
+    .alert-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.32rem;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--muted);
+      padding: 0.18rem 0.55rem;
+      border: 1px solid var(--border);
+      border-radius: 9999px;
+      background: rgba(15,23,42,0.48);
+      cursor: pointer;
+      user-select: none;
+    }
+    .alert-chip:hover { color: var(--text); border-color: rgba(59,130,246,0.55); }
+    .alert-chip input { margin: 0; accent-color: var(--green); cursor: pointer; }
+    .alert-chip.checked {
+      color: var(--text);
+      border-color: rgba(59,130,246,0.55);
+      background: rgba(59,130,246,0.14);
+    }
+    .alert-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem 0.9rem;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 0.45rem;
+      padding-top: 0.42rem;
+      border-top: 1px dashed rgba(51,65,85,0.65);
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+    .alert-meta-row .alert-last-badge {
+      color: #86efac;
+      font-weight: 600;
+    }
   </style>
 </head>
 <body>
@@ -341,8 +461,48 @@
   <h1>{{ title }} — Bitcoin Price Movements</h1>
   <p class="subtitle">
     Read-only BTC-USD price action, volatility &amp; multi-timeframe movement tracker &nbsp;&bull;&nbsp;
-    Refreshed: {{ btc.generated_at }} &nbsp;&bull;&nbsp; Auto-refresh every 60s
+    Refreshed: <span id="btc-refreshed-at">{{ btc.generated_at }}</span> &nbsp;&bull;&nbsp;
+    <span id="btc-refresh-mode-label">Auto-refresh every 60s</span>
   </p>
+
+  <script>
+    (function () {
+      var tf = {{ btc.tf|tojson }};
+      var reloadTimer = null;
+      var paused = false;
+
+      function scheduleReload() {
+        if (reloadTimer !== null) {
+          clearTimeout(reloadTimer);
+          reloadTimer = null;
+        }
+        if (paused) return;
+        reloadTimer = setTimeout(function () {
+          if (!paused) {
+            window.location.assign("/btc?tf=" + encodeURIComponent(tf));
+          }
+        }, 60000);
+      }
+
+      window.__btcRefreshCtrl = {
+        tf: tf,
+        pause: function () {
+          paused = true;
+          if (reloadTimer !== null) {
+            clearTimeout(reloadTimer);
+            reloadTimer = null;
+          }
+        },
+        resume: function () {
+          paused = false;
+          scheduleReload();
+        },
+        isPaused: function () { return paused; }
+      };
+
+      scheduleReload();
+    })();
+  </script>
 
   <div class="portfolio-banner">
     <div>
@@ -401,7 +561,7 @@
   <div class="grid">
     <div class="card">
       <h2>BTC-USD Price</h2>
-      <div class="value">{{ btc.spot.price|usd if btc.spot else f.price|usd }}</div>
+      <div class="value" id="btc-spot-price">{{ btc.spot.price|usd if btc.spot else f.price|usd }}</div>
       <div style="font-size:0.85rem;margin-top:0.35rem">
         {% if btc.window_24h %}
         24h:
@@ -417,7 +577,7 @@
         </span>
         {% endif %}
       </div>
-      <div class="note">{{ btc.spot.source if btc.spot else f.source }} &bull; {{ btc.spot.last_bar_time if btc.spot else f.last_bar_time }}</div>
+      <div class="note" id="btc-spot-meta">{{ btc.spot.source if btc.spot else f.source }} &bull; {{ btc.spot.last_bar_time if btc.spot else f.last_bar_time }}</div>
     </div>
 
     <div class="card">
@@ -477,16 +637,79 @@
   <!-- 5-Minute Manual Trade Guide (BUY / TP / SL Playbook) -->
   {% if btc.manual_5m is defined and btc.manual_5m %}
   {% set g = btc.manual_5m %}
-  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.5rem;margin:1.5rem 0 0.75rem">
-    <h2 class="section-title" style="margin:0">5m Manual Trade Guide — Possible BUY, TP &amp; SL</h2>
-    <div style="font-size:0.78rem;color:var(--muted)">
-      {% if g.available %}
-      5m bar: <span class="mono">{{ g.last_bar_time }}</span> ({{ g.source }})
-      {% if btc.tf != '5m' %}
-      &nbsp;&bull;&nbsp; <a class="tf-link" href="/btc?tf=5m">Focus 5m Chart &rarr;</a>
-      {% endif %}
-      {% endif %}
+  <div class="m5-guide-header" style="margin:1.5rem 0 0.75rem">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.5rem">
+      <h2 class="section-title" style="margin:0">5m Manual Trade Guide — Possible BUY, TP &amp; SL</h2>
+      <div style="font-size:0.78rem;color:var(--muted)">
+        {% if g.available %}
+        5m bar: <span class="mono" id="m5-bar-time">{{ g.last_bar_time }}</span> (<span id="m5-bar-source">{{ g.source }}</span>)
+        {% if btc.tf != '5m' %}
+        &nbsp;&bull;&nbsp; <a class="tf-link" href="/btc?tf=5m">Focus 5m Chart &rarr;</a>
+        {% endif %}
+        {% endif %}
+      </div>
     </div>
+
+    {% if g.available %}
+    <!-- Browser Sound Alert Controls (Web Audio API — client-side, read-only) -->
+    <div class="alert-bar" id="btc-alert-bar">
+      <div class="alert-bar-row">
+        <div class="alert-controls">
+          <button type="button" class="alert-toggle" id="btc-alerts-toggle" aria-pressed="false"
+                  title="Toggle 5m browser sound alerts and switch to 60s background /api/btc polling">
+            <span class="alert-dot" id="btc-alerts-dot"></span>
+            <span id="btc-alerts-toggle-lbl">Alerts: OFF</span>
+          </button>
+
+          <button type="button" class="mini-btn" id="btc-alerts-mute" aria-pressed="false"
+                  title="Mute or unmute alert audio">Sound: ON</button>
+
+          <label class="alert-vol-wrap" for="btc-alerts-volume" title="Alert chime volume">
+            <span>Vol</span>
+            <input id="btc-alerts-volume" type="range" min="0" max="100" step="5" value="70" />
+            <span class="mono" id="btc-alerts-vol-pct">70%</span>
+          </label>
+
+          <button type="button" class="mini-btn" id="btc-alerts-test"
+                  title="Unlock browser AudioContext and preview the BUY READY two-tone chime">Test Sound</button>
+
+          <button type="button" class="mini-btn" id="btc-alerts-notify" aria-pressed="false"
+                  title="Optional browser desktop notifications when an alert triggers">Notify: OFF</button>
+        </div>
+
+        <div class="alert-triggers">
+          <span style="font-size:0.72rem;color:var(--muted);font-weight:600">Triggers:</span>
+          <label class="alert-chip checked" id="btc-chip-buy"
+                 title="Upbeat two-tone chime when manual_5m.status enters BUY READY">
+            <input type="checkbox" id="btc-alert-trig-buy" checked />
+            <span>BUY READY</span>
+          </label>
+          <label class="alert-chip" id="btc-chip-bear"
+                 title="Descending caution chime when status enters STAND ASIDE — BEARISH (short ref active)">
+            <input type="checkbox" id="btc-alert-trig-bear" />
+            <span>BEARISH / Short</span>
+          </label>
+          <label class="alert-chip" id="btc-chip-levels"
+                 title="Chime when 5m spot crosses within Primary Entry zone or hits watched TP1 / SL">
+            <input type="checkbox" id="btc-alert-trig-levels" />
+            <span>Entry / TP1 / SL</span>
+          </label>
+          <button type="button" class="mini-btn" id="btc-alerts-pin"
+                  title="Pin current selected plan Entry zone, TP1 &amp; SL as watched levels">Pin Levels</button>
+          <button type="button" class="mini-btn" id="btc-alerts-unpin" style="display:none"
+                  title="Clear pinned watched levels">Clear Pin</button>
+          <button type="button" class="mini-btn" id="btc-alerts-check-now" style="display:none"
+                  title="Run an immediate background /api/btc check without reloading the page">Check Now</button>
+        </div>
+      </div>
+
+      <div class="alert-meta-row">
+        <span id="btc-alert-mode-status">Full-page auto-refresh (60s) &bull; Turn Alerts ON for 60s background /api/btc polling without losing AudioContext</span>
+        <span class="mono" id="btc-alert-watched-info" style="display:none"></span>
+        <span class="mono alert-last-badge" id="btc-alert-last-fired" style="display:none"></span>
+      </div>
+    </div>
+    {% endif %}
   </div>
 
   {% if not g.available %}
@@ -500,19 +723,19 @@
   {% set sr = g.sell_reference %}
   {% set banner_cls = 'ready' if g.status == 'BUY READY' else ('avoid' if 'BEARISH' in g.status else 'wait') %}
 
-  <div class="guide-banner {{ banner_cls }}">
+  <div class="guide-banner {{ banner_cls }}" id="m5-guide-banner">
     <div style="max-width:740px">
       <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap">
-        <span class="dir-badge {{ g.status_badge }}">{{ g.status }}</span>
-        <strong style="font-size:0.95rem">{{ g.headline }}</strong>
+        <span class="dir-badge {{ g.status_badge }}" id="m5-status-badge">{{ g.status }}</span>
+        <strong style="font-size:0.95rem" id="m5-headline">{{ g.headline }}</strong>
       </div>
-      <div style="color:var(--muted);font-size:0.83rem;margin-top:0.35rem">{{ g.action_note }}</div>
+      <div style="color:var(--muted);font-size:0.83rem;margin-top:0.35rem" id="m5-action-note">{{ g.action_note }}</div>
     </div>
     <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center">
-      <span class="dir-badge {{ 'up' if g.confluence_passed >= 4 else ('flat' if g.confluence_passed >= 2 else 'down') }}">
+      <span class="dir-badge {{ 'up' if g.confluence_passed >= 4 else ('flat' if g.confluence_passed >= 2 else 'down') }}" id="m5-confluence-badge">
         Confluence {{ g.confluence_passed }}/{{ g.confluence_total }}
       </span>
-      <span class="dir-badge {{ g.spread_check.badge }}">
+      <span class="dir-badge {{ g.spread_check.badge }}" id="m5-spread-badge">
         Spread: {{ g.spread_check.label }}
       </span>
     </div>
@@ -522,10 +745,10 @@
     <!-- Left: Primary + Alternate 5m BUY Playbook -->
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.4rem">
-        <h2 style="margin-bottom:0">
+        <h2 style="margin-bottom:0" id="m5-rec-label">
           Primary 5m Setup: {{ rec.label }}
         </h2>
-        <span class="vol-chip" style="margin-left:0;color:#93c5fd;border-color:rgba(59,130,246,0.45)">
+        <span class="vol-chip" id="m5-rec-order-type" style="margin-left:0;color:#93c5fd;border-color:rgba(59,130,246,0.45)">
           {{ rec.order_type }}
         </span>
       </div>
@@ -533,8 +756,8 @@
       <div class="level-grid">
         <div class="level-box entry">
           <div class="level-lbl">Possible BUY (Entry)</div>
-          <div class="level-px mono">{{ rec.entry|usd }}</div>
-          <div class="level-sub mono">
+          <div class="level-px mono" id="m5-rec-entry">{{ rec.entry|usd }}</div>
+          <div class="level-sub mono" id="m5-rec-entry-sub">
             Zone: {{ rec.zone_low|usd }} – {{ rec.zone_high|usd }}<br/>
             {% if rec.near_entry %}
             <span style="color:#93c5fd">Near 5m spot ({{ g.price|usd }})</span>
@@ -546,8 +769,8 @@
 
         <div class="level-box sl">
           <div class="level-lbl">Stop Loss (SL &bull; 1R)</div>
-          <div class="level-px mono negative">{{ rec.sl|usd }}</div>
-          <div class="level-sub mono">
+          <div class="level-px mono negative" id="m5-rec-sl">{{ rec.sl|usd }}</div>
+          <div class="level-sub mono" id="m5-rec-sl-sub">
             -{{ rec.sl_dist|usd }} (-{{ "%.2f"|format(rec.sl_pct) }}%)<br/>
             {% if rec.sl_atr_mult is not none %}{{ "%.2f"|format(rec.sl_atr_mult) }}&times; 5m ATR(14){% endif %}
           </div>
@@ -555,8 +778,8 @@
 
         <div class="level-box tp1">
           <div class="level-lbl">Take Profit 1 (1.5R + BE)</div>
-          <div class="level-px mono positive">{{ rec.tp1|usd }}</div>
-          <div class="level-sub mono">
+          <div class="level-px mono positive" id="m5-rec-tp1">{{ rec.tp1|usd }}</div>
+          <div class="level-sub mono" id="m5-rec-tp1-sub">
             +{{ rec.tp1_dist|usd }} (+{{ "%.2f"|format(rec.tp1_pct) }}%)<br/>
             Partial &amp; move SL &rarr; {{ rec.entry|usd }}
           </div>
@@ -564,8 +787,8 @@
 
         <div class="level-box tp2">
           <div class="level-lbl">Take Profit 2 (2.5R)</div>
-          <div class="level-px mono positive">{{ rec.tp2|usd }}</div>
-          <div class="level-sub mono">
+          <div class="level-px mono positive" id="m5-rec-tp2">{{ rec.tp2|usd }}</div>
+          <div class="level-sub mono" id="m5-rec-tp2-sub">
             +{{ rec.tp2_dist|usd }} (+{{ "%.2f"|format(rec.tp2_pct) }}%)<br/>
             Reward : Risk = 2.5 : 1
           </div>
@@ -575,35 +798,35 @@
       <!-- Visual 5m SL -> Entry -> TP1 -> TP2 Ladder -->
       <div class="ladder-wrap">
         <div style="display:flex;justify-content:space-between;font-size:0.73rem;color:var(--muted)">
-          <span>SL <strong class="negative mono">{{ rec.sl|usd }}</strong></span>
-          <span>5m Spot <strong class="mono" style="color:var(--text)">{{ g.price|usd }}</strong></span>
-          <span>TP2 <strong class="positive mono">{{ rec.tp2|usd }}</strong></span>
+          <span>SL <strong class="negative mono" id="m5-ladder-sl-lbl">{{ rec.sl|usd }}</strong></span>
+          <span>5m Spot <strong class="mono" style="color:var(--text)" id="m5-ladder-spot-lbl">{{ g.price|usd }}</strong></span>
+          <span>TP2 <strong class="positive mono" id="m5-ladder-tp2-lbl">{{ rec.tp2|usd }}</strong></span>
         </div>
         <div class="ladder-bar">
-          <div class="ladder-pin sl" style="left:{{ rec.ladder.sl_pct }}%" title="SL {{ rec.sl|usd }}"></div>
-          <div class="ladder-pin entry" style="left:{{ rec.ladder.entry_pct }}%" title="Entry {{ rec.entry|usd }}"></div>
-          <div class="ladder-pin tp1" style="left:{{ rec.ladder.tp1_pct }}%" title="TP1 {{ rec.tp1|usd }}"></div>
-          <div class="ladder-pin tp2" style="left:{{ rec.ladder.tp2_pct }}%" title="TP2 {{ rec.tp2|usd }}"></div>
-          <div class="ladder-pin spot" style="left:{{ rec.ladder.spot_pct }}%" title="Current 5m Close {{ g.price|usd }}"></div>
+          <div class="ladder-pin sl" id="m5-pin-sl" style="left:{{ rec.ladder.sl_pct }}%" title="SL {{ rec.sl|usd }}"></div>
+          <div class="ladder-pin entry" id="m5-pin-entry" style="left:{{ rec.ladder.entry_pct }}%" title="Entry {{ rec.entry|usd }}"></div>
+          <div class="ladder-pin tp1" id="m5-pin-tp1" style="left:{{ rec.ladder.tp1_pct }}%" title="TP1 {{ rec.tp1|usd }}"></div>
+          <div class="ladder-pin tp2" id="m5-pin-tp2" style="left:{{ rec.ladder.tp2_pct }}%" title="TP2 {{ rec.tp2|usd }}"></div>
+          <div class="ladder-pin spot" id="m5-pin-spot" style="left:{{ rec.ladder.spot_pct }}%" title="Current 5m Close {{ g.price|usd }}"></div>
         </div>
         <div style="display:flex;justify-content:space-between;font-size:0.71rem;color:var(--muted)">
           <span>Red = SL &bull; Blue = Entry &bull; White = Current 5m Price</span>
-          <span>1R milestone: {{ rec.be_trigger|usd }}</span>
+          <span>1R milestone: <span id="m5-ladder-be-lbl">{{ rec.be_trigger|usd }}</span></span>
         </div>
       </div>
 
       <div style="margin-top:0.65rem">
         <div class="metric">
           <span class="k">Entry trigger</span>
-          <span class="v" style="font-weight:500">{{ rec.trigger_note }}</span>
+          <span class="v" style="font-weight:500" id="m5-rec-trigger-note">{{ rec.trigger_note }}</span>
         </div>
         <div class="metric">
           <span class="k">Stop-loss basis</span>
-          <span class="v" style="font-weight:500">{{ rec.sl_basis }}</span>
+          <span class="v" style="font-weight:500" id="m5-rec-sl-basis">{{ rec.sl_basis }}</span>
         </div>
         <div class="metric">
           <span class="k">5m structure anchors</span>
-          <span class="v mono">
+          <span class="v mono" id="m5-structure-anchors">
             EMA20 {{ g.ema20|usd }} &bull; 10b Low {{ g.swing_low_10|usd }} &bull; 20b High {{ g.high_20|usd }}
           </span>
         </div>
@@ -611,18 +834,18 @@
 
       <!-- Alternate BUY Playbook -->
       {% if alt %}
-      <div class="alt-box">
+      <div class="alt-box" id="m5-alt-box">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.4rem">
           <div>
-            <strong style="color:var(--text)">Alternate 5m BUY Plan — {{ alt.label }}</strong>
-            <span style="color:var(--muted)">({{ alt.order_type }})</span>
+            <strong style="color:var(--text)" id="m5-alt-title">Alternate 5m BUY Plan — {{ alt.label }}</strong>
+            <span style="color:var(--muted)" id="m5-alt-order">({{ alt.order_type }})</span>
           </div>
           <div style="display:flex;gap:0.35rem;flex-wrap:wrap">
-            <button type="button" class="mini-btn" data-select-plan="{{ alt.key }}">Size in Calculator</button>
+            <button type="button" class="mini-btn" id="m5-alt-size-btn" data-select-plan="{{ alt.key }}">Size in Calculator</button>
             <button type="button" class="mini-btn" id="copy-5m-levels-btn">Copy Primary Levels</button>
           </div>
         </div>
-        <div class="mono" style="margin-top:0.35rem;color:var(--muted);font-size:0.77rem">
+        <div class="mono" id="m5-alt-levels" style="margin-top:0.35rem;color:var(--muted);font-size:0.77rem">
           Entry <strong style="color:var(--text)">{{ alt.entry|usd }}</strong> &nbsp;&bull;&nbsp;
           SL <strong class="negative">{{ alt.sl|usd }}</strong> (-{{ alt.sl_dist|usd }}) &nbsp;&bull;&nbsp;
           TP1 <strong class="positive">{{ alt.tp1|usd }}</strong> (1.5R/BE) &nbsp;&bull;&nbsp;
@@ -632,6 +855,7 @@
       {% endif %}
 
       <!-- Secondary Bearish / Short Reference when 5m + HTF are bearish -->
+      <div id="m5-short-slot">
       {% if sr and sr.active %}
       <div class="short-box">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.4rem">
@@ -650,6 +874,7 @@
         <div style="color:var(--muted);font-size:0.74rem;margin-top:0.25rem">{{ sr.trigger_note }}</div>
       </div>
       {% endif %}
+      </div>
 
       <div class="note">
         Manual reference only from public BTC-USD 5m candles. Verify live broker Bid/Ask before placing any manual order.
@@ -658,13 +883,15 @@
 
     <!-- Right: 5m Confluence Checklist + Spread Check + $ Risk Calculator -->
     <div class="card">
-      <h2>5m + MTF Confluence Checklist ({{ g.confluence_passed }}/{{ g.confluence_total }} Bullish)</h2>
+      <h2 id="m5-confluence-title">5m + MTF Confluence Checklist ({{ g.confluence_passed }}/{{ g.confluence_total }} Bullish)</h2>
+      <div id="m5-confluence-list">
       {% for item in g.confluence %}
       <div class="factor">
         <span><span class="dot {{ item.state }}"></span>{{ item.label }}</span>
         <span class="mono" style="color:var(--muted);text-align:right">{{ item.detail }}</span>
       </div>
       {% endfor %}
+      </div>
 
       <!-- Manual Position Size & Spread-Adjusted $ Risk Calculator -->
       <div class="calc-box">
@@ -740,26 +967,32 @@
     </div>
   </div>
 
-  <script id="btc-manual-5m-data" type="application/json">{{ {"recommended_key": g.recommended_key, "pullback": g.pullback, "breakout": g.breakout, "short": g.sell_reference}|tojson }}</script>
+  <script id="btc-manual-5m-data" type="application/json">{{ {"tf": btc.tf, "manual_5m": g, "recommended_key": g.recommended_key, "pullback": g.pullback, "breakout": g.breakout, "short": g.sell_reference}|tojson }}</script>
   <script>
     (function () {
       var dataEl = document.getElementById("btc-manual-5m-data");
       if (!dataEl) return;
       var payload = {};
       try { payload = JSON.parse(dataEl.textContent || "{}"); } catch (e) { return; }
+      var currentManual = payload.manual_5m || null;
+      var currentTf = payload.tf || (window.__btcRefreshCtrl && window.__btcRefreshCtrl.tf) || "1h";
       var activeKey = payload.recommended_key || "pullback";
       var lotIn = document.getElementById("calc-lot-input");
       var spreadIn = document.getElementById("calc-spread-input");
       var budgetIn = document.getElementById("calc-budget-input");
-      var STORAGE_KEY = "scalper_btc_manual_5m_v1";
+      var CALC_STORAGE_KEY = "scalper_btc_manual_5m_v1";
+      var ALERT_PREFS_KEY = "scalper_btc_manual_5m_alerts_v1";
+      var ALERT_DEDUP_KEY = "scalper_btc_manual_5m_alert_dedup_v1";
+      var MAX_DEDUP_ENTRIES = 60;
+      var POLL_MS = 60000;
 
       try {
-        var saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || "null");
-        if (saved) {
-          if (saved.lot > 0 && lotIn) lotIn.value = saved.lot;
-          if (saved.spread >= 0 && spreadIn) spreadIn.value = saved.spread;
-          if (saved.budget > 0 && budgetIn) budgetIn.value = saved.budget;
-          if (saved.key && payload[saved.key]) activeKey = saved.key;
+        var savedCalc = JSON.parse(sessionStorage.getItem(CALC_STORAGE_KEY) || "null");
+        if (savedCalc) {
+          if (savedCalc.lot > 0 && lotIn) lotIn.value = savedCalc.lot;
+          if (savedCalc.spread >= 0 && spreadIn) spreadIn.value = savedCalc.spread;
+          if (savedCalc.budget > 0 && budgetIn) budgetIn.value = savedCalc.budget;
+          if (savedCalc.key && payload[savedCalc.key]) activeKey = savedCalc.key;
         }
       } catch (e) {}
 
@@ -772,7 +1005,13 @@
         return (n > 0 ? "+$" : "-$") + abs;
       }
 
-      function render() {
+      function fmtSignedPct(v) {
+        var n = Number(v);
+        if (!isFinite(n)) return "0.00%";
+        return (n >= 0 ? "+" : "") + n.toFixed(2) + "%";
+      }
+
+      function renderCalculator() {
         var p = payload[activeKey] || payload.pullback;
         if (!p) return;
         var lot = Math.max(0.001, parseFloat(lotIn && lotIn.value) || 0.01);
@@ -780,13 +1019,30 @@
         var budget = Math.max(0.1, parseFloat(budgetIn && budgetIn.value) || 5);
 
         try {
-          sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ key: activeKey, lot: lot, spread: spread, budget: budget }));
+          sessionStorage.setItem(CALC_STORAGE_KEY, JSON.stringify({ key: activeKey, lot: lot, spread: spread, budget: budget }));
         } catch (e) {}
 
-        var tabs = document.querySelectorAll("[data-select-plan]");
-        for (var i = 0; i < tabs.length; i++) {
-          var k = tabs[i].getAttribute("data-select-plan");
-          if (tabs[i].parentElement && tabs[i].parentElement.id === "calc-plan-tabs") {
+        var tabsWrap = document.getElementById("calc-plan-tabs");
+        if (tabsWrap) {
+          var existingShortBtn = tabsWrap.querySelector('[data-select-plan="short"]');
+          var shortActive = !!(payload.short && payload.short.active);
+          if (shortActive && !existingShortBtn) {
+            var sBtn = document.createElement("button");
+            sBtn.type = "button";
+            sBtn.className = "mini-btn";
+            sBtn.setAttribute("data-select-plan", "short");
+            sBtn.textContent = "Short Ref";
+            tabsWrap.appendChild(sBtn);
+          } else if (!shortActive && existingShortBtn) {
+            existingShortBtn.remove();
+            if (activeKey === "short") {
+              activeKey = payload.recommended_key || "pullback";
+              p = payload[activeKey] || payload.pullback;
+            }
+          }
+          var tabs = tabsWrap.querySelectorAll("[data-select-plan]");
+          for (var i = 0; i < tabs.length; i++) {
+            var k = tabs[i].getAttribute("data-select-plan");
             tabs[i].classList.toggle("active", k === activeKey);
           }
         }
@@ -834,19 +1090,949 @@
         }
       }
 
+      // ------------------------------------------------------------------ //
+      // Seamless DOM updater for 60s background /api/btc polling
+      // ------------------------------------------------------------------ //
+      function setText(id, txt) {
+        var el = document.getElementById(id);
+        if (el) el.textContent = txt;
+      }
+
+      function updateManualDom(apiData) {
+        if (!apiData) return;
+        if (apiData.generated_at) setText("btc-refreshed-at", apiData.generated_at);
+        if (apiData.spot && isFinite(apiData.spot.price)) {
+          setText("btc-spot-price", fmtUsd(apiData.spot.price, false));
+          setText("btc-spot-meta", (apiData.spot.source || "live") + " • " + (apiData.spot.last_bar_time || ""));
+        }
+
+        var g = apiData.manual_5m;
+        if (!g || !g.available || !g.recommended) return;
+        currentManual = g;
+        payload.manual_5m = g;
+        payload.recommended_key = g.recommended_key;
+        payload.pullback = g.pullback;
+        payload.breakout = g.breakout;
+        payload.short = g.sell_reference;
+
+        var rec = g.recommended;
+        var alt = g.alternate;
+        var sr = g.sell_reference;
+
+        setText("m5-bar-time", g.last_bar_time || "");
+        setText("m5-bar-source", g.source || "live");
+
+        var banner = document.getElementById("m5-guide-banner");
+        if (banner) {
+          var bCls = g.status === "BUY READY" ? "ready" : (String(g.status || "").indexOf("BEARISH") !== -1 ? "avoid" : "wait");
+          banner.className = "guide-banner " + bCls;
+        }
+        var statusBadge = document.getElementById("m5-status-badge");
+        if (statusBadge) {
+          statusBadge.className = "dir-badge " + (g.status_badge || "flat");
+          statusBadge.textContent = g.status || "";
+        }
+        setText("m5-headline", g.headline || "");
+        setText("m5-action-note", g.action_note || "");
+
+        var confBadge = document.getElementById("m5-confluence-badge");
+        if (confBadge) {
+          var cCls = g.confluence_passed >= 4 ? "up" : (g.confluence_passed >= 2 ? "flat" : "down");
+          confBadge.className = "dir-badge " + cCls;
+          confBadge.textContent = "Confluence " + g.confluence_passed + "/" + g.confluence_total;
+        }
+        var spBadge = document.getElementById("m5-spread-badge");
+        if (spBadge && g.spread_check) {
+          spBadge.className = "dir-badge " + (g.spread_check.badge || "flat");
+          spBadge.textContent = "Spread: " + (g.spread_check.label || "");
+        }
+
+        setText("m5-rec-label", "Primary 5m Setup: " + rec.label);
+        setText("m5-rec-order-type", rec.order_type || "");
+        setText("m5-rec-entry", fmtUsd(rec.entry, false));
+        var entrySub = document.getElementById("m5-rec-entry-sub");
+        if (entrySub) {
+          entrySub.textContent = "";
+          entrySub.appendChild(document.createTextNode("Zone: " + fmtUsd(rec.zone_low, false) + " – " + fmtUsd(rec.zone_high, false)));
+          entrySub.appendChild(document.createElement("br"));
+          if (rec.near_entry) {
+            var spNear = document.createElement("span");
+            spNear.style.color = "#93c5fd";
+            spNear.textContent = "Near 5m spot (" + fmtUsd(g.price, false) + ")";
+            entrySub.appendChild(spNear);
+          } else {
+            entrySub.appendChild(document.createTextNode("vs Spot: " + fmtUsd(rec.to_entry_abs, true) + " (" + fmtSignedPct(rec.to_entry_pct) + ")"));
+          }
+        }
+
+        setText("m5-rec-sl", fmtUsd(rec.sl, false));
+        var slSub = document.getElementById("m5-rec-sl-sub");
+        if (slSub) {
+          slSub.textContent = "";
+          slSub.appendChild(document.createTextNode("-" + fmtUsd(rec.sl_dist, false) + " (-" + Number(rec.sl_pct || 0).toFixed(2) + "%)"));
+          slSub.appendChild(document.createElement("br"));
+          if (rec.sl_atr_mult !== null && rec.sl_atr_mult !== undefined) {
+            slSub.appendChild(document.createTextNode(Number(rec.sl_atr_mult).toFixed(2) + "× 5m ATR(14)"));
+          }
+        }
+
+        setText("m5-rec-tp1", fmtUsd(rec.tp1, false));
+        var tp1Sub = document.getElementById("m5-rec-tp1-sub");
+        if (tp1Sub) {
+          tp1Sub.textContent = "";
+          tp1Sub.appendChild(document.createTextNode("+" + fmtUsd(rec.tp1_dist, false) + " (+" + Number(rec.tp1_pct || 0).toFixed(2) + "%)"));
+          tp1Sub.appendChild(document.createElement("br"));
+          tp1Sub.appendChild(document.createTextNode("Partial & move SL → " + fmtUsd(rec.entry, false)));
+        }
+
+        setText("m5-rec-tp2", fmtUsd(rec.tp2, false));
+        var tp2Sub = document.getElementById("m5-rec-tp2-sub");
+        if (tp2Sub) {
+          tp2Sub.textContent = "";
+          tp2Sub.appendChild(document.createTextNode("+" + fmtUsd(rec.tp2_dist, false) + " (+" + Number(rec.tp2_pct || 0).toFixed(2) + "%)"));
+          tp2Sub.appendChild(document.createElement("br"));
+          tp2Sub.appendChild(document.createTextNode("Reward : Risk = 2.5 : 1"));
+        }
+
+        setText("m5-ladder-sl-lbl", fmtUsd(rec.sl, false));
+        setText("m5-ladder-spot-lbl", fmtUsd(g.price, false));
+        setText("m5-ladder-tp2-lbl", fmtUsd(rec.tp2, false));
+        setText("m5-ladder-be-lbl", fmtUsd(rec.be_trigger, false));
+        if (rec.ladder) {
+          var pins = [
+            ["m5-pin-sl", rec.ladder.sl_pct, "SL " + fmtUsd(rec.sl, false)],
+            ["m5-pin-entry", rec.ladder.entry_pct, "Entry " + fmtUsd(rec.entry, false)],
+            ["m5-pin-tp1", rec.ladder.tp1_pct, "TP1 " + fmtUsd(rec.tp1, false)],
+            ["m5-pin-tp2", rec.ladder.tp2_pct, "TP2 " + fmtUsd(rec.tp2, false)],
+            ["m5-pin-spot", rec.ladder.spot_pct, "Current 5m Close " + fmtUsd(g.price, false)]
+          ];
+          for (var j = 0; j < pins.length; j++) {
+            var pinEl = document.getElementById(pins[j][0]);
+            if (pinEl) {
+              pinEl.style.left = pins[j][1] + "%";
+              pinEl.title = pins[j][2];
+            }
+          }
+        }
+
+        setText("m5-rec-trigger-note", rec.trigger_note || "");
+        setText("m5-rec-sl-basis", rec.sl_basis || "");
+        setText(
+          "m5-structure-anchors",
+          "EMA20 " + fmtUsd(g.ema20, false) + " • 10b Low " + fmtUsd(g.swing_low_10, false) + " • 20b High " + fmtUsd(g.high_20, false)
+        );
+
+        if (alt) {
+          setText("m5-alt-title", "Alternate 5m BUY Plan — " + alt.label);
+          setText("m5-alt-order", "(" + alt.order_type + ")");
+          var altBtn = document.getElementById("m5-alt-size-btn");
+          if (altBtn) altBtn.setAttribute("data-select-plan", alt.key);
+          var altLvls = document.getElementById("m5-alt-levels");
+          if (altLvls) {
+            altLvls.textContent = "";
+            var appendStrong = function (parent, txt, cls, color) {
+              var st = document.createElement("strong");
+              if (cls) st.className = cls;
+              if (color) st.style.color = color;
+              st.textContent = txt;
+              parent.appendChild(st);
+            };
+            altLvls.appendChild(document.createTextNode("Entry "));
+            appendStrong(altLvls, fmtUsd(alt.entry, false), "", "var(--text)");
+            altLvls.appendChild(document.createTextNode("  •  SL "));
+            appendStrong(altLvls, fmtUsd(alt.sl, false), "negative", "");
+            altLvls.appendChild(document.createTextNode(" (-" + fmtUsd(alt.sl_dist, false) + ")  •  TP1 "));
+            appendStrong(altLvls, fmtUsd(alt.tp1, false), "positive", "");
+            altLvls.appendChild(document.createTextNode(" (1.5R/BE)  •  TP2 "));
+            appendStrong(altLvls, fmtUsd(alt.tp2, false), "positive", "");
+            altLvls.appendChild(document.createTextNode(" (2.5R)"));
+          }
+        }
+
+        var shortSlot = document.getElementById("m5-short-slot");
+        if (shortSlot) {
+          shortSlot.textContent = "";
+          if (sr && sr.active) {
+            var sBox = document.createElement("div");
+            sBox.className = "short-box";
+            var topRow = document.createElement("div");
+            topRow.style.cssText = "display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.4rem";
+            var titleWrap = document.createElement("div");
+            var titleStrong = document.createElement("strong");
+            titleStrong.className = "negative";
+            titleStrong.textContent = "Bearish Regime — " + sr.label;
+            var orderSpan = document.createElement("span");
+            orderSpan.style.color = "var(--muted)";
+            orderSpan.textContent = " (" + sr.order_type + ")";
+            titleWrap.appendChild(titleStrong);
+            titleWrap.appendChild(orderSpan);
+            var sizeShortBtn = document.createElement("button");
+            sizeShortBtn.type = "button";
+            sizeShortBtn.className = "mini-btn";
+            sizeShortBtn.setAttribute("data-select-plan", "short");
+            sizeShortBtn.textContent = "Size Short in Calculator";
+            topRow.appendChild(titleWrap);
+            topRow.appendChild(sizeShortBtn);
+            sBox.appendChild(topRow);
+
+            var lvlRow = document.createElement("div");
+            lvlRow.className = "mono";
+            lvlRow.style.cssText = "margin-top:0.35rem;font-size:0.78rem";
+            var mkS = function (t, cls, col) {
+              var s = document.createElement("strong");
+              if (cls) s.className = cls;
+              if (col) s.style.color = col;
+              s.textContent = t;
+              return s;
+            };
+            lvlRow.appendChild(document.createTextNode("Possible SELL "));
+            lvlRow.appendChild(mkS(fmtUsd(sr.entry, false), "", "var(--text)"));
+            lvlRow.appendChild(document.createTextNode("  •  SL "));
+            lvlRow.appendChild(mkS(fmtUsd(sr.sl, false), "negative", ""));
+            lvlRow.appendChild(document.createTextNode(" (+" + fmtUsd(sr.sl_dist, false) + ")  •  TP1 "));
+            lvlRow.appendChild(mkS(fmtUsd(sr.tp1, false), "positive", ""));
+            lvlRow.appendChild(document.createTextNode(" (1.5R/BE)  •  TP2 "));
+            lvlRow.appendChild(mkS(fmtUsd(sr.tp2, false), "positive", ""));
+            lvlRow.appendChild(document.createTextNode(" (2.5R)"));
+            sBox.appendChild(lvlRow);
+
+            var trigNote = document.createElement("div");
+            trigNote.style.cssText = "color:var(--muted);font-size:0.74rem;margin-top:0.25rem";
+            trigNote.textContent = sr.trigger_note || "";
+            sBox.appendChild(trigNote);
+            shortSlot.appendChild(sBox);
+          }
+        }
+
+        setText("m5-confluence-title", "5m + MTF Confluence Checklist (" + g.confluence_passed + "/" + g.confluence_total + " Bullish)");
+        var confList = document.getElementById("m5-confluence-list");
+        if (confList && Array.isArray(g.confluence)) {
+          confList.textContent = "";
+          for (var c = 0; c < g.confluence.length; c++) {
+            var item = g.confluence[c];
+            var row = document.createElement("div");
+            row.className = "factor";
+            var left = document.createElement("span");
+            var dot = document.createElement("span");
+            dot.className = "dot " + (item.state || "flat");
+            left.appendChild(dot);
+            left.appendChild(document.createTextNode(item.label || ""));
+            var right = document.createElement("span");
+            right.className = "mono";
+            right.style.cssText = "color:var(--muted);text-align:right";
+            right.textContent = item.detail || "";
+            row.appendChild(left);
+            row.appendChild(right);
+            confList.appendChild(row);
+          }
+        }
+
+        renderCalculator();
+      }
+
+      // ------------------------------------------------------------------ //
+      // 5m Sound Alert Engine (Web Audio API + localStorage + Dedup + Poll)
+      // ------------------------------------------------------------------ //
+      var alertBar = document.getElementById("btc-alert-bar");
+      var btnToggle = document.getElementById("btc-alerts-toggle");
+      var lblToggle = document.getElementById("btc-alerts-toggle-lbl");
+      var btnMute = document.getElementById("btc-alerts-mute");
+      var volSlider = document.getElementById("btc-alerts-volume");
+      var volPct = document.getElementById("btc-alerts-vol-pct");
+      var btnTest = document.getElementById("btc-alerts-test");
+      var btnNotify = document.getElementById("btc-alerts-notify");
+      var chkBuy = document.getElementById("btc-alert-trig-buy");
+      var chkBear = document.getElementById("btc-alert-trig-bear");
+      var chkLevels = document.getElementById("btc-alert-trig-levels");
+      var chipBuy = document.getElementById("btc-chip-buy");
+      var chipBear = document.getElementById("btc-chip-bear");
+      var chipLevels = document.getElementById("btc-chip-levels");
+      var btnPin = document.getElementById("btc-alerts-pin");
+      var btnUnpin = document.getElementById("btc-alerts-unpin");
+      var btnCheckNow = document.getElementById("btc-alerts-check-now");
+      var modeStatusEl = document.getElementById("btc-alert-mode-status");
+      var watchedInfoEl = document.getElementById("btc-alert-watched-info");
+      var lastFiredEl = document.getElementById("btc-alert-last-fired");
+      var refreshModeLbl = document.getElementById("btc-refresh-mode-label");
+
+      var defaultPrefs = {
+        enabled: false,
+        muted: false,
+        volume: 0.7,
+        notify: false,
+        triggers: {
+          buy_ready: true,
+          bearish: false,
+          levels: false
+        },
+        watched: null
+      };
+
+      function loadPrefs() {
+        var out = {
+          enabled: defaultPrefs.enabled,
+          muted: defaultPrefs.muted,
+          volume: defaultPrefs.volume,
+          notify: defaultPrefs.notify,
+          triggers: {
+            buy_ready: defaultPrefs.triggers.buy_ready,
+            bearish: defaultPrefs.triggers.bearish,
+            levels: defaultPrefs.triggers.levels
+          },
+          watched: null
+        };
+        try {
+          var raw = JSON.parse(localStorage.getItem(ALERT_PREFS_KEY) || "null");
+          if (raw && typeof raw === "object") {
+            out.enabled = !!raw.enabled;
+            out.muted = !!raw.muted;
+            if (isFinite(Number(raw.volume))) {
+              out.volume = Math.max(0, Math.min(1, Number(raw.volume)));
+            }
+            out.notify = !!raw.notify;
+            if (raw.triggers && typeof raw.triggers === "object") {
+              out.triggers.buy_ready = raw.triggers.buy_ready !== false;
+              out.triggers.bearish = !!raw.triggers.bearish;
+              out.triggers.levels = !!raw.triggers.levels;
+            }
+            if (raw.watched && typeof raw.watched === "object" && isFinite(Number(raw.watched.entry))) {
+              out.watched = raw.watched;
+            }
+          }
+        } catch (e) {}
+        return out;
+      }
+
+      function savePrefs(p) {
+        try {
+          localStorage.setItem(ALERT_PREFS_KEY, JSON.stringify(p));
+        } catch (e) {}
+      }
+
+      function loadDedupList() {
+        try {
+          var arr = JSON.parse(localStorage.getItem(ALERT_DEDUP_KEY) || "[]");
+          if (Array.isArray(arr)) return arr.slice(-MAX_DEDUP_ENTRIES);
+        } catch (e) {}
+        return [];
+      }
+
+      function saveDedupList(arr) {
+        try {
+          localStorage.setItem(ALERT_DEDUP_KEY, JSON.stringify(arr.slice(-MAX_DEDUP_ENTRIES)));
+        } catch (e) {}
+      }
+
+      var prefs = loadPrefs();
+      var dedupList = loadDedupList();
+      var audioCtx = null;
+      var pollTimer = null;
+      var lastPollNote = "";
+      var flashTimer = null;
+
+      function makeDedupKey(lastBarTime, statusOrEvent, recKey) {
+        return String(lastBarTime || "") + "|" + String(statusOrEvent || "") + "|" + String(recKey || "");
+      }
+
+      function hasFired(key) {
+        return dedupList.indexOf(key) !== -1;
+      }
+
+      function markFired(key) {
+        if (!key) return;
+        if (dedupList.indexOf(key) === -1) {
+          dedupList.push(key);
+          if (dedupList.length > MAX_DEDUP_ENTRIES) {
+            dedupList = dedupList.slice(-MAX_DEDUP_ENTRIES);
+          }
+          saveDedupList(dedupList);
+        }
+      }
+
+      function getAudioContext() {
+        var Ctor = window.AudioContext || window.webkitAudioContext;
+        if (!Ctor) return null;
+        if (!audioCtx) {
+          try { audioCtx = new Ctor(); } catch (e) { return null; }
+        }
+        return audioCtx;
+      }
+
+      function unlockAudio() {
+        var ctx = getAudioContext();
+        if (!ctx) return null;
+        if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+          try {
+            ctx.resume().then(function () {
+              syncAlertUi();
+            }).catch(function () {});
+          } catch (e) {}
+        }
+        return ctx;
+      }
+
+      function scheduleNote(ctx, freq, startOffset, duration, waveType, gainPeak) {
+        var now = ctx.currentTime;
+        var t0 = now + startOffset;
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.type = waveType || "sine";
+        osc.frequency.setValueAtTime(freq, t0);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(Math.max(0.0002, gainPeak), t0 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + duration + 0.02);
+      }
+
+      function playTone(kind) {
+        if (prefs.muted || prefs.volume <= 0) {
+          return false;
+        }
+        var ctx = unlockAudio();
+        if (!ctx) return false;
+        var peak = 0.28 * prefs.volume;
+        if (kind === "buy_ready") {
+          // Distinct upbeat two-tone chime (A5 -> E6)
+          scheduleNote(ctx, 880.0, 0.0, 0.18, "sine", peak);
+          scheduleNote(ctx, 1318.51, 0.14, 0.30, "sine", peak);
+          scheduleNote(ctx, 1318.51, 0.14, 0.22, "triangle", peak * 0.25);
+        } else if (kind === "bearish") {
+          // Distinct descending two-tone caution chime (E5 -> C5)
+          scheduleNote(ctx, 659.25, 0.0, 0.18, "triangle", peak);
+          scheduleNote(ctx, 523.25, 0.16, 0.28, "triangle", peak);
+        } else if (kind === "tp1_hit") {
+          // Celebratory ascending three-tone arpeggio (C6 -> E6 -> G6)
+          scheduleNote(ctx, 1046.5, 0.0, 0.13, "sine", peak);
+          scheduleNote(ctx, 1318.51, 0.11, 0.14, "sine", peak);
+          scheduleNote(ctx, 1567.98, 0.22, 0.28, "sine", peak);
+        } else if (kind === "sl_hit") {
+          // Urgent low two-pulse warning (E4 -> C4)
+          scheduleNote(ctx, 329.63, 0.0, 0.17, "sawtooth", peak * 0.55);
+          scheduleNote(ctx, 261.63, 0.18, 0.28, "triangle", peak * 0.85);
+        } else {
+          // Entry zone crisp double ping (G5 -> B5)
+          scheduleNote(ctx, 783.99, 0.0, 0.13, "sine", peak * 0.9);
+          scheduleNote(ctx, 987.77, 0.12, 0.22, "sine", peak * 0.9);
+        }
+        return true;
+      }
+
+      function flashBar(cls) {
+        if (!alertBar) return;
+        alertBar.classList.remove("flash-buy", "flash-bear", "flash-level");
+        if (cls) alertBar.classList.add(cls);
+        if (flashTimer) clearTimeout(flashTimer);
+        flashTimer = setTimeout(function () {
+          alertBar.classList.remove("flash-buy", "flash-bear", "flash-level");
+        }, 3500);
+      }
+
+      function sendBrowserNotification(title, body, tag) {
+        if (!prefs.notify) return;
+        if (typeof window.Notification === "undefined") return;
+        if (Notification.permission !== "granted") return;
+        try {
+          new Notification(title, { body: body, tag: tag || "btc-5m-alert" });
+        } catch (e) {}
+      }
+
+      function setLastFiredBanner(text) {
+        if (!lastFiredEl) return;
+        if (!text) {
+          lastFiredEl.style.display = "none";
+          lastFiredEl.textContent = "";
+          return;
+        }
+        lastFiredEl.style.display = "";
+        lastFiredEl.textContent = text;
+      }
+
+      function captureWatchedPlan(planKey) {
+        var key = planKey || activeKey || (currentManual && currentManual.recommended_key) || "pullback";
+        var p = payload[key] || (currentManual && currentManual.recommended);
+        if (!p) return null;
+        return {
+          key: p.key || key,
+          side: p.side || "BUY",
+          label: p.label || key,
+          entry: Number(p.entry),
+          zone_low: Number(p.zone_low),
+          zone_high: Number(p.zone_high),
+          tp1: Number(p.tp1),
+          sl: Number(p.sl),
+          bar_time: (currentManual && currentManual.last_bar_time) || "",
+          tp1Hit: false,
+          slHit: false
+        };
+      }
+
+      function syncAlertUi() {
+        if (!alertBar) return;
+        alertBar.classList.toggle("alerts-on", prefs.enabled);
+        if (btnToggle) {
+          btnToggle.classList.toggle("on", prefs.enabled);
+          btnToggle.setAttribute("aria-pressed", prefs.enabled ? "true" : "false");
+        }
+        if (lblToggle) lblToggle.textContent = prefs.enabled ? "Alerts: ON" : "Alerts: OFF";
+        if (btnMute) {
+          btnMute.textContent = prefs.muted ? "Muted" : "Sound: ON";
+          btnMute.classList.toggle("active", prefs.muted);
+          btnMute.setAttribute("aria-pressed", prefs.muted ? "true" : "false");
+        }
+        var pct = Math.round(prefs.volume * 100);
+        if (volSlider) volSlider.value = String(pct);
+        if (volPct) volPct.textContent = pct + "%";
+
+        if (chkBuy) chkBuy.checked = !!prefs.triggers.buy_ready;
+        if (chkBear) chkBear.checked = !!prefs.triggers.bearish;
+        if (chkLevels) chkLevels.checked = !!prefs.triggers.levels;
+        if (chipBuy) chipBuy.classList.toggle("checked", !!prefs.triggers.buy_ready);
+        if (chipBear) chipBear.classList.toggle("checked", !!prefs.triggers.bearish);
+        if (chipLevels) chipLevels.classList.toggle("checked", !!prefs.triggers.levels);
+
+        if (btnNotify) {
+          var notifSupported = typeof window.Notification !== "undefined";
+          var perm = notifSupported ? Notification.permission : "unsupported";
+          if (!notifSupported) {
+            btnNotify.textContent = "Notify: N/A";
+            btnNotify.classList.remove("active");
+            btnNotify.setAttribute("aria-pressed", "false");
+          } else if (perm === "denied") {
+            btnNotify.textContent = "Notify: Blocked";
+            btnNotify.classList.remove("active");
+            btnNotify.setAttribute("aria-pressed", "false");
+          } else if (prefs.notify && perm === "granted") {
+            btnNotify.textContent = "Notify: ON";
+            btnNotify.classList.add("active");
+            btnNotify.setAttribute("aria-pressed", "true");
+          } else {
+            btnNotify.textContent = "Notify: OFF";
+            btnNotify.classList.remove("active");
+            btnNotify.setAttribute("aria-pressed", "false");
+          }
+        }
+
+        if (btnUnpin) btnUnpin.style.display = prefs.watched ? "" : "none";
+        if (btnCheckNow) btnCheckNow.style.display = prefs.enabled ? "" : "none";
+
+        if (watchedInfoEl) {
+          if (prefs.watched) {
+            var w = prefs.watched;
+            var hitFlags = [];
+            if (w.tp1Hit) hitFlags.push("TP1 hit");
+            if (w.slHit) hitFlags.push("SL hit");
+            watchedInfoEl.style.display = "";
+            watchedInfoEl.textContent =
+              "Watch " + w.side + " (" + w.key + "): Zone " + fmtUsd(w.zone_low, false) + "–" + fmtUsd(w.zone_high, false) +
+              " · TP1 " + fmtUsd(w.tp1, false) + " · SL " + fmtUsd(w.sl, false) +
+              (hitFlags.length ? " [" + hitFlags.join(", ") + "]" : "");
+          } else {
+            watchedInfoEl.style.display = "none";
+            watchedInfoEl.textContent = "";
+          }
+        }
+
+        if (refreshModeLbl) {
+          refreshModeLbl.textContent = prefs.enabled
+            ? "Background /api/btc poll every 60s (Alerts ON)"
+            : "Auto-refresh every 60s";
+        }
+
+        if (modeStatusEl) {
+          if (!prefs.enabled) {
+            modeStatusEl.textContent =
+              "Full-page auto-refresh (60s) • Turn Alerts ON for 60s background /api/btc polling without losing AudioContext";
+          } else {
+            var audioReady = audioCtx && audioCtx.state === "running";
+            var audioTxt = prefs.muted
+              ? "Audio muted"
+              : (audioReady ? "Audio armed" : "Click Test Sound or page to arm audio");
+            modeStatusEl.textContent =
+              "Live 60s /api/btc poll active (full reload paused) • " + audioTxt +
+              (lastPollNote ? " • " + lastPollNote : "");
+          }
+        }
+      }
+
+      // Track prior 5m state to detect status entry transitions cleanly
+      var prevState = {
+        status: currentManual ? currentManual.status : null,
+        recommendedKey: currentManual ? currentManual.recommended_key : null,
+        bearActive: !!(currentManual && currentManual.status === "STAND ASIDE — BEARISH" && currentManual.sell_reference && currentManual.sell_reference.active),
+        inEntryZone: !!(currentManual && currentManual.alert && currentManual.alert.in_entry_zone)
+      };
+
+      function evaluateAlerts(m5, isInitialArm) {
+        if (!prefs.enabled || !m5 || !m5.available || !m5.recommended) return;
+        var barTime = m5.last_bar_time || "";
+        var status = m5.status || "";
+        var recKey = m5.recommended_key || "";
+        var rec = m5.recommended;
+        var sr = m5.sell_reference;
+        var spot = Number(m5.price);
+        var bearActive = (status === "STAND ASIDE — BEARISH") && !!(sr && sr.active);
+
+        var zoneSource = prefs.watched || rec;
+        var inZone = isFinite(spot) && isFinite(Number(zoneSource.zone_low)) && isFinite(Number(zoneSource.zone_high)) &&
+          spot >= Number(zoneSource.zone_low) && spot <= Number(zoneSource.zone_high);
+
+        var events = [];
+
+        // 1. BUY READY trigger — deduped by (last_bar_time, status, recommended_key)
+        if (prefs.triggers.buy_ready && status === "BUY READY") {
+          var enteredBuy = isInitialArm || prevState.status !== "BUY READY" || prevState.recommendedKey !== recKey;
+          var buyKey = makeDedupKey(barTime, status, recKey);
+          if (enteredBuy && !hasFired(buyKey)) {
+            markFired(buyKey);
+            events.push({
+              priority: 3,
+              tone: "buy_ready",
+              flash: "flash-buy",
+              label: "BUY READY (" + recKey + ")",
+              title: "BTC 5m BUY READY — " + rec.label,
+              body: "Spot " + fmtUsd(spot, false) + " | Entry " + fmtUsd(rec.entry, false) +
+                " | SL " + fmtUsd(rec.sl, false) + " | TP1 " + fmtUsd(rec.tp1, false),
+              tag: buyKey
+            });
+          }
+        }
+
+        // 2. Optional STAND ASIDE — BEARISH (short ref active) trigger
+        if (prefs.triggers.bearish && bearActive) {
+          var enteredBear = isInitialArm || prevState.status !== "STAND ASIDE — BEARISH" || !prevState.bearActive;
+          var bearKey = makeDedupKey(barTime, status, recKey);
+          if (enteredBear && !hasFired(bearKey)) {
+            markFired(bearKey);
+            events.push({
+              priority: 2,
+              tone: "bearish",
+              flash: "flash-bear",
+              label: "BEARISH / Short Active",
+              title: "BTC 5m STAND ASIDE — BEARISH",
+              body: "Short ref: SELL " + fmtUsd(sr.entry, false) + " | SL " + fmtUsd(sr.sl, false) +
+                " | TP1 " + fmtUsd(sr.tp1, false),
+              tag: bearKey
+            });
+          }
+        }
+
+        // 3. Optional Entry Zone / Watched TP1 & SL trigger
+        if (prefs.triggers.levels) {
+          var targetKey = zoneSource.key || recKey;
+          if (inZone) {
+            var enteredZone = isInitialArm || !prevState.inEntryZone;
+            var ezKey = makeDedupKey(barTime, "ENTRY_ZONE", targetKey);
+            if (enteredZone && !hasFired(ezKey)) {
+              markFired(ezKey);
+              events.push({
+                priority: 1,
+                tone: "entry_zone",
+                flash: "flash-level",
+                label: "In Entry Zone (" + fmtUsd(spot, false) + ")",
+                title: "BTC 5m Spot in Entry Zone",
+                body: "Spot " + fmtUsd(spot, false) + " inside " + fmtUsd(zoneSource.zone_low, false) +
+                  "–" + fmtUsd(zoneSource.zone_high, false) + " (" + (zoneSource.label || targetKey) + ")",
+                tag: ezKey
+              });
+            }
+          }
+
+          if (prefs.watched && isFinite(spot)) {
+            var w = prefs.watched;
+            var wSig = (w.key || "plan") + "@" + Number(w.entry).toFixed(2);
+            var isSell = w.side === "SELL";
+            var hitTp1 = isSell ? (spot <= Number(w.tp1)) : (spot >= Number(w.tp1));
+            var hitSl = isSell ? (spot >= Number(w.sl)) : (spot <= Number(w.sl));
+
+            if (hitTp1 && !w.tp1Hit) {
+              var tpKey = makeDedupKey(barTime, "TP1_HIT", wSig);
+              if (!hasFired(tpKey)) {
+                markFired(tpKey);
+                w.tp1Hit = true;
+                savePrefs(prefs);
+                events.push({
+                  priority: 4,
+                  tone: "tp1_hit",
+                  flash: "flash-buy",
+                  label: "TP1 Hit (" + fmtUsd(w.tp1, false) + ")",
+                  title: "BTC 5m Watched TP1 Hit (" + w.side + ")",
+                  body: "5m spot " + fmtUsd(spot, false) + " reached TP1 " + fmtUsd(w.tp1, false) +
+                    " (consider partial & SL -> BE " + fmtUsd(w.entry, false) + ")",
+                  tag: tpKey
+                });
+              }
+            }
+
+            if (hitSl && !w.slHit) {
+              var slKey = makeDedupKey(barTime, "SL_HIT", wSig);
+              if (!hasFired(slKey)) {
+                markFired(slKey);
+                w.slHit = true;
+                savePrefs(prefs);
+                events.push({
+                  priority: 5,
+                  tone: "sl_hit",
+                  flash: "flash-bear",
+                  label: "SL Hit (" + fmtUsd(w.sl, false) + ")",
+                  title: "BTC 5m Watched SL Hit (" + w.side + ")",
+                  body: "5m spot " + fmtUsd(spot, false) + " crossed watched SL " + fmtUsd(w.sl, false),
+                  tag: slKey
+                });
+              }
+            }
+          }
+        }
+
+        prevState.status = status;
+        prevState.recommendedKey = recKey;
+        prevState.bearActive = bearActive;
+        prevState.inEntryZone = inZone;
+
+        if (events.length > 0) {
+          events.sort(function (a, b) { return b.priority - a.priority; });
+          var top = events[0];
+          playTone(top.tone);
+          flashBar(top.flash);
+          for (var e = 0; e < events.length; e++) {
+            sendBrowserNotification(events[e].title, events[e].body, events[e].tag);
+          }
+          var labels = [];
+          for (var k = 0; k < events.length; k++) labels.push(events[k].label);
+          setLastFiredBanner("Last alert: " + labels.join(" + ") + " @ " + (barTime || "now"));
+        }
+      }
+
+      function pollApi(forceRefresh) {
+        if (!prefs.enabled) return;
+        var url = "/api/btc?tf=" + encodeURIComponent(currentTf) + (forceRefresh ? "&refresh=1" : "");
+        if (btnCheckNow) btnCheckNow.textContent = "Checking...";
+        fetch(url, { cache: "no-store", headers: { "Accept": "application/json" } })
+          .then(function (resp) {
+            if (!resp.ok) throw new Error("HTTP " + resp.status);
+            return resp.json();
+          })
+          .then(function (data) {
+            var nowStr = new Date().toISOString().slice(11, 19) + " UTC";
+            if (!data || data.error || !data.available || !data.manual_5m || !data.manual_5m.available) {
+              lastPollNote = "Last check " + nowStr + " (feed unavailable — retrying in 60s)";
+              syncAlertUi();
+              return;
+            }
+            updateManualDom(data);
+            lastPollNote = "Checked " + nowStr;
+            evaluateAlerts(data.manual_5m, false);
+            syncAlertUi();
+          })
+          .catch(function () {
+            var nowStr = new Date().toISOString().slice(11, 19) + " UTC";
+            lastPollNote = "Poll error @ " + nowStr + " — retrying in 60s";
+            syncAlertUi();
+          })
+          .finally(function () {
+            if (btnCheckNow) btnCheckNow.textContent = "Check Now";
+          });
+      }
+
+      function applyPollingMode() {
+        if (pollTimer !== null) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+        if (prefs.enabled) {
+          if (window.__btcRefreshCtrl) window.__btcRefreshCtrl.pause();
+          pollTimer = setInterval(function () { pollApi(false); }, POLL_MS);
+        } else {
+          if (window.__btcRefreshCtrl) window.__btcRefreshCtrl.resume();
+        }
+        syncAlertUi();
+      }
+
+      // Wire up controls
+      if (btnToggle) {
+        btnToggle.addEventListener("click", function () {
+          prefs.enabled = !prefs.enabled;
+          if (prefs.enabled) {
+            unlockAudio();
+            if (prefs.notify && typeof window.Notification !== "undefined" && Notification.permission === "default") {
+              try { Notification.requestPermission().then(syncAlertUi).catch(function () {}); } catch (e) {}
+            }
+            if (prefs.triggers.levels && !prefs.watched) {
+              prefs.watched = captureWatchedPlan();
+            }
+          }
+          savePrefs(prefs);
+          applyPollingMode();
+          if (prefs.enabled && currentManual) {
+            evaluateAlerts(currentManual, true);
+            syncAlertUi();
+          }
+        });
+      }
+
+      if (btnMute) {
+        btnMute.addEventListener("click", function () {
+          prefs.muted = !prefs.muted;
+          if (!prefs.muted) unlockAudio();
+          savePrefs(prefs);
+          syncAlertUi();
+        });
+      }
+
+      if (volSlider) {
+        volSlider.addEventListener("input", function () {
+          var v = Math.max(0, Math.min(100, parseInt(volSlider.value, 10) || 0));
+          prefs.volume = v / 100;
+          if (v > 0 && prefs.muted) prefs.muted = false;
+          savePrefs(prefs);
+          syncAlertUi();
+        });
+      }
+
+      if (btnTest) {
+        btnTest.addEventListener("click", function () {
+          unlockAudio();
+          if (prefs.muted || prefs.volume <= 0) {
+            setLastFiredBanner("Audio is muted or 0% — unmute / raise volume to hear Test Sound");
+            syncAlertUi();
+            return;
+          }
+          var ok = playTone("buy_ready");
+          flashBar("flash-buy");
+          setLastFiredBanner(ok ? "Test chime played (BUY READY two-tone)" : "Web Audio API unavailable in this browser");
+          syncAlertUi();
+        });
+      }
+
+      if (btnNotify) {
+        btnNotify.addEventListener("click", function () {
+          unlockAudio();
+          if (typeof window.Notification === "undefined") {
+            prefs.notify = false;
+            savePrefs(prefs);
+            syncAlertUi();
+            return;
+          }
+          if (prefs.notify) {
+            prefs.notify = false;
+            savePrefs(prefs);
+            syncAlertUi();
+            return;
+          }
+          if (Notification.permission === "granted") {
+            prefs.notify = true;
+            savePrefs(prefs);
+            syncAlertUi();
+          } else if (Notification.permission === "default") {
+            Notification.requestPermission().then(function (perm) {
+              prefs.notify = (perm === "granted");
+              savePrefs(prefs);
+              syncAlertUi();
+            }).catch(function () {
+              prefs.notify = false;
+              savePrefs(prefs);
+              syncAlertUi();
+            });
+          } else {
+            prefs.notify = false;
+            savePrefs(prefs);
+            syncAlertUi();
+          }
+        });
+      }
+
+      if (chkBuy) {
+        chkBuy.addEventListener("change", function () {
+          prefs.triggers.buy_ready = !!chkBuy.checked;
+          savePrefs(prefs);
+          syncAlertUi();
+        });
+      }
+
+      if (chkBear) {
+        chkBear.addEventListener("change", function () {
+          prefs.triggers.bearish = !!chkBear.checked;
+          if (prefs.triggers.bearish) prevState.bearActive = false;
+          savePrefs(prefs);
+          if (prefs.enabled && prefs.triggers.bearish && currentManual) {
+            evaluateAlerts(currentManual, true);
+          }
+          syncAlertUi();
+        });
+      }
+
+      if (chkLevels) {
+        chkLevels.addEventListener("change", function () {
+          prefs.triggers.levels = !!chkLevels.checked;
+          if (prefs.triggers.levels) {
+            prevState.inEntryZone = false;
+            if (!prefs.watched) prefs.watched = captureWatchedPlan();
+          }
+          savePrefs(prefs);
+          if (prefs.enabled && prefs.triggers.levels && currentManual) {
+            evaluateAlerts(currentManual, true);
+          }
+          syncAlertUi();
+        });
+      }
+
+      if (btnPin) {
+        btnPin.addEventListener("click", function () {
+          unlockAudio();
+          var pinned = captureWatchedPlan(activeKey);
+          if (!pinned) return;
+          prefs.watched = pinned;
+          prefs.triggers.levels = true;
+          prevState.inEntryZone = false;
+          savePrefs(prefs);
+          setLastFiredBanner("Pinned " + pinned.side + " (" + pinned.key + ") Entry/TP1/SL levels");
+          syncAlertUi();
+        });
+      }
+
+      if (btnUnpin) {
+        btnUnpin.addEventListener("click", function () {
+          prefs.watched = null;
+          savePrefs(prefs);
+          setLastFiredBanner("Cleared pinned watched levels");
+          syncAlertUi();
+        });
+      }
+
+      if (btnCheckNow) {
+        btnCheckNow.addEventListener("click", function () {
+          unlockAudio();
+          pollApi(true);
+        });
+      }
+
+      // If Alerts were restored as ON from localStorage after a manual reload,
+      // arm AudioContext automatically on the very first user gesture.
+      if (prefs.enabled) {
+        var rearmOnce = function () {
+          unlockAudio();
+          document.removeEventListener("pointerdown", rearmOnce);
+          document.removeEventListener("keydown", rearmOnce);
+        };
+        document.addEventListener("pointerdown", rearmOnce, { passive: true });
+        document.addEventListener("keydown", rearmOnce, { passive: true });
+      }
+
       document.addEventListener("click", function (ev) {
         var t = ev.target;
         if (!t) return;
         var planKey = t.getAttribute("data-select-plan");
         if (planKey && payload[planKey]) {
           activeKey = planKey;
-          render();
+          renderCalculator();
           return;
         }
         var sp = t.getAttribute("data-spread-preset");
         if (sp !== null && spreadIn) {
           spreadIn.value = sp;
-          render();
+          renderCalculator();
           return;
         }
         if (t.id === "copy-5m-levels-btn") {
@@ -863,10 +2049,11 @@
         }
       });
 
-      if (lotIn) lotIn.addEventListener("input", render);
-      if (spreadIn) spreadIn.addEventListener("input", render);
-      if (budgetIn) budgetIn.addEventListener("input", render);
-      render();
+      if (lotIn) lotIn.addEventListener("input", renderCalculator);
+      if (spreadIn) spreadIn.addEventListener("input", renderCalculator);
+      if (budgetIn) budgetIn.addEventListener("input", renderCalculator);
+      renderCalculator();
+      applyPollingMode();
     })();
   </script>
   {% endif %}
