@@ -1409,6 +1409,14 @@ def compute_manual_5m_guide(bars_5m: list[dict] | None,
         "confluence_passed": 0,
         "confluence_total": 5,
         "spread_check": None,
+        "alert": {
+            "dedup_key": None,
+            "buy_ready": False,
+            "bearish_active": False,
+            "in_entry_zone": False,
+            "last_bar_high": None,
+            "last_bar_low": None,
+        },
     }
     if not bars_5m:
         return {**unavailable_base, "reason": "5m Bitcoin feed unavailable"}
@@ -1756,6 +1764,19 @@ def compute_manual_5m_guide(bars_5m: list[dict] | None,
             f"or breaking 20-bar high ({fmt_usd(breakout_plan['entry'])})."
         )
 
+    last_bar = bars_5m[-1]
+    in_entry_zone = (
+        recommended["zone_low"] <= price <= recommended["zone_high"]
+    )
+    alert_meta = {
+        "dedup_key": f"{row_5m['last_bar_time']}|{status}|{recommended_key}",
+        "buy_ready": status == "BUY READY",
+        "bearish_active": (status == "STAND ASIDE — BEARISH") and bool(short_active),
+        "in_entry_zone": bool(in_entry_zone),
+        "last_bar_high": _r(float(last_bar["high"]), 2),
+        "last_bar_low": _r(float(last_bar["low"]), 2),
+    }
+
     return {
         "available": True,
         "tf": "5m",
@@ -1789,6 +1810,7 @@ def compute_manual_5m_guide(bars_5m: list[dict] | None,
         "confluence_passed": confluence_passed,
         "confluence_total": len(confluence),
         "spread_check": spread_check,
+        "alert": alert_meta,
     }
 
 
