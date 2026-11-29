@@ -314,6 +314,18 @@ async def api_stocks_compat(tf: str = btc_view.DEFAULT_TF, refresh: bool = False
     return await api_btc(tf=tf, refresh=refresh)
 
 
+@app.get("/bitcoin")
+async def bitcoin_redirect(tf: str = "", refresh: bool = False):
+    """Convenience /bitcoin alias redirecting to the Bitcoin-only /btc tab."""
+    return await stocks_redirect(tf=tf, refresh=refresh)
+
+
+@app.get("/api/bitcoin")
+async def api_bitcoin_compat(tf: str = btc_view.DEFAULT_TF, refresh: bool = False):
+    """Convenience /api/bitcoin alias serving the Bitcoin-only JSON payload."""
+    return await api_btc(tf=tf, refresh=refresh)
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     try:
