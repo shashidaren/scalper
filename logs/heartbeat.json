@@ -1,38 +1,38 @@
 {
-  "as_of_utc": "2026-11-29T03:00:32Z",
+  "as_of_utc": "2026-11-29T04:00:32Z",
   "books": {
     "btc": {
       "engine_connected": true,
-      "engine_status_age_min": 0.1,
-      "last_ledger_event": "2026-11-29 02:15:15",
+      "engine_status_age_min": 0.0,
+      "last_ledger_event": "2026-11-29 03:02:29",
       "mode": "FORWARD_TEST",
       "open_positions": 1,
-      "paper_balance": 279.03,
-      "paper_closed": 304,
-      "paper_updated_at": "2026-11-29 02:15:15",
+      "paper_balance": 277.91,
+      "paper_closed": 305,
+      "paper_updated_at": "2026-11-29 03:02:29",
       "reconnects": 1,
       "spread_gate_state": "ok",
       "verdict": "ok"
     },
     "gold": {
       "engine_connected": true,
-      "engine_status_age_min": 0.2,
+      "engine_status_age_min": 0.1,
       "last_ledger_event": "2026-11-27 15:09:21",
       "mode": "FORWARD_TEST",
       "open_positions": 0,
       "paper_balance": 254.96,
       "paper_closed": 146,
       "paper_updated_at": "2026-11-27 15:09:21",
-      "reconnects": 53,
+      "reconnects": 55,
       "spread_gate_state": "ok",
       "verdict": "ok"
     }
   },
-  "bucket": "498867",
+  "bucket": "498868",
   "host": "scalping",
   "notes": [
     "gold: engine alive; last paper change 2026-11-27 15:09:21 (quiet periods are normal)",
-    "btc: engine alive; last paper change 2026-11-29 02:15:15 (quiet periods are normal)"
+    "btc: engine alive; last paper change 2026-11-29 03:02:29 (quiet periods are normal)"
   ],
   "stale_after_minutes": 10.0,
   "verdict": "ok"
