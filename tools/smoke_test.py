@@ -40,9 +40,10 @@ SKIP_DIRS = {".git", ".venv", "venv", "mt5env", "logs", "data",
 ENGINE_MODULES = [
     "config", "logger", "strategy", "paper", "spread_gate", "risk_sizer",
     "portfolio", "live_ledger", "live_position", "risk_guard", "mt5_bridge", "run",
-    # Read-only projections behind the dashboard's SCALP tab. Imported here so a
-    # syntax-OK module that cannot resolve its own imports still fails the gate.
-    "scalp_view",
+    # Read-only projections behind the dashboard's SCALP and STOCKS tabs.
+    # Imported here so a syntax-OK module that cannot resolve its own imports
+    # still fails the gate.
+    "scalp_view", "stocks_view",
 ]
 
 # (label, argv-relative-to-root, modules that must be importable)
@@ -58,10 +59,11 @@ SCRIPTS = [
     ("heartbeat", ["tests/test_heartbeat.py"], []),
     ("ledger export", ["tests/test_ledger_export.py"], []),
     ("scalp view", ["tests/test_scalp_view.py"], []),
-    # Read-only /readiness route: gold and BTC render different gate documents
-    # and the snapshot fails closed. Needs the dashboard's own web deps — the
-    # gate SKIPs (never fails) where fastapi/httpx are not installed.
+    ("stocks view", ["tests/test_stocks_view.py"], []),
+    # Read-only /readiness and /stocks routes: need the dashboard's own web
+    # deps — the gate SKIPs (never fails) where fastapi/httpx are not installed.
     ("readiness", ["tests/test_readiness.py"], ["fastapi", "httpx"]),
+    ("stocks route", ["tests/test_stocks_route.py"], ["fastapi", "httpx"]),
     # plans/gold.json + plans/btc.json are the machine-readable roadmaps behind
     # "follow execution plan <book>". A rotted plan must fail the deploy gate,
     # not surprise the next session.
