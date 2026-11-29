@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ title }} — Bitcoin Price Movements</title>
+  <meta http-equiv="refresh" content="60; url=/btc?tf={{ btc.tf }}" />
+  {% include "_style.html" %}
+  <style>
+    .mono { font-family: ui-monospace, monospace; }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      align-items: center;
+    }
+    .pill-row a {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 0.82rem;
+      padding: 0.32rem 0.8rem;
+      border-radius: 9999px;
+      border: 1px solid var(--border);
+      font-weight: 600;
+    }
+    .pill-row a:hover { color: var(--text); }
+    .pill-row a.active {
+      background: var(--card);
+      color: var(--text);
+      border-color: rgba(59,130,246,0.75);
+    }
+    .btn-link {
+      background: rgba(59,130,246,0.2);
+      color: #93c5fd !important;
+      border: 1px solid rgba(59,130,246,0.45) !important;
+      border-radius: 0.5rem !important;
+      padding: 0.34rem 0.85rem !important;
+      font-size: 0.8rem;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .btn-link:hover {
+      background: rgba(59,130,246,0.32);
+      color: var(--text) !important;
+    }
+    .dir-badge {
+      display: inline-block;
+      padding: 0.16rem 0.55rem;
+      border-radius: 9999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+    .dir-badge.up-strong { background: rgba(34,197,94,0.25); color: var(--green); border: 1px solid rgba(34,197,94,0.45); }
+    .dir-badge.up        { background: rgba(34,197,94,0.14); color: #86efac; }
+    .dir-badge.flat      { background: rgba(234,179,8,0.16); color: var(--yellow); }
+    .dir-badge.down      { background: rgba(239,68,68,0.14); color: #fca5a5; }
+    .dir-badge.down-strong { background: rgba(239,68,68,0.25); color: var(--red); border: 1px solid rgba(239,68,68,0.45); }
+    .win-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 0.85rem;
+      margin-bottom: 1.5rem;
+    }
+    .win-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 0.9rem 1rem;
+    }
+    .win-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 0.25rem;
+    }
+    .win-lbl {
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .range-track {
+      height: 5px;
+      background: rgba(15,23,42,0.8);
+      border: 1px solid var(--border);
+      border-radius: 9999px;
+      margin-top: 0.45rem;
+      overflow: hidden;
+      position: relative;
+    }
+    .range-fill {
+      height: 100%;
+      background: rgba(59,130,246,0.65);
+      border-radius: 9999px;
+    }
+    .table-wrap { overflow-x: auto; }
+    .metric {
+      display: flex;
+      justify-content: space-between;
+      gap: 0.75rem;
+      font-size: 0.85rem;
+      padding: 0.32rem 0;
+      border-bottom: 1px dashed rgba(51,65,85,0.7);
+    }
+    .metric:last-child { border-bottom: none; }
+    .metric .k { color: var(--muted); }
+    .metric .v { font-weight: 600; text-align: right; }
+    .factor {
+      display: flex;
+      justify-content: space-between;
+      gap: 0.75rem;
+      font-size: 0.82rem;
+      padding: 0.32rem 0;
+      border-bottom: 1px dashed rgba(51,65,85,0.65);
+    }
+    .factor:last-child { border-bottom: none; }
+    .factor .dot {
+      display: inline-block;
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      margin-right: 0.45rem;
+    }
+    .factor .dot.bull { background: var(--green); }
+    .factor .dot.bear { background: var(--red); }
+    .factor .dot.flat { background: var(--yellow); }
+    .sess-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(140px, 1fr));
+      gap: 0.6rem;
+      margin-top: 0.5rem;
+    }
+    .sess-box {
+      background: rgba(15,23,42,0.55);
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      padding: 0.55rem 0.7rem;
+    }
+    .sess-name { font-size: 0.74rem; font-weight: 700; color: var(--text); }
+    .sess-span { font-size: 0.7rem; color: var(--muted); }
+    svg.spark-mini { width: 96px; height: 28px; display: block; }
+    svg.spark-lg { width: 100%; height: 96px; display: block; margin-top: 0.5rem; }
+    .tf-link { color: #93c5fd; font-weight: 700; text-decoration: none; }
+    .tf-link:hover { text-decoration: underline; }
+    tr.focused-row { background: rgba(59,130,246,0.10); }
+    .note { color: var(--muted); font-size: 0.78rem; margin-top: 0.55rem; }
+    .vol-chip {
+      display: inline-block;
+      padding: 0.1rem 0.45rem;
+      border-radius: 9999px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      margin-left: 0.35rem;
+    }
+    .vol-chip.expanding { border-color: rgba(234,179,8,0.55); color: var(--yellow); background: rgba(234,179,8,0.12); }
+    .vol-chip.compressed { border-color: rgba(59,130,246,0.55); color: #93c5fd; background: rgba(59,130,246,0.12); }
+    .range-track {
+      position: relative;
+      height: 8px;
+      border-radius: 9999px;
+      background: rgba(148,163,184,0.18);
+      margin: 0.45rem 0 0.3rem;
+    }
+    .range-track .fill {
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      border-radius: 9999px;
+      background: linear-gradient(90deg, rgba(239,68,68,0.55), rgba(34,197,94,0.75));
+    }
+    .range-track .marker {
+      position: absolute;
+      top: -3px;
+      width: 3px;
+      height: 14px;
+      background: var(--text);
+      border-radius: 2px;
+      transform: translateX(-50%);
+    }
+  </style>
+</head>
+<body>
+  {% include "_nav.html" %}
+
+  <h1>{{ title }} — Bitcoin Price Movements</h1>
+  <p class="subtitle">
+    Read-only BTC-USD price action, volatility &amp; multi-timeframe movement tracker &nbsp;&bull;&nbsp;
+    Refreshed: {{ btc.generated_at }} &nbsp;&bull;&nbsp; Auto-refresh every 60s
+  </p>
+
+  <div class="portfolio-banner">
+    <div>
+      <div class="label">Bitcoin-Only Price Reference &bull; Read-Only Analytics</div>
+      <div>
+        Tracks public <strong>BTC-USD</strong> price movements across 5m / 15m / 1h / 4h / 1D,
+        rolling lookback windows, and UTC sessions using EMA(20/50/200), RSI(14), ATR(14), and RVOL.
+        <strong>Never touches MT5, never reads or writes engine state, and is not XM strategy-gate evidence.</strong>
+      </div>
+    </div>
+    <div style="font-size:0.8rem;color:var(--muted)">
+      <a href="/api/btc?tf={{ btc.tf|urlencode }}" style="color:var(--blue)">JSON API</a>
+    </div>
+  </div>
+
+  <!-- Timeframe Controls -->
+  <div class="card" style="margin-bottom:1.25rem">
+    <div class="toolbar">
+      <div class="pill-row">
+        <span style="color:var(--muted);font-size:0.8rem;font-weight:600;margin-right:0.25rem">Focus Timeframe:</span>
+        {% for item in btc.timeframes %}
+        <a href="/btc?tf={{ item.key }}"
+           class="{% if btc.tf == item.key %}active{% endif %}">{{ item.label }}</a>
+        {% endfor %}
+      </div>
+      <div class="pill-row">
+        <a class="btn-link" href="/btc?tf={{ btc.tf|urlencode }}&amp;refresh=1">Refresh BTC Feed</a>
+      </div>
+    </div>
+  </div>
+
+  {% if btc.failed %}
+  <div class="portfolio-banner warn">
+    <div>
+      <div class="label">Bitcoin Feed Notice</div>
+      <div>
+        {% if not btc.available %}
+        <strong>Live Bitcoin price feed unavailable from this host right now.</strong>
+        Could not load {{ btc.failed|length }} timeframe(s) (outbound endpoints may be restricted or rate-limited).
+        {% else %}
+        {{ btc.failed|length }} timeframe(s) failed to load:
+        {% endif %}
+        <span class="mono" style="font-size:0.8rem;color:var(--muted)">
+          {% for f in btc.failed %}{{ f.label }} ({{ f.error }}){% if not loop.last %}; {% endif %}{% endfor %}
+        </span>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if btc.available and btc.focus %}
+  {% set f = btc.focus %}
+  {% set m = btc.mtf %}
+
+  <!-- Top BTC Summary Strip -->
+  <div class="grid">
+    <div class="card">
+      <h2>BTC-USD Price</h2>
+      <div class="value">{{ btc.spot.price|usd if btc.spot else f.price|usd }}</div>
+      <div style="font-size:0.85rem;margin-top:0.35rem">
+        {% if btc.window_24h %}
+        24h:
+        <strong class="{% if btc.window_24h.chg_abs >= 0 %}positive{% else %}negative{% endif %}">
+          {{ btc.window_24h.chg_abs|usd_signed }} ({{ "%+.2f"|format(btc.window_24h.chg_pct) }}%)
+        </strong>
+        {% endif %}
+        {% if btc.window_1h %}
+        <br/><span style="color:var(--muted)">1h:
+          <strong class="{% if btc.window_1h.chg_abs >= 0 %}positive{% else %}negative{% endif %}">
+            {{ btc.window_1h.chg_abs|usd_signed }} ({{ "%+.2f"|format(btc.window_1h.chg_pct) }}%)
+          </strong>
+        </span>
+        {% endif %}
+      </div>
+      <div class="note">{{ btc.spot.source if btc.spot else f.source }} &bull; {{ btc.spot.last_bar_time if btc.spot else f.last_bar_time }}</div>
+    </div>
+
+    <div class="card">
+      <h2>{{ f.tf_label }} Direction Bias</h2>
+      <div>
+        <span class="dir-badge {{ f.badge }}">{{ f.direction }}</span>
+        <strong class="mono {% if f.score >= 20 %}positive{% elif f.score <= -20 %}negative{% endif %}" style="margin-left:0.4rem">
+          {{ "%+d"|format(f.score) }}/100
+        </strong>
+      </div>
+      <div style="color:var(--muted);font-size:0.84rem;margin-top:0.55rem">{{ f.note }}</div>
+      <div class="note">RSI(14): <strong>{{ f.rsi14 if f.rsi14 is not none else "—" }}</strong> ({{ f.rsi_label }})</div>
+    </div>
+
+    <div class="card">
+      <h2>24h Range &amp; Volatility</h2>
+      {% if btc.window_24h %}
+      <div class="value small mono">{{ btc.window_24h.low|usd }} – {{ btc.window_24h.high|usd }}</div>
+      <div class="range-track">
+        <div class="fill" style="width:{{ btc.window_24h.pos_pct }}%"></div>
+        <div class="marker" style="left:{{ btc.window_24h.pos_pct }}%"></div>
+      </div>
+      <div style="color:var(--muted);font-size:0.84rem;margin-top:0.25rem">
+        Swing: <strong>{{ btc.window_24h.range_abs|usd }}</strong> ({{ "%.2f"|format(btc.window_24h.range_pct) }}%) &bull;
+        Pos <strong>{{ "%.0f"|format(btc.window_24h.pos_pct) }}%</strong>
+      </div>
+      {% else %}
+      <div class="value small mono">{{ f.low_20|usd }} – {{ f.high_20|usd }}</div>
+      <div style="color:var(--muted);font-size:0.84rem;margin-top:0.35rem">
+        20-bar swing: {{ f.range_20_abs|usd }} ({{ "%.2f"|format(f.range_20_pct) }}%)
+      </div>
+      {% endif %}
+      <div class="note">
+        {{ f.tf_label }} ATR(14):
+        <strong>{{ f.atr14|usd if f.atr14 is not none else "—" }}</strong>
+        {% if f.atr_pct is not none %}({{ "%.2f"|format(f.atr_pct) }}%){% endif %}
+        {% if f.vol_regime %}
+        <span class="vol-chip {{ f.vol_regime|lower }}">
+          {{ f.vol_regime }}{% if f.vol_ratio is not none %} ({{ "%.2fx"|format(f.vol_ratio) }}){% endif %}
+        </span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Multi-Timeframe Alignment</h2>
+      <div><span class="dir-badge {{ m.regime_badge }}">{{ m.regime }}</span></div>
+      <div style="font-size:0.85rem;margin-top:0.45rem">
+        <span class="positive">{{ m.bullish }} Up</span> &bull;
+        <span style="color:var(--yellow)">{{ m.neutral }} Flat</span> &bull;
+        <span class="negative">{{ m.bearish }} Down</span>
+      </div>
+      <div class="note">{{ m.summary }}</div>
+    </div>
+  </div>
+
+  <!-- Rolling Price Movement Windows -->
+  {% if btc.windows %}
+  <h2 class="section-title">Bitcoin Rolling Price Moves</h2>
+  <div class="win-grid">
+    {% for w in btc.windows %}
+    <div class="win-card">
+      <div class="win-head">
+        <span class="win-lbl">{{ w.label }}</span>
+        <span class="{% if w.chg_pct >= 0 %}positive{% else %}negative{% endif %}" style="font-weight:700;font-size:0.95rem">
+          {{ "%+.2f"|format(w.chg_pct) }}%
+        </span>
+      </div>
+      <div class="mono {% if w.chg_abs >= 0 %}positive{% else %}negative{% endif %}" style="font-size:0.92rem;font-weight:600">
+        {{ w.chg_abs|usd_signed }}
+      </div>
+      <div style="color:var(--muted);font-size:0.75rem;margin-top:0.35rem" class="mono">
+        {{ w.low|usd }} – {{ w.high|usd }}
+      </div>
+      <div style="color:var(--muted);font-size:0.74rem">
+        Range {{ w.range_abs|usd }} ({{ "%.2f"|format(w.range_pct) }}%) &bull; {{ "%.0f"|format(w.pos_pct) }}% pos
+      </div>
+      <div class="range-track" title="{{ '%.0f'|format(w.pos_pct) }}% of {{ w.label }} range">
+        <div class="range-fill" style="width:{{ '%.0f'|format(w.pos_pct) }}%"></div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <!-- Focused Timeframe Deep Dive -->
+  <h2 class="section-title">BTC-USD {{ f.tf_label }} Price Structure &amp; Session Breakdown</h2>
+  <div class="two-col" style="margin-bottom:1.5rem">
+    <div class="card">
+      <h2>
+        {{ f.tf_label }} Trajectory ({{ f.bars }} bars)
+        <span class="dir-badge {{ f.badge }}" style="margin-left:0.4rem">{{ f.direction }} ({{ "%+d"|format(f.score) }})</span>
+      </h2>
+      <div style="display:flex;align-items:baseline;gap:0.75rem;flex-wrap:wrap">
+        <span class="value">{{ f.price|usd }}</span>
+        <span class="{% if f.chg_1_abs >= 0 %}positive{% else %}negative{% endif %}" style="font-weight:700">
+          {{ f.chg_1_abs|usd_signed }} ({{ "%+.2f"|format(f.chg_1_pct) }}%, 1-bar)
+        </span>
+        {% if f.chg_5_pct is not none %}
+        <span style="color:var(--muted);font-size:0.84rem">
+          5-bar: <strong class="{% if f.chg_5_pct >= 0 %}positive{% else %}negative{% endif %}">{{ "%+.2f"|format(f.chg_5_pct) }}%</strong>
+        </span>
+        {% endif %}
+        {% if f.chg_20_pct is not none %}
+        <span style="color:var(--muted);font-size:0.84rem">
+          20-bar: <strong class="{% if f.chg_20_pct >= 0 %}positive{% else %}negative{% endif %}">{{ "%+.2f"|format(f.chg_20_pct) }}%</strong>
+        </span>
+        {% endif %}
+      </div>
+
+      {% if f.chart %}
+      <svg class="spark-lg" viewBox="0 0 {{ f.chart.width }} {{ f.chart.height }}" preserveAspectRatio="none">
+        {% if f.chart.ema50_points %}
+        <polyline points="{{ f.chart.ema50_points }}" fill="none" stroke="#3b82f6"
+                  stroke-width="0.7" stroke-dasharray="2 2" vector-effect="non-scaling-stroke" />
+        {% endif %}
+        {% if f.chart.ema_points %}
+        <polyline points="{{ f.chart.ema_points }}" fill="none" stroke="#eab308"
+                  stroke-width="0.85" stroke-dasharray="2 2" vector-effect="non-scaling-stroke" />
+        {% endif %}
+        <polyline points="{{ f.chart.points }}" fill="none"
+                  stroke="{{ '#22c55e' if f.chart.up else '#ef4444' }}"
+                  stroke-width="1.5" vector-effect="non-scaling-stroke"
+                  stroke-linejoin="round" stroke-linecap="round" />
+      </svg>
+      <div style="display:flex;justify-content:space-between;font-size:0.74rem;color:var(--muted)">
+        <span>Last {{ [f.bars, 60]|min }} {{ f.tf_label }} bars ({{ f.chart.min_price|usd }} – {{ f.chart.max_price|usd }})</span>
+        <span>Yellow = EMA20 &bull; Blue = EMA50</span>
+      </div>
+      {% endif %}
+
+      <div style="margin-top:0.9rem">
+        <div class="metric"><span class="k">EMA(20) / EMA(50) / EMA(200)</span>
+          <span class="v mono">
+            {{ f.ema20|usd if f.ema20 is not none else "—" }} /
+            {{ f.ema50|usd if f.ema50 is not none else "—" }} /
+            {{ f.ema200|usd if f.ema200 is not none else "—" }}
+          </span>
+        </div>
+        <div class="metric"><span class="k">Distance from EMA(20)</span>
+          <span class="v mono {% if f.vs_ema20_abs is not none and f.vs_ema20_abs >= 0 %}positive{% elif f.vs_ema20_abs is not none %}negative{% endif %}">
+            {{ f.vs_ema20_abs|usd_signed if f.vs_ema20_abs is not none else "—" }}
+            {% if f.vs_ema20_pct is not none %}({{ "%+.2f"|format(f.vs_ema20_pct) }}%){% endif %}
+          </span>
+        </div>
+        <div class="metric"><span class="k">ATR(14) &amp; volatility bands</span>
+          <span class="v mono">
+            {{ f.atr14|usd if f.atr14 is not none else "—" }}
+            {% if f.ref_stop_1_5atr is not none %} &bull; 1.5×={{ f.ref_stop_1_5atr|usd }}{% endif %}
+            {% if f.ref_stop_2atr is not none %} &bull; 2×={{ f.ref_stop_2atr|usd }}{% endif %}
+          </span>
+        </div>
+        <div class="metric"><span class="k">20-bar range (Low – High)</span>
+          <span class="v mono">{{ f.low_20|usd }} – {{ f.high_20|usd }} ({{ "%.0f"|format(f.range_pos_pct) }}% pos)</span>
+        </div>
+        <div class="metric"><span class="k">Relative volume (vs 20-bar avg)</span>
+          <span class="v">{{ "%.2fx"|format(f.rvol) if f.rvol is not none else "—" }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Latest {{ f.tf_label }} Candle Anatomy</h2>
+      <div class="metric">
+        <span class="k">Bar bias ({{ f.last_bar_time }})</span>
+        <span class="v">{{ f.candle.bias }}</span>
+      </div>
+      <div class="metric">
+        <span class="k">O / H / L / C</span>
+        <span class="v mono">{{ f.candle.open|usd }} / {{ f.candle.high|usd }} / {{ f.candle.low|usd }} / {{ f.candle.close|usd }}</span>
+      </div>
+      <div class="metric">
+        <span class="k">Range &amp; body share</span>
+        <span class="v mono">{{ f.candle.range_abs|usd }} &bull; body {{ "%.0f"|format(f.candle.body_pct) }}% (top wick {{ "%.0f"|format(f.candle.upper_wick_pct) }}% / bottom {{ "%.0f"|format(f.candle.lower_wick_pct) }}%)</span>
+      </div>
+
+      <h2 style="margin-top:1rem">{{ f.tf_label }} Direction Factor Checklist</h2>
+      {% for fac in f.factors %}
+      <div class="factor">
+        <span><span class="dot {{ fac.state }}"></span>{{ fac.label }}</span>
+        <span class="mono" style="color:var(--muted)">{{ fac.detail }}</span>
+      </div>
+      {% else %}
+      <div class="note">Insufficient bars for full factor checklist.</div>
+      {% endfor %}
+
+      {% if btc.sessions %}
+      <h2 style="margin-top:1rem">Latest UTC Session Price Moves (1h bars)</h2>
+      <div class="sess-grid">
+        {% for s in btc.sessions %}
+        <div class="sess-box">
+          <div style="display:flex;justify-content:space-between;align-items:baseline">
+            <span class="sess-name">{{ s.label }}</span>
+            <span class="{% if s.chg_pct >= 0 %}positive{% else %}negative{% endif %}" style="font-size:0.78rem;font-weight:700">
+              {{ "%+.2f"|format(s.chg_pct) }}%
+            </span>
+          </div>
+          <div class="sess-span">{{ s.span }} &bull; {{ s.date }}</div>
+          <div class="mono {% if s.chg_abs >= 0 %}positive{% else %}negative{% endif %}" style="font-size:0.78rem;margin-top:0.2rem">
+            {{ s.chg_abs|usd_signed }}
+          </div>
+          <div class="sess-span mono">{{ s.low|usd }} – {{ s.high|usd }} ({{ s.range_abs|usd }})</div>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- All-Timeframe Comparison Table -->
+  <h2 class="section-title">Bitcoin Multi-Timeframe Movement Matrix</h2>
+  <div class="card" style="margin-bottom:1.5rem">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>TF</th>
+            <th>Close</th>
+            <th>1-Bar Move</th>
+            <th>5-Bar</th>
+            <th>20-Bar</th>
+            <th>Trend</th>
+            <th>vs EMA20</th>
+            <th>vs EMA50</th>
+            <th>RSI(14)</th>
+            <th>ATR(14)</th>
+            <th>20-Pos</th>
+            <th>Score</th>
+            <th>Direction</th>
+            <th>Movement Note</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in btc.rows %}
+          <tr class="log-row {% if r.tf == f.tf %}focused-row{% endif %}">
+            <td><a class="tf-link" href="/btc?tf={{ r.tf }}">{{ r.tf_label }}</a></td>
+            <td>{{ r.price|usd }}</td>
+            <td class="{% if r.chg_1_abs >= 0 %}positive{% else %}negative{% endif %}">
+              {{ r.chg_1_abs|usd_signed }} ({{ "%+.2f"|format(r.chg_1_pct) }}%)
+            </td>
+            <td class="{% if r.chg_5_pct is not none and r.chg_5_pct >= 0 %}positive{% elif r.chg_5_pct is not none %}negative{% endif %}">
+              {{ "%+.2f%%"|format(r.chg_5_pct) if r.chg_5_pct is not none else "—" }}
+            </td>
+            <td class="{% if r.chg_20_pct is not none and r.chg_20_pct >= 0 %}positive{% elif r.chg_20_pct is not none %}negative{% endif %}">
+              {{ "%+.2f%%"|format(r.chg_20_pct) if r.chg_20_pct is not none else "—" }}
+            </td>
+            <td>
+              {% if r.sparkline %}
+              <svg class="spark-mini" viewBox="0 0 {{ r.sparkline.width }} {{ r.sparkline.height }}" preserveAspectRatio="none">
+                <polyline points="{{ r.sparkline.points }}" fill="none"
+                          stroke="{{ '#22c55e' if r.sparkline.up else '#ef4444' }}"
+                          stroke-width="1.3" vector-effect="non-scaling-stroke" />
+              </svg>
+              {% else %}—{% endif %}
+            </td>
+            <td class="{% if r.vs_ema20_pct is not none and r.vs_ema20_pct >= 0 %}positive{% elif r.vs_ema20_pct is not none %}negative{% endif %}">
+              {{ "%+.2f%%"|format(r.vs_ema20_pct) if r.vs_ema20_pct is not none else "—" }}
+            </td>
+            <td class="{% if r.vs_ema50_pct is not none and r.vs_ema50_pct >= 0 %}positive{% elif r.vs_ema50_pct is not none %}negative{% endif %}">
+              {{ "%+.2f%%"|format(r.vs_ema50_pct) if r.vs_ema50_pct is not none else "—" }}
+            </td>
+            <td>{{ r.rsi14 if r.rsi14 is not none else "—" }}</td>
+            <td style="color:var(--muted)">
+              {{ r.atr14|usd if r.atr14 is not none else "—" }}
+              {% if r.atr_pct is not none %}({{ "%.2f"|format(r.atr_pct) }}%){% endif %}
+            </td>
+            <td>{{ "%.0f%%"|format(r.range_pos_pct) }}</td>
+            <td class="{% if r.score >= 20 %}positive{% elif r.score <= -20 %}negative{% endif %}"><strong>{{ "%+d"|format(r.score) }}</strong></td>
+            <td><span class="dir-badge {{ r.badge }}">{{ r.direction }}</span></td>
+            <td style="color:var(--muted)">{{ r.note }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="note">
+      Click any timeframe (5m / 15m / 1h / 4h / 1D) to focus its chart, candle anatomy, and bar history.
+    </div>
+  </div>
+
+  <!-- Recent Candles on Focused Timeframe -->
+  {% if f.recent_candles %}
+  <h2 class="section-title">Recent {{ f.tf_label }} Candles (Newest First)</h2>
+  <div class="card" style="margin-bottom:1.5rem">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Time (UTC)</th>
+            <th>Open</th>
+            <th>High</th>
+            <th>Low</th>
+            <th>Close</th>
+            <th>Move ($)</th>
+            <th>Move (%)</th>
+            <th>Bar Range</th>
+            <th>vs ATR</th>
+            <th>Type</th>
+            <th>Volume</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in f.recent_candles %}
+          <tr class="log-row">
+            <td style="color:var(--muted)">{{ c.time }}</td>
+            <td>{{ c.open|usd }}</td>
+            <td>{{ c.high|usd }}</td>
+            <td>{{ c.low|usd }}</td>
+            <td class="{% if c.bullish %}positive{% else %}negative{% endif %}"><strong>{{ c.close|usd }}</strong></td>
+            <td class="{% if c.chg_abs >= 0 %}positive{% else %}negative{% endif %}">{{ c.chg_abs|usd_signed }}</td>
+            <td class="{% if c.chg_pct >= 0 %}positive{% else %}negative{% endif %}">{{ "%+.2f"|format(c.chg_pct) }}%</td>
+            <td style="color:var(--muted)">{{ c.range_abs|usd }} ({{ "%.2f"|format(c.range_pct) }}%)</td>
+            <td style="color:var(--muted)">{{ "%.2fx"|format(c.atr_mult) if c.atr_mult is not none else "—" }}</td>
+            <td><span class="dir-badge {{ c.candle_badge }}">{{ c.candle_type }}</span></td>
+            <td style="color:var(--muted)">{{ "%.2f"|format(c.volume) if c.volume else "—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+  {% endif %}
+
+  <footer>
+    {{ title }} — Bitcoin Price Movements &nbsp;&bull;&nbsp; Auto-refresh 60s &nbsp;&bull;&nbsp;
+    <a href="/" style="color:var(--blue)">Overview</a> &nbsp;&bull;&nbsp;
+    <a href="/scalp" style="color:var(--blue)">Scalp</a> &nbsp;&bull;&nbsp;
+    <a href="/readiness" style="color:var(--blue)">Readiness</a> &nbsp;&bull;&nbsp;
+    <a href="/api/btc" style="color:var(--blue)">JSON</a>
+  </footer>
+</body>
+</html>

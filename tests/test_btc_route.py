@@ -1,0 +1,181 @@
+"""Route tests for the read-only /btc tab, /api/btc endpoint, and /stocks redirect.
+
+Pins:
+  * `/btc` and `/api/btc` work for both Gold (`:8088`) and BTC (`:8089`) dashboard instances;
+  * navigation bar links to `/btc` ("BTC Price") across routes and no longer exposes Stocks;
+  * legacy `/stocks` redirects cleanly to `/btc` and `/api/stocks` returns Bitcoin-only JSON;
+  * mocked/local bars render rolling moves, UTC sessions, MTF matrix, and recent candles;
+  * when market feeds are unreachable, `/btc` fails closed (200 OK, honest unavailable
+    notice, zero invented prices) and writes nothing to LOG_DIR.
+"""
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import btc_view  # noqa: E402
+import dashboard  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+
+def _bars(n=80, start=90000.0, step=80.0, delta=timedelta(hours=1)):
+    t0 = datetime(2026, 11, 20, 0, 0, tzinfo=timezone.utc)
+    out = []
+    for i in range(n):
+        c = start + i * step
+        out.append({
+            "time": (t0 + i * delta).strftime("%Y-%m-%d %H:%M"),
+            "open": round(c - step * 0.4, 2),
+            "high": round(c + 150.0, 2),
+            "low": round(c - 120.0, 2),
+            "close": round(c, 2),
+            "volume": 250.0,
+        })
+    return out
+
+
+class BtcRouteTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.patcher = patch.object(dashboard, "LOG_DIR", self.root)
+        self.patcher.start()
+
+    def tearDown(self):
+        self.patcher.stop()
+        self.tmp.cleanup()
+
+    def test_nav_links_to_btc_and_renders_offline_safely(self):
+        offline_payload = btc_view.build(
+            tf="1h",
+            live_fetch=False,
+            data_dir=self.root / "missing",
+            cache=btc_view.BarCache(),
+        )
+        with patch.object(btc_view, "build", return_value=offline_payload):
+            with TestClient(dashboard.app) as client:
+                r = client.get("/btc?tf=1h")
+                api = client.get("/api/btc?tf=1h")
+                legacy = client.get("/stocks?tf=15m", follow_redirects=False)
+                legacy_api = client.get("/api/stocks")
+                btc_alias = client.get("/bitcoin?tf=4h&refresh=1", follow_redirects=False)
+                btc_alias_api = client.get("/api/bitcoin")
+                rd = client.get("/readiness")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("Bitcoin Price Movements", r.text)
+        self.assertIn("Live Bitcoin price feed unavailable", r.text)
+        self.assertIn('href="/btc"', r.text)
+        self.assertIn('href="/btc"', rd.text)
+        self.assertNotIn(">Stocks<", r.text)
+        self.assertEqual(api.status_code, 200)
+        self.assertFalse(api.json()["available"])
+        self.assertEqual(legacy.status_code, 307)
+        self.assertEqual(legacy.headers["location"], "/btc?tf=15m")
+        self.assertEqual(legacy_api.status_code, 200)
+        self.assertEqual(legacy_api.json()["symbol"], "BTC-USD")
+        self.assertEqual(btc_alias.status_code, 307)
+        self.assertEqual(btc_alias.headers["location"], "/btc?tf=4h&refresh=1")
+        self.assertEqual(btc_alias_api.status_code, 200)
+        self.assertEqual(btc_alias_api.json()["symbol"], "BTC-USD")
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_btc_renders_price_movements_for_gold_and_btc_instances(self):
+        cache = btc_view.BarCache()
+
+        def fake_fetch(tf):
+            if tf == "4h":
+                raise RuntimeError("resample from 1h")
+            step_map = {"5m": 15.0, "15m": 30.0, "1h": 90.0, "1d": 220.0}
+            delta_map = {
+                "5m": timedelta(minutes=5),
+                "15m": timedelta(minutes=15),
+                "1h": timedelta(hours=1),
+                "1d": timedelta(days=1),
+            }
+            return {
+                "symbol": "BTC-USD",
+                "bars": _bars(80, start=88000.0, step=step_map[tf], delta=delta_map[tf]),
+                "source": "mock",
+                "meta": {"name": "Bitcoin USD", "currency": "USD", "exchange": "Mock"},
+            }
+
+        real_build = btc_view.build
+
+        def patched_build(**kw):
+            kw["fetcher"] = fake_fetch
+            kw["cache"] = cache
+            kw["data_dir"] = self.root / "missing"
+            return real_build(**kw)
+
+        with patch.object(btc_view, "build", side_effect=patched_build):
+            with TestClient(dashboard.app) as client:
+                resp = client.get("/btc?tf=4h")
+                api = client.get("/api/btc?tf=4h")
+                legacy_followed = client.get("/stocks")
+            with patch.object(dashboard.config, "SYMBOL", "BTCUSD"), \
+                 patch.object(dashboard, "DASHBOARD_TITLE", "Bitcoin Scalper Dashboard"):
+                with TestClient(dashboard.app) as client:
+                    btc_resp = client.get("/btc?tf=1h")
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("Bitcoin Price Movements", resp.text)
+        self.assertIn("Bitcoin Rolling Price Moves", resp.text)
+        self.assertIn("Latest UTC Session Price Moves", resp.text)
+        self.assertIn("Bitcoin Multi-Timeframe Movement Matrix", resp.text)
+        self.assertIn("Recent 4h Candles", resp.text)
+        self.assertIn("<th>vs ATR</th>", resp.text)
+        self.assertIn("<th>Type</th>", resp.text)
+        self.assertIn('http-equiv="refresh" content="60; url=/btc?tf=4h"', resp.text)
+        self.assertIn("Bitcoin-Only Price Reference", resp.text)
+        self.assertNotIn("Watchlist Direction Scanner", resp.text)
+        self.assertNotIn("Custom symbols", resp.text)
+
+        self.assertEqual(api.status_code, 200)
+        body = api.json()
+        self.assertTrue(body["available"])
+        self.assertEqual(body["symbol"], "BTC-USD")
+        self.assertEqual(body["focus"]["tf"], "4h")
+        self.assertEqual(len(body["rows"]), 5)
+        self.assertTrue(any(w["label"] == "24H" for w in body["windows"]))
+        self.assertEqual(len(body["sessions"]), 4)
+
+        self.assertEqual(legacy_followed.status_code, 200)
+        self.assertIn("Bitcoin Price Movements", legacy_followed.text)
+
+        self.assertEqual(btc_resp.status_code, 200)
+        self.assertIn("Bitcoin Scalper Dashboard — Bitcoin Price Movements", btc_resp.text)
+
+    def test_btc_renders_cleanly_with_minimal_two_bar_history(self):
+        min_bars = _bars(2, start=95000.0, step=150.0)
+        cache = btc_view.BarCache()
+
+        def fake_fetch(tf):
+            if tf == "4h":
+                raise RuntimeError("no native 4h")
+            return {
+                "symbol": "BTC-USD",
+                "bars": min_bars,
+                "source": "mock",
+                "meta": {"name": "Bitcoin USD", "currency": "USD"},
+            }
+
+        real_build = btc_view.build
+
+        def patched_build(**kw):
+            kw["fetcher"] = fake_fetch
+            kw["cache"] = cache
+            kw["data_dir"] = self.root / "missing"
+            return real_build(**kw)
+
+        with patch.object(btc_view, "build", side_effect=patched_build):
+            with TestClient(dashboard.app) as client:
+                resp = client.get("/btc?tf=5m")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("Limited history (2 bars)", resp.text)
+
+
+if __name__ == "__main__":
+    unittest.main()
