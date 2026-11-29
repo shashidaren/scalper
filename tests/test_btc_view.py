@@ -309,6 +309,103 @@ def main() -> int:
     )
     check("offline mode fails closed with available=False and empty rows",
           offline["available"] is False and offline["rows"] == [] and len(offline["failed"]) == 5)
+    check("offline manual_5m fails closed with available=False",
+          offline["manual_5m"]["available"] is False and offline["manual_5m"]["recommended"] is None)
+
+    # ------------------------------------------------------- 5m manual trade guide
+    print("5m manual BUY / TP / SL trade guide")
+    check("build includes manual_5m even when focusing 15m",
+          view1["manual_5m"]["available"] is True and view1["manual_5m"]["tf"] == "5m")
+
+    # Stretched linear ramp (RSI=100) advises waiting for pullback rather than chasing
+    check("overbought 5m ramp sets WAIT FOR PULLBACK",
+          view1["manual_5m"]["status"] == "WAIT FOR PULLBACK",
+          f"{view1['manual_5m']['status']} rsi={view1['manual_5m']['rsi14']}")
+
+    for plan_name in ("pullback", "breakout"):
+        pl = view1["manual_5m"][plan_name]
+        check(f"{plan_name} BUY geometry satisfies sl < entry < be < tp1 < tp2",
+              pl["sl"] < pl["entry"] < pl["be_trigger"] < pl["tp1"] < pl["tp2"]
+              and round(pl["tp1"] - pl["entry"], 2) == round(1.5 * pl["sl_dist"], 2)
+              and round(pl["tp2"] - pl["entry"], 2) == round(2.5 * pl["sl_dist"], 2),
+              f"sl={pl['sl']} entry={pl['entry']} tp1={pl['tp1']} tp2={pl['tp2']}")
+
+    # Pullback to EMA20 inside bullish 5m/15m/1h -> BUY READY
+    pb_5m = make_bars(80, start=94000.0, step=18.0, wobble=35.0, delta=timedelta(minutes=5))
+    ema20_prev = btc_view.ema_series([b["close"] for b in pb_5m[:-2]], 20)[-1]
+    pb_5m[-2]["close"] = round(ema20_prev + 15.0, 2)
+    pb_5m[-2]["low"] = round(ema20_prev - 30.0, 2)
+    pb_5m[-1]["open"] = pb_5m[-2]["close"]
+    pb_5m[-1]["close"] = round(ema20_prev + 40.0, 2)
+    pb_5m[-1]["high"] = round(pb_5m[-1]["close"] + 30.0, 2)
+    pb_5m[-1]["low"] = round(pb_5m[-1]["open"] - 20.0, 2)
+    bull_by_tf = {
+        "5m": btc_view.analyze_timeframe(pb_5m, "5m"),
+        "15m": btc_view.analyze_timeframe(bars_15m, "15m"),
+        "1h": btc_view.analyze_timeframe(bars_1h, "1h"),
+    }
+    g_pb = btc_view.compute_manual_5m_guide(pb_5m, bull_by_tf)
+    check("dip near EMA20 in bullish MTF yields BUY READY (pullback)",
+          g_pb["status"] == "BUY READY"
+          and g_pb["recommended_key"] == "pullback"
+          and g_pb["confluence_passed"] == 5
+          and g_pb["sell_reference"]["active"] is False,
+          f"{g_pb['status']} conf={g_pb['confluence_passed']}")
+
+    # Breakout at 20-bar high inside bullish MTF -> BUY READY (breakout)
+    bo_5m = make_bars(80, start=94000.0, step=14.0, wobble=35.0, delta=timedelta(minutes=5))
+    prior_hi = max(b["high"] for b in bo_5m[-20:-1])
+    bo_5m[-1]["open"] = round(prior_hi - 20.0, 2)
+    bo_5m[-1]["close"] = round(prior_hi + 25.0, 2)
+    bo_5m[-1]["high"] = round(prior_hi + 35.0, 2)
+    bo_5m[-1]["low"] = round(prior_hi - 35.0, 2)
+    bo_by_tf = dict(bull_by_tf, **{"5m": btc_view.analyze_timeframe(bo_5m, "5m")})
+    g_bo = btc_view.compute_manual_5m_guide(bo_5m, bo_by_tf)
+    check("push above 20-bar high yields BUY READY (breakout)",
+          g_bo["status"] == "BUY READY" and g_bo["recommended_key"] == "breakout",
+          f"{g_bo['status']} rec={g_bo['recommended_key']}")
+
+    # Bearish 5m + 15m + 1h -> STAND ASIDE — BEARISH + active SELL reference
+    dn_5m = make_bars(80, start=96000.0, step=-20.0, wobble=30.0, delta=timedelta(minutes=5))
+    dn_15m = make_bars(80, start=98000.0, step=-40.0, wobble=50.0, delta=timedelta(minutes=15))
+    dn_1h = make_bars(80, start=102000.0, step=-90.0, wobble=90.0, delta=timedelta(hours=1))
+    dn_by_tf = {
+        "5m": btc_view.analyze_timeframe(dn_5m, "5m"),
+        "15m": btc_view.analyze_timeframe(dn_15m, "15m"),
+        "1h": btc_view.analyze_timeframe(dn_1h, "1h"),
+    }
+    g_dn = btc_view.compute_manual_5m_guide(dn_5m, dn_by_tf)
+    sr = g_dn["sell_reference"]
+    check("bearish MTF sets STAND ASIDE — BEARISH and activates valid SELL reference",
+          g_dn["status"] == "STAND ASIDE — BEARISH"
+          and sr["active"] is True
+          and sr["tp2"] < sr["tp1"] < sr["be_trigger"] < sr["entry"] < sr["sl"],
+          f"{g_dn['status']} sr={sr['entry']}->{sr['tp2']} sl={sr['sl']}")
+
+    # Tight ATR spread-viability warning
+    tight_5m = [
+        {
+            "time": (datetime(2026, 11, 29, tzinfo=timezone.utc) + i * timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M"),
+            "open": round(95000.0 + i * 4.0, 2),
+            "high": round(95000.0 + i * 4.0 + 18.0, 2),
+            "low": round(95000.0 + i * 4.0 - 18.0, 2),
+            "close": round(95000.0 + i * 4.0 + 3.0, 2),
+            "volume": 100.0,
+        }
+        for i in range(60)
+    ]
+    tight_by_tf = dict(bull_by_tf, **{"5m": btc_view.analyze_timeframe(tight_5m, "5m")})
+    g_tight = btc_view.compute_manual_5m_guide(tight_5m, tight_by_tf)
+    check("compressed 5m ATR flags CAUTION — TIGHT ATR and High Spread Drag",
+          g_tight["status"] == "CAUTION — TIGHT ATR"
+          and g_tight["spread_check"]["label"] == "High Spread Drag",
+          f"atr={g_tight['atr14']} status={g_tight['status']}")
+
+    # Short (<20 bars) 5m history fails closed without inventing levels
+    g_short = btc_view.compute_manual_5m_guide(short_bars, {})
+    check("<20 5m bars fails closed for manual_5m",
+          g_short["available"] is False and "Need at least 20" in g_short["reason"],
+          g_short["reason"])
 
     passed = sum(1 for r in RESULTS if r)
     print(f"\n{passed}/{len(RESULTS)} checks passed")

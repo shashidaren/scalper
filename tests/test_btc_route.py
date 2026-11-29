@@ -122,6 +122,13 @@ class BtcRouteTests(unittest.TestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertIn("Bitcoin Price Movements", resp.text)
+        self.assertIn("5m Manual Trade Guide — Possible BUY, TP &amp; SL", resp.text)
+        self.assertIn("Possible BUY (Entry)", resp.text)
+        self.assertIn("Stop Loss (SL", resp.text)
+        self.assertIn("Take Profit 1 (1.5R + BE)", resp.text)
+        self.assertIn("Take Profit 2 (2.5R)", resp.text)
+        self.assertIn("Manual Position Size &amp; $ Risk Preview", resp.text)
+        self.assertIn("Focus 5m Chart", resp.text)
         self.assertIn("Bitcoin Rolling Price Moves", resp.text)
         self.assertIn("Latest UTC Session Price Moves", resp.text)
         self.assertIn("Bitcoin Multi-Timeframe Movement Matrix", resp.text)
@@ -141,6 +148,11 @@ class BtcRouteTests(unittest.TestCase):
         self.assertEqual(len(body["rows"]), 5)
         self.assertTrue(any(w["label"] == "24H" for w in body["windows"]))
         self.assertEqual(len(body["sessions"]), 4)
+        self.assertTrue(body["manual_5m"]["available"])
+        self.assertEqual(body["manual_5m"]["tf"], "5m")
+        self.assertLess(body["manual_5m"]["recommended"]["sl"], body["manual_5m"]["recommended"]["entry"])
+        self.assertLess(body["manual_5m"]["recommended"]["entry"], body["manual_5m"]["recommended"]["tp1"])
+        self.assertLess(body["manual_5m"]["recommended"]["tp1"], body["manual_5m"]["recommended"]["tp2"])
 
         self.assertEqual(legacy_followed.status_code, 200)
         self.assertIn("Bitcoin Price Movements", legacy_followed.text)
@@ -175,6 +187,43 @@ class BtcRouteTests(unittest.TestCase):
                 resp = client.get("/btc?tf=5m")
         self.assertEqual(resp.status_code, 200)
         self.assertIn("Limited history (2 bars)", resp.text)
+        self.assertIn("Need at least 20", resp.text)
+
+    def test_btc_renders_bearish_short_reference_when_downtrending(self):
+        cache = btc_view.BarCache()
+
+        def fake_bear_fetch(tf):
+            if tf == "4h":
+                raise RuntimeError("resample from 1h")
+            step_map = {"5m": -20.0, "15m": -40.0, "1h": -90.0, "1d": -220.0}
+            delta_map = {
+                "5m": timedelta(minutes=5),
+                "15m": timedelta(minutes=15),
+                "1h": timedelta(hours=1),
+                "1d": timedelta(days=1),
+            }
+            return {
+                "symbol": "BTC-USD",
+                "bars": _bars(80, start=98000.0, step=step_map[tf], delta=delta_map[tf]),
+                "source": "mock",
+                "meta": {"name": "Bitcoin USD", "currency": "USD"},
+            }
+
+        real_build = btc_view.build
+
+        def patched_build(**kw):
+            kw["fetcher"] = fake_bear_fetch
+            kw["cache"] = cache
+            kw["data_dir"] = self.root / "missing"
+            return real_build(**kw)
+
+        with patch.object(btc_view, "build", side_effect=patched_build):
+            with TestClient(dashboard.app) as client:
+                resp = client.get("/btc?tf=5m")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("STAND ASIDE — BEARISH", resp.text)
+        self.assertIn("Bearish Regime — 5m SELL (Short) Reference", resp.text)
+        self.assertEqual(list(self.root.iterdir()), [])
 
 
 if __name__ == "__main__":
