@@ -5,6 +5,8 @@ Pins:
   * navigation bar links to `/btc` ("BTC Price") across routes and no longer exposes Stocks;
   * legacy `/stocks` redirects cleanly to `/btc` and `/api/stocks` returns Bitcoin-only JSON;
   * mocked/local bars render rolling moves, UTC sessions, MTF matrix, and recent candles;
+  * the Early Downside Radar panel renders, is exposed as `/api/btc` -> radar_5m, and
+    inherits the same fail-closed / read-only behaviour as the rest of the view;
   * when market feeds are unreachable, `/btc` fails closed (200 OK, honest unavailable
     notice, zero invented prices) and writes nothing to LOG_DIR.
 """
@@ -72,6 +74,9 @@ class BtcRouteTests(unittest.TestCase):
         self.assertNotIn(">Stocks<", r.text)
         self.assertEqual(api.status_code, 200)
         self.assertFalse(api.json()["available"])
+        self.assertFalse(api.json()["radar_5m"]["available"])
+        self.assertEqual(api.json()["radar_5m"]["level"], "UNAVAILABLE")
+        self.assertFalse(api.json()["radar_5m"]["alert"]["high"])
         self.assertEqual(legacy.status_code, 307)
         self.assertEqual(legacy.headers["location"], "/btc?tf=15m")
         self.assertEqual(legacy_api.status_code, 200)
@@ -145,6 +150,14 @@ class BtcRouteTests(unittest.TestCase):
         self.assertIn("scalper_btc_manual_5m_alerts_v1", resp.text)
         self.assertIn("scalper_btc_manual_5m_alert_dedup_v1", resp.text)
         self.assertIn("/api/btc?tf=", resp.text)
+        # Early Downside Radar panel + its alert chip
+        self.assertIn("Early Downside Radar", resp.text)
+        self.assertIn('id="radar-wrap"', resp.text)
+        self.assertIn('id="radar-level-badge"', resp.text)
+        self.assertIn('id="radar-factor-list"', resp.text)
+        self.assertIn('id="radar-history"', resp.text)
+        self.assertIn('id="btc-alert-trig-radar"', resp.text)
+        self.assertIn("not</strong> a backtest", resp.text)
         self.assertIn("Bitcoin Rolling Price Moves", resp.text)
         self.assertIn("Latest UTC Session Price Moves", resp.text)
         self.assertIn("Bitcoin Multi-Timeframe Movement Matrix", resp.text)
@@ -174,6 +187,18 @@ class BtcRouteTests(unittest.TestCase):
         self.assertLess(body["manual_5m"]["recommended"]["sl"], body["manual_5m"]["recommended"]["entry"])
         self.assertLess(body["manual_5m"]["recommended"]["entry"], body["manual_5m"]["recommended"]["tp1"])
         self.assertLess(body["manual_5m"]["recommended"]["tp1"], body["manual_5m"]["recommended"]["tp2"])
+
+        radar = body["radar_5m"]
+        self.assertTrue(radar["available"])
+        self.assertEqual(radar["tf"], "5m")
+        self.assertEqual(radar["level"], body["manual_5m"]["radar"]["level"])
+        self.assertEqual([f["key"] for f in radar["factors"]],
+                         ["distribution", "failed_push", "supply", "momentum", "squeeze", "structure"])
+        self.assertEqual([t["key"] for t in radar["triggers"]],
+                         ["break_below", "measured_target", "invalidation"])
+        self.assertLess(radar["levels"]["target"], radar["levels"]["break_of"])
+        self.assertLess(radar["levels"]["break_of"], radar["levels"]["invalidation"])
+        self.assertIn("not a completed trade signal", radar["note"])
 
         self.assertEqual(legacy_followed.status_code, 200)
         self.assertIn("Bitcoin Price Movements", legacy_followed.text)
@@ -209,6 +234,9 @@ class BtcRouteTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertIn("Limited history (2 bars)", resp.text)
         self.assertIn("Need at least 20", resp.text)
+        self.assertIn("Early Downside Radar", resp.text)
+        self.assertIn("Need at least 60", resp.text)
+        self.assertEqual(list(self.root.iterdir()), [])
 
     def test_btc_renders_bearish_short_reference_when_downtrending(self):
         cache = btc_view.BarCache()

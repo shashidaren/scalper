@@ -47,6 +47,22 @@ REF_CFD_SPREAD_USD = 40.0
 DEFAULT_MANUAL_LOTS = 0.01
 DEFAULT_MAX_RISK_USD = 5.0
 
+# --- early downside-detection radar --------------------------------------- #
+# Every threshold below is fixed here, in source, before any live read is
+# inspected: this is a *display* radar for manual reference, not a strategy
+# parameter set, so it cannot be tuned against a result. Flipping one of these
+# numbers is a research decision (new pre-registration), not an edit.
+RADAR_MIN_BARS = 60          # 5m bars needed before the radar is allowed to speak
+RADAR_WATCH_AT = 0.34        # WATCH from here (weighted mean of factor scores)
+RADAR_ELEVATED_AT = 0.55     # ELEVATED from here
+RADAR_HIGH_AT = 0.75         # HIGH from here — the optional sound alert arms
+RADAR_CRITICAL_AT = 0.90     # CRITICAL from here (the break is already printing)
+RADAR_HISTORY_WINDOW = 12    # bars (~60 min) an early warning is given to resolve
+RADAR_HISTORY_DROP_PCT = 0.40    # "a real drop" = 0.4 % …
+RADAR_HISTORY_DROP_ATR = 0.80    # … or 0.8 × 5m ATR, whichever is larger
+RADAR_MAX_LEAD_MIN = 45      # clamp on displayed "typical warning lead"
+RADAR_DEFAULT_LEAD_MIN = 15  # fallback when the history has no warning events
+
 TIMEFRAMES = {
     "5m":  {"label": "5m",  "yahoo_interval": "5m",  "yahoo_range": "5d",  "coinbase_granularity": 300,   "kraken_interval": 5,    "binance_interval": "5m"},
     "15m": {"label": "15m", "yahoo_interval": "15m", "yahoo_range": "1mo", "coinbase_granularity": 900,   "kraken_interval": 15,   "binance_interval": "15m"},
@@ -1380,7 +1396,8 @@ def _build_manual_plan(*,
 
 
 def compute_manual_5m_guide(bars_5m: list[dict] | None,
-                            by_tf: dict[str, dict] | None = None) -> dict:
+                            by_tf: dict[str, dict] | None = None,
+                            radar: dict | None = None) -> dict:
     """Build a strictly read-only 5m manual BUY / TP / SL reference guide.
 
     Uses public BTC-USD 5m structure (EMA20/50, Wilder RSI14, ATR14, 10/20-bar
@@ -1389,6 +1406,9 @@ def compute_manual_5m_guide(bars_5m: list[dict] | None,
     """
     by_tf = by_tf or {}
     n = len(bars_5m or [])
+    # The downside radar is computed even when the BUY playbook fails closed:
+    # "is a drop building?" is useful before enough bars exist for a long plan.
+    radar = radar if radar is not None else compute_downside_radar(bars_5m, by_tf)
     unavailable_base = {
         "available": False,
         "tf": "5m",
@@ -1409,6 +1429,7 @@ def compute_manual_5m_guide(bars_5m: list[dict] | None,
         "confluence_passed": 0,
         "confluence_total": 5,
         "spread_check": None,
+        "radar": radar,
         "alert": {
             "dedup_key": None,
             "buy_ready": False,
@@ -1811,7 +1832,541 @@ def compute_manual_5m_guide(bars_5m: list[dict] | None,
         "confluence_total": len(confluence),
         "spread_check": spread_check,
         "alert": alert_meta,
+        "radar": radar,
     }
+
+
+# --------------------------------------------------------------------------- #
+# early downside radar — a *leading* read, not a lagging confirmation
+# --------------------------------------------------------------------------- #
+# The weights below are fixed in source before any live read is inspected. This
+# is a display radar for manual reference, not a strategy parameter set, so it
+# cannot be tuned against a result: changing a weight is a research decision
+# (new pre-registration + cold OOS), never an edit made to move a reading.
+RADAR_WEIGHTS = (
+    ("distribution", 0.20),   # longs are the fuel: price stretched, tape stalling
+    ("failed_push", 0.20),    # a break that cannot hold
+    ("supply", 0.20),         # sellers hitting into strength (order-flow proxy)
+    ("momentum", 0.20),       # momentum rolling over / divergence at the highs
+    ("squeeze", 0.10),        # thin book = fast falls
+    ("structure", 0.10),      # late: the break has already printed
+)
+RADAR_FACTORS = (
+    ("distribution", "Distribution at the highs (longs are the fuel)"),
+    ("failed_push", "Failed push / absorbed breakout"),
+    ("supply", "Supply on rallies (volume + close location)"),
+    ("momentum", "Momentum rolling over at the highs (RSI divergence)"),
+    ("squeeze", "Volatility squeeze / thinning tape"),
+    ("structure", "Short-term structure already broken (late)"),
+)
+RADAR_LEADS = {
+    "distribution": "when most sellers are already long, a drop needs no new news",
+    "failed_push": "a break that cannot hold is the first place a downtrend shows",
+    "supply": "sellers hitting into strength is visible before price gives way",
+    "momentum": "price making highs while momentum stalls is the classic pre-break tell",
+    "squeeze": "thin books fall faster than active ones once a level gives",
+    "structure": "this only fires after the move has started — which is why it is 10 %",
+}
+
+
+def _radar_level(score: float) -> tuple[str, str, str]:
+    """Map a 0..1 warning score to (level, badge, label)."""
+    s = float(score or 0.0)
+    if s >= RADAR_CRITICAL_AT:
+        return "CRITICAL", "down-strong", "Break in progress"
+    if s >= RADAR_HIGH_AT:
+        return "HIGH", "down-strong", "Break imminent"
+    if s >= RADAR_ELEVATED_AT:
+        return "ELEVATED", "down", "Pressure building"
+    if s >= RADAR_WATCH_AT:
+        return "WATCH", "down", "Early stress"
+    return "CALM", "flat", "No downside pressure"
+
+
+def _radar_factor(key: str, score: float, weight: float, detail: str) -> dict:
+    """One radar input: a 0..1 sub-score, its fixed weight, and why it reads so."""
+    s = max(0.0, min(1.0, float(score or 0.0)))
+    return {
+        "key": key,
+        "label": dict(RADAR_FACTORS)[key],
+        "score": _r(s * 100.0, 0),
+        "weight": _r(weight, 2),
+        "state": "bear" if s >= 0.55 else ("flat" if s >= 0.25 else "bull"),
+        "detail": detail,
+        "lead": RADAR_LEADS[key],
+    }
+
+
+def _radar_read(
+    *,
+    closes: list[float],
+    opens: list[float],
+    highs: list[float],
+    lows: list[float],
+    vols: list[float],
+    atr: float,
+    ema20: float | None,
+    rsi_now: float | None,
+    rsi_series_tail: list[float | None],
+    atr_base: float | None,
+    end: int | None = None,
+) -> dict:
+    """Score downside pressure *using only data up to bar `end`*.
+
+    One code path feeds both the live read (`end` = last bar) and the
+    historical coincidence walk, so the published level and the measured
+    history can never disagree about what the factors mean. No look-ahead:
+    every window ends at `end`.
+    """
+    i = len(closes) - 1 if end is None else int(end)
+    price = closes[i]
+    factors = []
+
+    win20 = range(max(0, i - 19), i + 1)
+    high_20 = max(highs[j] for j in win20)
+    low_20 = min(lows[j] for j in win20)
+    pos20 = ((price - low_20) / (high_20 - low_20)) if high_20 > low_20 else 0.5
+    prior_high = max(highs[max(0, i - 20):i]) if i > 0 else high_20
+
+    tacks = []
+    for j in range(max(0, i - 19), i + 1):
+        rng = highs[j] - lows[j]
+        tacks.append(0.0 if rng <= 0 else (closes[j] - lows[j]) / rng)
+    wick_pos = sum(tacks) / len(tacks) if tacks else 0.5
+    tacks5 = []
+    for j in range(max(0, i - 9), i + 1):
+        rng = highs[j] - lows[j]
+        tacks5.append(0.0 if rng <= 0 else (closes[j] - lows[j]) / rng)
+    wick_10 = sum(tacks5) / len(tacks5) if tacks5 else 0.5
+
+    avg_rng = sum(highs[j] - lows[j] for j in win20) / 20.0
+    stalled = sum(1 for j in range(max(0, i - 7), i + 1)
+                  if abs(closes[j] - opens[j]) < 0.25 * avg_rng)
+
+    # a. failed push / absorbed breakout (used by the distribution read too)
+    failed_push = False
+    poke = 0.15 * atr
+    for j in range(max(1, i - 5), i + 1):
+        bar_prior = max(highs[max(0, j - 20):j])
+        if highs[j] < bar_prior + poke:
+            continue
+        if closes[j] < bar_prior:
+            failed_push = True
+        if (j + 1 <= i and closes[j + 1] < bar_prior < closes[j]):
+            failed_push = True
+    push_s = (0.65 if failed_push else 0.0) + max(0.0, min(0.35, (0.55 - wick_10) * 2.0))
+    push_detail = (
+        ("a push above the 20-bar high was rejected; " if failed_push
+         else "no rejected push above the 20-bar high; ")
+        + f"last 10 bars close at {wick_10 * 100:.0f}% of their range on average"
+    )
+
+    # b. distribution at the highs (longs are the fuel) -------------------- #
+    stretch = ((price - ema20) / atr) if ema20 else 0.0
+    dist_s = 0.0
+    if stretch > 0 and pos20 >= 0.55:
+        dist_s = (min(1.0, stretch / 0.9) * 0.6
+                  + (0.4 if pos20 >= 0.80 else 0.2 * (pos20 - 0.55) / 0.45))
+    dist_s = min(1.0, dist_s + min(0.20, 0.05 * stalled))
+    if not failed_push and wick_pos >= 0.55:
+        dist_s *= 0.5      # stretched *and* closing strong = trend, not distribution
+    dist_detail = (f"{stretch:+.2f}×ATR vs EMA20, {pos20 * 100:.0f}% of the 20-bar range, "
+                   f"{stalled}/8 recent bars stalled, mean close position {wick_pos * 100:.0f}%")
+
+    factors.append(_radar_factor("distribution", dist_s,
+                                 dict(RADAR_WEIGHTS)["distribution"], dist_detail))
+    factors.append(_radar_factor("failed_push", push_s,
+                                 dict(RADAR_WEIGHTS)["failed_push"], push_detail))
+
+    # c. supply on rallies (volume + close location) ---------------------- #
+    up_vol = [vols[j] for j in win20 if closes[j] >= opens[j] and vols[j] > 0]
+    dn_vol = [vols[j] for j in win20 if closes[j] < opens[j] and vols[j] > 0]
+    if up_vol and dn_vol:
+        vol_skew = (sum(dn_vol) / len(dn_vol)) / ((sum(up_vol) / len(up_vol)) or 1.0)
+        heavy_down = max(0.0, min(1.0, (vol_skew - 1.0) / 0.50))
+        closes_low = max(0.0, min(1.0, (0.55 - wick_pos) / 0.55))
+        supply_s = 0.6 * heavy_down + 0.4 * closes_low
+        supply_detail = (f"down-bar volume {vol_skew:.2f}× up-bar volume over 20 bars, "
+                         f"mean close position {wick_pos * 100:.0f}%")
+    else:
+        supply_s = 0.0
+        supply_detail = "one-sided tape (no down bars in the window) — no supply read"
+    factors.append(_radar_factor("supply", supply_s, dict(RADAR_WEIGHTS)["supply"], supply_detail))
+
+    # d. momentum rolling over at the highs ------------------------------- #
+    tail = [r for r in (rsi_series_tail[max(0, i - 23):i + 1] if rsi_series_tail else []) if r is not None]
+    r_peak = max(tail) if tail else (rsi_now or 50.0)
+    r_now = rsi_now if rsi_now is not None else (tail[-1] if tail else 50.0)
+    r_prev5 = rsi_series_tail[max(0, i - 5)] if (rsi_series_tail and len(rsi_series_tail) > 5) else None
+    rsi_div = r_peak - r_now
+    mom_s = 0.0
+    extended = (stretch > 0.35) or (r_peak >= 65.0 and pos20 >= 0.50)
+    if extended:
+        if r_peak >= 65.0:
+            mom_s += min(0.35, (r_peak - 65.0) / 45.0) * 0.6
+        mom_s += min(0.40, max(0.0, rsi_div) / 25.0)
+        if r_prev5 is not None and r_now < r_prev5:
+            mom_s += 0.15
+        if (i >= 5 and closes[i] >= closes[i - 5]) and rsi_div >= 6.0:
+            mom_s += 0.10
+    mom_s = min(1.0, mom_s)
+    mom_detail = (f"RSI(14) {r_now:.1f} vs 2h peak {r_peak:.1f} ({rsi_div:+.1f}), "
+                  f"price {stretch:+.2f}×ATR vs EMA20")
+    factors.append(_radar_factor("momentum", mom_s, dict(RADAR_WEIGHTS)["momentum"], mom_detail))
+
+    # e. volatility squeeze / thinning tape ------------------------------- #
+    quiet = (atr / atr_base) if (atr and atr_base) else 1.0
+    if i >= 5:
+        recent = []
+        for j in range(i - 4, i + 1):
+            base = [vols[k] for k in range(max(0, j - 20), j) if vols[k] > 0]
+            recent.append(vols[j] / ((sum(base) / len(base)) if base else 1.0))
+        thin = sum(recent) / len(recent)
+    else:
+        thin = 1.0
+    squeeze_s = (max(0.0, min(1.0, (0.85 - quiet) / 0.30)) * 0.6
+                 + max(0.0, min(1.0, (0.85 - thin) / 0.35)) * 0.4)
+    squeeze_detail = (f"ATR {quiet:.2f}× its 3h median, relative volume {thin:.2f}× "
+                      f"over the last 5 bars")
+    factors.append(_radar_factor("squeeze", squeeze_s, dict(RADAR_WEIGHTS)["squeeze"], squeeze_detail))
+
+    # f. short-term structure already broken (late) ----------------------- #
+    struct_s = 0.0
+    if i >= 11:
+        if min(lows[i - 5:i + 1]) < min(lows[i - 11:i - 5]):
+            struct_s += 0.5
+        if ema20 is not None and price < ema20:
+            struct_s += 0.3
+        if closes[i] < closes[i - 5]:
+            struct_s += 0.2
+    struct_s = min(1.0, struct_s)
+    struct_detail = (f"6-bar low {'<' if (i >= 11 and min(lows[i - 5:i + 1]) < min(lows[i - 11:i - 5])) else '>='} "
+                     f"prior 6-bar low; price "
+                     f"{'below' if (ema20 is not None and price < ema20) else 'above'} EMA20")
+    factors.append(_radar_factor("structure", struct_s, dict(RADAR_WEIGHTS)["structure"], struct_detail))
+
+    # distribution goes first in the published order
+    factors.sort(key=lambda f: [k for k, _ in RADAR_WEIGHTS].index(f["key"]))
+
+    raw = sum(f["weight"] * (f["score"] / 100.0) for f in factors)
+    score01 = max(0.0, min(1.0, raw))
+    drop_3 = closes[i] - closes[max(0, i - 3)]
+    breaking = ((high_20 > low_20 and price <= min(lows[max(0, i - 11):i + 1])
+                 and ema20 is not None and price < ema20)
+                or drop_3 <= -1.5 * atr)
+    level, level_badge, level_label = _radar_level(score01)
+    if breaking:
+        deep = drop_3 <= -2.5 * atr or (ema20 is not None and price < ema20 - 1.5 * atr)
+        level, level_badge, level_label = (
+            ("CRITICAL", "down-strong", "Break in progress") if deep
+            else ("HIGH", "down-strong", "Break in progress")
+        )
+        score01 = max(score01, RADAR_CRITICAL_AT if deep else RADAR_HIGH_AT)
+    elif level in ("CALM", "WATCH") and ema20 is not None:
+        # A slow bleed is not calm either: price already under EMA20, the 6-bar
+        # structure already broken, and volume arriving on the down bars. That
+        # is the drop under way without a single vertical bar, so it floors at
+        # ELEVATED instead of being averaged down by the "still near the highs"
+        # factors that have already been consumed.
+        if price < ema20 and struct_s >= 0.80 and supply_s >= 0.60:
+            level, level_badge, level_label = ("ELEVATED", "down", "Bleed under way")
+            score01 = max(score01, RADAR_ELEVATED_AT)
+
+    return {
+        "price": _r(price, 2),
+        "score": _r(score01 * 100.0, 0),
+        "score_raw": _r(score01, 3),
+        "level": level,
+        "level_badge": level_badge,
+        "level_label": level_label,
+        "factors": factors,
+        "high_20": _r(high_20, 2),
+        "low_20": _r(low_20, 2),
+        "stretch_atr": _r(stretch, 2),
+        "breaking": bool(breaking),
+    }
+
+
+def compute_downside_radar(bars_5m: list[dict] | None,
+                           by_tf: dict[str, dict] | None = None) -> dict:
+    """Estimate *downside pressure building now*, from the newest 5m bars.
+
+    The manual guide below answers "is a long valid?" and only turns bearish
+    once the 5m close is already under EMA20 in a bearish multi-timeframe
+    stack — i.e. after the move. A forum post that calls a drop and is right
+    almost immediately is not tradable information at any detection lag; what
+    *is* actionable is the pre-break signature already in the tape: longs
+    stretched into resistance, failed pushes above the high, volume arriving
+    on down bars while the tape closes in the lower half of its ranges,
+    momentum rolling over while price is still high, and a thin book.
+
+    Every factor is a current-state read (no future bars, no look-ahead) with a
+    fixed weight and five fixed thresholds. The coincience rate of an
+    ELEVATED+ read is measured by a walk-forward over the same tape and is
+    labelled as a coincidence rate — it is not a backtest and not evidence of
+    edge.
+
+    Fails closed (`available=False`, `level="UNAVAILABLE"`) without inventing a
+    reading when fewer than RADAR_MIN_BARS 5m bars are loaded or volatility is
+    zero.
+    """
+    by_tf = by_tf or {}
+    bars = list(bars_5m or [])
+    n = len(bars)
+    base = {
+        "available": False,
+        "tf": "5m",
+        "bars": n,
+        "min_bars": RADAR_MIN_BARS,
+        "level": "UNAVAILABLE",
+        "level_badge": "flat",
+        "level_label": "Radar unavailable",
+        "score": 0,
+        "thresholds": {
+            "watch": int(round(RADAR_WATCH_AT * 100.0)),
+            "elevated": int(round(RADAR_ELEVATED_AT * 100.0)),
+            "high": int(round(RADAR_HIGH_AT * 100.0)),
+            "critical": int(round(RADAR_CRITICAL_AT * 100.0)),
+        },
+        "headline": "5m downside radar unavailable",
+        "action_note": "",
+        "factors": [],
+        "triggers": [],
+        "history": {"events": 0, "resolved": 0, "hits": 0,
+                    "hit_rate_pct": None, "median_lead_min": None,
+                    "lead_note": "", "window_bars": RADAR_HISTORY_WINDOW},
+        "levels": {"break_of": None, "target": None, "invalidation": None,
+                   "spot_inside_break": None},
+        "alert": {"dedup_key": None, "high": False, "level": "UNAVAILABLE"},
+        "latency_note": (
+            "The page polls /api/btc every 60s (the 15s engine loop is not this "
+            "view). Turn Alerts ON, or use Check Now for a 15s-resolution read."
+        ),
+        "note": ("Display-only radar over public BTC-USD 5m candles. It is not a "
+                 "strategy, it changes no engine parameter, and a high reading is "
+                 "not a completed trade signal."),
+    }
+    if not bars:
+        return {**base, "reason": "5m Bitcoin feed unavailable"}
+    if n < RADAR_MIN_BARS:
+        return {
+            **base,
+            "reason": (f"Need at least {RADAR_MIN_BARS} × 5m bars (currently {n}) "
+                       f"before a downside radar read is honest"),
+        }
+
+    row_5m = by_tf.get("5m") or analyze_timeframe(bars, tf="5m")
+    atr14 = row_5m.get("atr14")
+    price = float(bars[-1]["close"])
+    if atr14 is None or atr14 <= 0 or price <= 0:
+        return {**base, "reason": "5m ATR(14) is zero — no honest radar read"}
+
+    closes = [float(b["close"]) for b in bars]
+    opens = [float(b["open"]) for b in bars]
+    highs = [float(b["high"]) for b in bars]
+    lows = [float(b["low"]) for b in bars]
+    vols = [float(b.get("volume") or 0.0) for b in bars]
+    ema20_all = ema_series(closes, 20)
+    rsi_all = rsi_series(closes, 14)
+    atr_all = atr_series(bars, 14)
+    ema20 = ema20_all[-1]
+    atr_base_vals = [a for a in atr_all[-61:-1] if a]
+    atr_base = (sum(atr_base_vals) / len(atr_base_vals)) if atr_base_vals else atr14
+
+    read = _radar_read(
+        closes=closes, opens=opens, highs=highs, lows=lows, vols=vols,
+        atr=atr14, ema20=ema20, rsi_now=rsi_all[-1],
+        rsi_series_tail=rsi_all, atr_base=atr_base,
+    )
+    level, level_badge, level_label = read["level"], read["level_badge"], read["level_label"]
+    score01 = read["score_raw"] or 0.0
+
+    # --- trigger / target / invalidation levels --------------------------- #
+    swing = min(lows[-12:])
+    break_of = min(swing, read["high_20"])
+    invalidation = max(ema20 + 0.75 * atr14, max(highs[-12:])) if ema20 else price + atr14
+    spot_inside = price <= break_of
+    nested_lows = [x for x in lows[-60:] if x < break_of - 0.05 * atr14]
+    target = min(nested_lows) if nested_lows else max(0.0, break_of - 2.0 * atr14)
+    triggers = [
+        {
+            "kind": "break",
+            "key": "break_below",
+            "label": "Break trigger — short-term structure",
+            "price": _r(break_of, 2),
+            "distance": _r(break_of - price, 2),
+            "inside": bool(spot_inside),
+            "note": "a 5m close below this turns the radar CRITICAL",
+        },
+        {
+            "kind": "target",
+            "key": "measured_target",
+            "label": "Downside target if the break holds",
+            "price": _r(target, 2),
+            "distance": _r(target - price, 2),
+            "inside": bool(price <= target),
+            "note": "nearest heavier shelf below the break, not a forecast",
+        },
+        {
+            "kind": "invalidation",
+            "key": "invalidation",
+            "label": "Downside thesis invalidated above",
+            "price": _r(invalidation, 2),
+            "distance": _r(invalidation - price, 2),
+            "inside": bool(price > invalidation),
+            "note": "a 5m close above this means the pressure was absorbed",
+        },
+    ]
+
+    # --- walk-forward coincidence check on the bars we were given --------- #
+    history = _radar_history(bars, ema20_all, rsi_all, atr_all,
+                             highs, lows, closes, opens, vols)
+
+    # --- headline & action note ------------------------------------------- #
+    spot_txt = fmt_usd(price)
+    break_txt = fmt_usd(break_of)
+    if level == "CRITICAL":
+        headline = "Downside break is printing now — protect longs, do not add"
+        action_note = (
+            f"Spot {spot_txt} has lost short-term structure ({break_txt}). "
+            f"Stand aside from new longs; the SELL reference below is the only "
+            f"manual shape that matches the tape."
+        )
+    elif level in ("HIGH", "ELEVATED"):
+        headline = f"Downside pressure is {level_label.lower()} ({level}) before the break"
+        action_note = (
+            f"Spot {spot_txt}. Trim/tighten longs toward the top of the range, "
+            f"watch {break_txt} for the break trigger. Invalidation above "
+            f"{fmt_usd(invalidation)}."
+        )
+    elif level == "WATCH":
+        headline = "Early downside stress — not a short yet"
+        action_note = (
+            f"Spot {spot_txt} is still holding {break_txt}. Keep longs small and "
+            f"let the radar's next step confirm; nothing is signalled here."
+        )
+    else:
+        headline = "No downside pressure building"
+        action_note = (
+            f"Spot {spot_txt} inside the 20-bar range {fmt_usd(read['low_20'])}–"
+            f"{fmt_usd(read['high_20'])} with no distribution, failed push, or momentum flip."
+        )
+
+    high_now = level in ("HIGH", "CRITICAL") or score01 >= RADAR_HIGH_AT
+    return {
+        **base,
+        "available": True,
+        "bars": n,
+        "last_bar_time": bars[-1].get("time"),
+        "price": read["price"],
+        "atr14": _r(atr14, 2),
+        "ema20": _r(ema20, 2),
+        "rsi14": _r(rsi_all[-1], 1),
+        "level": level,
+        "level_badge": level_badge,
+        "level_label": level_label,
+        "score": int(round(read["score"] or 0)),
+        "score_raw": read["score_raw"],
+        "headline": headline,
+        "action_note": action_note,
+        "factors": read["factors"],
+        "triggers": triggers,
+        "levels": {
+            "break_of": _r(break_of, 2),
+            "target": _r(target, 2),
+            "invalidation": _r(invalidation, 2),
+            "spot_inside_break": bool(spot_inside),
+        },
+        "history": history,
+        "alert": {
+            "dedup_key": (f"{bars[-1].get('time', '')}|{level}" if high_now else None),
+            "high": bool(high_now),
+            "level": level,
+        },
+    }
+
+
+def _radar_history(bars: list[dict], ema20_all, rsi_all, atr_all,
+                   highs, lows, closes, opens, vols) -> dict:
+    """Coincidence count: did an ELEVATED+ read come before a real drop?
+
+    Walks the same bars forward with no look-ahead — each bar is scored by
+    `_radar_read` using only itself and earlier bars — and then asks whether the
+    next ``RADAR_HISTORY_WINDOW`` bars traded at least
+    ``max(0.4 %, 0.8 × ATR)`` below that bar's close. Reports events, resolved,
+    hits and the median wait. Deliberately labelled a coincidence rate: it is
+    *not* a backtest, and it does not rank this radar against anything.
+    """
+    n = len(bars)
+    out = {"events": 0, "resolved": 0, "hits": 0, "hit_rate_pct": None,
+           "median_lead_min": None, "lead_note": "",
+           "window_bars": RADAR_HISTORY_WINDOW}
+    if n < RADAR_MIN_BARS + RADAR_HISTORY_WINDOW + 5:
+        out["lead_note"] = "Not enough history in this window to measure a lead"
+        return out
+
+    bar_min = _bar_minutes(bars)
+    leads = []
+    armed = False
+    for i in range(RADAR_MIN_BARS, n):
+        atr = atr_all[i]
+        base_vals = [a for a in atr_all[max(0, i - 60):i] if a]
+        atr_base = (sum(base_vals) / len(base_vals)) if base_vals else atr
+        if not atr or atr <= 0:
+            continue
+        read = _radar_read(
+            closes=closes, opens=opens, highs=highs, lows=lows, vols=vols,
+            atr=atr, ema20=ema20_all[i], rsi_now=rsi_all[i],
+            rsi_series_tail=rsi_all, atr_base=atr_base, end=i,
+        )
+        if (read["score_raw"] or 0.0) < RADAR_ELEVATED_AT or read["breaking"]:
+            # `breaking` reads are the drop itself, not a warning before it:
+            # counting them would make the coincidence rate trivially 100 %.
+            armed = False          # level must reset before it can count again
+            continue
+        if armed:
+            continue
+        armed = True
+        out["events"] += 1
+        c = closes[i]
+        floor = min(c * (1.0 - RADAR_HISTORY_DROP_PCT / 100.0),
+                    c - RADAR_HISTORY_DROP_ATR * atr)
+        end = min(n, i + 1 + RADAR_HISTORY_WINDOW)
+        hit_at = next((j for j in range(i + 1, end) if lows[j] <= floor), None)
+        if hit_at is not None:
+            out["hits"] += 1
+            leads.append((hit_at - i) * bar_min)
+        elif end >= n:
+            continue               # the look-ahead window runs past the newest bar
+        out["resolved"] += 1
+
+    if out["resolved"] > 0:
+        out["hit_rate_pct"] = _r(100.0 * out["hits"] / out["resolved"], 0)
+    if leads:
+        leads.sort()
+        out["median_lead_min"] = int(round(leads[len(leads) // 2]))
+        out["lead_note"] = (
+            f"Median {out['median_lead_min']} min between an ELEVATED+ read and the "
+            f"drop it preceded — this window only"
+        )
+    else:
+        out["median_lead_min"] = RADAR_DEFAULT_LEAD_MIN
+        out["lead_note"] = ("No ELEVATED+ read resolved in this window; "
+                            f"{RADAR_DEFAULT_LEAD_MIN} min is a placeholder")
+    out["median_lead_min"] = min(RADAR_MAX_LEAD_MIN, out["median_lead_min"])
+    return out
+
+
+def _bar_minutes(bars: list[dict]) -> int:
+    """Infer the bar interval in minutes from the last two timestamps (default 5)."""
+    if len(bars) < 2:
+        return 5
+    a = _parse_bar_dt(bars[-2].get("time"))
+    b = _parse_bar_dt(bars[-1].get("time"))
+    if a is None or b is None:
+        return 5
+    delta = (b - a).total_seconds() / 60.0
+    return max(1, int(round(delta))) if delta > 0 else 5
 
 
 # --------------------------------------------------------------------------- #
@@ -1914,7 +2469,8 @@ def build(*, tf: str | None = None,
     window_1h = next((w for w in windows if w["label"] == "1H"), None)
     sessions = compute_sessions(bars_by_tf.get("1h") or []) if rows else []
     mtf = summarize_mtf(rows, failed)
-    manual_5m = compute_manual_5m_guide(bars_by_tf.get("5m"), by_tf)
+    radar_5m = compute_downside_radar(bars_by_tf.get("5m"), by_tf)
+    manual_5m = compute_manual_5m_guide(bars_by_tf.get("5m"), by_tf, radar=radar_5m)
     stamp = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d %H:%M:%S UTC")
 
     # Latest spot reference prefers shortest loaded timeframe (most recent close)
@@ -1946,5 +2502,6 @@ def build(*, tf: str | None = None,
         "sessions": sessions,
         "mtf": mtf,
         "manual_5m": manual_5m,
+        "radar_5m": radar_5m,
         "generated_at": stamp,
     }
