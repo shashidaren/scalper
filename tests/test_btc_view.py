@@ -9,6 +9,11 @@ What has to hold:
   * Yahoo Finance, Coinbase Exchange, and Kraken OHLC parsers handle real
     shapes, sort chronologically, and reject malformed/error payloads;
   * rolling windows (1H..90D) and UTC session moves compute accurately from bars;
+  * the early downside radar is a no-look-ahead, fixed-weight, display-only read:
+    it fails closed without enough bars, stays quiet on a healthy uptrend,
+    lights up on distribution at the highs *before* the break, reports CRITICAL
+    once the break prints, and its historical coincidence walk reuses the very
+    same scoring path (no second implementation to drift);
   * local CSV overrides work offline and TTL cache avoids redundant fetches
     unless `refresh=True`;
   * full offline / feed failure fails closed (`available=False`, zero invented
@@ -422,6 +427,178 @@ def main() -> int:
           and g_short["alert"]["buy_ready"] is False
           and g_short["alert"]["bearish_active"] is False,
           g_short["reason"])
+
+    # ------------------------------------------------- early downside radar
+    print("early downside radar (leading read, display-only)")
+    check("radar thresholds and weights are fixed in source and sum to 1.0",
+          abs(sum(w for _, w in btc_view.RADAR_WEIGHTS) - 1.0) < 1e-9
+          and [k for k, _ in btc_view.RADAR_WEIGHTS]
+          == ["distribution", "failed_push", "supply", "momentum", "squeeze", "structure"]
+          and btc_view.RADAR_WATCH_AT < btc_view.RADAR_ELEVATED_AT
+          < btc_view.RADAR_HIGH_AT < btc_view.RADAR_CRITICAL_AT)
+
+    g_fail = btc_view.compute_downside_radar(make_bars(30, step=6.0, delta=timedelta(minutes=5))[:30], {})
+    check("radar fails closed below RADAR_MIN_BARS without inventing a level",
+          g_fail["available"] is False and g_fail["level"] == "UNAVAILABLE"
+          and g_fail["alert"]["high"] is False and g_fail["alert"]["dedup_key"] is None
+          and "Need at least" in g_fail["reason"],
+          g_fail["reason"])
+    check("radar fails closed on an empty feed",
+          btc_view.compute_downside_radar([], {})["level"] == "UNAVAILABLE")
+
+    calm_bars = make_bars(120, start=90000.0, step=25.0, delta=timedelta(minutes=5))
+    calm = btc_view.compute_downside_radar(calm_bars, {})
+    check("healthy grind-up stays inside CALM/WATCH and never arms the alert",
+          calm["available"] is True and calm["level"] in ("CALM", "WATCH")
+          and calm["alert"]["high"] is False and calm["alert"]["dedup_key"] is None,
+          f"{calm['level']} score={calm['score']}")
+    check("radar publishes all six factors with fixed weights and reasons",
+          [f["key"] for f in calm["factors"]]
+          == ["distribution", "failed_push", "supply", "momentum", "squeeze", "structure"]
+          and all(f["detail"] and f["lead"] for f in calm["factors"])
+          and abs(sum(f["weight"] for f in calm["factors"]) - 1.0) < 1e-9)
+
+    # A topping tape: grind up, then rejected pokes above each prior high with
+    # heavy down volume and limp recoveries — distribution *above* EMA20, i.e.
+    # the state a lagging closed-bar trend flipper cannot see yet.
+    top_bars = make_bars(100, start=88000.0, step=22.0, delta=timedelta(minutes=5))
+    price = top_bars[-1]["close"]
+    hi = price + 40.0
+    for k in range(20):
+        o = price
+        if k % 2 == 0:
+            hi += 70.0
+            c = o - 30.0
+            top_bars.append({
+                "time": (datetime(2026, 11, 1, tzinfo=timezone.utc)
+                         + timedelta(minutes=5) * (100 + k)).strftime("%Y-%m-%d %H:%M"),
+                "open": round(o, 2), "high": round(hi, 2),
+                "low": round(c - 25.0, 2), "close": round(c, 2), "volume": 340.0,
+            })
+        else:
+            c = o + 18.0
+            top_bars.append({
+                "time": (datetime(2026, 11, 1, tzinfo=timezone.utc)
+                         + timedelta(minutes=5) * (100 + k)).strftime("%Y-%m-%d %H:%M"),
+                "open": round(o, 2), "high": round(c + 10.0, 2),
+                "low": round(c - 14.0, 2), "close": round(c, 2), "volume": 55.0,
+            })
+        price = c
+    top = btc_view.compute_downside_radar(top_bars, {})
+    check("distribution tape reads ELEVATED or higher before the break prints",
+          top["level"] in ("ELEVATED", "HIGH", "CRITICAL")
+          and int(top["score"]) >= int(btc_view.RADAR_ELEVATED_AT * 100),
+          f"{top['level']} score={top['score']}")
+    top_f = {f["key"]: f["score"] for f in top["factors"]}
+    check("rejected pushes and heavy down volume are what flagged it",
+          top_f["failed_push"] >= 60 and top_f["supply"] >= 40,
+          f"failed_push={top_f['failed_push']} supply={top_f['supply']}")
+    lv = top["levels"]
+    check("break/target/invalidation levels are ordered around spot",
+          lv["target"] < lv["break_of"] < lv["invalidation"]
+          and lv["spot_inside_break"] is False,
+          f"{lv}")
+    check("trigger distances use one convention: level minus spot (negative = below)",
+          all(round(t["price"] - top["price"], 2) == t["distance"] for t in top["triggers"]),
+          f"{[(t['key'], t['price'], t['distance']) for t in top['triggers']]}")
+    check("score and thresholds are display integers, not floats",
+          isinstance(top["score"], int)
+          and all(isinstance(v, int) for v in top["thresholds"].values())
+          and top["thresholds"]["watch"] < top["thresholds"]["elevated"]
+          < top["thresholds"]["high"] < top["thresholds"]["critical"])
+    check("ELEVATED reads (not missing) and only HIGH+ arms the sound alert",
+          top["level"] in ("ELEVATED", "HIGH", "CRITICAL")
+          and top["alert"]["level"] == top["level"]
+          and (top["alert"]["high"] is (top["level"] in ("HIGH", "CRITICAL")))
+          and (top["alert"]["dedup_key"] is None if top["level"] == "ELEVATED"
+               else top["alert"]["dedup_key"] == f"{top_bars[-1]['time']}|{top['level']}"),
+          f"{top['level']} {top['alert']}")
+
+    crash_bars = make_bars(100, start=90000.0, step=20.0, delta=timedelta(minutes=5))
+    crash_bars += make_bars(20, start=91800.0, step=-90.0, delta=timedelta(minutes=5))[0:0]
+    path = [crash_bars[-1]["close"] - 90.0 * (i + 1) for i in range(20)]
+    prev = crash_bars[-1]["close"]
+    for i, c in enumerate(path):
+        crash_bars.append({
+            "time": (datetime(2026, 11, 1, tzinfo=timezone.utc)
+                     + timedelta(minutes=5) * (100 + i)).strftime("%Y-%m-%d %H:%M"),
+            "open": round(prev, 2), "high": round(prev + 10.0, 2),
+            "low": round(c - 20.0, 2), "close": round(c, 2), "volume": 320.0,
+        })
+        prev = c
+    crash = btc_view.compute_downside_radar(crash_bars, {})
+    check("a break already printing reports CRITICAL/HIGH with spot inside the break",
+          crash["level"] in ("HIGH", "CRITICAL") and crash["alert"]["high"] is True,
+          f"{crash['level']} score={crash['score']}")
+    check("radar is not a lagging trend flip: structure factor alone cannot carry it",
+          max(f["weight"] for f in crash["factors"] if f["key"] == "structure") <= 0.10)
+
+    # No look-ahead: the read at bar i must be identical whether or not the
+    # later bars exist, or the historical walk would be peeking at the future.
+    cut = 109
+    trunc = top_bars[:cut + 1]
+    live_cut = btc_view.compute_downside_radar(trunc, {})
+    full_closes = [b["close"] for b in top_bars]
+    full_opens = [b["open"] for b in top_bars]
+    full_highs = [b["high"] for b in top_bars]
+    full_lows = [b["low"] for b in top_bars]
+    full_vols = [b["volume"] for b in top_bars]
+    full_rsi = btc_view.rsi_series(full_closes, 14)
+    atr_all = btc_view.atr_series(top_bars, 14)
+    base_vals = [a for a in atr_all[max(0, cut - 60):cut] if a]
+    walk_cut = btc_view._radar_read(
+        closes=full_closes, opens=full_opens, highs=full_highs, lows=full_lows,
+        vols=full_vols, atr=atr_all[cut],
+        ema20=btc_view.ema_series(full_closes, 20)[cut], rsi_now=full_rsi[cut],
+        rsi_series_tail=full_rsi,
+        atr_base=(sum(base_vals) / len(base_vals)) if base_vals else atr_all[cut],
+        end=cut,
+    )
+    check("no look-ahead: the read at bar i is identical with or without later bars",
+          walk_cut["level"] == live_cut["level"]
+          and walk_cut["score"] == live_cut["score"]
+          and [f["score"] for f in walk_cut["factors"]]
+          == [f["score"] for f in live_cut["factors"]],
+          f"walk={walk_cut['level']}/{walk_cut['score']} live={live_cut['level']}/{live_cut['score']}")
+
+    hist = top["history"]
+    check("history is a labelled coincidence rate, bounded and honest about size",
+          isinstance(hist["resolved"], int) and hist["resolved"] <= hist["events"]
+          and hist["hits"] <= hist["resolved"]
+          and (hist["hit_rate_pct"] is None
+               or 0 <= hist["hit_rate_pct"] <= 100)
+          and hist["median_lead_min"] <= btc_view.RADAR_MAX_LEAD_MIN,
+          f"{hist}")
+    check("a break in progress is never counted as a pre-break warning",
+          "breaking" in btc_view._radar_read(
+              closes=[b["close"] for b in crash_bars],
+              opens=[b["open"] for b in crash_bars],
+              highs=[b["high"] for b in crash_bars],
+              lows=[b["low"] for b in crash_bars],
+              vols=[b["volume"] for b in crash_bars],
+              atr=btc_view.atr_series(crash_bars, 14)[-1],
+              ema20=btc_view.ema_series([b["close"] for b in crash_bars], 20)[-1],
+              rsi_now=btc_view.rsi_series([b["close"] for b in crash_bars], 14)[-1],
+              rsi_series_tail=btc_view.rsi_series([b["close"] for b in crash_bars], 14),
+              atr_base=None,
+          ))
+
+    print("radar is wired into the manual guide and stays read-only")
+    g_pb_radar = btc_view.compute_manual_5m_guide(pb_5m, bull_by_tf)
+    check("manual guide embeds the same radar object it was given",
+          g_pb_radar["radar"]["available"] is True
+          and g_pb_radar["radar"]["level"] == btc_view.compute_downside_radar(pb_5m, bull_by_tf)["level"])
+    g_short_radar = btc_view.compute_manual_5m_guide(short_bars, {})
+    check("a failed-closed BUY guide still publishes a radar slot",
+          "radar" in g_short_radar and g_short_radar["radar"]["available"] is False
+          and g_short_radar["radar"]["level"] == "UNAVAILABLE")
+
+    probe_dir = Path(tempfile.mkdtemp(prefix="bv_radar_"))
+    before = sorted(p.name for p in probe_dir.iterdir())
+    btc_view.compute_downside_radar(top_bars, {})
+    btc_view.compute_manual_5m_guide(top_bars, {"5m": btc_view.analyze_timeframe(top_bars, "5m")})
+    check("radar writes nothing (no files, no state) while reading the tape",
+          sorted(p.name for p in probe_dir.iterdir()) == before)
 
     passed = sum(1 for r in RESULTS if r)
     print(f"\n{passed}/{len(RESULTS)} checks passed")

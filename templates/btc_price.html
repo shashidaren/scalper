@@ -333,6 +333,47 @@
       color: #93c5fd;
       border-color: rgba(59,130,246,0.65);
     }
+    /* ---- early downside radar ---- */
+    .radar-wrap {
+      background: rgba(15,23,42,0.65);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 0.9rem 1.1rem 1rem;
+      margin-bottom: 1.5rem;
+    }
+    .radar-wrap.radar-high { border-color: rgba(239,68,68,0.55); background: rgba(239,68,68,0.07); }
+    .radar-wrap.radar-critical { border-color: rgba(239,68,68,0.85); background: rgba(239,68,68,0.13); }
+    .radar-head {
+      display: flex; justify-content: space-between; align-items: flex-start;
+      gap: 0.75rem; flex-wrap: wrap;
+    }
+    .radar-sub { color: var(--muted); font-size: 0.83rem; margin-top: 0.35rem; max-width: 760px; }
+    .radar-score { text-align: right; font-size: 0.95rem; font-weight: 700; }
+    .radar-score-lbl { display: block; color: var(--muted); font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+    .radar-meter {
+      position: relative; height: 12px; border-radius: 9999px;
+      background: linear-gradient(90deg, rgba(34,197,94,0.35) 0%, rgba(234,179,8,0.35) 34%, rgba(249,115,22,0.35) 58%, rgba(239,68,68,0.45) 78%, rgba(239,68,68,0.75) 100%);
+      margin: 0.7rem 0 0.35rem;
+    }
+    .radar-fill { position: absolute; left: 0; top: -3px; height: 18px; width: 0; border-radius: 9999px; background: var(--text); opacity: 0.85; transition: width 0.4s ease; }
+    .radar-fill.down-strong { background: var(--red); opacity: 1; }
+    .radar-fill.down { background: var(--yellow); opacity: 0.95; }
+    .radar-tick { position: absolute; top: -5px; width: 1px; height: 22px; background: rgba(148,163,184,0.55); }
+    .radar-scale { display: flex; justify-content: space-between; font-size: 0.66rem; color: var(--muted); }
+    .radar-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0.9rem; margin-top: 0.9rem; }
+    .radar-factor { padding: 0.45rem 0; border-bottom: 1px dashed rgba(148,163,184,0.16); }
+    .radar-factor:last-child { border-bottom: none; }
+    .radar-factor-top { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; font-size: 0.82rem; }
+    .radar-factor-bar { height: 5px; border-radius: 9999px; background: rgba(148,163,184,0.18); margin-top: 0.28rem; }
+    .radar-factor-bar > span { display: block; height: 5px; border-radius: 9999px; }
+    .radar-factor-bar > span.bear { background: var(--red); }
+    .radar-factor-bar > span.flat { background: var(--yellow); }
+    .radar-factor-bar > span.bull { background: var(--green); opacity: 0.5; }
+    .radar-factor-detail { color: var(--muted); font-size: 0.73rem; margin-top: 0.22rem; line-height: 1.35; }
+    .radar-lvl { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; font-size: 0.8rem; padding: 0.32rem 0; border-bottom: 1px dashed rgba(148,163,184,0.16); }
+    .radar-lvl:last-child { border-bottom: none; }
+    .radar-lvl .k { color: var(--muted); }
+    .radar-note { color: var(--muted); font-size: 0.74rem; margin-top: 0.7rem; line-height: 1.45; }
     .alert-bar {
       margin-top: 0.6rem;
       padding: 0.65rem 0.85rem;
@@ -634,6 +675,100 @@
     </div>
   </div>
 
+  <!-- Early Downside Radar — leading read, display-only -->
+  {% if btc.radar_5m is defined and btc.radar_5m %}
+  {% set rd = btc.radar_5m %}
+  <h2 class="section-title" style="margin-top:1.5rem">Early Downside Radar — before the break, not after it</h2>
+  {% if not rd.available %}
+  <div class="card" style="margin-bottom:1.5rem">
+    <h2>{{ rd.headline }}</h2>
+    <div style="color:var(--muted);font-size:0.86rem">{{ rd.reason }}</div>
+  </div>
+  {% else %}
+  <div class="radar-wrap{% if rd.level == 'HIGH' %} radar-high{% elif rd.level == 'CRITICAL' %} radar-critical{% endif %}" id="radar-wrap">
+    <div class="radar-head">
+      <div>
+        <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap">
+          <span class="dir-badge {{ rd.level_badge }}" id="radar-level-badge">{{ rd.level }}</span>
+          <strong style="font-size:0.95rem" id="radar-headline">{{ rd.headline }}</strong>
+        </div>
+        <div class="radar-sub" id="radar-action-note">{{ rd.action_note }}</div>
+      </div>
+      <div class="radar-score">
+        <span class="mono" id="radar-score">{{ rd.score }}/100</span>
+        <span class="radar-score-lbl">downside pressure</span>
+      </div>
+    </div>
+
+    <div class="radar-meter">
+      <div class="radar-fill {{ rd.level_badge }}" id="radar-fill" style="width:{{ rd.score }}%"></div>
+      <span class="radar-tick" style="left:{{ rd.thresholds.watch }}%"></span>
+      <span class="radar-tick" style="left:{{ rd.thresholds.elevated }}%"></span>
+      <span class="radar-tick" style="left:{{ rd.thresholds.high }}%"></span>
+      <span class="radar-tick" style="left:{{ rd.thresholds.critical }}%"></span>
+    </div>
+    <div class="radar-scale mono">
+      <span>CALM</span>
+      <span>WATCH {{ rd.thresholds.watch }}</span>
+      <span>ELEVATED {{ rd.thresholds.elevated }}</span>
+      <span>HIGH {{ rd.thresholds.high }}</span>
+      <span>CRITICAL {{ rd.thresholds.critical }}</span>
+    </div>
+
+    <div class="radar-grid">
+      <div class="card" style="margin:0;background:rgba(15,23,42,0.35)">
+        <h2 style="margin-top:0">What the tape is doing (fixed weights)</h2>
+        <div id="radar-factor-list">
+          {% for f in rd.factors %}
+          <div class="radar-factor">
+            <div class="radar-factor-top">
+              <span><span class="dot {{ f.state }}"></span>{{ f.label }}</span>
+              <span class="mono" style="color:var(--muted)">{{ f.score|int }}% &times; {{ "%.2f"|format(f.weight) }}</span>
+            </div>
+            <div class="radar-factor-bar"><span class="{{ f.state }}" style="width:{{ f.score }}%"></span></div>
+            <div class="radar-factor-detail">{{ f.detail }}<br/><em>{{ f.lead }}</em></div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="card" style="margin:0;background:rgba(15,23,42,0.35)">
+        <h2 style="margin-top:0">Where it breaks, targets, and dies</h2>
+        <div id="radar-level-list">
+          {% for t in rd.triggers %}
+          <div class="radar-lvl">
+            <span class="k">{{ t.label }}</span>
+            <span class="mono">
+              <strong class="{% if t.kind == 'invalidation' %}positive{% else %}negative{% endif %}">{{ t.price|usd }}</strong>
+              <span style="color:var(--muted)">(
+                {%- if t.inside -%}inside now
+                {%- elif t.distance is not none and t.distance >= 0 -%}{{ t.distance|usd }} above spot
+                {%- else -%}{{ (-t.distance)|usd }} below spot
+                {%- endif -%}
+              )</span>
+            </span>
+          </div>
+          <div class="radar-factor-detail" style="margin:-0.1rem 0 0.45rem">{{ t.note }}</div>
+          {% endfor %}
+        </div>
+        <div class="radar-note" id="radar-history">
+          {% if rd.history.resolved %}
+          Coincidence check on the {{ rd.bars }} bars loaded: {{ rd.history.events }} ELEVATED+ read(s),
+          {{ rd.history.resolved }} had a full {{ rd.history.window_bars }}-bar window,
+          {{ rd.history.hits }} were followed by a drop &ge; max(0.4%, 0.8&times;ATR)
+          ({{ rd.history.hit_rate_pct }}%). {{ rd.history.lead_note }}.
+          {% else %}
+          {{ rd.history.lead_note }}.
+          {% endif %}
+          This is a coincidence rate on one window, <strong>not</strong> a backtest and not evidence of edge.
+        </div>
+        <div class="radar-note" id="radar-latency">{{ rd.latency_note }}</div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+  {% endif %}
+
   <!-- 5-Minute Manual Trade Guide (BUY / TP / SL Playbook) -->
   {% if btc.manual_5m is defined and btc.manual_5m %}
   {% set g = btc.manual_5m %}
@@ -693,6 +828,11 @@
                  title="Chime when 5m spot crosses within Primary Entry zone or hits watched TP1 / SL">
             <input type="checkbox" id="btc-alert-trig-levels" />
             <span>Entry / TP1 / SL</span>
+          </label>
+          <label class="alert-chip checked" id="btc-chip-radar"
+                 title="Urgent chime the moment Early Downside Radar crosses into HIGH or CRITICAL — the earliest warning this page can give">
+            <input type="checkbox" id="btc-alert-trig-radar" checked />
+            <span>Radar &darr; HIGH</span>
           </label>
           <button type="button" class="mini-btn" id="btc-alerts-pin"
                   title="Pin current selected plan Entry zone, TP1 &amp; SL as watched levels">Pin Levels</button>
@@ -967,7 +1107,7 @@
     </div>
   </div>
 
-  <script id="btc-manual-5m-data" type="application/json">{{ {"tf": btc.tf, "manual_5m": g, "recommended_key": g.recommended_key, "pullback": g.pullback, "breakout": g.breakout, "short": g.sell_reference}|tojson }}</script>
+  <script id="btc-manual-5m-data" type="application/json">{{ {"tf": btc.tf, "manual_5m": g, "radar": btc.radar_5m, "recommended_key": g.recommended_key, "pullback": g.pullback, "breakout": g.breakout, "short": g.sell_reference}|tojson }}</script>
   <script>
     (function () {
       var dataEl = document.getElementById("btc-manual-5m-data");
@@ -1098,12 +1238,162 @@
         if (el) el.textContent = txt;
       }
 
+      // ---------------------------------------------------------------- //
+      // Early Downside Radar — live DOM patch from the same /api/btc poll
+      // ---------------------------------------------------------------- //
+      function radarTickMarks(thresholds) {
+        var marks = ["watch", "elevated", "high", "critical"];
+        var html = "";
+        for (var i = 0; i < marks.length; i++) {
+          var v = Number(thresholds && thresholds[marks[i]]);
+          if (isFinite(v)) {
+            html += '<span class="radar-tick" style="left:' + Math.max(0, Math.min(100, v)) + '%"></span>';
+          }
+        }
+        return html;
+      }
+
+      function updateRadarDom(rd) {
+        if (!rd) return;
+        var wrap = document.getElementById("radar-wrap");
+        if (!wrap) return;                      // radar not rendered (feed was down)
+        var badge = document.getElementById("radar-level-badge");
+        var scoreEl = document.getElementById("radar-score");
+        var fill = document.getElementById("radar-fill");
+        var thr = rd.thresholds || {};
+
+        if (badge) {
+          badge.className = "dir-badge " + (rd.level_badge || "flat");
+          badge.textContent = rd.level || "—";
+        }
+        setText("radar-headline", rd.headline || "");
+        setText("radar-action-note", rd.action_note || "");
+        if (scoreEl) scoreEl.textContent = (rd.score === null || rd.score === undefined ? "—" : rd.score) + "/100";
+        if (fill) {
+          fill.className = "radar-fill " + (rd.level_badge || "flat");
+          fill.style.width = Math.max(0, Math.min(100, Number(rd.score) || 0)) + "%";
+        }
+        wrap.className = "radar-wrap" + (rd.level === "HIGH" ? " radar-high" : (rd.level === "CRITICAL" ? " radar-critical" : ""));
+
+        var meter = wrap.querySelector(".radar-meter");
+        if (meter && thr.watch !== undefined) {
+          var old = meter.querySelectorAll(".radar-tick");
+          for (var t = 0; t < old.length; t++) old[t].remove();
+          meter.insertAdjacentHTML("beforeend", radarTickMarks(thr));
+        }
+
+        var scale = wrap.querySelector(".radar-scale");
+        if (scale && thr.watch !== undefined) {
+          scale.innerHTML =
+            "<span>CALM</span><span>WATCH " + thr.watch + "</span><span>ELEVATED " + thr.elevated +
+            "</span><span>HIGH " + thr.high + "</span><span>CRITICAL " + thr.critical + "</span>";
+        }
+
+        var factorList = document.getElementById("radar-factor-list");
+        if (factorList && Array.isArray(rd.factors)) {
+          factorList.textContent = "";
+          for (var i = 0; i < rd.factors.length; i++) {
+            var f = rd.factors[i];
+            var row = document.createElement("div");
+            row.className = "radar-factor";
+            var top = document.createElement("div");
+            top.className = "radar-factor-top";
+            var left = document.createElement("span");
+            var dot = document.createElement("span");
+            dot.className = "dot " + (f.state || "flat");
+            left.appendChild(dot);
+            left.appendChild(document.createTextNode(f.label || ""));
+            var right = document.createElement("span");
+            right.className = "mono";
+            right.style.color = "var(--muted)";
+            right.textContent = Math.round(Number(f.score) || 0) + "% × " + Number(f.weight || 0).toFixed(2);
+            top.appendChild(left);
+            top.appendChild(right);
+            var bar = document.createElement("div");
+            bar.className = "radar-factor-bar";
+            var inner = document.createElement("span");
+            inner.className = f.state || "flat";
+            inner.style.width = Math.max(0, Math.min(100, Number(f.score) || 0)) + "%";
+            bar.appendChild(inner);
+            var detail = document.createElement("div");
+            detail.className = "radar-factor-detail";
+            detail.appendChild(document.createTextNode(f.detail || ""));
+            detail.appendChild(document.createElement("br"));
+            var em = document.createElement("em");
+            em.textContent = f.lead || "";
+            detail.appendChild(em);
+            row.appendChild(top);
+            row.appendChild(bar);
+            row.appendChild(detail);
+            factorList.appendChild(row);
+          }
+        }
+
+        var levelList = document.getElementById("radar-level-list");
+        if (levelList && Array.isArray(rd.triggers)) {
+          levelList.textContent = "";
+          for (var k = 0; k < rd.triggers.length; k++) {
+            var tr = rd.triggers[k];
+            var r = document.createElement("div");
+            r.className = "radar-lvl";
+            var key = document.createElement("span");
+            key.className = "k";
+            key.textContent = tr.label || "";
+            var val = document.createElement("span");
+            val.className = "mono";
+            var strong = document.createElement("strong");
+            strong.className = tr.kind === "invalidation" ? "positive" : "negative";
+            strong.textContent = fmtUsd(tr.price, false);
+            val.appendChild(strong);
+            var dist = document.createElement("span");
+            dist.style.color = "var(--muted)";
+            var d = Number(tr.distance);
+            dist.textContent = " (" + (tr.inside ? "inside now"
+              : (isFinite(d) && d >= 0 ? fmtUsd(d, false) + " above spot" : fmtUsd(-d, false) + " below spot")) + ")";
+            val.appendChild(dist);
+            r.appendChild(key);
+            r.appendChild(val);
+            levelList.appendChild(r);
+            var note = document.createElement("div");
+            note.className = "radar-factor-detail";
+            note.style.margin = "-0.1rem 0 0.45rem";
+            note.textContent = tr.note || "";
+            levelList.appendChild(note);
+          }
+        }
+
+        var hist = document.getElementById("radar-history");
+        if (hist && rd.history) {
+          var h = rd.history;
+          hist.textContent = "";
+          if (h.resolved) {
+            hist.appendChild(document.createTextNode(
+              "Coincidence check on the " + rd.bars + " bars loaded: " + h.events +
+              " ELEVATED+ read(s), " + h.resolved + " had a full " + h.window_bars +
+              "-bar window, " + h.hits + " were followed by a drop ≥ max(0.4%, 0.8×ATR) (" +
+              h.hit_rate_pct + "%). " + (h.lead_note || "") + ". "));
+          } else {
+            hist.appendChild(document.createTextNode((h.lead_note || "") + ". "));
+          }
+          var strongNote = document.createElement("strong");
+          strongNote.textContent = "not";
+          hist.appendChild(document.createTextNode("This is a coincidence rate on one window, "));
+          hist.appendChild(strongNote);
+          hist.appendChild(document.createTextNode(" a backtest and not evidence of edge."));
+        }
+      }
+
       function updateManualDom(apiData) {
         if (!apiData) return;
         if (apiData.generated_at) setText("btc-refreshed-at", apiData.generated_at);
         if (apiData.spot && isFinite(apiData.spot.price)) {
           setText("btc-spot-price", fmtUsd(apiData.spot.price, false));
           setText("btc-spot-meta", (apiData.spot.source || "live") + " • " + (apiData.spot.last_bar_time || ""));
+        }
+
+        if (apiData.radar) {
+          payload.radar = apiData.radar;
+          updateRadarDom(apiData.radar);
         }
 
         var g = apiData.manual_5m;
@@ -1344,6 +1634,8 @@
       var chkBuy = document.getElementById("btc-alert-trig-buy");
       var chkBear = document.getElementById("btc-alert-trig-bear");
       var chkLevels = document.getElementById("btc-alert-trig-levels");
+      var chkRadar = document.getElementById("btc-alert-trig-radar");
+      var chipRadar = document.getElementById("btc-chip-radar");
       var chipBuy = document.getElementById("btc-chip-buy");
       var chipBear = document.getElementById("btc-chip-bear");
       var chipLevels = document.getElementById("btc-chip-levels");
@@ -1363,7 +1655,8 @@
         triggers: {
           buy_ready: true,
           bearish: false,
-          levels: false
+          levels: false,
+          radar: true
         },
         watched: null
       };
@@ -1377,7 +1670,8 @@
           triggers: {
             buy_ready: defaultPrefs.triggers.buy_ready,
             bearish: defaultPrefs.triggers.bearish,
-            levels: defaultPrefs.triggers.levels
+            levels: defaultPrefs.triggers.levels,
+            radar: defaultPrefs.triggers.radar
           },
           watched: null
         };
@@ -1394,6 +1688,7 @@
               out.triggers.buy_ready = raw.triggers.buy_ready !== false;
               out.triggers.bearish = !!raw.triggers.bearish;
               out.triggers.levels = !!raw.triggers.levels;
+              out.triggers.radar = raw.triggers.radar !== false;
             }
             if (raw.watched && typeof raw.watched === "object" && isFinite(Number(raw.watched.entry))) {
               out.watched = raw.watched;
@@ -1503,6 +1798,12 @@
           // Distinct descending two-tone caution chime (E5 -> C5)
           scheduleNote(ctx, 659.25, 0.0, 0.18, "triangle", peak);
           scheduleNote(ctx, 523.25, 0.16, 0.28, "triangle", peak);
+        } else if (kind === "radar") {
+          // urgent descending minor triad (G5 -> Eb5 -> C5) with a low sub-pulse
+          scheduleNote(ctx, 783.99, 0.0, 0.20, "triangle", peak * 0.85);
+          scheduleNote(ctx, 622.25, 0.15, 0.22, "triangle", peak * 0.9);
+          scheduleNote(ctx, 523.25, 0.30, 0.34, "triangle", peak);
+          scheduleNote(ctx, 130.81, 0.30, 0.36, "sine", peak * 0.45);
         } else if (kind === "tp1_hit") {
           // Celebratory ascending three-tone arpeggio (C6 -> E6 -> G6)
           scheduleNote(ctx, 1046.5, 0.0, 0.13, "sine", peak);
@@ -1589,9 +1890,11 @@
         if (chkBuy) chkBuy.checked = !!prefs.triggers.buy_ready;
         if (chkBear) chkBear.checked = !!prefs.triggers.bearish;
         if (chkLevels) chkLevels.checked = !!prefs.triggers.levels;
+        if (chkRadar) chkRadar.checked = !!prefs.triggers.radar;
         if (chipBuy) chipBuy.classList.toggle("checked", !!prefs.triggers.buy_ready);
         if (chipBear) chipBear.classList.toggle("checked", !!prefs.triggers.bearish);
         if (chipLevels) chipLevels.classList.toggle("checked", !!prefs.triggers.levels);
+        if (chipRadar) chipRadar.classList.toggle("checked", !!prefs.triggers.radar);
 
         if (btnNotify) {
           var notifSupported = typeof window.Notification !== "undefined";
@@ -1662,11 +1965,15 @@
         status: currentManual ? currentManual.status : null,
         recommendedKey: currentManual ? currentManual.recommended_key : null,
         bearActive: !!(currentManual && currentManual.status === "STAND ASIDE — BEARISH" && currentManual.sell_reference && currentManual.sell_reference.active),
-        inEntryZone: !!(currentManual && currentManual.alert && currentManual.alert.in_entry_zone)
+        inEntryZone: !!(currentManual && currentManual.alert && currentManual.alert.in_entry_zone),
+        radarHigh: !!(payload.radar && payload.radar.alert && payload.radar.alert.high)
       };
 
       function evaluateAlerts(m5, isInitialArm) {
         if (!prefs.enabled || !m5 || !m5.available || !m5.recommended) return;
+        var radar = (m5.radar && m5.radar.available)
+          ? m5.radar
+          : (payload.radar && payload.radar.available ? payload.radar : null);
         var barTime = m5.last_bar_time || "";
         var status = m5.status || "";
         var recKey = m5.recommended_key || "";
@@ -1680,6 +1987,29 @@
           spot >= Number(zoneSource.zone_low) && spot <= Number(zoneSource.zone_high);
 
         var events = [];
+
+        // 0. Early Downside Radar — fires the moment pressure reaches HIGH,
+        //    i.e. before the break, which is the whole point of the radar.
+        if (prefs.triggers.radar && radar && radar.alert && radar.alert.high) {
+          var radarKey = radar.alert.dedup_key || makeDedupKey(radar.last_bar_time, radar.level, "radar");
+          var enteredRadar = isInitialArm || !prevState.radarHigh;
+          if (enteredRadar && !hasFired(radarKey)) {
+            markFired(radarKey);
+            var lv = radar.levels || {};
+            events.push({
+              priority: 6,
+              tone: "radar",
+              flash: "flash-bear",
+              label: "RADAR " + radar.level + " (" + radar.score + "/100)",
+              title: "BTC downside radar " + radar.level,
+              body: "Spot " + fmtUsd(radar.price, false) +
+                " | break " + fmtUsd(lv.break_of, false) +
+                " | target " + fmtUsd(lv.target, false) +
+                " | invalidation " + fmtUsd(lv.invalidation, false),
+              tag: radarKey
+            });
+          }
+        }
 
         // 1. BUY READY trigger — deduped by (last_bar_time, status, recommended_key)
         if (prefs.triggers.buy_ready && status === "BUY READY") {
@@ -1790,6 +2120,7 @@
         prevState.recommendedKey = recKey;
         prevState.bearActive = bearActive;
         prevState.inEntryZone = inZone;
+        prevState.radarHigh = !!(radar && radar.alert && radar.alert.high);
 
         if (events.length > 0) {
           events.sort(function (a, b) { return b.priority - a.priority; });
@@ -1972,6 +2303,18 @@
           }
           savePrefs(prefs);
           if (prefs.enabled && prefs.triggers.levels && currentManual) {
+            evaluateAlerts(currentManual, true);
+          }
+          syncAlertUi();
+        });
+      }
+
+      if (chkRadar) {
+        chkRadar.addEventListener("change", function () {
+          prefs.triggers.radar = !!chkRadar.checked;
+          if (prefs.triggers.radar) prevState.radarHigh = false;
+          savePrefs(prefs);
+          if (prefs.enabled && prefs.triggers.radar && currentManual) {
             evaluateAlerts(currentManual, true);
           }
           syncAlertUi();
