@@ -42,6 +42,10 @@ DEFAULT_TTL_SECONDS = 60.0
 DEFAULT_TIMEOUT_SECONDS = 5.0
 MAX_WORKERS = 4
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent / "data" / "btc_view"
+MANUAL_5M_MIN_BARS = 20
+REF_CFD_SPREAD_USD = 40.0
+DEFAULT_MANUAL_LOTS = 0.01
+DEFAULT_MAX_RISK_USD = 5.0
 
 TIMEFRAMES = {
     "5m":  {"label": "5m",  "yahoo_interval": "5m",  "yahoo_range": "5d",  "coinbase_granularity": 300,   "kraken_interval": 5,    "binance_interval": "5m"},
@@ -1250,6 +1254,545 @@ def summarize_mtf(rows: list[dict], failed: list[dict]) -> dict:
 
 
 # --------------------------------------------------------------------------- #
+# 5-minute manual trade playbook (read-only BUY / TP / SL reference)
+# --------------------------------------------------------------------------- #
+def _build_manual_plan(*,
+                       key: str,
+                       side: str,
+                       label: str,
+                       order_type: str,
+                       entry: float,
+                       zone_low: float,
+                       zone_high: float,
+                       sl_dist: float,
+                       sl_basis: str,
+                       trigger_note: str,
+                       spot_price: float,
+                       atr14: float,
+                       lot_size: float = DEFAULT_MANUAL_LOTS,
+                       ref_spread: float = REF_CFD_SPREAD_USD,
+                       max_risk_usd: float = DEFAULT_MAX_RISK_USD) -> dict:
+    """Construct a geometry-checked manual scalp plan (BUY or SELL)."""
+    entry_r = round(float(entry), 2)
+    sl_dist_r = max(0.10, round(float(sl_dist), 2))
+    if side == "BUY":
+        sl_r = round(entry_r - sl_dist_r, 2)
+        risk_pts = round(entry_r - sl_r, 2)
+        tp1_dist = round(1.5 * risk_pts, 2)
+        tp2_dist = round(2.5 * risk_pts, 2)
+        be_trigger_r = round(entry_r + risk_pts, 2)
+        tp1_r = round(entry_r + tp1_dist, 2)
+        tp2_r = round(entry_r + tp2_dist, 2)
+    else:
+        sl_r = round(entry_r + sl_dist_r, 2)
+        risk_pts = round(sl_r - entry_r, 2)
+        tp1_dist = round(1.5 * risk_pts, 2)
+        tp2_dist = round(2.5 * risk_pts, 2)
+        be_trigger_r = round(entry_r - risk_pts, 2)
+        tp1_r = round(entry_r - tp1_dist, 2)
+        tp2_r = round(entry_r - tp2_dist, 2)
+
+    z_lo = _r(min(zone_low, zone_high), 2)
+    z_hi = _r(max(zone_low, zone_high), 2)
+
+    to_entry_abs = _r(entry_r - spot_price, 2)
+    to_entry_pct = _r((entry_r - spot_price) / spot_price * 100.0, 2) if spot_price else 0.0
+    near_entry = abs(entry_r - spot_price) <= 0.25 * atr14
+
+    sl_pct = _r(risk_pts / entry_r * 100.0, 2) if entry_r else 0.0
+    tp1_pct = _r(tp1_dist / entry_r * 100.0, 2) if entry_r else 0.0
+    tp2_pct = _r(tp2_dist / entry_r * 100.0, 2) if entry_r else 0.0
+    sl_atr_mult = _r(risk_pts / atr14, 2) if atr14 > 0 else None
+
+    band_lo = min(sl_r, tp2_r, spot_price)
+    band_hi = max(sl_r, tp2_r, spot_price)
+    band_span = max(0.01, band_hi - band_lo)
+
+    def _band_pos(val: float) -> float:
+        return round(max(0.0, min(100.0, (val - band_lo) / band_span * 100.0)), 1)
+
+    gross_risk_usd = _r(risk_pts * lot_size, 2)
+    gross_tp1_usd = _r(tp1_dist * lot_size, 2)
+    gross_tp2_usd = _r(tp2_dist * lot_size, 2)
+    spread_cost_usd = _r(ref_spread * lot_size, 2)
+    eff_risk_pts = risk_pts + ref_spread
+    net_risk_usd = _r(eff_risk_pts * lot_size, 2)
+    net_tp1_usd = _r((tp1_dist - ref_spread) * lot_size, 2)
+    net_tp2_usd = _r((tp2_dist - ref_spread) * lot_size, 2)
+    net_tp2_rr = _r(max(0.0, tp2_dist - ref_spread) / eff_risk_pts, 2) if eff_risk_pts > 0 else 0.0
+    spread_r = _r(ref_spread / risk_pts, 2) if risk_pts > 0 else 0.0
+    max_lots_for_budget = (
+        math.floor((max_risk_usd / eff_risk_pts) * 100.0) / 100.0
+        if eff_risk_pts > 0 else 0.0
+    )
+
+    return {
+        "key": key,
+        "side": side,
+        "label": label,
+        "order_type": order_type,
+        "entry": _r(entry_r, 2),
+        "zone_low": z_lo,
+        "zone_high": z_hi,
+        "to_entry_abs": to_entry_abs,
+        "to_entry_pct": to_entry_pct,
+        "near_entry": near_entry,
+        "sl": _r(sl_r, 2),
+        "sl_dist": _r(risk_pts, 2),
+        "sl_pct": sl_pct,
+        "sl_atr_mult": sl_atr_mult,
+        "sl_basis": sl_basis,
+        "be_trigger": _r(be_trigger_r, 2),
+        "tp1": _r(tp1_r, 2),
+        "tp1_dist": _r(tp1_dist, 2),
+        "tp1_pct": tp1_pct,
+        "tp1_rr": 1.5,
+        "tp2": _r(tp2_r, 2),
+        "tp2_dist": _r(tp2_dist, 2),
+        "tp2_pct": tp2_pct,
+        "tp2_rr": 2.5,
+        "trigger_note": trigger_note,
+        "ladder": {
+            "min": _r(band_lo, 2),
+            "max": _r(band_hi, 2),
+            "sl_pct": _band_pos(sl_r),
+            "entry_pct": _band_pos(entry_r),
+            "tp1_pct": _band_pos(tp1_r),
+            "tp2_pct": _band_pos(tp2_r),
+            "spot_pct": _band_pos(spot_price),
+        },
+        "sizing": {
+            "lot_size": lot_size,
+            "ref_spread_usd": ref_spread,
+            "max_risk_budget_usd": max_risk_usd,
+            "gross_risk_usd": gross_risk_usd,
+            "gross_tp1_usd": gross_tp1_usd,
+            "gross_tp2_usd": gross_tp2_usd,
+            "spread_cost_usd": spread_cost_usd,
+            "spread_r": spread_r,
+            "net_risk_usd": net_risk_usd,
+            "net_tp1_usd": net_tp1_usd,
+            "net_tp2_usd": net_tp2_usd,
+            "net_tp2_rr": net_tp2_rr,
+            "suggested_max_lots": _r(max_lots_for_budget, 2),
+        },
+    }
+
+
+def compute_manual_5m_guide(bars_5m: list[dict] | None,
+                            by_tf: dict[str, dict] | None = None) -> dict:
+    """Build a strictly read-only 5m manual BUY / TP / SL reference guide.
+
+    Uses public BTC-USD 5m structure (EMA20/50, Wilder RSI14, ATR14, 10/20-bar
+    swings) + 15m/1h multi-timeframe confluence and a ~$40 CFD spread check.
+    Fails closed when fewer than 20 × 5m bars are loaded or ATR(14) <= 0.
+    """
+    by_tf = by_tf or {}
+    n = len(bars_5m or [])
+    unavailable_base = {
+        "available": False,
+        "tf": "5m",
+        "tf_label": "5m",
+        "bars": n,
+        "min_bars": MANUAL_5M_MIN_BARS,
+        "status": "UNAVAILABLE",
+        "status_badge": "flat",
+        "headline": "5m manual trade levels unavailable",
+        "action_note": "",
+        "recommended_key": None,
+        "recommended": None,
+        "alternate": None,
+        "pullback": None,
+        "breakout": None,
+        "sell_reference": None,
+        "confluence": [],
+        "confluence_passed": 0,
+        "confluence_total": 5,
+        "spread_check": None,
+    }
+    if not bars_5m:
+        return {**unavailable_base, "reason": "5m Bitcoin feed unavailable"}
+    if n < MANUAL_5M_MIN_BARS:
+        return {
+            **unavailable_base,
+            "reason": (
+                f"Need at least {MANUAL_5M_MIN_BARS} × 5m bars (currently {n}) "
+                f"for reliable EMA(20), ATR(14), and 20-bar swing levels"
+            ),
+        }
+
+    row_5m = by_tf.get("5m") or analyze_timeframe(bars_5m, tf="5m")
+    row_15m = by_tf.get("15m")
+    row_1h = by_tf.get("1h")
+
+    atr14 = row_5m.get("atr14")
+    ema20 = row_5m.get("ema20")
+    if atr14 is None or atr14 <= 0 or ema20 is None:
+        return {
+            **unavailable_base,
+            "reason": "5m ATR(14) volatility is zero / flat — cannot compute valid SL/TP distances",
+        }
+
+    price = float(bars_5m[-1]["close"])
+    ema50 = row_5m.get("ema50")
+    ema200 = row_5m.get("ema200")
+    rsi14 = row_5m.get("rsi14")
+    score_5m = int(row_5m.get("score") or 0)
+    vol_regime = row_5m.get("vol_regime")
+    range_pos_pct = float(row_5m.get("range_pos_pct") or 50.0)
+    candle = row_5m.get("candle") or {}
+
+    swing_low_10 = min(b["low"] for b in bars_5m[-10:])
+    swing_high_10 = max(b["high"] for b in bars_5m[-10:])
+    low_20 = min(b["low"] for b in bars_5m[-20:])
+    high_20 = max(b["high"] for b in bars_5m[-20:])
+    prior_19 = bars_5m[-20:-1]
+    prior_high_20 = max(b["high"] for b in prior_19)
+    prior_low_20 = min(b["low"] for b in prior_19)
+    recent5_low = min(b["low"] for b in bars_5m[-5:])
+    recent5_high = max(b["high"] for b in bars_5m[-5:])
+
+    atr_dist_ema20 = (price - ema20) / atr14
+
+    # --- 1. Confluence checklist (5 checks) ------------------------------- #
+    confluence = []
+    htf_rows = [r for r in (row_15m, row_1h) if r is not None]
+    s15 = row_15m["score"] if row_15m else None
+    s1h = row_1h["score"] if row_1h else None
+    if htf_rows:
+        htf_avg = sum(r["score"] for r in htf_rows) / len(htf_rows)
+        htf_bull = htf_avg >= 15 and all(r["score"] > -20 for r in htf_rows)
+        htf_bear = htf_avg <= -15 and all(r["score"] < 20 for r in htf_rows)
+        htf_hard_bear = (
+            (s1h is not None and s1h <= -20 and (s15 is None or s15 <= 0))
+            or (s15 is not None and s15 <= -35 and (s1h is None or s1h < 20))
+        )
+        parts = []
+        if row_15m:
+            parts.append(f"15m {row_15m['direction']} ({row_15m['score']:+d})")
+        if row_1h:
+            parts.append(f"1h {row_1h['direction']} ({row_1h['score']:+d})")
+        htf_state = "bull" if htf_bull else ("bear" if (htf_bear or htf_hard_bear) else "flat")
+        htf_detail = " · ".join(parts)
+    else:
+        htf_bull = False
+        htf_bear = False
+        htf_hard_bear = False
+        htf_state = "flat"
+        htf_detail = "15m/1h unavailable — 5m structure only"
+
+    confluence.append({
+        "label": "Higher-TF backdrop (15m / 1h)",
+        "state": htf_state,
+        "detail": htf_detail,
+    })
+
+    trend5_bull = price >= ema20 and (ema50 is None or ema20 >= ema50) and score_5m >= 20
+    trend5_bear = price < ema20 and (ema50 is None or ema20 < ema50) and score_5m <= -20
+    ema_detail = f"5m score {score_5m:+d}; EMA20 {fmt_usd(ema20)}"
+    if ema50 is not None:
+        ema_detail += f" / EMA50 {fmt_usd(ema50)}"
+    confluence.append({
+        "label": "5m EMA(20/50) trend alignment",
+        "state": "bull" if trend5_bull else ("bear" if trend5_bear else "flat"),
+        "detail": ema_detail,
+    })
+
+    breakout_favored = (
+        score_5m >= 20
+        and range_pos_pct >= 82.0
+        and (vol_regime == "Compressed" or price >= prior_high_20 - 0.25 * atr14)
+        and (rsi14 is None or rsi14 < 72.0)
+    )
+    stretch_cap = 1.40 if breakout_favored else 0.65
+
+    if rsi14 is None:
+        mom_state = "flat"
+        mom_detail = f"RSI warming up; {atr_dist_ema20:+.2f}×ATR vs EMA20"
+    elif 38.0 <= rsi14 < (72.0 if breakout_favored else 70.0) and -0.35 <= atr_dist_ema20 <= stretch_cap:
+        mom_state = "bull"
+        mom_detail = f"RSI {rsi14:.1f} (actionable) · {atr_dist_ema20:+.2f}×ATR vs EMA20"
+    elif rsi14 >= 70.0 or atr_dist_ema20 > stretch_cap:
+        mom_state = "flat"
+        mom_detail = f"RSI {rsi14:.1f} · {atr_dist_ema20:+.2f}×ATR above EMA20 (stalk dip)"
+    else:
+        mom_state = "bear"
+        mom_detail = f"RSI {rsi14:.1f} ({_rsi_label(rsi14)}) · {atr_dist_ema20:+.2f}×ATR vs EMA20"
+    confluence.append({
+        "label": "5m RSI(14) & EMA20 stretch",
+        "state": mom_state,
+        "detail": mom_detail,
+    })
+
+    c_bull = bool(candle.get("bullish")) and (candle.get("upper_wick_pct") or 0) < 50
+    c_bear = (not candle.get("bullish")) and (candle.get("lower_wick_pct") or 0) < 50
+    confluence.append({
+        "label": "Latest 5m candle confirmation",
+        "state": "bull" if c_bull else ("bear" if c_bear else "flat"),
+        "detail": f"{candle.get('bias', '—')} ({fmt_usd(candle.get('close'))})",
+    })
+
+    spread_atr_pct = _r(REF_CFD_SPREAD_USD / atr14 * 100.0, 0)
+    if atr14 >= 120.0:
+        sp_state, sp_label, sp_badge = "bull", "Viable", "up"
+        sp_note = f"5m ATR {fmt_usd(atr14)} covers ~${REF_CFD_SPREAD_USD:.0f} CFD spread ({spread_atr_pct:.0f}% of ATR)"
+    elif atr14 >= 75.0:
+        sp_state, sp_label, sp_badge = "flat", "Tight / Caution", "flat"
+        sp_note = f"~${REF_CFD_SPREAD_USD:.0f} CFD spread eats {spread_atr_pct:.0f}% of 5m ATR ({fmt_usd(atr14)}) — prefer limit dip"
+    else:
+        sp_state, sp_label, sp_badge = "bear", "High Spread Drag", "down"
+        sp_note = f"5m ATR ({fmt_usd(atr14)}) is compressed vs ~${REF_CFD_SPREAD_USD:.0f} CFD spread ({spread_atr_pct:.0f}% of ATR)"
+    spread_check = {
+        "ref_spread_usd": REF_CFD_SPREAD_USD,
+        "atr14": _r(atr14, 2),
+        "atr_share_pct": spread_atr_pct,
+        "state": sp_state,
+        "label": sp_label,
+        "badge": sp_badge,
+        "note": sp_note,
+    }
+    confluence.append({
+        "label": "CFD spread vs 5m ATR viability",
+        "state": sp_state,
+        "detail": sp_note,
+    })
+
+    confluence_passed = sum(1 for c in confluence if c["state"] == "bull")
+
+    # --- 2. Dual BUY Playbook: Pullback Buy + Breakout Buy ---------------- #
+    # (A) Pullback Buy around 5m EMA(20)
+    if -0.35 <= atr_dist_ema20 <= 0.50:
+        pb_entry = price
+        pb_order = "Market / Near EMA20 Zone"
+        pb_zone_lo = ema20 - 0.20 * atr14
+        pb_zone_hi = ema20 + 0.45 * atr14
+        pb_trig = f"Price is inside the 5m EMA(20) support zone ({fmt_usd(pb_zone_lo)}–{fmt_usd(pb_zone_hi)}); confirm bullish hold."
+    elif atr_dist_ema20 > 0.50:
+        pb_entry = ema20 + 0.15 * atr14
+        pb_order = "Buy Limit (Dip to 5m EMA20)"
+        pb_zone_lo = ema20 - 0.15 * atr14
+        pb_zone_hi = ema20 + 0.30 * atr14
+        pb_trig = f"Wait for pullback into 5m EMA(20) zone ({fmt_usd(pb_zone_lo)}–{fmt_usd(pb_zone_hi)}) with bid defense."
+    else:
+        pb_entry = ema20 + 0.10 * atr14
+        pb_order = "Buy Stop / Reclaim 5m EMA20"
+        pb_zone_lo = ema20
+        pb_zone_hi = ema20 + 0.25 * atr14
+        pb_trig = f"Price is below 5m EMA(20); wait for a closed 5m candle reclaiming {fmt_usd(pb_entry)} before buying."
+
+    pb_struct_sl = swing_low_10 - 0.25 * atr14
+    pb_raw_dist = pb_entry - pb_struct_sl
+    if pb_raw_dist < 1.5 * atr14:
+        pb_sl_dist = 1.5 * atr14
+        pb_sl_basis = f"1.50× 5m ATR(14) volatility floor (10-bar low {fmt_usd(swing_low_10)} is tighter than 1.5×ATR)"
+    elif pb_raw_dist > 2.2 * atr14:
+        pb_sl_dist = 2.2 * atr14
+        pb_sl_basis = f"2.20× 5m ATR(14) max stop cap (10-bar low {fmt_usd(swing_low_10)} is wide)"
+    else:
+        pb_sl_dist = pb_raw_dist
+        pb_sl_basis = f"Below 10-bar swing low ({fmt_usd(swing_low_10)}) minus 0.25×ATR buffer"
+
+    pullback_plan = _build_manual_plan(
+        key="pullback",
+        side="BUY",
+        label="Pullback Buy (5m EMA20 Support)",
+        order_type=pb_order,
+        entry=pb_entry,
+        zone_low=pb_zone_lo,
+        zone_high=pb_zone_hi,
+        sl_dist=pb_sl_dist,
+        sl_basis=pb_sl_basis,
+        trigger_note=pb_trig,
+        spot_price=price,
+        atr14=atr14,
+    )
+
+    # (B) Breakout Buy above prior 20-bar high
+    bo_trigger_lvl = prior_high_20 + 0.10 * atr14
+    if bo_trigger_lvl <= price <= bo_trigger_lvl + 0.50 * atr14:
+        bo_entry = price
+        bo_order = "Market / Active 20-Bar Breakout"
+        bo_trig = f"Breaking above prior 20-bar high ({fmt_usd(prior_high_20)}); require 5m close holding above {fmt_usd(prior_high_20)}."
+    elif price > bo_trigger_lvl + 0.50 * atr14:
+        bo_entry = bo_trigger_lvl
+        bo_order = "Buy Limit (Breakout Retest)"
+        bo_trig = f"Already extended above {fmt_usd(prior_high_20)}; wait for retest of {fmt_usd(bo_trigger_lvl)} support."
+    else:
+        bo_entry = bo_trigger_lvl
+        bo_order = "Buy Stop / 5m Close > 20-Bar High"
+        bo_trig = f"Enter only on a decisive 5m push & close above 20-bar high {fmt_usd(prior_high_20)} (+0.10×ATR buffer)."
+
+    bo_struct_anchor = max(ema20 - 0.25 * atr14, recent5_low - 0.20 * atr14)
+    bo_raw_dist = bo_entry - bo_struct_anchor
+    if bo_raw_dist < 1.5 * atr14:
+        bo_sl_dist = 1.5 * atr14
+        bo_sl_basis = f"1.50× 5m ATR(14) breakout stop floor (5-bar low {fmt_usd(recent5_low)})"
+    elif bo_raw_dist > 2.0 * atr14:
+        bo_sl_dist = 2.0 * atr14
+        bo_sl_basis = f"2.00× 5m ATR(14) breakout stop cap (EMA20 {fmt_usd(ema20)})"
+    else:
+        bo_sl_dist = bo_raw_dist
+        bo_sl_basis = f"Below 5-bar breakout structure / EMA20 ({fmt_usd(bo_struct_anchor)})"
+
+    breakout_plan = _build_manual_plan(
+        key="breakout",
+        side="BUY",
+        label="Breakout Buy (20-Bar High)",
+        order_type=bo_order,
+        entry=bo_entry,
+        zone_low=prior_high_20,
+        zone_high=prior_high_20 + 0.20 * atr14,
+        sl_dist=bo_sl_dist,
+        sl_basis=bo_sl_basis,
+        trigger_note=bo_trig,
+        spot_price=price,
+        atr14=atr14,
+    )
+
+    # Choose primary BUY plan
+    recommended_key = "breakout" if breakout_favored else "pullback"
+    recommended = breakout_plan if recommended_key == "breakout" else pullback_plan
+    alternate = pullback_plan if recommended_key == "breakout" else breakout_plan
+
+    # --- 3. Bearish / Short awareness (secondary reference when bearish) -- #
+    short_active = (
+        (score_5m <= -20 and (htf_bear or htf_hard_bear or not htf_rows))
+        or (htf_hard_bear and score_5m < 20)
+    )
+    if range_pos_pct <= 18.0 and score_5m <= -20 and (rsi14 is None or rsi14 > 28.0):
+        sh_lvl = prior_low_20 - 0.10 * atr14
+        sh_entry = price if (sh_lvl - 0.50 * atr14 <= price <= sh_lvl) else sh_lvl
+        sh_order = "Sell Stop / 5m Close < 20-Bar Low"
+        sh_zone_lo, sh_zone_hi = prior_low_20 - 0.20 * atr14, prior_low_20
+        sh_trig = f"Bearish breakdown below 20-bar low ({fmt_usd(prior_low_20)})."
+        sh_anchor = min(ema20 + 0.25 * atr14, recent5_high + 0.20 * atr14)
+    else:
+        if -0.35 <= atr_dist_ema20 <= 0.35:
+            sh_entry = price
+            sh_order = "Market / Near EMA20 Rejection"
+        elif atr_dist_ema20 < -0.35:
+            sh_entry = ema20 - 0.15 * atr14
+            sh_order = "Sell Limit (Rally to 5m EMA20)"
+        else:
+            sh_entry = ema20 - 0.10 * atr14
+            sh_order = "Sell Stop (Break Back < 5m EMA20)"
+        sh_zone_lo, sh_zone_hi = ema20 - 0.25 * atr14, ema20 + 0.15 * atr14
+        sh_trig = f"Bearish trend rejection near 5m EMA(20) ({fmt_usd(ema20)})."
+        sh_anchor = swing_high_10 + 0.25 * atr14
+
+    sh_raw_dist = sh_anchor - sh_entry
+    sh_sl_dist = max(1.5 * atr14, min(2.2 * atr14, sh_raw_dist))
+    sh_basis = f"Above 10-bar swing high ({fmt_usd(swing_high_10)}) + 0.25×ATR (1.5–2.2×ATR)"
+    sell_plan = _build_manual_plan(
+        key="short",
+        side="SELL",
+        label="5m SELL (Short) Reference",
+        order_type=sh_order,
+        entry=sh_entry,
+        zone_low=sh_zone_lo,
+        zone_high=sh_zone_hi,
+        sl_dist=sh_sl_dist,
+        sl_basis=sh_basis,
+        trigger_note=sh_trig,
+        spot_price=price,
+        atr14=atr14,
+    )
+    sell_plan["active"] = bool(short_active)
+
+    # --- 4. Traffic-light readiness verdict for manual 5m BUY ------------- #
+    if short_active:
+        status = "STAND ASIDE — BEARISH"
+        status_badge = "down-strong" if (score_5m <= -35 and (htf_bear or htf_hard_bear)) else "down"
+        reclaim_ref = max(ema20, ema50) if ema50 is not None else ema20
+        headline = "Bearish 5m / HTF pressure — avoid forcing manual longs"
+        action_note = (
+            f"Wait for 5m to reclaim {fmt_usd(reclaim_ref)} before buying. "
+            f"Bearish 5m SELL reference is shown below if trading both sides."
+        )
+    elif score_5m >= 20 and atr14 < 75.0:
+        status = "CAUTION — TIGHT ATR"
+        status_badge = "flat"
+        headline = "5m range compressed vs CFD spread — wait for volatility expansion"
+        action_note = (
+            f"5m ATR(14) is {fmt_usd(atr14)}, so ~${REF_CFD_SPREAD_USD:.0f} spread "
+            f"consumes a large share of 1R. Prefer limit dips or higher timeframe."
+        )
+    elif score_5m >= 20 and (
+        (rsi14 is not None and rsi14 >= (72.0 if recommended_key == "breakout" else 70.0))
+        or (recommended_key == "pullback" and atr_dist_ema20 > 0.65)
+        or (recommended_key == "breakout" and price > prior_high_20 + 0.50 * atr14)
+    ):
+        status = "WAIT FOR PULLBACK"
+        status_badge = "flat"
+        headline = "5m uptrend intact, but price is stretched — wait for dip"
+        action_note = (
+            f"Do not chase market at {fmt_usd(price)}. Stalk a pullback toward "
+            f"{fmt_usd(pullback_plan['entry'])} (EMA20 zone) for cleaner R:R."
+        )
+    elif score_5m >= 20 and not htf_hard_bear and (
+        (recommended_key == "pullback" and -0.35 <= atr_dist_ema20 <= 0.65 and (rsi14 is None or 38.0 <= rsi14 < 70.0))
+        or (recommended_key == "breakout" and prior_high_20 - 0.25 * atr14 <= price <= prior_high_20 + 0.50 * atr14 and (rsi14 is None or rsi14 < 72.0))
+    ):
+        status = "BUY READY"
+        status_badge = "up-strong" if confluence_passed >= 4 else "up"
+        if recommended_key == "breakout":
+            headline = "5m Breakout Buy setup aligned near 20-bar high"
+        else:
+            headline = "5m Pullback Buy setup aligned near EMA(20) support"
+        action_note = (
+            f"Place SL at {fmt_usd(recommended['sl'])} immediately on entry, "
+            f"lock SL to breakeven ({fmt_usd(recommended['entry'])}) at TP1 {fmt_usd(recommended['tp1'])} (+1.5R), "
+            f"and trail/hold runner for TP2 {fmt_usd(recommended['tp2'])} (+2.5R)."
+        )
+    else:
+        status = "WAIT FOR TRIGGER / RECLAIM"
+        status_badge = "flat"
+        if htf_bull and score_5m <= -20:
+            headline = "5m pulling back inside 15m/1h uptrend — wait for 5m reclaim"
+        else:
+            headline = "5m structure mixed / range-bound — wait for reclaim or breakout"
+        action_note = (
+            f"Wait for a closed 5m bar reclaiming EMA(20) ({fmt_usd(pullback_plan['entry'])}) "
+            f"or breaking 20-bar high ({fmt_usd(breakout_plan['entry'])})."
+        )
+
+    return {
+        "available": True,
+        "tf": "5m",
+        "tf_label": "5m",
+        "bars": n,
+        "min_bars": MANUAL_5M_MIN_BARS,
+        "last_bar_time": row_5m["last_bar_time"],
+        "source": row_5m.get("source", "live"),
+        "price": _r(price, 2),
+        "ema20": _r(ema20, 2),
+        "ema50": _r(ema50, 2),
+        "ema200": _r(ema200, 2),
+        "rsi14": _r(rsi14, 1),
+        "atr14": _r(atr14, 2),
+        "high_20": _r(high_20, 2),
+        "low_20": _r(low_20, 2),
+        "swing_low_10": _r(swing_low_10, 2),
+        "swing_high_10": _r(swing_high_10, 2),
+        "score_5m": score_5m,
+        "status": status,
+        "status_badge": status_badge,
+        "headline": headline,
+        "action_note": action_note,
+        "recommended_key": recommended_key,
+        "recommended": recommended,
+        "alternate": alternate,
+        "pullback": pullback_plan,
+        "breakout": breakout_plan,
+        "sell_reference": sell_plan,
+        "confluence": confluence,
+        "confluence_passed": confluence_passed,
+        "confluence_total": len(confluence),
+        "spread_check": spread_check,
+    }
+
+
+# --------------------------------------------------------------------------- #
 # main view builder
 # --------------------------------------------------------------------------- #
 def build(*, tf: str | None = None,
@@ -1349,6 +1892,7 @@ def build(*, tf: str | None = None,
     window_1h = next((w for w in windows if w["label"] == "1H"), None)
     sessions = compute_sessions(bars_by_tf.get("1h") or []) if rows else []
     mtf = summarize_mtf(rows, failed)
+    manual_5m = compute_manual_5m_guide(bars_by_tf.get("5m"), by_tf)
     stamp = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d %H:%M:%S UTC")
 
     # Latest spot reference prefers shortest loaded timeframe (most recent close)
@@ -1379,5 +1923,6 @@ def build(*, tf: str | None = None,
         "windows": windows,
         "sessions": sessions,
         "mtf": mtf,
+        "manual_5m": manual_5m,
         "generated_at": stamp,
     }

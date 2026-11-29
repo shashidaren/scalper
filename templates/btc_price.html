@@ -187,6 +187,152 @@
       border-radius: 2px;
       transform: translateX(-50%);
     }
+    .guide-banner {
+      background: rgba(15,23,42,0.65);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 0.9rem 1.1rem;
+      margin-bottom: 1rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+    .guide-banner.ready { border-color: rgba(34,197,94,0.45); background: rgba(34,197,94,0.08); }
+    .guide-banner.wait  { border-color: rgba(234,179,8,0.40); background: rgba(234,179,8,0.07); }
+    .guide-banner.avoid { border-color: rgba(239,68,68,0.45); background: rgba(239,68,68,0.09); }
+    .level-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 0.65rem;
+      margin-top: 0.75rem;
+    }
+    .level-box {
+      background: rgba(15,23,42,0.65);
+      border: 1px solid var(--border);
+      border-radius: 0.6rem;
+      padding: 0.65rem 0.75rem;
+    }
+    .level-box.entry { border-top: 3px solid var(--blue); }
+    .level-box.sl    { border-top: 3px solid var(--red); }
+    .level-box.tp1   { border-top: 3px solid #4ade80; }
+    .level-box.tp2   { border-top: 3px solid var(--green); }
+    .level-lbl {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      font-weight: 700;
+    }
+    .level-px {
+      font-size: 1.12rem;
+      font-weight: 700;
+      margin-top: 0.15rem;
+    }
+    .level-sub {
+      font-size: 0.73rem;
+      color: var(--muted);
+      margin-top: 0.2rem;
+      line-height: 1.35;
+    }
+    .ladder-wrap {
+      margin: 1rem 0 0.75rem;
+      padding: 0.6rem 0.75rem 0.5rem;
+      background: rgba(15,23,42,0.5);
+      border: 1px solid var(--border);
+      border-radius: 0.55rem;
+    }
+    .ladder-bar {
+      position: relative;
+      height: 10px;
+      border-radius: 9999px;
+      background: linear-gradient(90deg, rgba(239,68,68,0.35) 0%, rgba(59,130,246,0.35) 38%, rgba(34,197,94,0.45) 100%);
+      margin: 0.55rem 0 0.45rem;
+    }
+    .ladder-pin {
+      position: absolute;
+      top: -4px;
+      width: 4px;
+      height: 18px;
+      border-radius: 2px;
+      transform: translateX(-50%);
+    }
+    .ladder-pin.sl    { background: var(--red); }
+    .ladder-pin.entry { background: #60a5fa; }
+    .ladder-pin.tp1   { background: #86efac; }
+    .ladder-pin.tp2   { background: var(--green); }
+    .ladder-pin.spot  {
+      top: -6px;
+      width: 10px;
+      height: 22px;
+      border-radius: 9999px;
+      background: var(--text);
+      border: 2px solid #0f172a;
+      z-index: 2;
+    }
+    .alt-box {
+      margin-top: 0.85rem;
+      padding: 0.65rem 0.8rem;
+      background: rgba(15,23,42,0.48);
+      border: 1px dashed var(--border);
+      border-radius: 0.55rem;
+      font-size: 0.8rem;
+    }
+    .short-box {
+      margin-top: 0.9rem;
+      padding: 0.75rem 0.85rem;
+      background: rgba(239,68,68,0.10);
+      border: 1px solid rgba(239,68,68,0.42);
+      border-radius: 0.6rem;
+      font-size: 0.8rem;
+    }
+    .calc-box {
+      margin-top: 0.95rem;
+      padding: 0.8rem 0.9rem;
+      background: rgba(15,23,42,0.58);
+      border: 1px solid var(--border);
+      border-radius: 0.6rem;
+    }
+    .calc-controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+      gap: 0.55rem;
+      margin: 0.55rem 0;
+    }
+    .calc-field label {
+      display: block;
+      font-size: 0.7rem;
+      color: var(--muted);
+      font-weight: 600;
+      margin-bottom: 0.2rem;
+    }
+    .calc-field input {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 0.4rem;
+      padding: 0.32rem 0.5rem;
+      font-size: 0.82rem;
+      font-family: ui-monospace, monospace;
+    }
+    .mini-btn {
+      background: rgba(148,163,184,0.12);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 9999px;
+      padding: 0.18rem 0.55rem;
+      font-size: 0.72rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mini-btn:hover { color: var(--text); border-color: rgba(59,130,246,0.6); }
+    .mini-btn.active {
+      background: rgba(59,130,246,0.22);
+      color: #93c5fd;
+      border-color: rgba(59,130,246,0.65);
+    }
   </style>
 </head>
 <body>
@@ -327,6 +473,404 @@
       <div class="note">{{ m.summary }}</div>
     </div>
   </div>
+
+  <!-- 5-Minute Manual Trade Guide (BUY / TP / SL Playbook) -->
+  {% if btc.manual_5m is defined and btc.manual_5m %}
+  {% set g = btc.manual_5m %}
+  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.5rem;margin:1.5rem 0 0.75rem">
+    <h2 class="section-title" style="margin:0">5m Manual Trade Guide — Possible BUY, TP &amp; SL</h2>
+    <div style="font-size:0.78rem;color:var(--muted)">
+      {% if g.available %}
+      5m bar: <span class="mono">{{ g.last_bar_time }}</span> ({{ g.source }})
+      {% if btc.tf != '5m' %}
+      &nbsp;&bull;&nbsp; <a class="tf-link" href="/btc?tf=5m">Focus 5m Chart &rarr;</a>
+      {% endif %}
+      {% endif %}
+    </div>
+  </div>
+
+  {% if not g.available %}
+  <div class="card" style="margin-bottom:1.5rem">
+    <h2>{{ g.headline }}</h2>
+    <div style="color:var(--muted);font-size:0.86rem">{{ g.reason }}</div>
+  </div>
+  {% else %}
+  {% set rec = g.recommended %}
+  {% set alt = g.alternate %}
+  {% set sr = g.sell_reference %}
+  {% set banner_cls = 'ready' if g.status == 'BUY READY' else ('avoid' if 'BEARISH' in g.status else 'wait') %}
+
+  <div class="guide-banner {{ banner_cls }}">
+    <div style="max-width:740px">
+      <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap">
+        <span class="dir-badge {{ g.status_badge }}">{{ g.status }}</span>
+        <strong style="font-size:0.95rem">{{ g.headline }}</strong>
+      </div>
+      <div style="color:var(--muted);font-size:0.83rem;margin-top:0.35rem">{{ g.action_note }}</div>
+    </div>
+    <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center">
+      <span class="dir-badge {{ 'up' if g.confluence_passed >= 4 else ('flat' if g.confluence_passed >= 2 else 'down') }}">
+        Confluence {{ g.confluence_passed }}/{{ g.confluence_total }}
+      </span>
+      <span class="dir-badge {{ g.spread_check.badge }}">
+        Spread: {{ g.spread_check.label }}
+      </span>
+    </div>
+  </div>
+
+  <div class="two-col" style="margin-bottom:1.5rem">
+    <!-- Left: Primary + Alternate 5m BUY Playbook -->
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.4rem">
+        <h2 style="margin-bottom:0">
+          Primary 5m Setup: {{ rec.label }}
+        </h2>
+        <span class="vol-chip" style="margin-left:0;color:#93c5fd;border-color:rgba(59,130,246,0.45)">
+          {{ rec.order_type }}
+        </span>
+      </div>
+
+      <div class="level-grid">
+        <div class="level-box entry">
+          <div class="level-lbl">Possible BUY (Entry)</div>
+          <div class="level-px mono">{{ rec.entry|usd }}</div>
+          <div class="level-sub mono">
+            Zone: {{ rec.zone_low|usd }} – {{ rec.zone_high|usd }}<br/>
+            {% if rec.near_entry %}
+            <span style="color:#93c5fd">Near 5m spot ({{ g.price|usd }})</span>
+            {% else %}
+            vs Spot: {{ rec.to_entry_abs|usd_signed }} ({{ "%+.2f"|format(rec.to_entry_pct) }}%)
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="level-box sl">
+          <div class="level-lbl">Stop Loss (SL &bull; 1R)</div>
+          <div class="level-px mono negative">{{ rec.sl|usd }}</div>
+          <div class="level-sub mono">
+            -{{ rec.sl_dist|usd }} (-{{ "%.2f"|format(rec.sl_pct) }}%)<br/>
+            {% if rec.sl_atr_mult is not none %}{{ "%.2f"|format(rec.sl_atr_mult) }}&times; 5m ATR(14){% endif %}
+          </div>
+        </div>
+
+        <div class="level-box tp1">
+          <div class="level-lbl">Take Profit 1 (1.5R + BE)</div>
+          <div class="level-px mono positive">{{ rec.tp1|usd }}</div>
+          <div class="level-sub mono">
+            +{{ rec.tp1_dist|usd }} (+{{ "%.2f"|format(rec.tp1_pct) }}%)<br/>
+            Partial &amp; move SL &rarr; {{ rec.entry|usd }}
+          </div>
+        </div>
+
+        <div class="level-box tp2">
+          <div class="level-lbl">Take Profit 2 (2.5R)</div>
+          <div class="level-px mono positive">{{ rec.tp2|usd }}</div>
+          <div class="level-sub mono">
+            +{{ rec.tp2_dist|usd }} (+{{ "%.2f"|format(rec.tp2_pct) }}%)<br/>
+            Reward : Risk = 2.5 : 1
+          </div>
+        </div>
+      </div>
+
+      <!-- Visual 5m SL -> Entry -> TP1 -> TP2 Ladder -->
+      <div class="ladder-wrap">
+        <div style="display:flex;justify-content:space-between;font-size:0.73rem;color:var(--muted)">
+          <span>SL <strong class="negative mono">{{ rec.sl|usd }}</strong></span>
+          <span>5m Spot <strong class="mono" style="color:var(--text)">{{ g.price|usd }}</strong></span>
+          <span>TP2 <strong class="positive mono">{{ rec.tp2|usd }}</strong></span>
+        </div>
+        <div class="ladder-bar">
+          <div class="ladder-pin sl" style="left:{{ rec.ladder.sl_pct }}%" title="SL {{ rec.sl|usd }}"></div>
+          <div class="ladder-pin entry" style="left:{{ rec.ladder.entry_pct }}%" title="Entry {{ rec.entry|usd }}"></div>
+          <div class="ladder-pin tp1" style="left:{{ rec.ladder.tp1_pct }}%" title="TP1 {{ rec.tp1|usd }}"></div>
+          <div class="ladder-pin tp2" style="left:{{ rec.ladder.tp2_pct }}%" title="TP2 {{ rec.tp2|usd }}"></div>
+          <div class="ladder-pin spot" style="left:{{ rec.ladder.spot_pct }}%" title="Current 5m Close {{ g.price|usd }}"></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:0.71rem;color:var(--muted)">
+          <span>Red = SL &bull; Blue = Entry &bull; White = Current 5m Price</span>
+          <span>1R milestone: {{ rec.be_trigger|usd }}</span>
+        </div>
+      </div>
+
+      <div style="margin-top:0.65rem">
+        <div class="metric">
+          <span class="k">Entry trigger</span>
+          <span class="v" style="font-weight:500">{{ rec.trigger_note }}</span>
+        </div>
+        <div class="metric">
+          <span class="k">Stop-loss basis</span>
+          <span class="v" style="font-weight:500">{{ rec.sl_basis }}</span>
+        </div>
+        <div class="metric">
+          <span class="k">5m structure anchors</span>
+          <span class="v mono">
+            EMA20 {{ g.ema20|usd }} &bull; 10b Low {{ g.swing_low_10|usd }} &bull; 20b High {{ g.high_20|usd }}
+          </span>
+        </div>
+      </div>
+
+      <!-- Alternate BUY Playbook -->
+      {% if alt %}
+      <div class="alt-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.4rem">
+          <div>
+            <strong style="color:var(--text)">Alternate 5m BUY Plan — {{ alt.label }}</strong>
+            <span style="color:var(--muted)">({{ alt.order_type }})</span>
+          </div>
+          <div style="display:flex;gap:0.35rem;flex-wrap:wrap">
+            <button type="button" class="mini-btn" data-select-plan="{{ alt.key }}">Size in Calculator</button>
+            <button type="button" class="mini-btn" id="copy-5m-levels-btn">Copy Primary Levels</button>
+          </div>
+        </div>
+        <div class="mono" style="margin-top:0.35rem;color:var(--muted);font-size:0.77rem">
+          Entry <strong style="color:var(--text)">{{ alt.entry|usd }}</strong> &nbsp;&bull;&nbsp;
+          SL <strong class="negative">{{ alt.sl|usd }}</strong> (-{{ alt.sl_dist|usd }}) &nbsp;&bull;&nbsp;
+          TP1 <strong class="positive">{{ alt.tp1|usd }}</strong> (1.5R/BE) &nbsp;&bull;&nbsp;
+          TP2 <strong class="positive">{{ alt.tp2|usd }}</strong> (2.5R)
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- Secondary Bearish / Short Reference when 5m + HTF are bearish -->
+      {% if sr and sr.active %}
+      <div class="short-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.4rem">
+          <div>
+            <strong class="negative">Bearish Regime — {{ sr.label }}</strong>
+            <span style="color:var(--muted)">({{ sr.order_type }})</span>
+          </div>
+          <button type="button" class="mini-btn" data-select-plan="short">Size Short in Calculator</button>
+        </div>
+        <div class="mono" style="margin-top:0.35rem;font-size:0.78rem">
+          Possible SELL <strong style="color:var(--text)">{{ sr.entry|usd }}</strong> &nbsp;&bull;&nbsp;
+          SL <strong class="negative">{{ sr.sl|usd }}</strong> (+{{ sr.sl_dist|usd }}) &nbsp;&bull;&nbsp;
+          TP1 <strong class="positive">{{ sr.tp1|usd }}</strong> (1.5R/BE) &nbsp;&bull;&nbsp;
+          TP2 <strong class="positive">{{ sr.tp2|usd }}</strong> (2.5R)
+        </div>
+        <div style="color:var(--muted);font-size:0.74rem;margin-top:0.25rem">{{ sr.trigger_note }}</div>
+      </div>
+      {% endif %}
+
+      <div class="note">
+        Manual reference only from public BTC-USD 5m candles. Verify live broker Bid/Ask before placing any manual order.
+      </div>
+    </div>
+
+    <!-- Right: 5m Confluence Checklist + Spread Check + $ Risk Calculator -->
+    <div class="card">
+      <h2>5m + MTF Confluence Checklist ({{ g.confluence_passed }}/{{ g.confluence_total }} Bullish)</h2>
+      {% for item in g.confluence %}
+      <div class="factor">
+        <span><span class="dot {{ item.state }}"></span>{{ item.label }}</span>
+        <span class="mono" style="color:var(--muted);text-align:right">{{ item.detail }}</span>
+      </div>
+      {% endfor %}
+
+      <!-- Manual Position Size & Spread-Adjusted $ Risk Calculator -->
+      <div class="calc-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.4rem">
+          <h2 style="margin-bottom:0">Manual Position Size &amp; $ Risk Preview</h2>
+          <div style="display:flex;gap:0.3rem;flex-wrap:wrap" id="calc-plan-tabs">
+            <button type="button" class="mini-btn {% if g.recommended_key == 'pullback' %}active{% endif %}" data-select-plan="pullback">Pullback Buy</button>
+            <button type="button" class="mini-btn {% if g.recommended_key == 'breakout' %}active{% endif %}" data-select-plan="breakout">Breakout Buy</button>
+            {% if sr and sr.active %}
+            <button type="button" class="mini-btn" data-select-plan="short">Short Ref</button>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="calc-controls">
+          <div class="calc-field">
+            <label for="calc-lot-input">Size (BTC / XM Lots)</label>
+            <input id="calc-lot-input" type="number" min="0.01" max="100" step="0.01" value="{{ '%.2f'|format(rec.sizing.lot_size) }}" />
+          </div>
+          <div class="calc-field">
+            <label for="calc-spread-input">Broker Spread ($)</label>
+            <input id="calc-spread-input" type="number" min="0" max="500" step="5" value="{{ '%.0f'|format(rec.sizing.ref_spread_usd) }}" />
+          </div>
+          <div class="calc-field">
+            <label for="calc-budget-input">Max Risk Budget ($)</label>
+            <input id="calc-budget-input" type="number" min="1" max="10000" step="1" value="{{ '%.0f'|format(rec.sizing.max_risk_budget_usd) }}" />
+          </div>
+        </div>
+
+        <div style="display:flex;gap:0.35rem;flex-wrap:wrap;align-items:center;margin-bottom:0.55rem">
+          <span style="font-size:0.72rem;color:var(--muted)">Spread presets:</span>
+          <button type="button" class="mini-btn" data-spread-preset="40">XM CFD ~$40</button>
+          <button type="button" class="mini-btn" data-spread-preset="15">Tight ~$15</button>
+          <button type="button" class="mini-btn" data-spread-preset="0">Spot $0</button>
+        </div>
+
+        <div class="metric">
+          <span class="k">Selected setup (<span id="calc-plan-name">{{ rec.label }}</span>)</span>
+          <span class="v mono" id="calc-plan-levels">
+            {{ rec.side }} {{ rec.entry|usd }} &bull; SL {{ rec.sl|usd }}
+          </span>
+        </div>
+        <div class="metric">
+          <span class="k">Gross 1R risk / TP1 / TP2</span>
+          <span class="v mono" id="calc-gross-row">
+            <span class="negative">-{{ rec.sizing.gross_risk_usd|usd }}</span> /
+            <span class="positive">+{{ rec.sizing.gross_tp1_usd|usd }}</span> /
+            <span class="positive">+{{ rec.sizing.gross_tp2_usd|usd }}</span>
+          </span>
+        </div>
+        <div class="metric">
+          <span class="k">Est. spread drag</span>
+          <span class="v mono" id="calc-spread-row">
+            {{ rec.sizing.spread_cost_usd|usd }} ({{ "%.2f"|format(rec.sizing.spread_r) }}R of stop)
+          </span>
+        </div>
+        <div class="metric">
+          <span class="k">Net risk / Net TP1 / Net TP2 (after spread)</span>
+          <span class="v mono" id="calc-net-row">
+            <span class="negative">-{{ rec.sizing.net_risk_usd|usd }}</span> /
+            <span class="{% if rec.sizing.net_tp1_usd >= 0 %}positive{% else %}negative{% endif %}">{{ rec.sizing.net_tp1_usd|usd_signed }}</span> /
+            <span class="{% if rec.sizing.net_tp2_usd >= 0 %}positive{% else %}negative{% endif %}">{{ rec.sizing.net_tp2_usd|usd_signed }}</span>
+            ({{ "%.2f"|format(rec.sizing.net_tp2_rr) }} : 1)
+          </span>
+        </div>
+        <div class="metric">
+          <span class="k">Suggested max size for risk budget</span>
+          <span class="v mono" id="calc-max-lots">
+            {{ "%.2f"|format(rec.sizing.suggested_max_lots) }} BTC (lots)
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script id="btc-manual-5m-data" type="application/json">{{ {"recommended_key": g.recommended_key, "pullback": g.pullback, "breakout": g.breakout, "short": g.sell_reference}|tojson }}</script>
+  <script>
+    (function () {
+      var dataEl = document.getElementById("btc-manual-5m-data");
+      if (!dataEl) return;
+      var payload = {};
+      try { payload = JSON.parse(dataEl.textContent || "{}"); } catch (e) { return; }
+      var activeKey = payload.recommended_key || "pullback";
+      var lotIn = document.getElementById("calc-lot-input");
+      var spreadIn = document.getElementById("calc-spread-input");
+      var budgetIn = document.getElementById("calc-budget-input");
+      var STORAGE_KEY = "scalper_btc_manual_5m_v1";
+
+      try {
+        var saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || "null");
+        if (saved) {
+          if (saved.lot > 0 && lotIn) lotIn.value = saved.lot;
+          if (saved.spread >= 0 && spreadIn) spreadIn.value = saved.spread;
+          if (saved.budget > 0 && budgetIn) budgetIn.value = saved.budget;
+          if (saved.key && payload[saved.key]) activeKey = saved.key;
+        }
+      } catch (e) {}
+
+      function fmtUsd(v, signed) {
+        var n = Number(v);
+        if (!isFinite(n)) return "—";
+        var abs = Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (!signed) return "$" + abs;
+        if (n === 0) return "$0.00";
+        return (n > 0 ? "+$" : "-$") + abs;
+      }
+
+      function render() {
+        var p = payload[activeKey] || payload.pullback;
+        if (!p) return;
+        var lot = Math.max(0.001, parseFloat(lotIn && lotIn.value) || 0.01);
+        var spread = Math.max(0, parseFloat(spreadIn && spreadIn.value) || 0);
+        var budget = Math.max(0.1, parseFloat(budgetIn && budgetIn.value) || 5);
+
+        try {
+          sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ key: activeKey, lot: lot, spread: spread, budget: budget }));
+        } catch (e) {}
+
+        var tabs = document.querySelectorAll("[data-select-plan]");
+        for (var i = 0; i < tabs.length; i++) {
+          var k = tabs[i].getAttribute("data-select-plan");
+          if (tabs[i].parentElement && tabs[i].parentElement.id === "calc-plan-tabs") {
+            tabs[i].classList.toggle("active", k === activeKey);
+          }
+        }
+
+        var grossRisk = p.sl_dist * lot;
+        var grossTp1 = p.tp1_dist * lot;
+        var grossTp2 = p.tp2_dist * lot;
+        var spreadCost = spread * lot;
+        var spreadR = p.sl_dist > 0 ? (spread / p.sl_dist) : 0;
+        var effRiskPts = p.sl_dist + spread;
+        var netRisk = effRiskPts * lot;
+        var netTp1 = (p.tp1_dist - spread) * lot;
+        var netTp2 = (p.tp2_dist - spread) * lot;
+        var netRr = effRiskPts > 0 ? Math.max(0, p.tp2_dist - spread) / effRiskPts : 0;
+        var maxLots = effRiskPts > 0 ? Math.floor((budget / effRiskPts) * 100) / 100 : 0;
+
+        var elName = document.getElementById("calc-plan-name");
+        var elLvls = document.getElementById("calc-plan-levels");
+        var elGross = document.getElementById("calc-gross-row");
+        var elSpread = document.getElementById("calc-spread-row");
+        var elNet = document.getElementById("calc-net-row");
+        var elMax = document.getElementById("calc-max-lots");
+
+        if (elName) elName.textContent = p.label;
+        if (elLvls) elLvls.textContent = p.side + " " + fmtUsd(p.entry, false) + " • SL " + fmtUsd(p.sl, false);
+        if (elGross) {
+          elGross.innerHTML =
+            '<span class="negative">-' + fmtUsd(grossRisk, false) + '</span> / ' +
+            '<span class="positive">+' + fmtUsd(grossTp1, false) + '</span> / ' +
+            '<span class="positive">+' + fmtUsd(grossTp2, false) + '</span>';
+        }
+        if (elSpread) {
+          elSpread.textContent = fmtUsd(spreadCost, false) + " (" + spreadR.toFixed(2) + "R of stop)";
+        }
+        if (elNet) {
+          var c1 = netTp1 >= 0 ? "positive" : "negative";
+          var c2 = netTp2 >= 0 ? "positive" : "negative";
+          elNet.innerHTML =
+            '<span class="negative">-' + fmtUsd(netRisk, false) + '</span> / ' +
+            '<span class="' + c1 + '">' + fmtUsd(netTp1, true) + '</span> / ' +
+            '<span class="' + c2 + '">' + fmtUsd(netTp2, true) + '</span> (' + netRr.toFixed(2) + ' : 1)';
+        }
+        if (elMax) {
+          elMax.textContent = maxLots.toFixed(2) + " BTC (lots) for " + fmtUsd(budget, false) + " max risk";
+        }
+      }
+
+      document.addEventListener("click", function (ev) {
+        var t = ev.target;
+        if (!t) return;
+        var planKey = t.getAttribute("data-select-plan");
+        if (planKey && payload[planKey]) {
+          activeKey = planKey;
+          render();
+          return;
+        }
+        var sp = t.getAttribute("data-spread-preset");
+        if (sp !== null && spreadIn) {
+          spreadIn.value = sp;
+          render();
+          return;
+        }
+        if (t.id === "copy-5m-levels-btn") {
+          var rec = payload[payload.recommended_key || "pullback"];
+          if (rec && navigator.clipboard) {
+            var txt = "BTC-USD 5m " + rec.side + " (" + rec.label + ") | Entry: " + fmtUsd(rec.entry, false) +
+              " | SL: " + fmtUsd(rec.sl, false) + " | TP1 (1.5R/BE): " + fmtUsd(rec.tp1, false) +
+              " | TP2 (2.5R): " + fmtUsd(rec.tp2, false);
+            navigator.clipboard.writeText(txt).then(function () {
+              t.textContent = "Copied!";
+              setTimeout(function () { t.textContent = "Copy Primary Levels"; }, 1800);
+            });
+          }
+        }
+      });
+
+      if (lotIn) lotIn.addEventListener("input", render);
+      if (spreadIn) spreadIn.addEventListener("input", render);
+      if (budgetIn) budgetIn.addEventListener("input", render);
+      render();
+    })();
+  </script>
+  {% endif %}
+  {% endif %}
 
   <!-- Rolling Price Movement Windows -->
   {% if btc.windows %}
