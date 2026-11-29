@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{ title }} — Bitcoin Price Movements</title>
+  <meta http-equiv="refresh" content="60; url=/btc?tf={{ btc.tf }}" />
   {% include "_style.html" %}
   <style>
     .mono { font-family: ui-monospace, monospace; }
@@ -152,6 +153,40 @@
     .tf-link:hover { text-decoration: underline; }
     tr.focused-row { background: rgba(59,130,246,0.10); }
     .note { color: var(--muted); font-size: 0.78rem; margin-top: 0.55rem; }
+    .vol-chip {
+      display: inline-block;
+      padding: 0.1rem 0.45rem;
+      border-radius: 9999px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      margin-left: 0.35rem;
+    }
+    .vol-chip.expanding { border-color: rgba(234,179,8,0.55); color: var(--yellow); background: rgba(234,179,8,0.12); }
+    .vol-chip.compressed { border-color: rgba(59,130,246,0.55); color: #93c5fd; background: rgba(59,130,246,0.12); }
+    .range-track {
+      position: relative;
+      height: 8px;
+      border-radius: 9999px;
+      background: rgba(148,163,184,0.18);
+      margin: 0.45rem 0 0.3rem;
+    }
+    .range-track .fill {
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      border-radius: 9999px;
+      background: linear-gradient(90deg, rgba(239,68,68,0.55), rgba(34,197,94,0.75));
+    }
+    .range-track .marker {
+      position: absolute;
+      top: -3px;
+      width: 3px;
+      height: 14px;
+      background: var(--text);
+      border-radius: 2px;
+      transform: translateX(-50%);
+    }
   </style>
 </head>
 <body>
@@ -160,7 +195,7 @@
   <h1>{{ title }} — Bitcoin Price Movements</h1>
   <p class="subtitle">
     Read-only BTC-USD price action, volatility &amp; multi-timeframe movement tracker &nbsp;&bull;&nbsp;
-    Refreshed: {{ btc.generated_at }}
+    Refreshed: {{ btc.generated_at }} &nbsp;&bull;&nbsp; Auto-refresh every 60s
   </p>
 
   <div class="portfolio-banner">
@@ -255,7 +290,11 @@
       <h2>24h Range &amp; Volatility</h2>
       {% if btc.window_24h %}
       <div class="value small mono">{{ btc.window_24h.low|usd }} – {{ btc.window_24h.high|usd }}</div>
-      <div style="color:var(--muted);font-size:0.84rem;margin-top:0.35rem">
+      <div class="range-track">
+        <div class="fill" style="width:{{ btc.window_24h.pos_pct }}%"></div>
+        <div class="marker" style="left:{{ btc.window_24h.pos_pct }}%"></div>
+      </div>
+      <div style="color:var(--muted);font-size:0.84rem;margin-top:0.25rem">
         Swing: <strong>{{ btc.window_24h.range_abs|usd }}</strong> ({{ "%.2f"|format(btc.window_24h.range_pct) }}%) &bull;
         Pos <strong>{{ "%.0f"|format(btc.window_24h.pos_pct) }}%</strong>
       </div>
@@ -269,6 +308,11 @@
         {{ f.tf_label }} ATR(14):
         <strong>{{ f.atr14|usd if f.atr14 is not none else "—" }}</strong>
         {% if f.atr_pct is not none %}({{ "%.2f"|format(f.atr_pct) }}%){% endif %}
+        {% if f.vol_regime %}
+        <span class="vol-chip {{ f.vol_regime|lower }}">
+          {{ f.vol_regime }}{% if f.vol_ratio is not none %} ({{ "%.2fx"|format(f.vol_ratio) }}){% endif %}
+        </span>
+        {% endif %}
       </div>
     </div>
 
@@ -524,6 +568,8 @@
             <th>Move ($)</th>
             <th>Move (%)</th>
             <th>Bar Range</th>
+            <th>vs ATR</th>
+            <th>Type</th>
             <th>Volume</th>
           </tr>
         </thead>
@@ -538,6 +584,8 @@
             <td class="{% if c.chg_abs >= 0 %}positive{% else %}negative{% endif %}">{{ c.chg_abs|usd_signed }}</td>
             <td class="{% if c.chg_pct >= 0 %}positive{% else %}negative{% endif %}">{{ "%+.2f"|format(c.chg_pct) }}%</td>
             <td style="color:var(--muted)">{{ c.range_abs|usd }} ({{ "%.2f"|format(c.range_pct) }}%)</td>
+            <td style="color:var(--muted)">{{ "%.2fx"|format(c.atr_mult) if c.atr_mult is not none else "—" }}</td>
+            <td><span class="dir-badge {{ c.candle_badge }}">{{ c.candle_type }}</span></td>
             <td style="color:var(--muted)">{{ "%.2f"|format(c.volume) if c.volume else "—" }}</td>
           </tr>
           {% endfor %}
@@ -549,7 +597,7 @@
   {% endif %}
 
   <footer>
-    {{ title }} — Bitcoin Price Movements &nbsp;&bull;&nbsp;
+    {{ title }} — Bitcoin Price Movements &nbsp;&bull;&nbsp; Auto-refresh 60s &nbsp;&bull;&nbsp;
     <a href="/" style="color:var(--blue)">Overview</a> &nbsp;&bull;&nbsp;
     <a href="/scalp" style="color:var(--blue)">Scalp</a> &nbsp;&bull;&nbsp;
     <a href="/readiness" style="color:var(--blue)">Readiness</a> &nbsp;&bull;&nbsp;

@@ -1,6 +1,6 @@
 # Dashboard Bitcoin-Only Price Movements Tab — 2026-11-29
 
-Read-only Bitcoin-only (`BTC-USD`) price-movement tab (`/btc`, `/api/btc`; legacy `/stocks` redirects `307` -> `/btc` and `/api/stocks` serves the same Bitcoin-only JSON) on the shared dashboard (`:8088` Gold, `:8089` BTC), replacing the previous `/stocks` multi-ticker view.
+Read-only Bitcoin-only (`BTC-USD`) price-movement tab (`/btc`, `/api/btc`; `/stocks` and `/bitcoin` redirect `307` -> `/btc`, and `/api/stocks` and `/api/bitcoin` serve the same Bitcoin-only JSON) on the shared dashboard (`:8088` Gold, `:8089` BTC), replacing the previous `/stocks` multi-ticker view.
 
 ## 1. Boundaries & Safety
 
@@ -11,16 +11,16 @@ Read-only Bitcoin-only (`BTC-USD`) price-movement tab (`/btc`, `/api/btc`; legac
 
 ## 2. Features (`btc_view.py`, `templates/btc_price.html`)
 
-- **Timeframes**: `5m`, `15m`, `1h` (default), `4h` (resampled from aligned `1h` UTC buckets or Kraken 4h), and `1D`, plus a manual `?refresh=1` cache bypass.
-- **Rolling Price Movement Windows**: `1H`, `4H`, `24H`, `7D`, `30D`, and `90D` showing `%` change, `$` move, `Low – High` swing range, and current position inside the range.
+- **Timeframes**: `5m`, `15m`, `1h` (default), `4h` (resampled from aligned `1h` UTC buckets or Kraken/Binance 4h), and `1D`, with 60s auto-refresh and manual `?refresh=1` cache bypass.
+- **Rolling Price Movement Windows**: `1H`, `4H`, `24H`, `7D`, `30D`, and `90D` showing `%` change, `$` move, `Low – High` swing range, visual 24h range track bar, and current position inside the range.
 - **UTC Trading Sessions (from `1h` bars)**: latest `Asia (00:00–08:00)`, `London/EU (08:00–13:00)`, `New York (13:00–21:00)`, and `Late/Roll (21:00–00:00)` price changes (`$` & `%`) and high–low ranges.
 - **Focused Timeframe Structure & Candle Anatomy**:
   - Pure-SVG trajectory chart (last 60 bars) with dashed yellow `EMA(20)` and dashed blue `EMA(50)` overlays.
-  - `EMA(20/50/200)`, Wilder `RSI(14)` with `[46, 54]` chop deadband, `ATR(14)` (`$` and `%`) + `1.5×ATR` / `2.0×ATR` distances, `RVOL` vs 20-bar mean, ATR-normalized `-100..+100` score, latest candle anatomy (body/wick proportions & bias), transparent factor checklist, and newest-first table of the last 12 candles.
+  - `EMA(20/50/200)`, Wilder `RSI(14)` with `[46, 54]` chop deadband, `ATR(14)` (`$` and `%`) + `1.5×ATR` / `2.0×ATR` distances + trailing-50-bar volatility regime (`Expanding` / `Normal` / `Compressed`), `RVOL` vs 20-bar mean, ATR-normalized `-100..+100` score, latest candle anatomy (body/wick proportions & bias), transparent factor checklist, and newest-first table of the last 12 candles with `vs ATR` (`×ATR`) and candle type tags (`Impulse ↑`, `Impulse ↓`, `Bullish`, `Bearish`, `Doji`).
 - **Multi-Timeframe Movement Matrix**: side-by-side comparison across `5m / 15m / 1h / 4h / 1D` with sparklines and overall alignment summary.
 - **Data Sources & Caching**:
   - Optional local viewer CSV override directory `data/btc_view/` (`BTC-USD_<tf>.csv` or `<tf>.csv`).
-  - Live public `BTC-USD` fetch via Yahoo Finance v8 chart JSON with Coinbase Exchange candles and Kraken public OHLC fallbacks, bounded 60s in-memory `BarCache` and bounded `ThreadPoolExecutor`.
+  - Live public `BTC-USD` fetch via Yahoo Finance v8 chart JSON with Coinbase Exchange candles, Kraken public OHLC, and Binance public market-data (`data-api.binance.vision`) fallbacks, bounded 60s in-memory `BarCache` and bounded `ThreadPoolExecutor`.
 
 ## 3. Verification
 

@@ -17,7 +17,8 @@ Data sources (fail-closed)
    exact without touching reserved XM research datasets.
 2. Public BTC-USD OHLCV quotes via Yahoo Finance chart JSON API (`5m`, `15m`,
    `1h`, `1d`; `4h` resampled cleanly from `1h` UTC buckets), with public
-   Coinbase Exchange and Kraken OHLC fallbacks when Yahoo is unreachable.
+   Coinbase Exchange, Kraken OHLC, and Binance public market-data
+   (`data-api.binance.vision`) fallbacks when Yahoo is unreachable.
 3. If no feed can be reached (e.g. offline host, sandboxed network, rate
    limit), this module fails closed: it reports the error clearly and never
    invents prices or directional calls.
@@ -43,11 +44,11 @@ MAX_WORKERS = 4
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent / "data" / "btc_view"
 
 TIMEFRAMES = {
-    "5m":  {"label": "5m",  "yahoo_interval": "5m",  "yahoo_range": "5d",  "coinbase_granularity": 300,   "kraken_interval": 5},
-    "15m": {"label": "15m", "yahoo_interval": "15m", "yahoo_range": "1mo", "coinbase_granularity": 900,   "kraken_interval": 15},
-    "1h":  {"label": "1h",  "yahoo_interval": "60m", "yahoo_range": "3mo", "coinbase_granularity": 3600,  "kraken_interval": 60},
-    "4h":  {"label": "4h",  "yahoo_interval": None,  "yahoo_range": None,  "coinbase_granularity": None,  "kraken_interval": 240},
-    "1d":  {"label": "1D",  "yahoo_interval": "1d",  "yahoo_range": "1y",  "coinbase_granularity": 86400, "kraken_interval": 1440},
+    "5m":  {"label": "5m",  "yahoo_interval": "5m",  "yahoo_range": "5d",  "coinbase_granularity": 300,   "kraken_interval": 5,    "binance_interval": "5m"},
+    "15m": {"label": "15m", "yahoo_interval": "15m", "yahoo_range": "1mo", "coinbase_granularity": 900,   "kraken_interval": 15,   "binance_interval": "15m"},
+    "1h":  {"label": "1h",  "yahoo_interval": "60m", "yahoo_range": "3mo", "coinbase_granularity": 3600,  "kraken_interval": 60,   "binance_interval": "1h"},
+    "4h":  {"label": "4h",  "yahoo_interval": None,  "yahoo_range": None,  "coinbase_granularity": None,  "kraken_interval": 240,  "binance_interval": "4h"},
+    "1d":  {"label": "1D",  "yahoo_interval": "1d",  "yahoo_range": "1y",  "coinbase_granularity": 86400, "kraken_interval": 1440, "binance_interval": "1d"},
 }
 TF_ORDER = ("5m", "15m", "1h", "4h", "1d")
 DEFAULT_TF = "1h"
@@ -398,6 +399,60 @@ def _fetch_kraken(tf: str, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> dict:
     return parse_kraken_ohlc(json.loads(raw), SYMBOL)
 
 
+def parse_binance_klines(payload, symbol: str = SYMBOL) -> dict:
+    """Parse Binance public klines JSON (`[[open_time_ms, o, h, l, c, vol, ...], ...]`)."""
+    if not isinstance(payload, list):
+        msg = payload.get("msg") if isinstance(payload, dict) else "unexpected payload"
+        raise ValueError(f"Binance error: {msg}")
+    by_ts: dict[int, dict] = {}
+    for row in payload:
+        if not isinstance(row, (list, tuple)) or len(row) < 6:
+            continue
+        ts_ms = _num(row[0])
+        o = _num(row[1])
+        h = _num(row[2])
+        l = _num(row[3])
+        c = _num(row[4])
+        v = _num(row[5])
+        if None in (ts_ms, o, h, l, c) or c <= 0:
+            continue
+        ts_sec = int(ts_ms // 1000)
+        by_ts[ts_sec] = {
+            "time": datetime.fromtimestamp(ts_sec, tz=timezone.utc).strftime("%Y-%m-%d %H:%M"),
+            "open": o,
+            "high": h,
+            "low": l,
+            "close": c,
+            "volume": v if (v is not None and v >= 0) else 0.0,
+        }
+    bars = [by_ts[k] for k in sorted(by_ts)][-300:]
+    if len(bars) < 2:
+        raise ValueError("Binance returned insufficient valid candles")
+    return {
+        "symbol": symbol,
+        "bars": bars,
+        "source": "binance",
+        "meta": {"name": "Bitcoin (BTCUSDT)", "currency": "USDT", "exchange": "Binance"},
+    }
+
+
+def _fetch_binance(tf: str, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> dict:
+    interval = TIMEFRAMES[tf].get("binance_interval")
+    if not interval:
+        raise ValueError(f"Binance interval unsupported for {tf}")
+    url = (
+        "https://data-api.binance.vision/api/v3/klines"
+        f"?symbol=BTCUSDT&interval={urllib.parse.quote(interval)}&limit=250"
+    )
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8", "replace")
+    return parse_binance_klines(json.loads(raw), SYMBOL)
+
+
 def resample_1h_to_4h(bars_1h: list[dict]) -> list[dict]:
     """Aggregate chronological 1h UTC bars into aligned 4h UTC candles."""
     buckets: dict[datetime, dict] = {}
@@ -486,6 +541,15 @@ def fetch_btc_bars(tf: str, *,
             return {"ok": True, **payload}
         except Exception as exc:
             errors.append(f"kraken: {exc}")
+
+    if TIMEFRAMES[tf].get("binance_interval"):
+        try:
+            payload = _fetch_binance(tf, timeout=timeout)
+            if cache is not None:
+                cache.put(tf, payload)
+            return {"ok": True, **payload}
+        except Exception as exc:
+            errors.append(f"binance: {exc}")
 
     return {"ok": False, "tf": tf, "error": "; ".join(errors) or "unavailable"}
 
@@ -692,9 +756,28 @@ def _candle_anatomy(bar: dict) -> dict:
     }
 
 
+def _volatility_regime(atr_all: list[float | None]) -> tuple[str | None, float | None]:
+    """Compare current ATR(14) against trailing 50-bar ATR mean."""
+    valid = [v for v in atr_all if v is not None and v > 0]
+    if len(valid) < 20:
+        return None, None
+    cur = valid[-1]
+    window = valid[-50:]
+    avg = sum(window) / len(window)
+    if avg <= 0:
+        return None, None
+    ratio = cur / avg
+    if ratio >= 1.25:
+        return "Expanding", _r(ratio, 2)
+    if ratio <= 0.78:
+        return "Compressed", _r(ratio, 2)
+    return "Normal", _r(ratio, 2)
+
+
 def _movement_note(score: int, price: float, ema20: float | None,
                    atr14: float | None, rsi14: float | None,
-                   range_pos: float | None, n_bars: int) -> str:
+                   range_pos: float | None, n_bars: int,
+                   vol_regime: str | None = None) -> str:
     if n_bars < 20:
         return f"Limited history ({n_bars} bars)"
     atr_dist = None
@@ -717,6 +800,8 @@ def _movement_note(score: int, price: float, ema20: float | None,
         if range_pos is not None and range_pos <= 12:
             return "Testing 20-bar low (weak)"
         return "Bearish BTC pressure aligned"
+    if vol_regime == "Compressed":
+        return "Tight volatility compression — breakout watch"
     return "Consolidation / range-bound chop"
 
 
@@ -759,8 +844,10 @@ def analyze_timeframe(bars: list[dict], tf: str = DEFAULT_TF,
     vs_ema200_pct = (vs_ema200_abs / ema200 * 100.0) if ema200 else None
 
     rsi14 = rsi_series(closes, 14)[-1]
-    atr14 = atr_series(bars, 14)[-1]
+    atr_all = atr_series(bars, 14)
+    atr14 = atr_all[-1]
     atr_pct = (atr14 / price * 100.0) if (atr14 is not None and price) else None
+    vol_regime, vol_ratio = _volatility_regime(atr_all)
 
     win20 = bars[-20:]
     high_20 = max(b["high"] for b in win20)
@@ -875,9 +962,10 @@ def analyze_timeframe(bars: list[dict], tf: str = DEFAULT_TF,
         score = 15 if chg_1_pct > 0 else (-15 if chg_1_pct < 0 else 0)
 
     direction, badge = _classify_score(score)
-    note = _movement_note(score, price, ema20, atr14, rsi14, range_pos_pct, n)
+    note = _movement_note(score, price, ema20, atr14, rsi14, range_pos_pct, n,
+                          vol_regime=vol_regime)
 
-    # Recent candle tape (newest first, up to 12 bars)
+    # Recent candle tape (newest first, up to 12 bars) with ATR expansion tags
     recent_candles = []
     start_idx = max(0, n - 12)
     for idx in range(n - 1, start_idx - 1, -1):
@@ -886,6 +974,20 @@ def analyze_timeframe(bars: list[dict], tf: str = DEFAULT_TF,
         d_abs = b["close"] - ref_prev
         d_pct = (d_abs / ref_prev * 100.0) if ref_prev else 0.0
         c_rng = max(0.0, b["high"] - b["low"])
+        ref_atr = atr_all[idx] if (idx < len(atr_all) and atr_all[idx] and atr_all[idx] > 0) else atr14
+        atr_mult = (c_rng / ref_atr) if (ref_atr and ref_atr > 0) else None
+        body = b["close"] - b["open"]
+        if c_rng > 0 and abs(body) <= c_rng * 0.15:
+            ctype, cbadge = "Doji", "flat"
+        elif atr_mult is not None and atr_mult >= 1.5:
+            if body >= 0:
+                ctype, cbadge = "Impulse ↑", "up-strong"
+            else:
+                ctype, cbadge = "Impulse ↓", "down-strong"
+        elif body >= 0:
+            ctype, cbadge = "Bullish", "up"
+        else:
+            ctype, cbadge = "Bearish", "down"
         recent_candles.append({
             "time": b["time"],
             "open": _r(b["open"], 2),
@@ -896,6 +998,9 @@ def analyze_timeframe(bars: list[dict], tf: str = DEFAULT_TF,
             "chg_pct": _r(d_pct, 2),
             "range_abs": _r(c_rng, 2),
             "range_pct": _r((c_rng / b["open"] * 100.0) if b["open"] else 0.0, 2),
+            "atr_mult": _r(atr_mult, 2),
+            "candle_type": ctype,
+            "candle_badge": cbadge,
             "volume": _r(b.get("volume", 0.0), 2),
             "bullish": b["close"] >= b["open"],
         })
@@ -929,6 +1034,8 @@ def analyze_timeframe(bars: list[dict], tf: str = DEFAULT_TF,
         "rsi_label": _rsi_label(rsi14),
         "atr14": _r(atr14, 2),
         "atr_pct": _r(atr_pct, 2),
+        "vol_regime": vol_regime,
+        "vol_ratio": vol_ratio,
         "ref_stop_1_5atr": _r(atr14 * 1.5, 2) if atr14 is not None else None,
         "ref_stop_2atr": _r(atr14 * 2.0, 2) if atr14 is not None else None,
         "high_20": _r(high_20, 2),

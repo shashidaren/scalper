@@ -181,6 +181,40 @@ def main() -> int:
     except ValueError:
         check("Kraken error raises ValueError", True)
 
+    binance_payload = [
+        [t0 * 1000, "95000.0", "95400.0", "94900.0", "95300.0", "110.5", (t0 + 3599) * 1000],
+        [(t0 + 3600) * 1000, "95300.0", "95900.0", "95200.0", "95800.0", "145.2", (t0 + 7199) * 1000],
+    ]
+    parsed_bn = btc_view.parse_binance_klines(binance_payload)
+    check("Binance parser loads klines chronologically",
+          len(parsed_bn["bars"]) == 2
+          and parsed_bn["bars"][-1]["close"] == 95800.0
+          and parsed_bn["source"] == "binance")
+
+    try:
+        btc_view.parse_binance_klines({"code": -1121, "msg": "Invalid symbol."})
+        check("Binance error dict raises ValueError", False)
+    except ValueError:
+        check("Binance error dict raises ValueError", True)
+
+    # Volatility regime & recent-candle impulse tagging
+    exp_bars = make_bars(80, start=90000.0, step=0.0, wobble=10.0)
+    for idx in range(66, 79):
+        exp_bars[idx]["high"] = exp_bars[idx]["close"] + 900.0
+        exp_bars[idx]["low"] = exp_bars[idx]["close"] - 900.0
+    exp_bars[-1]["open"] = 90000.0
+    exp_bars[-1]["close"] = 93400.0
+    exp_bars[-1]["high"] = 93600.0
+    exp_bars[-1]["low"] = 89800.0
+    exp_res = btc_view.analyze_timeframe(exp_bars, tf="1h")
+    check("expanding volatility regime detected",
+          exp_res["vol_regime"] == "Expanding" and (exp_res["vol_ratio"] or 0) >= 1.25,
+          f"{exp_res['vol_regime']} ratio={exp_res['vol_ratio']}")
+    check("large range recent candle tagged Impulse ↑",
+          exp_res["recent_candles"][0]["candle_type"] == "Impulse ↑"
+          and (exp_res["recent_candles"][0]["atr_mult"] or 0) >= 1.5,
+          f"{exp_res['recent_candles'][0]}")
+
     # ------------------------------------------------------- windows & sessions
     print("rolling windows, UTC sessions, local CSV & cache")
     bars_5m = make_bars(40, start=95000.0, step=15.0, delta=timedelta(minutes=5))
