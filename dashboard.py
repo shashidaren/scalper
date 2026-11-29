@@ -14,12 +14,12 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+import btc_view
 import config
 import scalp_view
-import stocks_view
 from logger import (
     LOG_DIR, get_connection_status, get_live_status, get_today_stats,
 )
@@ -46,6 +46,8 @@ PRICE_DIGITS = int(getattr(config, "PRICE_DIGITS", 2))
 
 app = FastAPI(title=DASHBOARD_TITLE, version="1.5")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+templates.env.filters["usd"] = btc_view.fmt_usd
+templates.env.filters["usd_signed"] = lambda v: btc_view.fmt_usd(v, signed=True)
 
 
 def read_jsonl(path: Path, limit: int = 50) -> list:
@@ -118,23 +120,14 @@ def scalp_context(result: str = "all", limit: int = scalp_view.DEFAULT_LIMIT) ->
     }
 
 
-def stocks_context(group: str = stocks_view.DEFAULT_GROUP,
-                   tf: str = stocks_view.DEFAULT_TF,
-                   symbols: str = "",
-                   focus: str = "",
-                   refresh: bool = False) -> dict:
-    """Read-only Stock & Macro Direction view for manual trading reference."""
+def btc_price_context(tf: str = btc_view.DEFAULT_TF,
+                      refresh: bool = False) -> dict:
+    """Read-only Bitcoin-only price movements view for manual reference."""
     live = get_live_status()
-    view = stocks_view.build(
-        group=group,
-        tf=tf,
-        symbols=symbols or None,
-        focus=focus or None,
-        refresh=bool(refresh),
-    )
+    view = btc_view.build(tf=tf, refresh=bool(refresh))
     return {
-        "tab": "stocks",
-        "stocks": view,
+        "tab": "btc",
+        "btc": view,
         "live": live,
         "config": config_snapshot(),
         "title": DASHBOARD_TITLE,
@@ -279,37 +272,46 @@ async def api_scalp(result: str = "all", limit: int = scalp_view.DEFAULT_LIMIT):
         return {"error": str(e), "timestamp": datetime.now().isoformat()}
 
 
-@app.get("/stocks", response_class=HTMLResponse)
-async def stocks(request: Request,
-                 group: str = stocks_view.DEFAULT_GROUP,
-                 tf: str = stocks_view.DEFAULT_TF,
-                 symbols: str = "",
-                 focus: str = "",
-                 refresh: bool = False):
-    """Read-only Stock Direction analyzer for manual trading reference."""
+@app.get("/btc", response_class=HTMLResponse)
+async def btc_price(request: Request,
+                    tf: str = btc_view.DEFAULT_TF,
+                    refresh: bool = False):
+    """Read-only Bitcoin-only price movements tab for manual reference."""
     try:
         return templates.TemplateResponse(
             request=request,
-            name="stocks.html",
-            context=stocks_context(group=group, tf=tf, symbols=symbols,
-                                   focus=focus, refresh=refresh),
+            name="btc_price.html",
+            context=btc_price_context(tf=tf, refresh=refresh),
         )
     except Exception as e:
         return error_page(e)
 
 
-@app.get("/api/stocks")
-async def api_stocks(group: str = stocks_view.DEFAULT_GROUP,
-                     tf: str = stocks_view.DEFAULT_TF,
-                     symbols: str = "",
-                     focus: str = "",
-                     refresh: bool = False):
+@app.get("/api/btc")
+async def api_btc(tf: str = btc_view.DEFAULT_TF, refresh: bool = False):
     try:
-        context = stocks_context(group=group, tf=tf, symbols=symbols,
-                                 focus=focus, refresh=refresh)
-        return {**context["stocks"], "timestamp": datetime.now().isoformat()}
+        context = btc_price_context(tf=tf, refresh=refresh)
+        return {**context["btc"], "timestamp": datetime.now().isoformat()}
     except Exception as e:
         return {"error": str(e), "timestamp": datetime.now().isoformat()}
+
+
+@app.get("/stocks")
+async def stocks_redirect(tf: str = "", refresh: bool = False):
+    """Redirect legacy /stocks bookmarks to the Bitcoin-only /btc tab."""
+    params = []
+    if tf and tf.strip().lower() in btc_view.TIMEFRAMES:
+        params.append(f"tf={tf.strip().lower()}")
+    if refresh:
+        params.append("refresh=1")
+    target = "/btc" + (f"?{'&'.join(params)}" if params else "")
+    return RedirectResponse(url=target, status_code=307)
+
+
+@app.get("/api/stocks")
+async def api_stocks_compat(tf: str = btc_view.DEFAULT_TF, refresh: bool = False):
+    """Serve the Bitcoin-only JSON payload on the legacy /api/stocks path."""
+    return await api_btc(tf=tf, refresh=refresh)
 
 
 @app.get("/", response_class=HTMLResponse)

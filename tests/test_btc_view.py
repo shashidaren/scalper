@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Unit tests for `btc_view` — the dashboard's Bitcoin-only price movements view.
+
+What has to hold:
+  * strict read-only / stdlib-only: zero web or MT5 deps, never reads
+    reserved research datasets (`data/BTCUSD_*.csv`) or touches engine state;
+  * pure-Python EMA, Wilder RSI, ATR, candle anatomy, 1h->4h resampling, and
+    directional scoring distinguish clear uptrends, downtrends, and chop;
+  * Yahoo Finance, Coinbase Exchange, and Kraken OHLC parsers handle real
+    shapes, sort chronologically, and reject malformed/error payloads;
+  * rolling windows (1H..90D) and UTC session moves compute accurately from bars;
+  * local CSV overrides work offline and TTL cache avoids redundant fetches
+    unless `refresh=True`;
+  * full offline / feed failure fails closed (`available=False`, zero invented
+    prices or signals).
+
+Hermetic: zero external network calls.
+Run:  python3 tests/test_btc_view.py      # exit 0 = PASS
+"""
+from __future__ import annotations
+
+import csv
+import sys
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import btc_view  # noqa: E402
+
+RESULTS = []
+
+
+def check(name, ok, detail=""):
+    print(f"  [{'PASS' if ok else 'FAIL'}] {name}{(' — ' + detail) if detail else ''}")
+    RESULTS.append(bool(ok))
+
+
+def make_bars(n=220, start=80000.0, step=120.0, wobble=0.0,
+              delta=timedelta(hours=1),
+              t0=datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc)):
+    bars = []
+    for i in range(n):
+        c = max(100.0, start + i * step + (wobble if i % 2 == 0 else -wobble))
+        o = max(100.0, c - step * 0.5)
+        h = max(o, c) + 150.0
+        l = max(50.0, min(o, c) - 140.0)
+        bars.append({
+            "time": (t0 + i * delta).strftime("%Y-%m-%d %H:%M"),
+            "open": round(o, 2),
+            "high": round(h, 2),
+            "low": round(l, 2),
+            "close": round(c, 2),
+            "volume": 250.0 if i < n - 1 else 450.0,
+        })
+    return bars
+
+
+def main() -> int:
+    # ------------------------------------------------------- formatting & tf
+    print("formatting & timeframe normalization")
+    check("normalize_tf accepts valid timeframes",
+          all(btc_view.normalize_tf(t) == t for t in ("5m", "15m", "1h", "4h", "1d")))
+    check("normalize_tf falls back to 1h on invalid input",
+          btc_view.normalize_tf("bogus") == "1h" and btc_view.normalize_tf("") == "1h")
+    check("fmt_usd formats unsigned and signed prices with commas",
+          btc_view.fmt_usd(96420.5) == "$96,420.50"
+          and btc_view.fmt_usd(1240.25, signed=True) == "+$1,240.25"
+          and btc_view.fmt_usd(-410.1, signed=True) == "-$410.10"
+          and btc_view.fmt_usd(None) == "—")
+
+    # ------------------------------------------------------- indicators & direction
+    print("indicators, candle anatomy & directional classification")
+    up_bars = make_bars(220, start=70000.0, step=110.0)
+    up = btc_view.analyze_timeframe(up_bars, tf="1h")
+    check("uptrend classified STRONG UP", up["direction"] == "STRONG UP",
+          f"{up['direction']} score={up['score']}")
+    check("uptrend score >= 55", up["score"] >= 55, f"score={up['score']}")
+    check("ema200 computed when >=200 bars", up["ema200"] is not None)
+    check("price above all EMAs", up["price"] > up["ema20"] > up["ema50"] > up["ema200"])
+    check("relative volume computed", up["rvol"] == 1.8, f"rvol={up['rvol']}")
+    check("chart includes EMA20 and EMA50 overlays",
+          bool(up["chart"]) and bool(up["chart"]["ema_points"]) and bool(up["chart"]["ema50_points"]))
+    check("recent candles newest-first up to 12",
+          len(up["recent_candles"]) == 12
+          and up["recent_candles"][0]["time"] == up_bars[-1]["time"])
+
+    down_bars = make_bars(220, start=110000.0, step=-110.0)
+    down = btc_view.analyze_timeframe(down_bars, tf="4h")
+    check("downtrend classified STRONG DOWN", down["direction"] == "STRONG DOWN",
+          f"{down['direction']} score={down['score']}")
+    check("downtrend score <= -55", down["score"] <= -55, f"score={down['score']}")
+
+    flat_bars = make_bars(80, start=90000.0, step=0.0, wobble=180.0)
+    flat = btc_view.analyze_timeframe(flat_bars, tf="15m")
+    check("choppy series classified NEUTRAL", flat["direction"] == "NEUTRAL",
+          f"{flat['direction']} score={flat['score']}")
+    check("ema200 omitted when <200 bars", flat["ema200"] is None)
+
+    short_bars = make_bars(10, start=85000.0, step=50.0)
+    short = btc_view.analyze_timeframe(short_bars, tf="5m")
+    check("short history degrades safely without crashing",
+          short["bars"] == 10 and short["ema20"] is None and "Limited history" in short["note"],
+          f"{short['note']}")
+
+    flat_candle = btc_view._candle_anatomy({"open": 90000.0, "high": 90000.0, "low": 90000.0, "close": 90000.0})
+    check("flat candle handled safely", flat_candle["bias"] == "Flat / Doji")
+    wick_candle = btc_view._candle_anatomy({"open": 90000.0, "high": 90600.0, "low": 89950.0, "close": 90050.0})
+    check("upper-wick rejection detected", "Upper-wick" in wick_candle["bias"], wick_candle["bias"])
+
+    # ------------------------------------------------------- 1h -> 4h resampling
+    print("1h to 4h UTC resampling")
+    sample_1h = [
+        {"time": "2026-11-29 00:00", "open": 90000.0, "high": 90500.0, "low": 89800.0, "close": 90200.0, "volume": 10.0},
+        {"time": "2026-11-29 01:00", "open": 90200.0, "high": 90800.0, "low": 90100.0, "close": 90600.0, "volume": 15.0},
+        {"time": "2026-11-29 02:00", "open": 90600.0, "high": 90700.0, "low": 89700.0, "close": 89900.0, "volume": 12.0},
+        {"time": "2026-11-29 03:00", "open": 89900.0, "high": 90300.0, "low": 89850.0, "close": 90150.0, "volume": 8.0},
+        {"time": "2026-11-29 04:00", "open": 90150.0, "high": 91000.0, "low": 90100.0, "close": 90950.0, "volume": 20.0},
+        {"time": "2026-11-29 05:00", "open": 90950.0, "high": 91200.0, "low": 90700.0, "close": 91100.0, "volume": 18.0},
+    ]
+    res_4h = btc_view.resample_1h_to_4h(sample_1h)
+    check("1h->4h creates 2 aligned buckets with exact OHLCV",
+          len(res_4h) == 2
+          and res_4h[0] == {"time": "2026-11-29 00:00", "open": 90000.0, "high": 90800.0, "low": 89700.0, "close": 90150.0, "volume": 45.0}
+          and res_4h[1] == {"time": "2026-11-29 04:00", "open": 90150.0, "high": 91200.0, "low": 90100.0, "close": 91100.0, "volume": 38.0},
+          f"{res_4h}")
+
+    # ------------------------------------------------------- parsers
+    print("Yahoo, Coinbase, and Kraken parsers")
+    t0 = int(datetime(2026, 11, 28, 0, 0, tzinfo=timezone.utc).timestamp())
+    yahoo_payload = {
+        "chart": {
+            "result": [{
+                "meta": {"shortName": "Bitcoin USD", "currency": "USD", "exchangeName": "CCC"},
+                "timestamp": [t0, t0 + 3600, t0 + 7200],
+                "indicators": {"quote": [{
+                    "open": [95000.0, None, 95400.0],
+                    "high": [95300.0, 95500.0, 95900.0],
+                    "low": [94900.0, 95000.0, 95300.0],
+                    "close": [95200.0, None, 95800.0],
+                    "volume": [100, 120, 150],
+                }]},
+            }],
+            "error": None,
+        }
+    }
+    parsed_y = btc_view.parse_yahoo_chart(yahoo_payload)
+    check("Yahoo parser skips null bars cleanly",
+          len(parsed_y["bars"]) == 2 and parsed_y["bars"][-1]["close"] == 95800.0)
+
+    coinbase_payload = [
+        [t0 + 7200, 95300.0, 95900.0, 95400.0, 95800.0, 22.5],
+        [t0 + 3600, 95000.0, 95500.0, 95200.0, 95400.0, 19.0],
+        [t0, 94900.0, 95300.0, 95000.0, 95200.0, 15.0],
+    ]
+    parsed_cb = btc_view.parse_coinbase_candles(coinbase_payload)
+    check("Coinbase parser sorts newest-first candles chronologically",
+          len(parsed_cb["bars"]) == 3
+          and parsed_cb["bars"][0]["close"] == 95200.0
+          and parsed_cb["bars"][-1]["close"] == 95800.0)
+
+    kraken_payload = {
+        "error": [],
+        "result": {
+            "XXBTZUSD": [
+                [t0 + 3600, "95200.0", "95500.0", "95000.0", "95400.0", "95300.0", "18.2", 42],
+                [t0, "95000.0", "95300.0", "94900.0", "95200.0", "95100.0", "14.1", 31],
+            ],
+            "last": t0 + 3600,
+        },
+    }
+    parsed_kr = btc_view.parse_kraken_ohlc(kraken_payload)
+    check("Kraken parser sorts and converts string OHLCV",
+          len(parsed_kr["bars"]) == 2 and parsed_kr["bars"][-1]["close"] == 95400.0)
+
+    try:
+        btc_view.parse_kraken_ohlc({"error": ["EGeneral:Invalid arguments"], "result": {}})
+        check("Kraken error raises ValueError", False)
+    except ValueError:
+        check("Kraken error raises ValueError", True)
+
+    # ------------------------------------------------------- windows & sessions
+    print("rolling windows, UTC sessions, local CSV & cache")
+    bars_5m = make_bars(40, start=95000.0, step=15.0, delta=timedelta(minutes=5))
+    bars_15m = make_bars(60, start=94000.0, step=25.0, delta=timedelta(minutes=15))
+    bars_1h = make_bars(220, start=80000.0, step=70.0, delta=timedelta(hours=1))
+    bars_1d = make_bars(220, start=60000.0, step=160.0, delta=timedelta(days=1))
+
+    windows = btc_view.compute_rolling_windows({
+        "5m": bars_5m, "15m": bars_15m, "1h": bars_1h, "1d": bars_1d,
+    })
+    check("rolling windows produce 1H..90D",
+          [w["label"] for w in windows] == ["1H", "4H", "24H", "7D", "30D", "90D"],
+          f"{[w['label'] for w in windows]}")
+    check("24H rolling move math matches 1h bars",
+          windows[2]["chg_abs"] == round(bars_1h[-1]["close"] - bars_1h[-25]["close"], 2))
+
+    sessions = btc_view.compute_sessions(bars_1h)
+    check("UTC sessions summarize all 4 session windows",
+          [s["key"] for s in sessions] == ["asia", "eu", "us", "late"],
+          f"{[s['key'] for s in sessions]}")
+
+    tmp = Path(tempfile.mkdtemp(prefix="bv_btc_"))
+    csv_path = tmp / "BTC-USD_1h.csv"
+    with open(csv_path, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["time", "open", "high", "low", "close", "volume"])
+        for b in bars_1h[-80:]:
+            w.writerow([b["time"], b["open"], b["high"], b["low"], b["close"], b["volume"]])
+
+    res_local = btc_view.fetch_btc_bars("1h", data_dir=tmp, live_fetch=False)
+    check("local CSV loaded offline", res_local["ok"] and res_local["source"] == "local:BTC-USD_1h.csv")
+
+    cache = btc_view.BarCache(ttl_seconds=60.0)
+    calls = {"n": 0}
+
+    def fake_fetch(tf):
+        calls["n"] += 1
+        mapping = {
+            "5m": bars_5m,
+            "15m": bars_15m,
+            "1h": bars_1h,
+            "1d": bars_1d,
+        }
+        if tf not in mapping:
+            raise RuntimeError("not native")
+        return {"symbol": "BTC-USD", "bars": mapping[tf], "source": "mock", "meta": {"name": "Bitcoin USD"}}
+
+    view1 = btc_view.build(
+        tf="15m",
+        data_dir=tmp / "missing",
+        cache=cache,
+        fetcher=fake_fetch,
+    )
+    check("build returns available=True with all 5 timeframes (4h resampled from 1h)",
+          view1["available"] is True and [r["tf"] for r in view1["rows"]] == ["5m", "15m", "1h", "4h", "1d"],
+          f"{[r['tf'] for r in view1['rows']]}")
+    check("symbol is strictly BTC-USD and focus matches requested tf",
+          view1["symbol"] == "BTC-USD" and view1["focus"]["tf"] == "15m")
+    check("all 5 bullish TFs produce All Timeframes Bullish regime",
+          view1["mtf"]["bullish"] == 5 and view1["mtf"]["regime"] == "All Timeframes Bullish")
+
+    calls_before = calls["n"]
+    btc_view.build(
+        tf="1h",
+        data_dir=tmp / "missing",
+        cache=cache,
+        fetcher=fake_fetch,
+    )
+    # 4h calls fake_fetch("4h") since fetcher is mocked and 4h isn't cached when fake_fetch raises,
+    # whereas 5m/15m/1h/1d must all hit cache (at most 1 call for uncached 4h vs 5 fresh calls).
+    check("TTL cache prevents redundant fetches for cached timeframes",
+          calls["n"] - calls_before <= 1,
+          f"calls {calls_before} -> {calls['n']}")
+
+    calls_before_refresh = calls["n"]
+    btc_view.build(
+        tf="1h",
+        refresh=True,
+        data_dir=tmp / "missing",
+        cache=cache,
+        fetcher=fake_fetch,
+    )
+    check("refresh=True bypasses cache for all direct timeframes",
+          calls["n"] - calls_before_refresh >= 4,
+          f"calls {calls_before_refresh} -> {calls['n']}")
+
+    offline = btc_view.build(
+        tf="1h",
+        data_dir=tmp / "missing",
+        live_fetch=False,
+        cache=btc_view.BarCache(),
+    )
+    check("offline mode fails closed with available=False and empty rows",
+          offline["available"] is False and offline["rows"] == [] and len(offline["failed"]) == 5)
+
+    passed = sum(1 for r in RESULTS if r)
+    print(f"\n{passed}/{len(RESULTS)} checks passed")
+    if passed != len(RESULTS):
+        print("FAIL")
+        return 1
+    print("PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

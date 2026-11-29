@@ -153,9 +153,9 @@ expect_log templates_only_skips_gold 'dashboard-relevant change'
 run_case scalp_view_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
   DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
   GIT_DIFF='scalp_view.py'
-run_case stocks_view_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
+run_case btc_view_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
   DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
-  GIT_DIFF='stocks_view.py'
+  GIT_DIFF='btc_view.py'
 
 # btc/config.py IS a runtime input for gold's shared portfolio gate.
 run_case btc_config_restarts_gold scalper-bot GIT_DIFF=btc/config.py
