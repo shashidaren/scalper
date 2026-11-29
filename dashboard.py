@@ -19,6 +19,7 @@ from fastapi.templating import Jinja2Templates
 
 import config
 import scalp_view
+import stocks_view
 from logger import (
     LOG_DIR, get_connection_status, get_live_status, get_today_stats,
 )
@@ -111,6 +112,30 @@ def scalp_context(result: str = "all", limit: int = scalp_view.DEFAULT_LIMIT) ->
         "scalp": view,
         "live": live,
         "rules": scalp_rules(),
+        "config": config_snapshot(),
+        "title": DASHBOARD_TITLE,
+        "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
+def stocks_context(group: str = stocks_view.DEFAULT_GROUP,
+                   tf: str = stocks_view.DEFAULT_TF,
+                   symbols: str = "",
+                   focus: str = "",
+                   refresh: bool = False) -> dict:
+    """Read-only Stock & Macro Direction view for manual trading reference."""
+    live = get_live_status()
+    view = stocks_view.build(
+        group=group,
+        tf=tf,
+        symbols=symbols or None,
+        focus=focus or None,
+        refresh=bool(refresh),
+    )
+    return {
+        "tab": "stocks",
+        "stocks": view,
+        "live": live,
         "config": config_snapshot(),
         "title": DASHBOARD_TITLE,
         "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -250,6 +275,39 @@ async def api_scalp(result: str = "all", limit: int = scalp_view.DEFAULT_LIMIT):
         context = scalp_context(result, limit)
         return {**context["scalp"], "rules": context["rules"],
                 "timestamp": datetime.now().isoformat()}
+    except Exception as e:
+        return {"error": str(e), "timestamp": datetime.now().isoformat()}
+
+
+@app.get("/stocks", response_class=HTMLResponse)
+async def stocks(request: Request,
+                 group: str = stocks_view.DEFAULT_GROUP,
+                 tf: str = stocks_view.DEFAULT_TF,
+                 symbols: str = "",
+                 focus: str = "",
+                 refresh: bool = False):
+    """Read-only Stock Direction analyzer for manual trading reference."""
+    try:
+        return templates.TemplateResponse(
+            request=request,
+            name="stocks.html",
+            context=stocks_context(group=group, tf=tf, symbols=symbols,
+                                   focus=focus, refresh=refresh),
+        )
+    except Exception as e:
+        return error_page(e)
+
+
+@app.get("/api/stocks")
+async def api_stocks(group: str = stocks_view.DEFAULT_GROUP,
+                     tf: str = stocks_view.DEFAULT_TF,
+                     symbols: str = "",
+                     focus: str = "",
+                     refresh: bool = False):
+    try:
+        context = stocks_context(group=group, tf=tf, symbols=symbols,
+                                 focus=focus, refresh=refresh)
+        return {**context["stocks"], "timestamp": datetime.now().isoformat()}
     except Exception as e:
         return {"error": str(e), "timestamp": datetime.now().isoformat()}
 
