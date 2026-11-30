@@ -1408,7 +1408,8 @@ def _build_manual_plan(*,
 
 def compute_manual_5m_guide(bars_5m: list[dict] | None,
                             by_tf: dict[str, dict] | None = None,
-                            radar: dict | None = None) -> dict:
+                            radar: dict | None = None,
+                            reference_spread: float | None = REF_CFD_SPREAD_USD) -> dict:
     """Build a strictly read-only 5m manual BUY / TP / SL reference guide.
 
     Uses public BTC-USD 5m structure (EMA20/50, Wilder RSI14, ATR14, 10/20-bar
@@ -1572,18 +1573,23 @@ def compute_manual_5m_guide(bars_5m: list[dict] | None,
         "detail": f"{candle.get('bias', '—')} ({fmt_usd(candle.get('close'))})",
     })
 
-    spread_atr_pct = _r(REF_CFD_SPREAD_USD / atr14 * 100.0, 0)
-    if atr14 >= 120.0:
-        sp_state, sp_label, sp_badge = "bull", "Viable", "up"
-        sp_note = f"5m ATR {fmt_usd(atr14)} covers ~${REF_CFD_SPREAD_USD:.0f} CFD spread ({spread_atr_pct:.0f}% of ATR)"
-    elif atr14 >= 75.0:
-        sp_state, sp_label, sp_badge = "flat", "Tight / Caution", "flat"
-        sp_note = f"~${REF_CFD_SPREAD_USD:.0f} CFD spread eats {spread_atr_pct:.0f}% of 5m ATR ({fmt_usd(atr14)}) — prefer limit dip"
+    if reference_spread is None:
+        spread_atr_pct = None
+        sp_state, sp_label, sp_badge = "flat", "Unknown", "flat"
+        sp_note = "Broker spread unavailable — check the executable bid/ask independently."
     else:
-        sp_state, sp_label, sp_badge = "bear", "High Spread Drag", "down"
-        sp_note = f"5m ATR ({fmt_usd(atr14)}) is compressed vs ~${REF_CFD_SPREAD_USD:.0f} CFD spread ({spread_atr_pct:.0f}% of ATR)"
+        spread_atr_pct = _r(reference_spread / atr14 * 100.0, 0)
+        if atr14 >= 120.0:
+            sp_state, sp_label, sp_badge = "bull", "Viable", "up"
+            sp_note = f"5m ATR {fmt_usd(atr14)} covers ~${reference_spread:.0f} CFD spread ({spread_atr_pct:.0f}% of ATR)"
+        elif atr14 >= 75.0:
+            sp_state, sp_label, sp_badge = "flat", "Tight / Caution", "flat"
+            sp_note = f"~${reference_spread:.0f} CFD spread eats {spread_atr_pct:.0f}% of 5m ATR ({fmt_usd(atr14)}) — prefer limit dip"
+        else:
+            sp_state, sp_label, sp_badge = "bear", "High Spread Drag", "down"
+            sp_note = f"5m ATR ({fmt_usd(atr14)}) is compressed vs ~${reference_spread:.0f} CFD spread ({spread_atr_pct:.0f}% of ATR)"
     spread_check = {
-        "ref_spread_usd": REF_CFD_SPREAD_USD,
+        "ref_spread_usd": reference_spread,
         "atr14": _r(atr14, 2),
         "atr_share_pct": spread_atr_pct,
         "state": sp_state,
@@ -1749,7 +1755,7 @@ def compute_manual_5m_guide(bars_5m: list[dict] | None,
             f"Wait for 5m to reclaim {fmt_usd(reclaim_ref)} before buying. "
             f"Bearish 5m SELL reference is shown below if trading both sides."
         )
-    elif score_5m >= 20 and atr14 < 75.0:
+    elif reference_spread is not None and score_5m >= 20 and atr14 < 75.0:
         status = "CAUTION — TIGHT ATR"
         status_badge = "flat"
         headline = "5m range compressed vs CFD spread — wait for volatility expansion"
