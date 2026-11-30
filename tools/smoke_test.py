@@ -40,10 +40,10 @@ SKIP_DIRS = {".git", ".venv", "venv", "mt5env", "logs", "data",
 ENGINE_MODULES = [
     "config", "logger", "strategy", "paper", "spread_gate", "risk_sizer",
     "portfolio", "live_ledger", "live_position", "risk_guard", "mt5_bridge", "run",
-    # Read-only projections behind the dashboard's SCALP and BTC Price tabs.
-    # Imported here so a syntax-OK module that cannot resolve its own imports
-    # still fails the gate.
-    "scalp_view", "btc_view",
+    # Read-only projections behind the dashboard's SCALP, Gold Price and BTC
+    # Price tabs. Imported here so a syntax-OK module that cannot resolve its
+    # own imports still fails the gate.
+    "scalp_view", "btc_view", "gold_view",
 ]
 
 # (label, argv-relative-to-root, modules that must be importable)
