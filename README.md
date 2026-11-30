@@ -34,6 +34,37 @@ No execution, sizing, or engine state is changed. Check the guide with
 
 ## Changelog
 
+### 2026-11-30 – `/gold` minute candles (1m/2m/3m/4m), source & state labels, read-only notices
+
+- The Gold Price tab now shows **1m, 2m, 3m, 4m** alongside 5m / 15m / 1h / 4h /
+  1D. `GC=F` serves **1m natively** (verified: `interval=1m`, `dataGranularity:
+  "1m"`, `instrumentType: "FUTURE"`); Yahoo has no 2m/3m/4m interval, so
+  `gold_view.resample_minute_bars()` aggregates the 1m feed into **UTC-aligned
+  buckets**. The 1m request is windowed with `period1`/`period2` so a bucket
+  never straddles the range.
+- **Fail closed:** `gold_view.check_1m_feed()` gates every derived bar on bar
+  count, one-minute alignment, no duplicates, a sane clock and close agreement
+  with the provider's own 5m feed. A failure withholds **1m–4m only** with the
+  reason in `minute.feed_error` and `failed[]`; 5m+ keep rendering and a fully
+  dead feed still reports `available: False`.
+- **Labelled states:** an unclosed bucket is flagged **Incomplete candle** (with
+  bucket start → end and its close so far); a newest 1m print older than 10
+  minutes raises a **Stale data** banner and badge plus a cause-neutral
+  explanation (weekend/settlement break vs delayed feed).
+- **Source and instrument:** every timeframe row names its source
+  (`SOURCE_DESCRIPTIONS`), and `execution_note` states the **futures proxy vs
+  executable XM Gold CFD** distinction on the page and in `/api/gold`.
+- **Read-only notices:** `volatility_notices` reports a rapid move, volatility
+  expansion, range expansion or a price gap that has *already printed*, against
+  fixed source-level thresholds. They are called out as **not predictions,
+  signals, filters or gate evidence** and change no engine behaviour.
+- Viewer-only: `gold_view.py` + `templates/gold_price.html` restart both
+  dashboards and neither book. Tests: `tests/test_gold_view.py` 60 → **105**
+  checks, `tests/test_gold_route.py` 4 → **8** cases, `tools/smoke_test.py`
+  **27/27**, plans validate. Write-up:
+  `docs/dashboard_gold_minute_timeframes_2026-11-30.md`. No strategy parameter,
+  `MAX_SPREAD_POINTS`, unit or `TRADING_MODE` touched; LIVE remains **NO-GO**.
+
 ### 2026-11-30 – `/gold` Gold feed fixed (`GC=F`, query2 fallback, labelled proxy)
 
 - The Gold Price tab failed closed with a Yahoo **HTTP 404** because the view
