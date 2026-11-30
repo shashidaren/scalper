@@ -320,6 +320,29 @@ only — never XM's bid/ask, never an execution feed.
 - **`GC=F` has exchange hours and contract rolls.** Expect missing weekend /
   holiday bars and occasional gaps at rollover; the 4h series is resampled from
   1h UTC buckets, not an exchange-printed 4h bar.
+- **1m / 2m / 3m / 4m.** `1m` is Yahoo's only sub-5m gold interval; `2m/3m/4m`
+  are aggregated from it in UTC buckets. The tab withholds 1m–4m (and says why
+  in `minute.feed_error` / `failed[]`) unless the 1m feed passes every check —
+  bar count, 1-minute alignment, no duplicates, a sane clock, and close
+  agreement with the provider's 5m feed. Inspect it with:
+
+  ```bash
+  python3 - <<'PY'
+  import gold_view
+  v = gold_view.build(tf="2m", refresh=True)
+  m = v["minute"]
+  print("feed ok:", m["feed_ok"], "| error:", m["feed_error"])
+  print("checks:", m["feed_check"])
+  print("stale:", m["stale"], "| last 1m:", m["last_bar_time"], "| age:", m["age_minutes"], "min")
+  print("incomplete:", {k: bool(s["flag"]) for k, s in m["incomplete"].items()})
+  print("notices:", [(n["label"], n["observed"]) for n in v["volatility_notices"]["notices"]])
+  PY
+  ```
+
+  `feed ok: False` is a refusal, not a bug to paper over: do not relax
+  `MIN_1M_*` / `CROSS_CHECK_MAX_PCT` in `gold_view.py` to make a page look
+  complete. A `stale: True` block at a weekend or around 22:00–23:00 UTC is the
+  COMEX session, not a fault.
 - **Offline replay** is `data/gold_view/{XAUUSD,gold,<tf>}.csv` (or
   `<tf>.csv`). A local file wins over the live feed and carries no live spot
   overlay.

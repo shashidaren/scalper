@@ -14,7 +14,15 @@ What has to hold (the 2026-11-30 404 fix, pinned):
     view run offline;
   * strict read-only / stdlib-only: no `config`/MT5 import, no `logs/` or
     research-CSV access, zero files written, fail closed when offline;
-  * the shared analytics never print "Bitcoin" on a Gold page.
+  * the shared analytics never print "Bitcoin" on a Gold page;
+  * the 1m/2m/3m/4m block is built only from a *verified* GC=F 1m feed: the
+    native 1m series is aggregated in UTC buckets, a partly-formed bucket is
+    flagged incomplete, an old print is flagged stale, and a failed check
+    (bar count, alignment, duplicates, close disagreement with 5m) withholds
+    1m-4m with the reason stated while 5m+ keep rendering;
+  * the read-only volatility/rapid-move notices are pure observations with
+    fixed thresholds, are labelled as neither predictions nor signals, and
+    appear only when a threshold is actually met.
 
 Hermetic: zero external network calls (urllib is faked).
 Run:  python3 tests/test_gold_view.py      # exit 0 = PASS
@@ -38,8 +46,9 @@ import gold_view  # noqa: E402
 
 RESULTS = []
 T0 = datetime(2026, 11, 20, 0, 0, tzinfo=timezone.utc)
-DELTAS = {"5m": timedelta(minutes=5), "15m": timedelta(minutes=15),
-          "1h": timedelta(hours=1), "4h": timedelta(hours=4), "1d": timedelta(days=1)}
+DELTAS = {"1m": timedelta(minutes=1), "5m": timedelta(minutes=5),
+          "15m": timedelta(minutes=15), "1h": timedelta(hours=1),
+          "4h": timedelta(hours=4), "1d": timedelta(days=1)}
 
 
 def check(name, ok, detail=""):
@@ -68,11 +77,26 @@ def fake_quote(timeout=None):
             "label": gold_view.SPOT_PROXY_LABEL}
 
 
+def tape_1m(n=620, start=3600.0, step=0.05):
+    """A 1m tape whose 5m aggregation is the same series the 5m mock returns."""
+    return make_bars(n, start=start, step=step, delta=timedelta(minutes=1))
+
+
 def fake_fetcher(tf):
-    if tf == "4h":
-        raise RuntimeError("no native 4h bar source")
+    if tf in ("2m", "3m", "4m", "4h"):
+        raise RuntimeError(f"{tf} is derived, never fetched")
+    if tf == "1m":
+        return {"symbol": gold_view.SYMBOL, "bars": tape_1m(),
+                "source": "mock", "meta": {"name": "Gold futures (GC=F)"}}
+    if tf == "5m":
+        return {"symbol": gold_view.SYMBOL,
+                "bars": gold_view.resample_minute_bars(tape_1m(), 5),
+                "source": "mock", "meta": {"name": "Gold futures (GC=F)"}}
     return {"symbol": gold_view.SYMBOL, "bars": make_bars(delta=DELTAS[tf]),
             "source": "mock", "meta": {"name": "Gold futures (GC=F)"}}
+
+
+TAPE_NOW = T0 + timedelta(minutes=620) + timedelta(seconds=20)
 
 
 # --------------------------------------------------------------------------- #
@@ -104,6 +128,25 @@ def yahoo_payload(symbol="GC=F", n=40, base=3650.0):
     return json.dumps({"chart": {"result": [{
         "meta": {"currency": "USD", "symbol": symbol, "exchangeName": "CMX",
                  "shortName": "Gold Feb 27"},
+        "timestamp": stamps,
+        "indicators": {"quote": [quote]},
+    }], "error": None}}).encode()
+
+
+def yahoo_1m_payload(symbol="GC=F", now=None, minutes=200, base=3600.0):
+    """A `period1`/`period2` 1m chart payload, aligned to whole minutes."""
+    end = int((now or T0).timestamp())
+    stamps = [end - (minutes - i) * 60 for i in range(minutes)]
+    quote = {
+        "open": [base + i * 0.05 for i in range(minutes)],
+        "high": [base + i * 0.05 + 0.4 for i in range(minutes)],
+        "low": [base + i * 0.05 - 0.4 for i in range(minutes)],
+        "close": [base + i * 0.05 for i in range(minutes)],
+        "volume": [3] * minutes,
+    }
+    return json.dumps({"chart": {"result": [{
+        "meta": {"currency": "USD", "symbol": symbol, "exchangeName": "CMX",
+                 "shortName": "Gold Feb 27", "dataGranularity": "1m"},
         "timestamp": stamps,
         "indicators": {"quote": [quote]},
     }], "error": None}}).encode()
@@ -303,7 +346,7 @@ def main() -> int:
                                   cache=gold_view.BarCache(), spot_cache=gold_view.BarCache())
         check("build fails closed with available=False and no rows",
               offline["available"] is False and offline["rows"] == []
-              and len(offline["failed"]) == 5)
+              and len(offline["failed"]) == len(gold_view.DISPLAY_TF_ORDER) == 9)
         first_error = offline["failed"][0]["error"]
         check("the error names GC=F and both hosts",
               "GC=F" in first_error and "query1" in first_error and "query2" in first_error,
@@ -403,8 +446,229 @@ def main() -> int:
                               cache=gold_view.BarCache(), spot_cache=gold_view.BarCache(),
                               spot_fetcher=fake_quote)
     check("a throwing fetcher fails closed, no invented bars",
-          failing["available"] is False and len(failing["failed"]) == 5
+          failing["available"] is False
+          and len(failing["failed"]) == len(gold_view.DISPLAY_TF_ORDER)
           and "boom" in failing["failed"][0]["error"])
+
+    # ------------------------------------------- live 1m path (urllib faked)
+    print("live 1m path: windowed request, 5m cross-check, derived bars")
+    live_now = T0 + timedelta(minutes=200, seconds=20)
+    five_from_1m = gold_view.resample_minute_bars(
+        [{"time": (T0 + timedelta(minutes=i)).strftime("%Y-%m-%d %H:%M"),
+          "open": 3600.0 + i * 0.05, "high": 3600.4 + i * 0.05,
+          "low": 3599.6 + i * 0.05, "close": 3600.0 + i * 0.05, "volume": 3.0}
+         for i in range(200)], 5)
+    five_payload = json.dumps({"chart": {"result": [{
+        "meta": {"currency": "USD", "symbol": "GC=F", "exchangeName": "CMX"},
+        "timestamp": [int(datetime.strptime(b["time"], "%Y-%m-%d %H:%M")
+                          .replace(tzinfo=timezone.utc).timestamp()) for b in five_from_1m],
+        "indicators": {"quote": [{
+            "open": [b["open"] for b in five_from_1m],
+            "high": [b["high"] for b in five_from_1m],
+            "low": [b["low"] for b in five_from_1m],
+            "close": [b["close"] for b in five_from_1m],
+            "volume": [15] * len(five_from_1m),
+        }]},
+    }], "error": None}}).encode()
+    net = FakeNet({
+        "interval=1m": yahoo_1m_payload(now=live_now),
+        "interval=5m": five_payload,
+        "query1.finance.yahoo.com": yahoo_payload(),   # 15m / 1h / 1d
+    })
+    original = install(net)
+    try:
+        live = gold_view.build(tf="4m", data_dir=Path(tempfile.mkdtemp(prefix="gv_live_")),
+                               cache=gold_view.BarCache(), spot_cache=gold_view.BarCache(),
+                               spot_fetcher=fake_quote, now=live_now)
+        check("the 1m feed is requested as a bounded window, not a bare range",
+              any("interval=1m" in u and "period1=" in u and "period2=" in u
+                  for u in net.urls),
+              next((u for u in net.urls if "interval=1m" in u), "")[:120])
+        check("the 1m request is URL-quoted for GC=F and carries includePrePost=false",
+              all("GC%3DF" in u and "includePrePost=false" in u
+                  for u in net.urls if "interval=1m" in u))
+        check("the native 5m request keeps its plain range= shape",
+              any("interval=5m" in u and "range=5d" in u and "period1" not in u
+                  for u in net.urls))
+        check("a real 1m payload verifies against the provider's own 5m JSON",
+              live["minute"]["feed_ok"] is True, str(live["minute"].get("feed_error")))
+        check("2m/3m/4m are built from that payload, 5m+ still native",
+              len(live["minute"]["bars_by_tf"]["1m"]) == 200
+              and len(live["minute"]["bars_by_tf"]["4m"]) == 50
+              and [r["tf"] for r in live["rows"]]
+              == ["1m", "2m", "3m", "4m", "5m", "15m", "1h", "4h", "1d"])
+        check("the live minute rows keep their own labels and source text",
+              next(r for r in live["rows"] if r["tf"] == "4m")["tf_label"] == "4m"
+              and next(r for r in live["rows"] if r["tf"] == "4m")["derived_from"] == "1m"
+              and "aggregated to 4m" in next(r for r in live["rows"]
+                                             if r["tf"] == "4m")["source_description"])
+    finally:
+        urllib.request.urlopen = original
+
+    # ------------------------------------------------------- 1m -> 2/3/4m
+    print("minute timeframes: 1m feed verified, 2m/3m/4m aggregated in UTC buckets")
+    check("1m is a native Yahoo interval and 2m/3m/4m are declared derived",
+          gold_view.TIMEFRAMES["1m"]["yahoo_interval"] == "1m"
+          and all(gold_view.TIMEFRAMES[tf].get("derive_from") == "1m"
+                  for tf in gold_view.DERIVED_MINUTE_TFS))
+    check("normalize_tf accepts 1m/2m/3m/4m and still falls back to 1h",
+          all(gold_view.normalize_tf(t) == t for t in gold_view.MINUTE_TFS)
+          and gold_view.normalize_tf("bogus") == "1h")
+    url_1m = gold_view.chart_url("query1.finance.yahoo.com", gold_view.SYMBOL, "1m")
+    check("the 1m request asks Yahoo for GC=F 1m bars",
+          "interval=1m" in url_1m and "GC%3DF" in url_1m, url_1m)
+    p1, p2 = gold_view.minute_periods("2m", TAPE_NOW)
+    check("a resampled window is a whole number of bars wide",
+          (p2 - p1) % (2 * 60) == 0 and p2 == int(TAPE_NOW.timestamp()))
+
+    raw = tape_1m(60)
+    two = gold_view.resample_minute_bars(raw, 2)
+    three = gold_view.resample_minute_bars(raw, 3)
+    four = gold_view.resample_minute_bars(raw, 4)
+    check("2m/3m/4m aggregations halve//third//quarter the bar count",
+          len(two) == 30 and len(three) == 20 and len(four) == 15,
+          f"{len(two)}/{len(three)}/{len(four)}")
+    check("aggregate O/H/L/C come from the source prints only",
+          two[0]["open"] == raw[0]["open"] and two[0]["open"] != raw[0]["close"]
+          and two[0]["close"] == raw[1]["close"]
+          and two[0]["high"] == max(raw[0]["high"], raw[1]["high"])
+          and two[0]["low"] == min(raw[0]["low"], raw[1]["low"])
+          and two[0]["volume"] == raw[0]["volume"] + raw[1]["volume"])
+    check("buckets are UTC-aligned (a 4m bar starts on a multiple of 4 minutes)",
+          all(int(b["time"][-2:]) % 4 == 0 for b in four))
+    misaligned = [dict(b) for b in raw]
+    misaligned[5]["time"] = "not-a-time"
+    skipped = gold_view.resample_minute_bars(misaligned, 2)
+    check("an unparseable 1m stamp is skipped, never guessed",
+          len(skipped) == len(gold_view.resample_minute_bars(raw, 2))
+          and sum(b["bars"] for b in skipped) == len(raw) - 1
+          and all(b["minute_bars"] >= 1 for b in gold_view.annotate_minute_bars(
+              skipped, "2m", now=TAPE_NOW)["bars"]))
+
+    feed = gold_view.check_1m_feed(tape_1m(), now=TAPE_NOW,
+                                   bars_5m=gold_view.resample_minute_bars(tape_1m(), 5))
+    check("a clean 1m feed passes verification", feed["ok"] is True, str(feed.get("reason")))
+    check("verification reports bar count, span, alignment and the 5m cross-check",
+          feed["bars"] == 620 and feed["aligned_ratio"] == 1.0
+          and feed["cross_check_pct"] is not None
+          and feed["min_required_bars"] == gold_view.MIN_1M_BARS)
+    check("a short 1m feed is refused with its reason",
+          gold_view.check_1m_feed(tape_1m(30), now=TAPE_NOW)["ok"] is False
+          and "at least" in gold_view.check_1m_feed(tape_1m(30), now=TAPE_NOW)["reason"])
+    dupes = tape_1m(200)
+    for i in range(10, 60):
+        dupes[i]["time"] = dupes[9]["time"]
+    dupe_check = gold_view.check_1m_feed(dupes, now=TAPE_NOW)
+    check("duplicate stamps are refused",
+          dupe_check["ok"] is False and dupe_check["unique_ratio"] < gold_view.MIN_1M_UNIQUE_RATIO,
+          str(dupe_check.get("reason")))
+    gappy = [b for i, b in enumerate(tape_1m(300)) if i % 3]
+    check("a series that is not 1-minute aligned is refused",
+          gold_view.check_1m_feed(gappy, now=TAPE_NOW)["ok"] is False)
+    check("a close that contradicts the 5m feed is refused",
+          gold_view.check_1m_feed(tape_1m(start=9000.0), now=TAPE_NOW,
+                                  bars_5m=gold_view.resample_minute_bars(tape_1m(), 5))["ok"] is False)
+    check("a bar stamped in the future is refused",
+          gold_view.check_1m_feed(tape_1m(), now=T0)["ok"] is False)
+
+    # incomplete / stale flags
+    # `two` ends with the bucket 00:58-01:00; `now` is 30 s into that bucket.
+    ann = gold_view.annotate_minute_bars(two, "2m", now=T0 + timedelta(minutes=59, seconds=30))
+    check("a bucket still forming is flagged incomplete",
+          ann["incomplete"] is True and ann["incomplete_bar"]["time"] == two[-1]["time"]
+          and ann["incomplete_bar"]["bucket_end"] == "2026-11-20 01:00")
+    closed = gold_view.annotate_minute_bars(two, "2m", now=T0 + timedelta(minutes=61))
+    check("a bucket that has closed is not flagged incomplete", closed["incomplete"] is False)
+    check("a fresh feed is not stale", closed["stale"] is False, str(closed["age_minutes"]))
+    old = gold_view.annotate_minute_bars(two, "2m", now=T0 + timedelta(hours=3))
+    check("an old print is stale and its age is reported",
+          old["stale"] is True and old["age_minutes"] > gold_view.STALE_AFTER_MINUTES)
+    check("a stale note never guesses a single cause",
+          "session may be" in gold_view._stale_market_note(T0 + timedelta(hours=1)) or
+          "session is closed" in gold_view._stale_market_note(T0 + timedelta(hours=1)))
+
+    print("build(): the minute block, incomplete flags and fail-closed behaviour")
+    minute_view = gold_view.build(tf="3m", data_dir=temp / "missing", fetcher=fake_fetcher,
+                                  cache=gold_view.BarCache(),
+                                  spot_cache=gold_view.BarCache(),
+                                  spot_fetcher=fake_quote, now=TAPE_NOW)
+    block = minute_view["minute"]
+    check("every display timeframe renders, 1m-4m included",
+          [r["tf"] for r in minute_view["rows"]]
+          == ["1m", "2m", "3m", "4m", "5m", "15m", "1h", "4h", "1d"],
+          str([r["tf"] for r in minute_view["rows"]]))
+    check("2m/3m/4m rows are labelled as derived from 1m",
+          all(r["derived_from"] == "1m" for r in minute_view["rows"] if r["tf"] in ("2m", "3m", "4m"))
+          and next(r for r in minute_view["rows"] if r["tf"] == "2m")["tf_label"] == "2m")
+    check("the minute block names the 1m feed as its source",
+          block["available"] and block["feed_ok"]
+          and block["source_tf"] == "1m" and "1m" in block["source_label"])
+    check("each minute timeframe states how it was produced",
+          all("1m" in r["source_description"] for r in minute_view["rows"]
+              if r["tf"] in gold_view.MINUTE_TFS))
+    check("the focus follows a sub-5m request", minute_view["focus"]["tf"] == "3m"
+          and minute_view["tf"] == "3m")
+    check("1m-4m data is labelled a futures proxy, not XM prices",
+          "not XM Gold CFD prices" in minute_view["minute_note"]
+          and "NOT executable XM prices" in minute_view["execution_note"]
+          and "futures" in minute_view["minute_note"].lower())
+    check("at least one bucket can be reported incomplete at a live-looking time",
+          isinstance(block["incomplete"]["3m"]["flag"], bool)
+          and block["incomplete"]["3m"]["flag"] is True,
+          str(block["incomplete"]["3m"]))
+    check("a stale minute feed carries a stale flag and an explanation",
+          gold_view.build(tf="1m", data_dir=temp / "missing", fetcher=fake_fetcher,
+                          cache=gold_view.BarCache(), spot_cache=gold_view.BarCache(),
+                          now=TAPE_NOW + timedelta(hours=3))["minute"]["stale"] is True)
+
+    def broken_1m(tf):
+        payload = fake_fetcher(tf)
+        if tf == "1m":
+            payload = {**payload, "bars": tape_1m(start=9000.0)}
+        return payload
+
+    withheld = gold_view.build(tf="1h", data_dir=temp / "missing", fetcher=broken_1m,
+                               cache=gold_view.BarCache(), spot_cache=gold_view.BarCache(),
+                               spot_fetcher=fake_quote, now=TAPE_NOW)
+    check("a failed 1m verification withholds 1m-4m and says why",
+          withheld["minute"]["available"] is False
+          and withheld["minute"]["feed_ok"] is False
+          and "5m feed" in withheld["minute"]["feed_error"])
+    check("the withheld minute timeframes appear as failed, not borrowed",
+          [f["tf"] for f in withheld["failed"]] == ["1m", "2m", "3m", "4m"])
+    check("5m and slower still render when only the 1m feed is bad",
+          [r["tf"] for r in withheld["rows"]] == ["5m", "15m", "1h", "4h", "1d"])
+
+    print("volatility / rapid-move notices (observations, never signals)")
+    quiet = gold_view.compute_volatility_notices(
+        bars_5m=make_bars(60, step=0.2, delta=timedelta(minutes=5)))
+    check("a quiet tape raises no notice", quiet["available"] is True
+          and quiet["notices"] == [] and "threshold" in quiet["reason"])
+    check("the notices carry the fixed thresholds they are measured against",
+          quiet["thresholds"]["fast_bar_atr_mult"] == gold_view.NOTICE_FAST_BAR_MULT
+          and quiet["thresholds"]["min_gap_pct"] == gold_view.NOTICE_MIN_GAP_PCT)
+    check("the disclaimer refuses prediction and signal framing",
+          "not predictions, signals" in quiet["note"])
+    spike = make_bars(60, step=0.2, delta=timedelta(minutes=5))
+    spike[-1] = {**spike[-1], "open": 3611.0, "high": 3660.0, "low": 3610.0, "close": 3658.0}
+    loud = gold_view.compute_volatility_notices(bars_5m=spike)
+    labels = [n["label"] for n in loud["notices"]]
+    check("a rapid move on the newest 5m bar is reported with its size",
+          "Rapid move" in labels
+          and any("× ATR(14)" in n["observed"] for n in loud["notices"]))
+    check("every notice says what has already printed, never what comes next",
+          all("will" not in n["detail"].lower() and "target" not in n["detail"].lower()
+              for n in loud["notices"]))
+    with_gap = tape_1m(10)
+    with_gap[-1] = {**with_gap[-1], "open": 3800.0, "high": 3801.0, "low": 3799.0, "close": 3800.0}
+    gap_read = gold_view.compute_volatility_notices(bars_1m=with_gap, bars_5m=spike)
+    check("a jump between prints is reported as a gap, with its size",
+          any(n["key"] == "gap" and "%" in n["observed"] for n in gap_read["notices"]))
+    check("no 5m feed means no observation at all",
+          gold_view.compute_volatility_notices()["available"] is False)
+    check("notices never alter engine or strategy state (pure dict out)",
+          isinstance(loud, dict) and set(loud) == set(quiet))
+
 
     # ------------------------------------------------------- read-only
     print("read-only / stdlib-only")
