@@ -631,3 +631,6 @@
 {"entry":58299.45,"event":"SIM_ENTRY","side":"SELL","sl":58561.75,"sl_dist":262.3,"time":"2026-11-30 21:00:11","tp":57643.7,"tp_dist":655.75,"volume":0.01}
 {"balance_after":286.43,"entry":58299.45,"event":"SIM_EXIT","exit":58561.75,"profit":-2.62,"reason":"SL","side":"SELL","time":"2026-11-30 21:03:20"}
 {"entry":58868.55,"event":"SIM_ENTRY","side":"SELL","sl":59150.12,"sl_dist":281.57,"time":"2026-11-30 22:35:09","tp":58164.62,"tp_dist":703.93,"volume":0.01}
+{"balance_after":283.61,"entry":58868.55,"event":"SIM_EXIT","exit":59150.12,"profit":-2.82,"reason":"SL","side":"SELL","time":"2026-11-30 22:51:39"}
+{"entry":59123.85,"event":"SIM_ENTRY","side":"SELL","sl":59408.16,"sl_dist":284.31,"time":"2026-11-30 22:51:39","tp":58413.06,"tp_dist":710.79,"volume":0.01}
+{"balance_after":280.77,"entry":59123.85,"event":"SIM_EXIT","exit":59408.16,"profit":-2.84,"reason":"SL","side":"SELL","time":"2026-11-30 23:00:08"}
