@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 import btc_view
+import gold_view
 import config
 import scalp_view
 from logger import (
@@ -129,6 +130,19 @@ def btc_price_context(tf: str = btc_view.DEFAULT_TF,
         "tab": "btc",
         "btc": view,
         "live": live,
+        "config": config_snapshot(),
+        "title": DASHBOARD_TITLE,
+        "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
+def gold_price_context(tf: str = gold_view.DEFAULT_TF,
+                       refresh: bool = False) -> dict:
+    """Read-only public Gold spot-proxy price reference."""
+    return {
+        "tab": "gold",
+        "gold": gold_view.build(tf=tf, refresh=bool(refresh)),
+        "live": get_live_status(),
         "config": config_snapshot(),
         "title": DASHBOARD_TITLE,
         "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -268,6 +282,30 @@ async def api_scalp(result: str = "all", limit: int = scalp_view.DEFAULT_LIMIT):
         context = scalp_context(result, limit)
         return {**context["scalp"], "rules": context["rules"],
                 "timestamp": datetime.now().isoformat()}
+    except Exception as e:
+        return {"error": str(e), "timestamp": datetime.now().isoformat()}
+
+
+@app.get("/gold", response_class=HTMLResponse)
+async def gold_price(request: Request,
+                     tf: str = gold_view.DEFAULT_TF,
+                     refresh: bool = False):
+    """Read-only Gold spot-proxy price reference for manual market context."""
+    try:
+        return templates.TemplateResponse(
+            request=request,
+            name="gold_price.html",
+            context=gold_price_context(tf=tf, refresh=refresh),
+        )
+    except Exception as e:
+        return error_page(e)
+
+
+@app.get("/api/gold")
+async def api_gold(tf: str = gold_view.DEFAULT_TF, refresh: bool = False):
+    try:
+        context = gold_price_context(tf=tf, refresh=refresh)
+        return {**context["gold"], "timestamp": datetime.now().isoformat()}
     except Exception as e:
         return {"error": str(e), "timestamp": datetime.now().isoformat()}
 
