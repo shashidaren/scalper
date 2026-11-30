@@ -258,6 +258,7 @@ Fail the gate when net ≤ 0, PF < 1.2, n < 60, or g ≤ c. A pass is a document
 mt5env/bin/python tools/smoke_test.py        # the deploy gate: everything below
 python3 tests/test_spread_gate.py
 python3 tests/test_risk_sizer.py
+python3 tests/test_gold_view.py              # /gold feed: GC=F + query2 fallback, faked network
 python3 tests/test_paper_guards.py
 python3 tests/test_repair_phantom_ledger.py
 python3 btc/preflight_test.py
@@ -290,6 +291,41 @@ Two BTC suites pin golden numbers to the bar file they were measured on
 failure — it means the data window rolled. Re-pin **only** after confirming the
 new number is explained, and add a STATUS changelog row; re-pinning to clear a
 red light hides the drift it exists to catch.
+
+## `/gold` feed troubleshooting
+
+The Gold Price tab reads **`GC=F`** (COMEX gold futures) from Yahoo Finance and
+a clearly labelled public spot quote (`api.gold-api.com`). It is a reference
+only — never XM's bid/ask, never an execution feed.
+
+- **`XAUUSD=X` is retired.** Yahoo answers HTTP 404 for that symbol; requesting
+  it again is what broke the tab on 2026-11-30. The page and `/api/gold` publish
+  it as `retired_symbols`.
+- **Check the live feed without opening a browser:**
+
+  ```bash
+  python3 - <<'PY'
+  import gold_view
+  v = gold_view.build(tf="1h", refresh=True)
+  print("available:", v["available"], "| symbol:", v["symbol"])
+  print("failed:", [(f["tf"], f["error"][:90]) for f in v["failed"]])
+  print("spot proxy:", (v["spot_proxy"] or {}).get("price"), (v["spot_proxy"] or {}).get("provider"))
+  PY
+  ```
+
+- **`available: False` is the honest offline state**, not a bug to paper over:
+  both Yahoo hosts were tried and both errors are printed. The view never
+  invents a price or a direction. Fix the box's egress; do not add a made-up
+  fallback number.
+- **`GC=F` has exchange hours and contract rolls.** Expect missing weekend /
+  holiday bars and occasional gaps at rollover; the 4h series is resampled from
+  1h UTC buckets, not an exchange-printed 4h bar.
+- **Offline replay** is `data/gold_view/{XAUUSD,gold,<tf>}.csv` (or
+  `<tf>.csv`). A local file wins over the live feed and carries no live spot
+  overlay.
+- **A deploy of `gold_view.py` restarts both dashboards only** — never
+  `scalper-bot` or `scalper-btc-bot` (asserted in `tests/test_deploy_services.sh`
+  and `tests/test_autosync.sh`).
 
 ## Ledger integrity
 

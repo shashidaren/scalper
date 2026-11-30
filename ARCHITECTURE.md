@@ -12,9 +12,13 @@ run.py                         engine loop (risk gates, kill switch, stale-tick,
   spread_gate.py               entry veto + dashboard banner (does not change the gate)
   logger.py                    logs/{system,trades}.jsonl, live_status.json, …
 dashboard.py                   reads those files only, :8088 — Overview + Scalp +
-                               Readiness (per-book document: gold vs Bitcoin)
+                               Gold Price + BTC Price + Readiness (per-book
+                               document: gold vs Bitcoin)
 scalp_view.py                  read-only projections for the Scalp tab: the open
                                trade and the paired win/loss record (no new state)
+gold_view.py                   read-only /gold reference: Yahoo Finance GC=F
+                               (query1→query2) + a labelled public spot proxy;
+                               stdlib-only, no config/MT5, fails closed offline
 deploy.sh                      manual deploy: git pull --ff-only; restart only if a runtime path changed
 tools/autosync.sh              cron: publish paper state, merge origin/main behind a smoke gate
 plans/gold.json                machine-readable execution plan (phases, exit gates,

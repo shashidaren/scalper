@@ -797,7 +797,8 @@ def _volatility_regime(atr_all: list[float | None]) -> tuple[str | None, float |
 def _movement_note(score: int, price: float, ema20: float | None,
                    atr14: float | None, rsi14: float | None,
                    range_pos: float | None, n_bars: int,
-                   vol_regime: str | None = None) -> str:
+                   vol_regime: str | None = None,
+                   instrument: str = "BTC") -> str:
     if n_bars < 20:
         return f"Limited history ({n_bars} bars)"
     atr_dist = None
@@ -811,7 +812,7 @@ def _movement_note(score: int, price: float, ema20: float | None,
             return "Pullback near EMA20 inside uptrend"
         if range_pos is not None and range_pos >= 88:
             return "Pressing 20-bar high (breakout watch)"
-        return "Bullish BTC momentum aligned"
+        return f"Bullish {instrument} momentum aligned"
     if score <= -20:
         if (rsi14 is not None and rsi14 <= 30) or (atr_dist is not None and atr_dist < -2.2):
             return "Stretched below EMA20 — bounce risk"
@@ -819,17 +820,23 @@ def _movement_note(score: int, price: float, ema20: float | None,
             return "Rally toward EMA20 inside downtrend"
         if range_pos is not None and range_pos <= 12:
             return "Testing 20-bar low (weak)"
-        return "Bearish BTC pressure aligned"
+        return f"Bearish {instrument} pressure aligned"
     if vol_regime == "Compressed":
         return "Tight volatility compression — breakout watch"
     return "Consolidation / range-bound chop"
 
 
 def analyze_timeframe(bars: list[dict], tf: str = DEFAULT_TF,
-                      meta: dict | None = None, source: str = "live") -> dict:
-    """Compute Bitcoin directional structure, price moves, volatility and recent bars."""
+                      meta: dict | None = None, source: str = "live",
+                      symbol: str = SYMBOL, name: str = "Bitcoin USD",
+                      instrument: str = "BTC") -> dict:
+    """Compute directional structure, price moves, volatility and recent bars.
+
+    Defaults describe BTC-USD; a sibling view (e.g. `gold_view`) may pass its
+    own `symbol`/`name`/`instrument` so a Gold page never prints "Bitcoin".
+    """
     if not bars or len(bars) < 2:
-        raise ValueError(f"Need at least 2 bars to analyze BTC ({tf})")
+        raise ValueError(f"Need at least 2 bars to analyze {instrument} ({tf})")
     meta = meta or {}
     tf_key = normalize_tf(tf)
     closes = [b["close"] for b in bars]
@@ -983,7 +990,7 @@ def analyze_timeframe(bars: list[dict], tf: str = DEFAULT_TF,
 
     direction, badge = _classify_score(score)
     note = _movement_note(score, price, ema20, atr14, rsi14, range_pos_pct, n,
-                          vol_regime=vol_regime)
+                          vol_regime=vol_regime, instrument=instrument)
 
     # Recent candle tape (newest first, up to 12 bars) with ATR expansion tags
     recent_candles = []
@@ -1026,8 +1033,8 @@ def analyze_timeframe(bars: list[dict], tf: str = DEFAULT_TF,
         })
 
     return {
-        "symbol": SYMBOL,
-        "name": meta.get("name") or "Bitcoin USD",
+        "symbol": symbol,
+        "name": meta.get("name") or name,
         "tf": tf_key,
         "tf_label": TIMEFRAMES[tf_key]["label"],
         "source": source,
@@ -1199,8 +1206,12 @@ def compute_sessions(bars_1h: list[dict]) -> list[dict]:
     return sessions
 
 
-def summarize_mtf(rows: list[dict], failed: list[dict]) -> dict:
-    """Summarize Bitcoin alignment across loaded timeframes (5m..1D)."""
+def summarize_mtf(rows: list[dict], failed: list[dict], name: str = "Bitcoin") -> dict:
+    """Summarize alignment across loaded timeframes (5m..1D).
+
+    `name` only changes the "unavailable" sentence; BTC callers keep the
+    default and a sibling view passes its own instrument.
+    """
     if not rows:
         return {
             "requested": len(TF_ORDER),
@@ -1212,7 +1223,7 @@ def summarize_mtf(rows: list[dict], failed: list[dict]) -> dict:
             "avg_score": None,
             "regime": "Unavailable",
             "regime_badge": "flat",
-            "summary": "Bitcoin multi-timeframe data unavailable",
+            "summary": f"{name} multi-timeframe data unavailable",
         }
 
     bullish = sum(1 for r in rows if r["score"] >= 20)

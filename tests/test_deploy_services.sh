@@ -156,6 +156,12 @@ run_case scalp_view_restarts_both_dashboards 'scalper-dashboard scalper-btc-dash
 run_case btc_view_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
   DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
   GIT_DIFF='btc_view.py'
+# gold_view.py backs the /gold tab and is imported by dashboard.py: a viewer
+# change restarts both dashboards and neither book (the 2026-11-30 GC=F feed
+# fix must not bounce a running engine).
+run_case gold_view_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF='gold_view.py'
 
 # btc/config.py IS a runtime input for gold's shared portfolio gate.
 run_case btc_config_restarts_gold scalper-bot GIT_DIFF=btc/config.py
