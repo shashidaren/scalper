@@ -46,6 +46,21 @@
   </div>
   <div class="card" style="margin-bottom:1.25rem"><div class="toolbar"><div class="pills"><span class="note">Focus timeframe:</span>{% for item in gold.timeframes %}<a href="/gold?tf={{ item.key }}" class="{% if gold.tf == item.key %}active{% endif %}">{{ item.label }}</a>{% endfor %}</div><div class="pills"><a class="button" href="/gold?tf={{ gold.tf|urlencode }}&amp;refresh=1">Refresh Gold Feed</a></div></div></div>
   {% if gold.failed %}<div class="portfolio-banner warning"><div><div class="label">Gold Feed Notice</div><div>{% if not gold.available %}<strong>Gold price feed unavailable from this host right now.</strong> No price or direction is being invented.{% else %}Some timeframes failed to load:{% endif %} <span class="mono">{% for f in gold.failed %}{{ f.label }} ({{ f.error }}){% if not loop.last %}; {% endif %}{% endfor %}</span></div></div></div>{% endif %}
+  <h2 class="section-title">5m Gold Manual Trade Guide — Illustrative BUY / SELL, TP &amp; SL</h2>
+  <div class="card" style="margin-bottom:1.5rem" id="gold-manual-guide">
+    <p><strong>Reference scenarios only — not a signal, recommendation or executable order.</strong> These levels use unmodified 5m COMEX futures candles, not XM Gold CFD prices; do not copy them into MT5. The latest candle may still be forming. No edge or readiness is implied.</p>
+    {% set g = gold.manual_5m %}
+    {% if not g.available %}
+    <p class="note"><strong>Levels unavailable:</strong> {{ g.reason }}</p>
+    {% else %}
+    <div class="note">5m candle: {{ g.last_bar_time }} UTC • {{ g.source }} • ATR(14): {{ g.atr14|usd }} • Example stop distance: 1.5 × ATR = {{ g.risk_distance|usd }}</div>
+    <div class="table-wrap"><table><thead><tr><th>Scenario</th><th>Reference entry</th><th>Stop loss</th><th>TP1 (1.5R)</th><th>TP2 (2.5R)</th></tr></thead><tbody>
+    {% for plan in [g.buy, g.sell] %}<tr><td>{{ plan.side }}</td><td>{{ plan.entry|usd }}</td><td>{{ plan.sl|usd }}</td><td>{{ plan.tp1|usd }}</td><td>{{ plan.tp2|usd }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    <p class="note">Entry is the latest futures close; SL is 1.5 × 5m ATR away, and targets are 1.5 and 2.5 times that distance. Both directions are hypothetical, not a choice of direction. Costs and slippage are excluded.</p>
+    {% endif %}
+    <p class="note">Before any manual trade, independently check current broker bid/ask, spread, contract size, market hours, news and risk; calculate position size and stops for the actual instrument. These proxy levels cannot be translated directly to a CFD. Practice on demo first.</p>
+  </div>
   {% if gold.available and gold.focus %}
   {% set f = gold.focus %}{% set m = gold.mtf %}
   <div class="grid">
