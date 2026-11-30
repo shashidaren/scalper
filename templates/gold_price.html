@@ -28,6 +28,12 @@
     svg.price-chart {width:100%;height:150px;display:block;margin:.55rem 0 1rem;background:rgba(15,23,42,.45);border:1px solid var(--border);border-radius:.5rem}
     .chart-legend {display:flex;gap:.8rem;color:var(--muted);font-size:.74rem}.legend-line {display:inline-block;width:14px;border-top:2px solid;vertical-align:middle;margin-right:.25rem}
     .two-col {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:1rem}.warning {border-color:rgba(234,179,8,.45)}
+    .gold-level-grid,.gold-input-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.6rem;margin:.7rem 0}
+    .gold-level {background:rgba(15,23,42,.55);border:1px solid var(--border);border-radius:.5rem;padding:.7rem}
+    .gold-level span {display:block;color:var(--muted);font-size:.75rem}.gold-level strong {font-size:1.05rem}
+    .gold-input-grid label {font-size:.78rem;color:var(--muted)}.gold-input-grid input,.gold-input-grid select {display:block;width:100%;padding:.4rem;margin-top:.2rem;color:var(--text);background:#0f172a;border:1px solid var(--border);border-radius:.3rem}
+    .gold-ladder {position:relative;height:12px;background:linear-gradient(to right,#ef4444,#3b82f6,#22c55e);border-radius:1rem;margin:1rem .3rem}
+    .gold-ladder span {position:absolute;top:-.3rem;width:2px;height:22px;background:white}.gold-ladder-labels {display:flex;justify-content:space-between;font-size:.73rem;color:var(--muted)}
   </style>
 </head>
 <body>
@@ -118,25 +124,62 @@
         <label><input id="gold-trigger-buy" type="checkbox" checked> BUY READY pattern</label>
         <label><input id="gold-trigger-bear" type="checkbox"> Bearish pattern</label>
         <label><input id="gold-trigger-radar" type="checkbox" checked> Radar HIGH</label>
-        <label><input id="gold-trigger-entry" type="checkbox" checked> Entry crossing</label>
+        <label><input id="gold-trigger-entry" type="checkbox" checked> Entry zone</label>
         <label><input id="gold-trigger-tp1" type="checkbox" checked> TP1</label>
         <label><input id="gold-trigger-sl" type="checkbox" checked> SL</label>
       </div>
       <div class="note" id="gold-alert-status" role="status" aria-live="polite"></div>
       <div class="note mono" id="gold-alert-pin"></div>
       <div class="note" id="gold-alert-last" role="status" aria-live="polite"></div>
-      <p class="note">Alerts follow the same 5m guide rules: pattern changes, downside radar and pinned entry, TP1 and SL, using the sampled GC=F 5m futures close — not the XM bid/ask. A pattern is not an executable trade signal. Polling every 60s may miss moves between samples; the last candle may be incomplete. Keep this tab open, allow sound, and verify all prices and risk with your broker. Other page panels are not updated during alert polling.</p>
+      <p class="note">Alerts follow the same 5m guide rules: pattern changes, downside radar and pinned entry zone, TP1 and SL, using the sampled GC=F 5m futures close — not the XM bid/ask. A pattern is not an executable trade signal. Polling every 60s may miss moves between samples; the last candle may be incomplete. Keep this tab open, allow sound, and verify all prices and risk with your broker. Other page panels are not updated during alert polling.</p>
     </div>
     <script id="gold-alert-data" type="application/json">{{ {"tf": gold.tf, "manual_5m": g}|tojson }}</script>
     <div id="gold-pattern-guide" style="margin:1rem 0" aria-live="polite">
       <h2>Gold 5m BTC-style pattern playbook</h2>
       <p class="note">The shared guide’s EMA, RSI, structure and multi-timeframe rules are applied to gold futures without evidence that they work for gold. BUY READY describes a price pattern only, not a recommendation. Gold spread, contract size, news and market hours are not checked; verify broker conditions independently. Latest candles may be incomplete.</p>
       <div id="gold-pattern-status"></div>
-      <div class="note" id="gold-pattern-confluence"></div>
-      <div class="note mono" id="gold-pattern-primary"></div>
-      <div class="note mono" id="gold-pattern-alternate"></div>
-      <div class="note mono" id="gold-pattern-short"></div>
-      <div class="note" id="gold-pattern-radar"></div>
+      <div class="two-col" style="margin-top:.75rem">
+        <div class="card">
+          <h2 id="gold-pattern-primary-title">Primary 5m Setup</h2>
+          <div class="gold-level-grid">
+            <div class="gold-level"><span>Reference Entry</span><strong id="gold-primary-entry">—</strong><div class="note" id="gold-primary-zone"></div></div>
+            <div class="gold-level"><span>Stop Loss (1R)</span><strong id="gold-primary-sl">—</strong></div>
+            <div class="gold-level"><span>TP1 (1.5R)</span><strong id="gold-primary-tp1">—</strong></div>
+            <div class="gold-level"><span>TP2 (2.5R)</span><strong id="gold-primary-tp2">—</strong></div>
+          </div>
+          <div id="gold-primary-ladder-wrap" hidden>
+            <div class="gold-ladder" aria-hidden="true"><span id="gold-ladder-sl"></span><span id="gold-ladder-entry"></span><span id="gold-ladder-tp1"></span><span id="gold-ladder-tp2"></span><span id="gold-ladder-spot" style="background:#facc15"></span></div>
+            <div class="gold-ladder-labels"><span>SL</span><span>Entry</span><span>TP1</span><span>TP2</span><span>Yellow: sampled close</span></div>
+          </div>
+          <div class="note" id="gold-primary-trigger"></div><div class="note" id="gold-primary-stop-basis"></div>
+          <p class="note mono" id="gold-pattern-alternate"></p><p class="note mono" id="gold-pattern-short"></p>
+          <button type="button" id="gold-copy-primary" disabled>Copy primary reference</button>
+          <span id="gold-copy-status" class="note" role="status"></span>
+        </div>
+        <div class="card">
+          <h2>5m + Higher-Timeframe Confluence</h2><div class="note" id="gold-pattern-confluence"></div><div id="gold-confluence-list"></div>
+          <h2 style="margin-top:1rem">Downside Radar</h2><div class="note" id="gold-pattern-radar"></div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:.8rem">
+        <h2>Manual Gold CFD Risk Preview</h2>
+        <p class="note"><strong>Enter your own broker's mid-price levels and contract details below.</strong> This calculator never imports the futures reference levels. It assumes USD account currency, USD per troy ounce and symmetric, constant spread; ask your broker to confirm its contract and quote units. Estimates exclude gaps, swap and currency conversion. Stops and targets are not guaranteed.</p>
+        <div class="gold-input-grid">
+          <label>Direction<select id="gold-calc-side"><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label>
+          <label>Broker entry mid-price ($/oz)<input id="gold-calc-entry" type="number" min="0" step="any" placeholder="Required"></label>
+          <label>Broker stop mid-price ($/oz)<input id="gold-calc-sl" type="number" min="0" step="any" placeholder="Required"></label>
+          <label>Broker TP1 mid-price ($/oz)<input id="gold-calc-tp1" type="number" min="0" step="any" placeholder="Required"></label>
+          <label>Broker TP2 mid-price ($/oz)<input id="gold-calc-tp2" type="number" min="0" step="any" placeholder="Required"></label>
+          <label>Contract size (oz per lot)<input id="gold-calc-contract" type="number" min="0" step="any" placeholder="Required"></label>
+          <label>Volume (lots)<input id="gold-calc-lots" type="number" min="0" step="any" placeholder="Required"></label>
+          <label>Full spread ($/oz)<input id="gold-calc-spread" type="number" min="0" step="any" placeholder="Required, 0 allowed"></label>
+          <label>Round-trip slippage ($/oz)<input id="gold-calc-slippage" type="number" min="0" step="any" placeholder="Required, 0 allowed"></label>
+          <label>Round-trip commission ($ per lot)<input id="gold-calc-commission" type="number" min="0" step="any" placeholder="Required, 0 allowed"></label>
+          <label>Risk budget ($)<input id="gold-calc-budget" type="number" min="0" step="any" placeholder="Required"></label>
+        </div>
+        <div id="gold-calc-result" class="note" role="status" aria-live="polite">Enter all values to calculate an estimate.</div>
+        <p class="note">Spread is counted once for the round trip because levels are mid-prices. Do not use executable bid/ask prices here or add spread again. Suggested maximum lots are a theoretical upper bound, not rounded to broker minimum/step or a trade recommendation. Verify the actual bid/ask, spread, stop distance, volume step and margin with your broker.</p>
+      </div>
       <noscript><p>Enable JavaScript to see the BTC-style pattern playbook and alerts.</p></noscript>
     </div>
     <div id="gold-guide-unavailable" {% if g.available %}hidden{% endif %}><p class="note"><strong>Levels unavailable:</strong> <span id="gold-guide-reason">{{ g.reason if not g.available else "" }}</span></p></div>
@@ -171,5 +214,6 @@
   <h2 class="section-title">Gold Multi-Timeframe Movement Matrix</h2><div class="card" style="margin-bottom:1.5rem"><div class="table-wrap"><table><thead><tr><th>TF</th><th>Close</th><th>1-bar Move</th><th>5-bar</th><th>20-bar</th><th>vs EMA20</th><th>vs EMA50</th><th>RSI(14)</th><th>ATR(14)</th><th>20-pos</th><th>Score</th><th>Direction</th><th>Source</th></tr></thead><tbody>{% for r in gold.rows %}<tr class="log-row {% if r.tf == f.tf %}focused-row{% endif %}"><td><a class="tf-link" href="/gold?tf={{ r.tf }}">{{ r.tf_label }}</a></td><td>{{ r.price|usd }}</td><td class="{% if r.chg_1_abs >= 0 %}positive{% else %}negative{% endif %}">{{ r.chg_1_abs|usd_signed }} ({{ "%+.2f"|format(r.chg_1_pct) }}%)</td><td>{{ "%+.2f%%"|format(r.chg_5_pct) if r.chg_5_pct is not none else "—" }}</td><td>{{ "%+.2f%%"|format(r.chg_20_pct) if r.chg_20_pct is not none else "—" }}</td><td>{{ "%+.2f%%"|format(r.vs_ema20_pct) if r.vs_ema20_pct is not none else "—" }}</td><td>{{ "%+.2f%%"|format(r.vs_ema50_pct) if r.vs_ema50_pct is not none else "—" }}</td><td>{{ r.rsi14 if r.rsi14 is not none else "—" }}</td><td>{{ r.atr14|usd if r.atr14 is not none else "—" }}</td><td>{{ "%.0f%%"|format(r.range_pos_pct) }}</td><td>{{ "%+d"|format(r.score) }}</td><td><span class="dir-badge {{ r.badge }}">{{ r.direction }}</span>{% if r.incomplete %} <span class="dir-badge flat" title="Newest bucket still forming">Incomplete</span>{% endif %}{% if r.stale %} <span class="dir-badge down">Stale</span>{% endif %}</td><td class="note">{{ r.source_description }}{% if r.derived_from %} <span class="mono">(from {{ r.derived_from }})</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div></div>
   {% endif %}
   <script>{% include "_gold_alerts.js.html" %}</script>
+  <script>{% include "_gold_calculator.js.html" %}</script>
   <footer>{{ title }} — Gold Price Reference • <a href="/" style="color:var(--blue)">Overview</a> • <a href="/scalp" style="color:var(--blue)">Scalp</a> • <a href="/readiness" style="color:var(--blue)">Readiness</a> • <a href="/api/gold" style="color:var(--blue)">JSON</a></footer>
 </body></html>

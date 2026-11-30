@@ -1,9 +1,10 @@
+{% set btc_page_title = (title ~ " — Bitcoin Price Movements") if config.symbol|upper is string and (config.symbol|upper).startswith(("BTC", "XBT")) else "Bitcoin Price Movements" %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{{ title }} — Bitcoin Price Movements</title>
+  <title>{{ btc_page_title }}</title>
   <noscript><meta http-equiv="refresh" content="60; url=/btc?tf={{ btc.tf }}" /></noscript>
   {% include "_style.html" %}
   <style>
@@ -499,7 +500,7 @@
 <body>
   {% include "_nav.html" %}
 
-  <h1>{{ title }} — Bitcoin Price Movements</h1>
+  <h1>{{ btc_page_title }}</h1>
   <p class="subtitle">
     Read-only BTC-USD price action, volatility &amp; multi-timeframe movement tracker &nbsp;&bull;&nbsp;
     Refreshed: <span id="btc-refreshed-at">{{ btc.generated_at }}</span> &nbsp;&bull;&nbsp;
@@ -2671,7 +2672,7 @@
   {% endif %}
 
   <footer>
-    {{ title }} — Bitcoin Price Movements &nbsp;&bull;&nbsp; Auto-refresh 60s &nbsp;&bull;&nbsp;
+    {{ btc_page_title }} &nbsp;&bull;&nbsp; Auto-refresh 60s &nbsp;&bull;&nbsp;
     <a href="/" style="color:var(--blue)">Overview</a> &nbsp;&bull;&nbsp;
     <a href="/scalp" style="color:var(--blue)">Scalp</a> &nbsp;&bull;&nbsp;
     <a href="/readiness" style="color:var(--blue)">Readiness</a> &nbsp;&bull;&nbsp;
