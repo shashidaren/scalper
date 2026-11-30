@@ -60,9 +60,15 @@ SCRIPTS = [
     ("ledger export", ["tests/test_ledger_export.py"], []),
     ("scalp view", ["tests/test_scalp_view.py"], []),
     ("btc view", ["tests/test_btc_view.py"], []),
-    # Read-only /readiness and /btc routes: need the dashboard's own web
+    # /gold is the Gold Price reference tab. Its view suite is stdlib-only and
+    # fakes urllib, so a wrong symbol (the 2026-11-30 XAUUSD=X HTTP 404), a
+    # lost query2 host fallback or an unlabelled public price proxy fails the
+    # gate without any network access.
+    ("gold view", ["tests/test_gold_view.py"], []),
+    # Read-only /readiness, /gold and /btc routes: need the dashboard's own web
     # deps — the gate SKIPs (never fails) where fastapi/httpx are not installed.
     ("readiness", ["tests/test_readiness.py"], ["fastapi", "httpx"]),
+    ("gold route", ["tests/test_gold_route.py"], ["fastapi", "httpx"]),
     ("btc route", ["tests/test_btc_route.py"], ["fastapi", "httpx"]),
     # plans/gold.json + plans/btc.json are the machine-readable roadmaps behind
     # "follow execution plan <book>". A rotted plan must fail the deploy gate,

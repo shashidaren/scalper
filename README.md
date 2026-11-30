@@ -22,6 +22,29 @@ exactly that command and nothing outside the phase it names.
 
 ## Changelog
 
+### 2026-11-30 – `/gold` Gold feed fixed (`GC=F`, query2 fallback, labelled proxy)
+
+- The Gold Price tab failed closed with a Yahoo **HTTP 404** because the view
+  asked for `XAUUSD=X`, which Yahoo no longer charts. It now reads **`GC=F`**
+  (COMEX front-month gold) on `query1.finance.yahoo.com` with
+  `query2.finance.yahoo.com` as the host fallback (`gold_view.chart_url()`,
+  `gold_view.YAHOO_HOSTS`). `XAUUSD=X` is retired and is never requested again.
+- A public, keyless spot quote (`api.gold-api.com`) labels only the newest
+  5m/15m bar close, once per render, and is labelled on the page and in
+  `/api/gold` as a **public price proxy — never XM's bid/ask**. If the quote is
+  unavailable the page says so (`spot_proxy_error`) and shows no number.
+- The page no longer claims "XAUUSD spot proxy" (it was never spot) and no
+  longer inherits the BTC view's "Bitcoin USD" names: `btc_view` gained
+  optional `symbol` / `name` / `instrument` keyword arguments whose defaults
+  are unchanged.
+- `gold_view.py` is now classified viewer-only in `deploy.sh` and
+  `tools/autosync.sh`: a Gold view deploy restarts both dashboards and neither
+  trading book. Read-only, stdlib-only, fails closed offline; nothing writes to
+  `logs/` and no strategy parameter, unit or `TRADING_MODE` changed.
+- Tests: `tests/test_gold_view.py` (60 checks, network faked) and
+  `tests/test_gold_route.py` (4 route cases) joined `tools/smoke_test.py`
+  (27/27). Write-up: `docs/dashboard_gold_price_2026-11-30.md`.
+
 ### 2026-10-28 – Execution plans are executable (`plans/`, `tools/execution_plan.py`)
 
 - "Follow execution plan gold" / "… bitcoin" is now a deterministic instruction:

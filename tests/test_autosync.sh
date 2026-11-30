@@ -305,6 +305,19 @@ called "start scalper-bot" "engine restarted for config.py"
 called "restart scalper-dashboard" "dashboard restarted for config.py (it imports config)"
 
 # --------------------------------------------------------------------------- #
+echo "== 4c. gold_view.py is viewer-only: dashboards restart, neither book does"
+setup
+seed_change "gold_view.py" "SYMBOL = \"GC=F\""
+run_autosync
+log_has "smoke gate: ok" "a viewer change still runs the smoke gate"
+called "restart scalper-dashboard" "gold_view.py restarts the dashboard"
+# The box harness installs only the two gold units; the deploy-policy suite
+# (tests/test_deploy_services.sh) proves the BTC dashboard restarts too.
+not_called "stop scalper-bot" "gold_view.py never stops the gold book"
+not_called "restart scalper-bot" "gold_view.py never restarts the gold book"
+not_called "restart scalper-btc-bot" "gold_view.py never restarts the btc book"
+
+# --------------------------------------------------------------------------- #
 echo "== 5. a failing smoke gate rolls back and still restarts the engine"
 setup
 seed_change "config.py" "MAX_SPREAD_POINTS = 999"
