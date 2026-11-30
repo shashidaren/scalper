@@ -22,7 +22,13 @@
     return p && ['BUY','SELL'].includes(p.side) && ['entry','sl','tp1'].every(f => typeof p[f] === 'number' && Number.isFinite(p[f]) && p[f] > 0) &&
       (p.side === 'BUY' ? p.sl < p.entry && p.entry < p.tp1 : p.tp1 < p.entry && p.entry < p.sl);
   }
-  if (!pinValid(prefs.pin)) prefs.pin = null;
+  // Pins created by the earlier entry-price-only version keep watching that
+  // level until the user re-pins to capture the full entry zone.
+  if (pinValid(prefs.pin)) {
+    if (!Number.isFinite(prefs.pin.zone_low) || !Number.isFinite(prefs.pin.zone_high) || prefs.pin.zone_low <= 0 || prefs.pin.zone_high < prefs.pin.zone_low) {
+      prefs.pin.zone_low = prefs.pin.entry; prefs.pin.zone_high = prefs.pin.entry;
+    }
+  } else prefs.pin = null;
   function status(message) { $('gold-alert-status').textContent = message; }
   function controls() {
     $('gold-alert-toggle').textContent = 'Alerts: ' + (prefs.enabled ? 'ON' : 'OFF');
@@ -38,17 +44,34 @@
     $('gold-pin-sell').disabled = !valid(guide) || !p || !p.available || !p.sell_reference || !p.sell_reference.active;
     $('gold-clear-pin').disabled = !prefs.pin;
     $('gold-check-now').disabled = !prefs.enabled || inFlight;
-    $('gold-alert-pin').textContent = prefs.pin ? 'Pinned ' + prefs.pin.side + ' futures levels: Entry ' + money(prefs.pin.entry) + ' • TP1 ' + money(prefs.pin.tp1) + ' • SL ' + money(prefs.pin.sl) : 'No levels pinned.';
+    $('gold-alert-pin').textContent = prefs.pin ? 'Pinned ' + prefs.pin.side + ' futures levels: Entry ' + money(prefs.pin.entry) + ' • Zone ' + money(prefs.pin.zone_low) + '–' + money(prefs.pin.zone_high) + ' • TP1 ' + money(prefs.pin.tp1) + ' • SL ' + money(prefs.pin.sl) : 'No levels pinned.';
   }
   function renderPattern() {
     const p = valid(guide) && guide.playbook;
     const ok = p && p.available;
     $('gold-pattern-status').textContent = ok ? 'Pattern: ' + p.status + ' • ' + p.headline : 'Pattern unavailable: ' + ((p && p.reason) || 'fresh gold futures data required');
-    $('gold-pattern-confluence').textContent = ok ? 'Confluence ' + p.confluence_passed + '/' + p.confluence_total + ' • Spread unknown: check your broker. ' + p.confluence.map(c => c.label + ': ' + c.state).join(' • ') : '';
+    $('gold-pattern-confluence').textContent = ok ? 'Confluence ' + p.confluence_passed + '/' + p.confluence_total + ' • Spread unknown: check your broker.' : '';
+    $('gold-confluence-list').textContent = ok ? p.confluence.map(c => c.label + ' (' + c.state + '): ' + c.detail).join(' • ') : '';
     function planText(label, plan) {
       return label + ': ' + plan.label + ' • Entry ' + money(plan.entry) + ' • Zone ' + money(plan.zone_low) + '–' + money(plan.zone_high) + ' • SL ' + money(plan.sl) + ' • TP1 ' + money(plan.tp1) + ' • TP2 ' + money(plan.tp2);
     }
-    $('gold-pattern-primary').textContent = ok ? planText('Primary', p.recommended) : '';
+    const rec = ok && p.recommended;
+    $('gold-pattern-primary-title').textContent = rec ? 'Primary 5m Setup: ' + rec.label + ' (' + rec.order_type + ')' : 'Primary 5m Setup unavailable';
+    ['entry','sl','tp1','tp2'].forEach(f => { $('gold-primary-' + f).textContent = rec ? money(rec[f]) : '—'; });
+    $('gold-primary-zone').textContent = rec ? 'Zone ' + money(rec.zone_low) + '–' + money(rec.zone_high) : '';
+    $('gold-primary-trigger').textContent = rec ? 'Entry trigger: ' + rec.trigger_note : '';
+    $('gold-primary-stop-basis').textContent = rec ? 'Stop basis: ' + rec.sl_basis : '';
+    $('gold-primary-ladder-wrap').hidden = !rec;
+    $('gold-copy-primary').disabled = !rec;
+    if (rec) {
+      const spot = guide.buy.entry, lo = Math.min(rec.sl, rec.tp2, spot), hi = Math.max(rec.sl, rec.tp2, spot);
+      const values = {sl:rec.sl, entry:rec.entry, tp1:rec.tp1, tp2:rec.tp2, spot:spot};
+      Object.keys(values).forEach(k => {
+        const el = $('gold-ladder-' + k);
+        el.style.left = (100 * (values[k] - lo) / (hi - lo)) + '%';
+        el.title = k.toUpperCase() + ' ' + money(values[k]);
+      });
+    }
     $('gold-pattern-alternate').textContent = ok ? planText('Alternate', p.alternate) : '';
     $('gold-pattern-short').textContent = ok && p.sell_reference.active ? planText('Bearish reference', p.sell_reference) : '';
     $('gold-pattern-radar').textContent = ok && p.radar && p.radar.available ? 'Downside radar: ' + p.radar.level + ' (' + p.radar.score + '/100) • unvalidated warning, not a forecast.' : 'Downside radar unavailable.';
@@ -112,8 +135,10 @@
   function evaluate(price) {
     const p = prefs.pin;
     if (!p) return;
-    // Entry fires only on an observed crossing, never merely because a level was pinned.
-    if (prefs.entry && previous !== null && ((previous < p.entry && price >= p.entry) || (previous > p.entry && price <= p.entry))) emit('ENTRY crossed', price);
+    // Only sampled closes count. A jump across the whole zone can be missed.
+    const inside = price >= p.zone_low && price <= p.zone_high;
+    const wasInside = previous !== null && previous >= p.zone_low && previous <= p.zone_high;
+    if (prefs.entry && previous !== null && inside && !wasInside) emit('ENTRY zone', price);
     if (prefs.tp1 && !p.tp1Hit && (p.side === 'BUY' ? price >= p.tp1 : price <= p.tp1)) { p.tp1Hit = true; emit('TP1', price); }
     if (prefs.sl && !p.slHit && (p.side === 'BUY' ? price <= p.sl : price >= p.sl)) { p.slHit = true; emit('SL', price); }
     previous = price; store();
@@ -159,11 +184,20 @@
     const book = guide.playbook;
     const p = book && book.available && (side === 'buy' ? book.recommended : book.sell_reference);
     if (!p || (side === 'sell' && !p.active)) { status('No current ' + side.toUpperCase() + ' pattern to pin.'); return; }
-    const candidate = {side: side.toUpperCase(), entry: p.entry, sl: p.sl, tp1: p.tp1, tp1Hit: false, slHit: false};
-    if (!pinValid(candidate)) { status('Cannot pin: invalid reference levels.'); return; }
+    const candidate = {side: side.toUpperCase(), entry: p.entry, zone_low: p.zone_low, zone_high: p.zone_high, sl: p.sl, tp1: p.tp1, tp1Hit: false, slHit: false};
+    if (!pinValid(candidate) || !Number.isFinite(candidate.zone_low) || !Number.isFinite(candidate.zone_high) || candidate.zone_low <= 0 || candidate.zone_high < candidate.zone_low) { status('Cannot pin: invalid reference levels.'); return; }
     prefs.pin = candidate; previous = guide.buy.entry; store(); controls();
   }
   ['entry','tp1','sl','buy','bear','radar'].forEach(f => { $('gold-trigger-' + f).onchange = e => { prefs[f] = e.target.checked; store(); }; });
+  $('gold-copy-primary').onclick = async () => {
+    const p = valid(guide) && guide.playbook && guide.playbook.available && guide.playbook.recommended;
+    if (!p) { $('gold-copy-status').textContent = 'No fresh reference to copy.'; return; }
+    const text = 'GOLD GC=F FUTURES REFERENCE ONLY, NOT BROKER PRICES — ' + p.label +
+      ' | Entry ' + money(p.entry) + ' | Zone ' + money(p.zone_low) + '–' + money(p.zone_high) +
+      ' | SL ' + money(p.sl) + ' | TP1 ' + money(p.tp1) + ' | TP2 ' + money(p.tp2);
+    try { await navigator.clipboard.writeText(text); $('gold-copy-status').textContent = 'Futures reference copied.'; }
+    catch (_) { $('gold-copy-status').textContent = 'Copy unavailable; check browser permissions.'; }
+  };
   $('gold-pin-buy').onclick = () => pin('buy');
   $('gold-pin-sell').onclick = () => pin('sell');
   $('gold-clear-pin').onclick = () => { prefs.pin = null; previous = null; store(); controls(); };

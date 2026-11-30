@@ -32,6 +32,9 @@ quotes, spread, contract specifications and risk independently; practise on demo
 No execution, sizing, or engine state is changed. Check the guide with
 `python3 tools/check_gold_manual_guide.py`.
 
+The Gold tab also offers a blank-by-default manual broker-input risk preview;
+it does not convert futures levels or assume a gold contract size or spread.
+
 The same 5m pattern playbook and browser alerts used for BTC are also available
 on `/gold`, applied to gold futures with the BTC spread and sizing assumptions
 removed. These rules are unvalidated on gold and the alerts are not broker

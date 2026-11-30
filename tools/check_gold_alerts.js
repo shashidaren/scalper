@@ -10,12 +10,12 @@ const guide = (price = 3000) => ({available: true, last_bar_time: stamp(), sourc
     recommended:{label:'Pullback',entry:price,zone_low:price-1,zone_high:price+1,sl:price-15,tp1:price+22.5,tp2:price+37.5},
     alternate:{label:'Breakout',entry:price+1,zone_low:price,zone_high:price+2,sl:price-14,tp1:price+23.5,tp2:price+38.5},
     sell_reference:{active:true,label:'Short',entry:price,zone_low:price-1,zone_high:price+1,sl:price+15,tp1:price-22.5,tp2:price-37.5}}});
-const ids = ['gold-pattern-status','gold-pattern-confluence','gold-pattern-primary','gold-pattern-alternate','gold-pattern-short','gold-pattern-radar','gold-trigger-buy','gold-trigger-bear','gold-trigger-radar','gold-trigger-entry','gold-trigger-tp1','gold-trigger-sl','gold-alert-data','gold-alert-test','gold-alert-toggle','gold-alert-mute','gold-alert-volume','gold-alert-notify','gold-pin-buy','gold-pin-sell','gold-clear-pin','gold-check-now','gold-alert-status','gold-alert-pin','gold-alert-last','gold-guide-unavailable','gold-guide-levels','gold-guide-reason','gold-guide-meta','refresh-status', ...['buy','sell'].flatMap(s => ['entry','sl','tp1','tp2'].map(f => `gold-${s}-${f}`))];
-const els = Object.fromEntries(ids.map(id => [id, {textContent:'', value:'', hidden:false, disabled:false, setAttribute(){}}]));
+const ids = ['gold-pattern-status','gold-pattern-confluence','gold-confluence-list','gold-pattern-primary-title','gold-primary-entry','gold-primary-zone','gold-primary-sl','gold-primary-tp1','gold-primary-tp2','gold-primary-trigger','gold-primary-stop-basis','gold-primary-ladder-wrap','gold-copy-primary','gold-copy-status', ...['sl','entry','tp1','tp2','spot'].map(k => 'gold-ladder-'+k),'gold-pattern-alternate','gold-pattern-short','gold-pattern-radar','gold-trigger-buy','gold-trigger-bear','gold-trigger-radar','gold-trigger-entry','gold-trigger-tp1','gold-trigger-sl','gold-alert-data','gold-alert-test','gold-alert-toggle','gold-alert-mute','gold-alert-volume','gold-alert-notify','gold-pin-buy','gold-pin-sell','gold-clear-pin','gold-check-now','gold-alert-status','gold-alert-pin','gold-alert-last','gold-guide-unavailable','gold-guide-levels','gold-guide-reason','gold-guide-meta','refresh-status', ...['buy','sell'].flatMap(s => ['entry','sl','tp1','tp2'].map(f => `gold-${s}-${f}`))];
+const els = Object.fromEntries(ids.map(id => [id, {textContent:'', value:'', hidden:false, disabled:false, style:{}, setAttribute(){}}]));
 els['gold-alert-data'].textContent = JSON.stringify({tf:'1h', manual_5m:guide()});
-let data = {}, response = guide(), fail = false, fetches = 0, tones = 0;
+let data = {}, response = guide(), fail = false, fetches = 0, tones = 0, copied = "";
 class Audio { constructor(){this.state='running'; this.currentTime=0; this.destination={};} createOscillator(){tones++; return {frequency:{},connect(){},start(){},stop(){}};} createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};} }
-const context = {document:{getElementById:id=>els[id]}, window:{AudioContext:Audio}, localStorage:{getItem:k=>data[k], setItem:(k,v)=>{data[k]=v;}}, location:{assign(){}},
+const context = {document:{getElementById:id=>els[id]}, navigator:{clipboard:{writeText:async text => {copied = text;}}}, window:{AudioContext:Audio}, localStorage:{getItem:k=>data[k], setItem:(k,v)=>{data[k]=v;}}, location:{assign(){}},
   fetch:async()=>{fetches++; if(fail) throw Error('offline'); return {ok:true,json:async()=>({manual_5m:response})};},
   AbortController, setTimeout:()=>1, clearTimeout(){}, setInterval:()=>2, clearInterval(){}, Date, Math, Number, JSON, String, encodeURIComponent, isFinite};
 vm.runInNewContext(source, context);
@@ -23,11 +23,13 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 const click = id => els[id].onclick();
 (async () => {
   assert.equal(els['gold-alert-toggle'].textContent, 'Alerts: OFF');
+  await click('gold-copy-primary'); assert.match(copied, /GC=F FUTURES REFERENCE ONLY, NOT BROKER PRICES/); assert.match(copied, /TP2/);
   click('gold-pin-buy'); assert.match(els['gold-alert-pin'].textContent, /Pinned BUY/);
   click('gold-alert-toggle'); await flush(); assert.equal(fetches, 1); assert.equal(tones, 0);
   response = guide(3023); click('gold-check-now'); await flush(); assert.match(els['gold-alert-last'].textContent, /TP1/); assert.equal(tones, 3);
   click('gold-check-now'); await flush(); assert.equal(tones, 3, 'TP1 fires once per pin');
-  response = guide(2980); click('gold-check-now'); await flush(); assert.match(els['gold-alert-last'].textContent, /SL/); assert.equal(tones, 7, 'crossing plus SL');
+  response = guide(3000); click('gold-check-now'); await flush(); assert.match(els['gold-alert-last'].textContent, /ENTRY zone/); assert.equal(tones, 5);
+  response = guide(2980); click('gold-check-now'); await flush(); assert.match(els['gold-alert-last'].textContent, /SL/); assert.equal(tones, 7, 'entry zone plus SL');
   click('gold-pin-sell'); response = guide(2950); click('gold-check-now'); await flush(); assert.match(els['gold-alert-last'].textContent, /TP1/);
   let count = tones; fail = true; click('gold-check-now'); await flush(); assert.match(els['gold-alert-status'].textContent, /paused/); assert(els['gold-pin-buy'].disabled);
   fail = false; response = {...guide(2800), last_bar_time:'2020-01-01 00:00'}; click('gold-check-now'); await flush(); assert.equal(tones,count); assert(els['gold-guide-levels'].hidden);
