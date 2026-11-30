@@ -1,8 +1,8 @@
 """Read-only Gold price reference for the dashboard's `/gold` tab.
 
 This view is deliberately separate from the execution engine: it never imports
-`config`/`mt5_bridge`, touches engine logs, reads research CSVs, or generates
-trade calls. It is stdlib-only (plus the shared pure-Python indicators in
+`config`/`mt5_bridge`, touches engine logs, reads research CSVs, or places
+trades. It is stdlib-only (plus the shared pure-Python indicators in
 `btc_view`) and fails closed: when no trusted feed answers, it reports the
 error and invents no price, direction or level.
 
@@ -321,6 +321,39 @@ def fetch_bars(tf: str, *, data_dir=DEFAULT_DATA_DIR, live_fetch=True,
     return {"ok": True, **result}
 
 
+def compute_manual_5m_guide(result: dict, now: datetime | None = None) -> dict:
+    """Illustrative futures-only levels, not Gold CFD orders or signals.
+
+    Use the unmodified futures candles, never the synthetic spot overlay. A
+    recent bar is required; exchange closures and stale feeds fail closed.
+    """
+    bars = result.get("bars") or []
+    unavailable = {"available": False, "bars": len(bars)}
+    if not result.get("ok") or len(bars) < 20:
+        return {**unavailable, "reason": "Need at least 20 Gold 5m candles from the reference feed."}
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    timestamp = _indicators._parse_bar_dt(bars[-1].get("time"))
+    if timestamp is None or not -60 <= (current - timestamp).total_seconds() <= 900:
+        return {**unavailable, "reason": "5m candle is stale or its timestamp is invalid; refresh and check market hours."}
+    atr = _indicators.atr_series(bars, 14)[-1]
+    price = _num(bars[-1].get("close"))
+    if atr is None or not math.isfinite(atr) or atr <= 0 or price is None or price <= 0:
+        return {**unavailable, "reason": "Valid 5m price and non-zero ATR(14) are required."}
+    entry = round(price, 2)
+    risk = round(1.5 * atr, 2)
+    if risk < 0.01 or entry - 2.5 * risk <= 0:
+        return {**unavailable, "reason": "ATR or price cannot produce valid reference levels."}
+    def scenario(side, sign):
+        return {"side": side, "entry": entry, "sl": round(entry - sign * risk, 2),
+                "tp1": round(entry + sign * 1.5 * risk, 2),
+                "tp2": round(entry + sign * 2.5 * risk, 2)}
+    return {"available": True, "bars": len(bars), "last_bar_time": bars[-1]["time"],
+            "source": result.get("source", "Gold reference feed"), "atr14": round(atr, 2),
+            "risk_distance": risk, "buy": scenario("BUY", 1), "sell": scenario("SELL", -1)}
+
+
 def build(*, tf: str | None = None, refresh: bool = False,
           data_dir: Path | str | None = DEFAULT_DATA_DIR, live_fetch: bool = True,
           cache: BarCache | None = _CACHE, timeout: float = DEFAULT_TIMEOUT_SECONDS,
@@ -335,6 +368,9 @@ def build(*, tf: str | None = None, refresh: bool = False,
                     live_fetch=live_fetch, cache=cache, refresh=refresh,
                     timeout=timeout, fetcher=fetcher) for key in direct_tfs}
         fetched = {key: future.result() for key, future in futures.items()}
+
+    # Capture unmodified 5m futures bars before the public spot overlay.
+    manual_5m = compute_manual_5m_guide(fetched.get("5m") or {}, now=now)
 
     # One public spot quote per build labels the newest intraday close. It is
     # only requested when a non-local candle feed is loaded (no point calling a
@@ -404,6 +440,7 @@ def build(*, tf: str | None = None, refresh: bool = False,
         "proxy_note": PROXY_NOTE,
         "instrument_note": INSTRUMENT_NOTE,
         "timeframe_note": TIMEFRAME_NOTE,
+        "manual_5m": manual_5m,
         "spot_proxy": spot_proxy,
         "spot_proxy_error": spot_error,
         "tf": focus["tf"] if focus else tf_key, "requested_tf": tf_key,

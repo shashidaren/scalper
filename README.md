@@ -20,6 +20,18 @@ roadmap is on `/readiness` (`:8088` gold, `:8089` bitcoin) and the machine-reada
 copy is `plans/gold.json` / `plans/btc.json`. "follow execution plan gold" means
 exactly that command and nothing outside the phase it names.
 
+## Gold manual reference guide
+
+The `/gold` dashboard and `/api/gold` include `manual_5m`: hypothetical BUY
+and SELL entry, stop and target scenarios using the latest **unmodified GC=F
+futures** 5m close and ATR(14). It is not the Gold engine strategy or a trade
+signal. A missing, stale (over 15 minutes), or insufficient feed and zero ATR
+make the guide unavailable. The latest candle may be incomplete. Futures levels
+are not XM Gold CFD prices: never copy them into a broker order. Verify broker
+quotes, spread, contract specifications and risk independently; practise on demo.
+No execution, sizing, or engine state is changed. Check the guide with
+`python3 tools/check_gold_manual_guide.py`.
+
 ## Changelog
 
 ### 2026-11-30 – `/gold` Gold feed fixed (`GC=F`, query2 fallback, labelled proxy)
