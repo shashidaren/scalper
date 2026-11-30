@@ -806,6 +806,50 @@ def compute_manual_5m_guide(result: dict, now: datetime | None = None) -> dict:
             "risk_distance": risk, "buy": scenario("BUY", 1), "sell": scenario("SELL", -1)}
 
 
+def compute_gold_playbook(fetched: dict, guide: dict, now: datetime | None = None) -> dict:
+    """Bitcoin's display heuristics on raw gold futures, never broker signals.
+
+    BTC's absolute spread thresholds and position-sizing assumptions are not
+    valid for gold. Withhold the spread check instead of inventing a value.
+    All three timeframes must be fresh; the 5m bar may still be forming.
+    """
+    unavailable = {"available": False, "reason": "Fresh 5m, 15m and 1h futures candles are required for the pattern guide."}
+    if not guide.get("available"):
+        return {**unavailable, "reason": guide.get("reason", unavailable["reason"])}
+    current = _utc_now(now)
+    rows = {}
+    for tf, max_age in (("5m", 900), ("15m", 2700), ("1h", 10800)):
+        result = fetched.get(tf) or {}
+        bars = result.get("bars") or []
+        timestamp = _indicators._parse_bar_dt(bars[-1].get("time")) if bars else None
+        if (not result.get("ok") or len(bars) < 20 or timestamp is None
+                or not -60 <= (current - timestamp).total_seconds() <= max_age):
+            return {**unavailable, "reason": f"{tf} futures feed is missing, stale or has fewer than 20 candles."}
+        rows[tf] = _indicators.analyze_timeframe(
+            bars, tf=tf, source=result.get("source", "Gold futures"), symbol=SYMBOL, name="Gold")
+    bars = fetched["5m"]["bars"]
+    radar = _indicators.compute_downside_radar(bars, rows)
+    radar["note"] = "Unvalidated display-only downside pressure heuristic on gold futures, not a prediction or trading signal."
+    radar["latency_note"] = "The page polls the futures guide every 60 seconds; moves between samples can be missed."
+    radar.pop("history", None)  # BTC's coincidence calculation is not gold validation.
+    playbook = _indicators.compute_manual_5m_guide(bars, rows, radar=radar, reference_spread=None)
+    if not playbook.get("available"):
+        return playbook
+    # Never publish invalid or non-positive reference levels.
+    for key in ("pullback", "breakout", "sell_reference"):
+        plan = playbook[key]
+        levels = [plan.get(field) for field in ("entry", "sl", "tp1", "tp2", "zone_low", "zone_high")]
+        if not all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0 for x in levels):
+            return {**unavailable, "reason": "Gold futures cannot produce valid positive reference levels."}
+        if not (plan["sl"] < plan["entry"] < plan["tp1"] < plan["tp2"] if plan["side"] == "BUY"
+                else plan["tp2"] < plan["tp1"] < plan["entry"] < plan["sl"]):
+            return {**unavailable, "reason": "Gold futures reference levels failed the geometry check."}
+        # BTC sizing assumes BTC contract units and a BTC spread; never expose it for gold.
+        plan.pop("sizing", None)
+    if playbook["status"] == "BUY READY":
+        playbook["action_note"] = "The BTC-style price pattern is present on the gold futures proxy; spread, news, market hours and broker execution have not been checked."
+    return playbook
+
 def _fetch_minute(tf: str, *, data_dir, live_fetch, cache, refresh, timeout,
                   fetcher, now) -> dict:
     """Fetch one sub-5m timeframe, deriving 2m/3m/4m from a verified 1m feed."""
@@ -920,6 +964,7 @@ def build(*, tf: str | None = None, refresh: bool = False,
     raw_5m = list((fetched.get("5m") or {}).get("bars") or [])
     raw_15m = list((fetched.get("15m") or {}).get("bars") or [])
     manual_5m = compute_manual_5m_guide(fetched.get("5m") or {}, now=now)
+    manual_5m["playbook"] = compute_gold_playbook(fetched, manual_5m, now=now)
 
     # One public spot quote per build labels the newest intraday close. Only a
     # non-local candle feed may be labelled, so a fixture never receives it.

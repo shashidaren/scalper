@@ -32,6 +32,12 @@ quotes, spread, contract specifications and risk independently; practise on demo
 No execution, sizing, or engine state is changed. Check the guide with
 `python3 tools/check_gold_manual_guide.py`.
 
+The same 5m pattern playbook and browser alerts used for BTC are also available
+on `/gold`, applied to gold futures with the BTC spread and sizing assumptions
+removed. These rules are unvalidated on gold and the alerts are not broker
+execution signals. For setup, limitations and checks, see
+[`docs/dashboard_gold_5m_alerts_2026-11-30.md`](docs/dashboard_gold_5m_alerts_2026-11-30.md).
+
 ## Changelog
 
 ### 2026-11-30 – `/gold` minute candles (1m/2m/3m/4m), source & state labels, read-only notices
