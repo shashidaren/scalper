@@ -438,7 +438,11 @@ class GoldConsensusRouteTests(unittest.TestCase):
         self.assertIn("scalper-gold-telegram.timer", text)
         self.assertTrue(api["telegram"]["configured"])
         self.assertEqual(api["telegram"]["last_side"], "BUY")
-        self.assertEqual(api["telegram"]["tz_label"], "Kuala Lumpur")
+        # The configured zone name is reported as written; its label depends on
+        # the host's tzdata (UTC fallback where absent), so compare like for like.
+        self.assertEqual(api["telegram"]["timezone"], "Asia/Kuala_Lumpur")
+        self.assertEqual(api["telegram"]["tz_label"],
+                         telegram_notify.load_telegram_config(environ={}, env_file=env_file)["tz_label"])
         serialized = json.dumps(api)
         for secret in ("AAH-secret-token-xyz", "123456789:AAH", "987654321", "bot_token", "chat_id\""):
             self.assertNotIn(secret, text, secret)
