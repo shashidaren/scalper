@@ -16,7 +16,10 @@ els['gold-alert-data'].textContent = JSON.stringify({tf:'1h', symbol:'GOLD', sou
 let data = {}, response = guide(), fail = false, fetches = 0, tones = 0, copied = "", pauses = 0, resumes = 0;
 class Audio { constructor(){this.state='running'; this.currentTime=0; this.destination={};} createOscillator(){tones++; return {frequency:{},connect(){},start(){},stop(){}};} createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};} }
 const context = {document:{getElementById:id=>els[id]}, navigator:{clipboard:{writeText:async text => {copied = text;}}}, window:{AudioContext:Audio, __goldRefreshCtrl:{pause(){pauses++;}, resume(){resumes++;}, isPaused:()=>false}}, localStorage:{getItem:k=>data[k], setItem:(k,v)=>{data[k]=v;}}, location:{assign(){}},
-  fetch:async()=>{fetches++; if(fail) throw Error('offline'); return {ok:true,json:async()=>({manual_5m:response, generated_at:'2026-11-30 03:15:00 UTC', spot:{price:3001.5}})};},
+  fetch:async()=>{fetches++; if(fail) throw Error('offline'); return {ok:true,json:async()=>({manual_5m:response, generated_at:'2026-11-30 03:15:00 UTC',
+        // `spot` is the separate public proxy quote (always the 5m row) and must
+        // never replace the focused candle close in the header.
+        focus:{tf:'1h', candle_close:3733.5, price:3697.4}, spot:{price:3697.4}})};},
   AbortController, setTimeout:()=>1, clearTimeout(){}, setInterval:()=>2, clearInterval(){}, Date, Math, Number, JSON, String, encodeURIComponent, isFinite};
 vm.runInNewContext(source, context);
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -32,7 +35,8 @@ const click = id => els[id].onclick();
   assert.equal(pauses, 1, 'Alerts ON pauses the full-screen auto-refresh');
   assert.match(els['refresh-status'].textContent, /full-screen refresh paused/);
   assert.equal(els['refreshed-at'].textContent, '2026-11-30 03:15:00 UTC', 'poll updates the header timestamp while alerts are ON');
-  assert.match(els['gold-spot-price'].textContent, /3,001\.50/, 'poll updates the header price while alerts are ON');
+  assert.match(els['gold-spot-price'].textContent, /3,733\.50/, 'poll writes the focused 1h candle close, matching the rendered header');
+  assert.doesNotMatch(els['gold-spot-price'].textContent, /3,697\.40/, 'the public proxy quote never overwrites the header price');
   response = guide(3023); click('gold-check-now'); await flush(); assert.match(els['gold-alert-last'].textContent, /TP1/); assert.equal(tones, 3);
   click('gold-check-now'); await flush(); assert.equal(tones, 3, 'TP1 fires once per pin');
   response = guide(3000); click('gold-check-now'); await flush(); assert.match(els['gold-alert-last'].textContent, /ENTRY zone/); assert.equal(tones, 5);
