@@ -24,6 +24,7 @@ import gold_consensus
 import gold_view
 import config
 import scalp_view
+import telegram_notify
 from logger import (
     LOG_DIR, get_connection_status, get_live_status, get_today_stats,
 )
@@ -516,9 +517,14 @@ def gold_consensus_context(refresh: bool = False) -> dict:
         finally:
             feed.close()
         consensus = gold_consensus.build(view)
+    # Read-only status of the Telegram notifier (masked config + the last card
+    # it sent) so the page can say whether phone alerts are armed. The page
+    # never sends anything; the notifier is tools/gold_consensus_telegram.py.
+    telegram = telegram_notify.status_snapshot() if book_kind() == "gold" else None
     return {
         "tab": "gold_consensus",
         "consensus": consensus,
+        "telegram": telegram,
         "live": get_live_status(),
         "config": config_snapshot(),
         "title": DASHBOARD_TITLE,
@@ -704,7 +710,8 @@ async def gold_consensus_page(request: Request, refresh: bool = False):
 async def api_gold_consensus(refresh: bool = False):
     try:
         context = gold_consensus_context(refresh=refresh)
-        return {**context["consensus"], "timestamp": datetime.now().isoformat()}
+        return {**context["consensus"], "timestamp": datetime.now().isoformat(),
+                "telegram": context.get("telegram")}
     except Exception as e:
         return {"error": str(e), "timestamp": datetime.now().isoformat()}
 

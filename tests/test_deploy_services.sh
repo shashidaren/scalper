@@ -172,6 +172,22 @@ run_case gold_consensus_restarts_both_dashboards 'scalper-dashboard scalper-btc-
 run_case gold_consensus_template_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
   DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
   GIT_DIFF=$'gold_consensus.py\ntemplates/gold_consensus.html\ntemplates/_nav.html\ndashboard.py'
+# telegram_notify.py backs the /gold/consensus Telegram status line and, like
+# gold_consensus.py, is imported by dashboard.py: a viewer change restarts both
+# dashboards and neither book. Without its inert-list entry it would be an
+# unrecognised module that fails safe and bounces both trading engines.
+run_case telegram_notify_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF='telegram_notify.py'
+# tools/gold_consensus_telegram.py is a timer-driven one-shot that no service
+# imports (tools/ is inert for every unit): the notifier's own code restarts
+# nothing — not even the dashboards.
+run_case telegram_tool_restarts_nothing '' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF='tools/gold_consensus_telegram.py'
+run_case telegram_units_restart_nothing '' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF=$'services/scalper-gold-telegram.service\nservices/scalper-gold-telegram.timer'
 
 # btc/config.py IS a runtime input for gold's shared portfolio gate.
 run_case btc_config_restarts_gold scalper-bot GIT_DIFF=btc/config.py

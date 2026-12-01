@@ -191,6 +191,82 @@ monitoring from away from the desk:
   optional 5m repeat mode, mute, and fail-closed behaviour when MT5 data is
   unavailable.
 
+### Telegram notification (`telegram_notify.py`, `tools/gold_consensus_telegram.py`)
+
+The 3-beep bar needs a browser with the tab open. Telegram does not: a
+server-side one-shot rebuilds the identical `/gold/consensus` payload every
+minute and posts a card on a state transition.
+
+**Why a separate timer, not the dashboard route or a thread inside it.** The
+only component that already builds the setup card is the dashboard, but its
+route is request-driven (nothing fires with the tab closed), and a background
+thread inside uvicorn would tie notification lifetime to viewer restarts and
+make the state machine harder to reason about. `scalper-gold-telegram.timer`
+(`OnCalendar=*-*-* *:*:15`, `Persistent=false`) starts
+`tools/gold_consensus_telegram.py` as a oneshot instead: it imports
+`dashboard`, calls `gold_consensus_context()` — the same
+`_ReadOnlyMT5GoldFeed`, the same 60 s candle cache module, the same
+`gold_consensus.build()` — so a card can never disagree with the page, then
+applies the rules below. A crash or a Telegram outage cannot touch the viewer
+or either book. The dashboard only *displays* the notifier's state.
+
+**Configuration** (`telegram_notify.load_telegram_config()`): process env
+first, then the repo's `.env` parsed by a small dotenv reader that strips the
+surrounding quotes the user's format uses (`TELEGRAM_BOT_TOKEN="…"`). Empty
+placeholders are *not configured* — the tool exits 0 quietly and the page says
+so. Optional: `TELEGRAM_TIMEZONE` (IANA; adds a second clock to every time in
+the card, default UTC), `TELEGRAM_NOTIFY_READY` / `_STALKING` / `_STAND_DOWN`
+(defaults on), `TELEGRAM_SETUP_REPEAT` (default off).
+
+**Transition rules** (`decide()`, pure, pinned-clock testable; `prev` is the
+last *successfully sent* card in `logs/telegram_setup_state.json`):
+
+| Page state now | Previous card | Action |
+|---|---|---|
+| `A+ SETUP READY` (BUY/SELL) | none / other side / stand-down | **send** full card |
+| `A+ SETUP READY`, same side | READY still inside its 30-min validity | skip (dedup) — also on new 5m anchors |
+| `A+ SETUP READY`, same side, new anchor | READY whose validity has passed | **send** (re-armed), or on every anchor with `TELEGRAM_SETUP_REPEAT=1` |
+| `WAIT FOR ENTRY / PULLBACK` | none / other side / READY (a downgrade carries the levels) | **send** heads-up |
+| `WAIT FOR ENTRY / PULLBACK`, same side | heads-up < 30 min ago | skip |
+| `WAIT FOR GOOD CONDITIONS` | READY or heads-up | **send** stand-down quoting the earlier levels |
+| `WAIT FOR GOOD CONDITIONS` | none / stand-down | nothing |
+| `UNAVAILABLE` (no closed 5m) | anything | nothing, **state kept** — a dead feed never produces a false stand-down, and the earlier card is still there to stand down when the feed returns |
+
+A failed Telegram POST leaves `prev` unchanged, so the next tick retries
+instead of forgetting the card; the unit shows failed (`exit 1`) for
+visibility. A `flock` on the state file stops a manual run and the timer from
+double-sending.
+
+**The card** (HTML parse mode, every dynamic value escaped, one plain-text
+retry if Telegram rejects the entities, 4096-char cap): status line with the
+side, **Entry** + zone + order type, **Stop Loss** (1R distance, ×ATR),
+**TP1** (+1.5R → SL to BE), **TP2** (+2.5R primary), **TP3** (+3.5R runner),
+**Valid until** + minutes left + the anchor 5m close, session / gates /
+consensus / picture / next 5m close, the trigger and invalidation text, and the
+same disclaimer the page carries. The heads-up carries zone / SL / TPs and the
+missing gates; the stand-down carries the earlier levels with *do not enter on
+them* and why the setup ended.
+
+**Secrets.** The token is redacted from every description, masked
+(`123456789:AAH…xyz`) in `--status`, the journal, the state file and the page;
+the chat id is masked to its last four digits. `status_snapshot()` is the only
+thing the dashboard calls — it never sends.
+
+**On the page**: a read-only line inside `#consensus-alerts` — `Telegram:
+armed · chat ••••4321 · bot 123456789:…xyz · last sent … (ready BUY) ·
+scalper-gold-telegram.timer`, or `Telegram: not configured` with the exact
+steps — refreshed by the existing 30 s poll (`telegram` on
+`/api/gold/consensus`). On a non-Gold instance it is absent.
+
+**Deploy classification.** `telegram_notify.py` is imported by `dashboard.py`
+and therefore listed as a viewer input in `deploy.sh` / `tools/autosync.sh`
+(both dashboards restart, neither book). `tools/gold_consensus_telegram.py`
+is inert (`tools/`). `services/*` was missing from every inert list: unit
+files are repo-side templates that nothing installs (the `/etc/systemd/system`
+copies are applied by hand), so they are now inert for every unit — otherwise
+the fail-safe default would have stopped and restarted both trading books when
+these two unit files merged.
+
 ## Read-only and safety boundaries
 
 No order call, strategy gate, engine input, account/position read, MT5
@@ -212,16 +288,32 @@ exactly like `gold_view.py`.
   configured-symbol labels; Yahoo view rejected; no candle series → no vote;
   integration through `gold_view.build(include_bars=True)` with a mocked
   MT5-style fetcher; AST import/I/O scan; zero files written.
-* `tests/test_gold_consensus_route.py` (5 cases, fastapi + mocked RPyC):
+* `tests/test_telegram_notify.py` (183 checks, stdlib-only, fake Bot API,
+  pinned clock, temp dirs): dotenv parsing with quotes / `export` / inline
+  comments / empty placeholders; env-over-file precedence; masked token and
+  chat id; timezone label and cross-day clock; every card's content, HTML
+  escaping and the 4096 cap; transport 200 / 400-parse-retry / 401 / 429 /
+  5xx / network (never raises, token redacted); `getMe` + test card; the full
+  transition table above incl. re-arm, side flip, repeat, toggles and the
+  no-false-stand-down rule; state round-trip, corrupt file, atomic write; the
+  one-shot runner (`--dry-run` posts nothing and writes nothing, a failed send
+  keeps `prev`, success persists it, `--repeat` override, lock, context error,
+  non-Gold); `main()` end to end with a fake context and fake opener (exit 0 /
+  1 / 2 semantics); AST scans (stdlib-only imports, no engine import, no
+  order/account/`TRADING_MODE` token in code); the unit files and classifier
+  lists.
+* `tests/test_gold_consensus_route.py` (9 cases, fastapi + mocked RPyC):
   configured-symbol labels and nav link; offline fail-closed page/API without
   public-feed wording; Gold-only gating (no feed constructed on a BTC
   instance, nav link hidden); adapter call allow-list (no lifecycle/account/
   position/order call), route source free of order/`TRADING_MODE` references,
   both configs `FORWARD_TEST`, nothing written under `LOG_DIR`; shared-cache
-  behaviour.
-* `tools/smoke_test.py` 29/29 (0 skipped) with `gold_consensus` in the import
-  check and both suites registered; `tests/test_deploy_services.sh` 59/59 and
-  `tests/test_autosync.sh` 105/105 (new viewer-only cases);
+  behaviour; the `telegram` status line — armed / not configured / masked
+  identifiers / absent on a non-Gold instance / nothing written by the route.
+* `tools/smoke_test.py` 30/30 (0 skipped) with `gold_consensus` and
+  `telegram_notify` in the import check and the suites registered;
+  `tests/test_deploy_services.sh` 62/62 and `tests/test_autosync.sh` 115/115
+  (viewer-only cases for `telegram_notify.py`, inert `tools/` + `services/*`);
   `tools/execution_plan.py --validate` OK; `git diff --check` clean.
 
 Live broker behaviour can only be checked on the MT5-connected box

@@ -44,6 +44,9 @@ ENGINE_MODULES = [
     # Consensus and BTC Price tabs. Imported here so a syntax-OK module that
     # cannot resolve its own imports still fails the gate.
     "scalp_view", "btc_view", "gold_view", "gold_consensus",
+    # Telegram transport + dedup rules behind the /gold/consensus status line
+    # and tools/gold_consensus_telegram.py (stdlib-only; imports no engine).
+    "telegram_notify",
 ]
 
 # (label, argv-relative-to-root, modules that must be importable)
@@ -69,6 +72,12 @@ SCRIPTS = [
     # independence, cross-timeframe comparison, fail-closed states and the
     # no-public-fallback rule. stdlib-only and clock-pinned, like the view suite.
     ("gold consensus", ["tests/test_gold_consensus.py"], []),
+    # Telegram notifier for the A+ setup card (telegram_notify.py +
+    # tools/gold_consensus_telegram.py): .env parsing with quotes, masked
+    # secrets, HTML-escaped Entry/SL/TP cards, a fake Bot API (200 / 400 parse
+    # retry / 401 / 429 / network), transition + dedup rules, the one-shot
+    # runner, and the viewer-only AST boundary. stdlib-only, no network.
+    ("telegram notify", ["tests/test_telegram_notify.py"], []),
     # Read-only /readiness, /gold and /btc routes: need the dashboard's own web
     # deps — the gate SKIPs (never fails) where fastapi/httpx are not installed.
     ("readiness", ["tests/test_readiness.py"], ["fastapi", "httpx"]),

@@ -130,6 +130,18 @@
       <div class="note" id="consensus-alert-status" role="status" aria-live="polite">Alerts OFF • turn Alerts ON and click Test 3 Beeps before stepping away from your desk.</div>
       <div class="note mono" id="consensus-alert-last" role="status" aria-live="polite"></div>
       <div class="note">Away-from-desk mode: turning <strong>Alerts: ON (3 Beeps)</strong> pauses full-page reload so your browser keeps speaker audio unlocked, polls <span class="mono">/api/gold/consensus</span> every 30s, and plays <strong>3 clear audible beeps</strong> when an A+ setup aligns.</div>
+      {# Telegram is server-side (tools/gold_consensus_telegram.py, every minute) and works with no browser open; this line only reports its state. #}
+      {% set tg = telegram or {} %}
+      <div class="note" id="consensus-telegram-status" style="margin-top:.4rem;border-top:1px dashed var(--border);padding-top:.45rem">
+        {% if tg.configured %}
+          <span class="dir-badge up">Telegram: armed</span> chat <span class="mono">{{ tg.chat_masked }}</span> · bot <span class="mono">{{ tg.token_masked }}</span>
+          {%- if tg.last_sent_at %} · last sent {{ tg.last_sent_at }} ({{ tg.last_kind }}{% if tg.last_side %} {{ tg.last_side }}{% endif %}){% else %} · no card sent yet — make sure <span class="mono">scalper-gold-telegram.timer</span> is enabled (RUNBOOK → Telegram){% endif %}
+          {%- if tg.last_error %} · <span class="negative">last attempt failed: {{ tg.last_error.description }}</span>{% endif %}
+          {%- if tg.last_sent_at %} · <span class="mono">scalper-gold-telegram.timer</span>{% endif %}
+        {% else %}
+          <span class="dir-badge flat">Telegram: not configured</span> set <span class="mono">TELEGRAM_BOT_TOKEN</span> / <span class="mono">TELEGRAM_CHAT_ID</span> in <span class="mono">.env</span>, run <span class="mono">python3 tools/gold_consensus_telegram.py --test</span>, then enable <span class="mono">scalper-gold-telegram.timer</span>
+        {% endif %}
+      </div>
     </div>
     <script id="consensus-alert-data" type="application/json">{{ {"symbol": c.symbol, "source_label": c.source_label, "trade_setup": s}|tojson }}</script>
 

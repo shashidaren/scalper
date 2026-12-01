@@ -20,6 +20,7 @@ All broker responses are mocked; tests make no MT5 connection or rates request.
 Run:  python3 tests/test_gold_consensus_route.py      # exit 0 = PASS
 """
 import ast
+import json
 import re
 import sys
 import tempfile
@@ -32,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dashboard  # noqa: E402
 import gold_consensus  # noqa: E402
 import gold_view  # noqa: E402
+import telegram_notify  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -405,6 +407,58 @@ class GoldConsensusRouteTests(unittest.TestCase):
         self.assertEqual(second["consensus"]["by_tf"]["5m"]["outcome"],
                          first["consensus"]["by_tf"]["5m"]["outcome"])
         self.assertTrue(feed.closed)
+
+    def test_page_and_api_report_the_telegram_notifier_status_without_secrets(self):
+        """`telegram` in the context mirrors tools/gold_consensus_telegram.py:
+        armed or not, the last card, masked identifiers — and the route itself
+        never posts anything (the notifier is the only sender)."""
+        env_file = self.root / ".env"
+        env_file.write_text('TELEGRAM_BOT_TOKEN="123456789:AAH-secret-token-xyz"\n'
+                            'TELEGRAM_CHAT_ID="987654321"\n'
+                            'TELEGRAM_TIMEZONE="Asia/Kuala_Lumpur"\n', encoding="utf-8")
+        state_path = self.root / "telegram_setup_state.json"
+        state = telegram_notify.default_state()
+        state["last"] = {"kind": "ready", "side": "BUY", "anchor": "2026-12-01 10:35",
+                         "sent_at": "2026-12-01T10:36:15Z", "sent_ts": 1.0, "expires_ts": 2.0,
+                         "expires_at": "2026-12-01 11:05", "summary": {"entry": 2650.5}}
+        telegram_notify.save_state(state, state_path)
+        feed = _FakeMT5DashboardFeed()
+        with patch.object(telegram_notify, "ENV_FILE", env_file), \
+                patch.object(telegram_notify, "STATE_PATH", state_path), \
+                patch.object(dashboard, "_ReadOnlyMT5GoldFeed", return_value=feed):
+            with TestClient(dashboard.app) as client:
+                page = client.get("/gold/consensus?refresh=1")
+                api = client.get("/api/gold/consensus?refresh=1").json()
+        text = page.text
+        self.assertIn('id="consensus-telegram-status"', text)
+        self.assertIn("Telegram: armed", text)
+        self.assertIn("•••••4321", text)              # masked chat id, not the id
+        self.assertIn("123456789:…xyz", text)        # masked bot token, not the token
+        self.assertIn("(ready BUY)", text)           # the last card that went out
+        self.assertIn("scalper-gold-telegram.timer", text)
+        self.assertTrue(api["telegram"]["configured"])
+        self.assertEqual(api["telegram"]["last_side"], "BUY")
+        self.assertEqual(api["telegram"]["tz_label"], "Kuala Lumpur")
+        serialized = json.dumps(api)
+        for secret in ("AAH-secret-token-xyz", "123456789:AAH", "987654321", "bot_token", "chat_id\""):
+            self.assertNotIn(secret, text, secret)
+            self.assertNotIn(secret, serialized, secret)
+        # The page and the API only read: the two files this test wrote itself
+        # are the whole contents of LOG_DIR.
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()),
+                         [".env", "telegram_setup_state.json"])
+        # Without a .env the page says so and never invents a chat.
+        with patch.object(telegram_notify, "ENV_FILE", self.root / "absent.env"), \
+                patch.object(telegram_notify, "STATE_PATH", state_path), \
+                patch.object(dashboard, "_ReadOnlyMT5GoldFeed", return_value=_FakeMT5DashboardFeed()):
+            context = dashboard.gold_consensus_context(refresh=False)
+        self.assertFalse(context["telegram"]["configured"])
+        self.assertEqual(set(context["telegram"]["missing"]), {"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"})
+        with patch.object(telegram_notify, "ENV_FILE", env_file), \
+                patch.object(telegram_notify, "STATE_PATH", state_path), \
+                patch.object(dashboard.config, "SYMBOL", "BTCUSD"):
+            self.assertIsNone(dashboard.gold_consensus_context()["telegram"],
+                              "a non-Gold instance reports no Telegram status")
 
 
 def rpc_config_allows_writes(connect):
