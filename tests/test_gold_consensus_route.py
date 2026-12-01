@@ -21,6 +21,7 @@ Run:  python3 tests/test_gold_consensus_route.py      # exit 0 = PASS
 """
 import ast
 import json
+import os
 import re
 import sys
 import tempfile
@@ -412,6 +413,15 @@ class GoldConsensusRouteTests(unittest.TestCase):
         """`telegram` in the context mirrors tools/gold_consensus_telegram.py:
         armed or not, the last card, masked identifiers — and the route itself
         never posts anything (the notifier is the only sender)."""
+        # autosync exports the box's real TELEGRAM_* into the gate's environment
+        # (EnvironmentFile=.env); the loader rightly prefers the process env, so
+        # strip them here or "absent .env ⇒ not configured" only holds by hand.
+        with patch.dict(os.environ, {}, clear=False):
+            for key in [k for k in os.environ if k.startswith("TELEGRAM_")]:
+                del os.environ[key]
+            self._telegram_status_checks()
+
+    def _telegram_status_checks(self):
         env_file = self.root / ".env"
         env_file.write_text('TELEGRAM_BOT_TOKEN="123456789:AAH-secret-token-xyz"\n'
                             'TELEGRAM_CHAT_ID="987654321"\n'
