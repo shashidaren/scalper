@@ -29,6 +29,16 @@ gold_consensus.py              pure read-only Gold Consensus analytics for
                                compared across timeframes, never counted. Consumes
                                `gold_view.build(include_bars=True)` from the same
                                MT5 feed/cache; fetches nothing, Gold-only, viewer-only
+telegram_notify.py             stdlib-only Telegram transport behind the A+ setup card:
+                               reads TELEGRAM_* from env/.env (quotes stripped), formats
+                               the Entry/SL/TP cards, holds the transition + dedup rules
+                               and posts once to the Bot API. Imports nothing from the
+                               engine; masks the token everywhere; `status_snapshot()`
+                               feeds the read-only "Telegram: armed" line on the page
+tools/gold_consensus_telegram.py  one-shot notifier (scalper-gold-telegram.timer, every
+                               minute): `dashboard.gold_consensus_context()` → `decide()`
+                               → `send_message()`; dedup memory in logs/telegram_setup_
+                               state.json (flock'ed). Inert for every unit on deploy
 deploy.sh                      manual deploy: git pull --ff-only; restart only if a runtime path changed
 tools/autosync.sh              cron: publish paper state, merge origin/main behind a smoke gate
 plans/gold.json                machine-readable execution plan (phases, exit gates,
@@ -97,10 +107,11 @@ Adding a third symbol means another instance dir with its own `config.py` and la
 |---|---|---|
 | `scalper-bot` | `/root/scalper/run.py` | dashboard 8088 |
 | `scalper-dashboard` | `dashboard.py` | 8088 (`/` overview, `/scalp` record) |
+| `scalper-gold-telegram.timer` → `.service` | `tools/gold_consensus_telegram.py` (oneshot, every minute) | — (outbound HTTPS to api.telegram.org only) |
 | `scalper-btc-bot` | `/root/scalper/btc/run.py` | — |
 | `scalper-btc-dashboard` | `btc/dashboard.py` | 8089 |
 
-`deploy.sh` defaults to the gold units. BTC is restarted only when `DEPLOY_SERVICES` names it. A failed pull does not restart anything.
+`deploy.sh` defaults to the gold units. BTC is restarted only when `DEPLOY_SERVICES` names it. A failed pull does not restart anything. `tools/*` and `services/*` are inert for every unit (nothing installs unit files automatically — the `/etc/systemd/system` copies are applied by hand, RUNBOOK), so the Telegram notifier and its timer restart nothing on deploy; `telegram_notify.py` is a dashboard input like `gold_consensus.py` (both dashboards restart, neither book).
 
 ## Image patches not in git
 

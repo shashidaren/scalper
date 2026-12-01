@@ -328,6 +328,28 @@ not_called "restart scalper-bot" "gold_consensus.py never restarts the gold book
 not_called "restart scalper-btc-bot" "gold_consensus.py never restarts the btc book"
 
 # --------------------------------------------------------------------------- #
+echo "== 4e. telegram_notify.py (Telegram status line + notifier rules) is viewer-only too"
+setup
+seed_change "telegram_notify.py" "API_BASE = \"https://api.telegram.org\""
+run_autosync
+log_has "smoke gate: ok" "a viewer change still runs the smoke gate"
+called "restart scalper-dashboard" "telegram_notify.py restarts the dashboard"
+not_called "stop scalper-bot" "telegram_notify.py never stops the gold book"
+not_called "restart scalper-bot" "telegram_notify.py never restarts the gold book"
+not_called "restart scalper-btc-bot" "telegram_notify.py never restarts the btc book"
+
+echo "== 4f. the Telegram notifier itself (tools/) and its unit templates (services/) restart nothing"
+setup
+seed_change "tools/gold_consensus_telegram.py" "# upstream change"
+seed_change "services/scalper-gold-telegram.service" "[Service]"
+run_autosync
+not_called "restart scalper-dashboard" "tools/gold_consensus_telegram.py + services/ restart no dashboard"
+not_called "stop scalper-bot" "the notifier/tooling merge never stops the gold book"
+not_called "restart scalper-bot" "the notifier/tooling merge never restarts the gold book"
+not_called "stop scalper-btc-bot" "the notifier/tooling merge never stops the btc book"
+not_called "restart scalper-btc-bot" "the notifier/tooling merge never restarts the btc book"
+
+# --------------------------------------------------------------------------- #
 echo "== 5. a failing smoke gate rolls back and still restarts the engine"
 setup
 seed_change "config.py" "MAX_SPREAD_POINTS = 999"

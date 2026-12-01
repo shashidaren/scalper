@@ -262,6 +262,7 @@ python3 tests/test_gold_view.py              # Gold analytics + mocked Yahoo/MT5
 python3 tests/test_gold_route.py              # routes + mocked read-only MT5 bridge; no live requests
 python3 tests/test_gold_consensus.py         # Gold Consensus votes/states; stdlib, pinned clock, no I/O
 python3 tests/test_gold_consensus_route.py  # /gold/consensus routes + mocked read-only MT5 bridge; no live requests
+python3 tests/test_telegram_notify.py        # Telegram notifier: .env parsing, cards, fake Bot API, dedup rules; stdlib, no network
 python3 tests/test_paper_guards.py
 python3 tests/test_repair_phantom_ledger.py
 python3 btc/preflight_test.py
@@ -384,6 +385,75 @@ block there is a stale 1m here). If the tab says the 1m verification failed,
 fix the feed (see `/gold` MT5 candle feed above); do not add a fallback. The
 tab is Gold-only: on the BTC dashboard (`:8089`) the nav link is absent and the
 route answers `available: false` with "Gold-only view".
+
+### Telegram alerts for the A+ setup card (`scalper-gold-telegram.timer`)
+
+Server-side, read-only, Gold-only: `tools/gold_consensus_telegram.py` runs
+every minute at `:15s`, builds the **same** payload as `/gold/consensus`
+(same read-only MT5 adapter, same candle cache) and posts a card to Telegram
+when the setup changes state. It works with **no browser open**; the browser's
+3-beep bar is independent. The only network write is Telegram's `sendMessage`.
+No order, account/position read, MT5 lifecycle call or `TRADING_MODE` input.
+
+`.env` (quotes are fine; leave empty to keep Telegram off):
+
+```
+TELEGRAM_BOT_TOKEN="123456789:AA..."      # from @BotFather
+TELEGRAM_CHAT_ID="123456789"              # your chat / group id
+# Optional (defaults shown). Keep comments on their own line — systemd keeps a
+# trailing "# ..." inside an unquoted value (the tool tolerates it; keep it clean).
+#TELEGRAM_TIMEZONE=Asia/Kuala_Lumpur      # adds a second clock to every time in the card
+#TELEGRAM_NOTIFY_READY=1                  # the A+ SETUP READY card
+#TELEGRAM_NOTIFY_STALKING=1               # WAIT FOR ENTRY heads-up
+#TELEGRAM_NOTIFY_STAND_DOWN=1             # "no longer active" on expiry / invalidation
+#TELEGRAM_SETUP_REPEAT=0                  # 1 = re-send READY on every 5m close while it stays A+
+```
+
+One-time setup on the box:
+
+```bash
+cd /root/scalper
+python3 tools/gold_consensus_telegram.py --status          # masked config + state; no MT5, no HTTP
+python3 tools/gold_consensus_telegram.py --test            # getMe + a test card to the chat (exit 0 = delivered)
+cp services/scalper-gold-telegram.service services/scalper-gold-telegram.timer /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now scalper-gold-telegram.timer
+systemctl list-timers scalper-gold-telegram.timer            # NEXT / LAST
+```
+
+What you get, and when:
+
+| Card | When | Default |
+|---|---|---|
+| 🟢/🔴 **A+ BUY/SELL SETUP READY** — Entry, zone, Stop Loss (1R), TP1 (+1.5R → BE) / TP2 (+2.5R) / TP3 (+3.5R), **Valid until** (UTC, plus the configured clock), session, gates, trigger, invalidation | the 6-gate card turns `actionable` | on |
+| 🟡 **WAIT FOR ENTRY ZONE** — zone / SL / TPs, the missing gates, next 5m close | consensus aligned but not all gates pass | on |
+| ⚪ **SETUP NO LONGER ACTIVE** — the earlier levels, "do not enter on them", why | a sent READY/STALKING card goes back to wait | on |
+
+A READY card is sent **once per setup**: not again while its 30-minute validity
+lasts (even on new 5m closes), re-armed afterwards or on a side flip;
+`TELEGRAM_SETUP_REPEAT=1` re-sends on every 5m close instead. A STALKING
+heads-up re-arms after 30 min per side. A dead/stale feed sends nothing (and
+never a false stand-down); a failed Telegram POST is retried on the next tick
+and shows as a failed unit (`systemctl status scalper-gold-telegram`).
+
+Verify and troubleshoot:
+
+```bash
+python3 tools/gold_consensus_telegram.py --dry-run       # the card that WOULD be sent now; no HTTP, no state write
+python3 tools/gold_consensus_telegram.py --status        # configured?, masked chat/bot, last_kind/last_side/last_sent_at, last_error
+journalctl -u scalper-gold-telegram -n 50 --no-pager     # one JSON line per sent/failed card; quiet otherwise
+cat logs/telegram_setup_state.json                       # the dedup memory (gitignored, atomic write, flock'ed)
+```
+
+* `--test` exit **2** → not configured (token/chat missing or still `""`);
+  exit **1** → `getMe` rejected the token (401) or the chat id is wrong
+  (`description` says which). Message the bot once first — Telegram refuses
+  a bot-initiated DM to a user who never wrote to it.
+* The page line `Telegram: armed · chat ••••4789 · last sent …` mirrors
+  `--status`; `Telegram: not configured` means `.env` has no usable pair.
+* The token never appears in the journal, the state file, `--status` or the
+  page (masked as `123456789:AAH…xyz`). Rotate it in `.env` if it ever did.
+* Gold only: on the BTC instance the tool exits 0 having read nothing.
+  It restarts no service on deploy (`tools/` and `services/*` are inert).
 
 ### Historical Yahoo behavior (not the active `/gold` source)
 

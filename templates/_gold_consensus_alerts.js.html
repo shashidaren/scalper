@@ -282,6 +282,23 @@
     if (window.__goldConsensusResetTimers) window.__goldConsensusResetTimers();
   }
 
+  function renderTelegramStatus(tg) {
+    const el = $('consensus-telegram-status');
+    if (!el || !tg || typeof tg !== 'object') return;
+    // Server-side notifier state only (masked); the browser never sends anything.
+    if (!tg.configured) {
+      el.innerHTML = '<span class="dir-badge flat">Telegram: not configured</span> set <span class="mono">TELEGRAM_BOT_TOKEN</span> / <span class="mono">TELEGRAM_CHAT_ID</span> in <span class="mono">.env</span>, run <span class="mono">python3 tools/gold_consensus_telegram.py --test</span>, then enable <span class="mono">scalper-gold-telegram.timer</span>';
+      return;
+    }
+    let last = 'no card sent yet — make sure <span class="mono">scalper-gold-telegram.timer</span> is enabled (RUNBOOK → Telegram)';
+    if (tg.last_sent_at) {
+      last = 'last sent ' + esc(tg.last_sent_at) + ' (' + esc(tg.last_kind || '') + (tg.last_side ? ' ' + esc(tg.last_side) : '') + ') · <span class="mono">scalper-gold-telegram.timer</span>';
+    }
+    const err = tg.last_error ? ' · <span class="negative">last attempt failed: ' + esc(tg.last_error.description) + '</span>' : '';
+    el.innerHTML = '<span class="dir-badge up">Telegram: armed</span> chat <span class="mono">' + esc(tg.chat_masked) +
+      '</span> · bot <span class="mono">' + esc(tg.token_masked) + '</span> · ' + last + err;
+  }
+
   async function poll() {
     if (!prefs.enabled || inFlight) return;
     inFlight = true;
@@ -297,6 +314,7 @@
       if (data.generated_at && $('refreshed-at')) $('refreshed-at').textContent = data.generated_at;
       setup = data.trade_setup || null;
       renderSetup(setup);
+      renderTelegramStatus(data.telegram);
       if (!data.available || !setup || !setup.available) {
         lastStateSig = 'unavailable';
         status('Alerts ON • paused waiting for verified closed MT5 Gold candles.');

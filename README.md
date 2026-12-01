@@ -90,6 +90,17 @@ ATR, unstretched EMA(20) zone, and non-conflicting verified 1m timing), and an
 explicit **setup validity window** (**6 closed 5m candles = 30 minutes** from
 the anchor 5m close with live countdown and invalidation rules).
 
+**Telegram too.** The same card can reach your phone with no browser open:
+`tools/gold_consensus_telegram.py` (started every minute by
+`services/scalper-gold-telegram.timer`) rebuilds the identical `/gold/consensus`
+payload and posts a card to the chat configured in `.env`
+(`TELEGRAM_BOT_TOKEN="…"` / `TELEGRAM_CHAT_ID="…"`, quotes fine): the full
+**A+ SETUP READY** card (Entry / SL / TP1–TP3 / valid-until), an optional
+**WAIT FOR ENTRY** heads-up, and a **stand-down** when a card expires or the
+setup invalidates. One card per setup (deduplicated for its 30-minute validity;
+`TELEGRAM_SETUP_REPEAT=1` re-sends on every 5m close). Secrets are masked on the
+page and in every log line. Setup and checks: `RUNBOOK.md` → *Telegram alerts*.
+
 The page explains the rules, each family's indicators and every individual
 vote with its reason; `/api/gold/consensus` returns the same payload. It is
 offered only on the Gold instance (hidden and fail-closed on the BTC
@@ -97,10 +108,34 @@ dashboard). It is **not** a trade signal, strategy gate or engine input: no
 order, sizing, account/position read, `TRADING_MODE` or execution setting is
 touched, and both books stay `FORWARD_TEST`. Design note:
 [`docs/dashboard_gold_consensus_2026-12-01.md`](docs/dashboard_gold_consensus_2026-12-01.md).
-Checks: `python3 tests/test_gold_consensus.py` (stdlib, pinned clock) and
-`python3 tests/test_gold_consensus_route.py` (needs `fastapi`/`httpx`/`rpyc`).
+Checks: `python3 tests/test_gold_consensus.py` (stdlib, pinned clock),
+`python3 tests/test_gold_consensus_route.py` (needs `fastapi`/`httpx`/`rpyc`)
+and `python3 tests/test_telegram_notify.py` (stdlib, fake Bot API).
 
 ## Changelog
+
+### 2026-12-01 – Telegram alerts for the A+ Gold Consensus Trade Setup
+
+- Added **server-side Telegram notification** (`telegram_notify.py`,
+  `tools/gold_consensus_telegram.py`, `services/scalper-gold-telegram.{service,timer}`):
+  every minute the notifier rebuilds the identical `/gold/consensus` payload
+  through the same read-only MT5 path and posts, to the `.env`-configured chat,
+  the **A+ SETUP READY** card (Entry / Stop Loss / TP1–TP3 / valid-until /
+  trigger / invalidation), an optional **WAIT FOR ENTRY** heads-up and a
+  **stand-down** when a sent card expires or the setup invalidates. One card per
+  setup (de-duplicated across its 30-min validity, re-armed afterwards or on a
+  side flip; `TELEGRAM_SETUP_REPEAT=1` for every 5m close); a feed outage never
+  sends a false stand-down; a failed POST is retried next minute. Config:
+  `TELEGRAM_BOT_TOKEN="…"` / `TELEGRAM_CHAT_ID="…"` (quotes stripped), optional
+  `TELEGRAM_TIMEZONE` (second clock in the message) and `TELEGRAM_NOTIFY_*`
+  toggles. The token is masked everywhere (page, `--status`, journal, state
+  file). `/gold/consensus` shows a read-only **Telegram: armed · last sent …**
+  line. Viewer-only: no engine/strategy/`TRADING_MODE`/MT5 call-set change;
+  `telegram_notify.py` is a dashboard input (dashboards restart, neither book),
+  the tool and `services/*` restart nothing (`deploy.sh`/`autosync.sh` now
+  classify repo-side unit templates as inert — nothing installs them).
+  Tests: `tests/test_telegram_notify.py` 183/183, `tests/test_gold_consensus_route.py` 9/9,
+  `tests/test_deploy_services.sh` 62/62, `tests/test_autosync.sh` 115/115.
 
 ### 2026-12-01 – Top-of-page A+ Gold Consensus Trade Setup (`/gold/consensus`)
 

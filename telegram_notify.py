@@ -1,0 +1,781 @@
+#!/usr/bin/env python3
+"""
+Telegram transport for the read-only A+ Gold Consensus Trade Setup card.
+
+`tools/gold_consensus_telegram.py` (started every minute by
+`services/scalper-gold-telegram.timer`) evaluates exactly what
+`/gold/consensus` shows and, on a state transition, posts the setup — Entry,
+Stop Loss, TP1 / TP2 / TP3 and the validity window — to the Telegram chat
+named in the repo's `.env`:
+
+    TELEGRAM_BOT_TOKEN="123456789:AA..."      # from @BotFather
+    TELEGRAM_CHAT_ID="123456789"              # your chat / group id
+
+This module is the stdlib-only half of that: it reads the configuration
+(process environment first, then the `.env` file, quotes stripped), formats
+the messages, decides whether a transition deserves one (deduplication through
+a small JSON state file) and performs the single HTTPS POST to the Bot API.
+
+Boundaries — the same as the page it mirrors:
+
+* viewer-only: a Telegram card is the descriptive, closed-candle reference the
+  dashboard shows. It is not a signal, not a strategy gate, never an order;
+* this module imports nothing from the engine — no `config`, no MT5 bridge, no
+  logger — and never touches orders, account, positions or `TRADING_MODE`;
+* it never raises on a configuration, network or API problem: every function
+  returns a dict that says what happened. The bot token is redacted from every
+  description and is never written to the state file or the journal.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+try:                                    # Python ≥ 3.9: optional display nicety
+    from zoneinfo import ZoneInfo
+except Exception:                       # pragma: no cover - tzdata missing
+    ZoneInfo = None
+
+ROOT = Path(__file__).resolve().parent
+ENV_FILE = ROOT / ".env"
+STATE_PATH = ROOT / "logs" / "telegram_setup_state.json"
+LOCK_PATH = ROOT / "logs" / "telegram_setup_state.lock"
+
+API_BASE = "https://api.telegram.org"
+SEND_TIMEOUT_SECONDS = 10.0
+MESSAGE_LIMIT = 4096                   # Telegram sendMessage hard limit
+STATE_VERSION = 1
+
+TOKEN_KEY = "TELEGRAM_BOT_TOKEN"
+CHAT_KEY = "TELEGRAM_CHAT_ID"
+TZ_KEY = "TELEGRAM_TIMEZONE"
+READY_KEY = "TELEGRAM_NOTIFY_READY"
+STALKING_KEY = "TELEGRAM_NOTIFY_STALKING"
+STAND_DOWN_KEY = "TELEGRAM_NOTIFY_STAND_DOWN"
+REPEAT_KEY = "TELEGRAM_SETUP_REPEAT"
+API_BASE_KEY = "TELEGRAM_API_BASE"     # tests / explicit proxy only
+TIMEOUT_KEY = "TELEGRAM_TIMEOUT_SECONDS"
+
+# A READY card is re-sent on a later 5m anchor only once the card that went
+# out has expired (its 30-minute validity window has passed), or on every new
+# anchor with TELEGRAM_SETUP_REPEAT=1. A STALKING heads-up re-arms after this
+# long on the same side. Both keep a market that stays "ready" for hours from
+# producing a message every five minutes, while a fresh setup is never missed.
+STALKING_REARM_SECONDS = 30 * 60
+DEFAULT_REARM_SECONDS = 30 * 60
+
+KIND_READY = "ready"
+KIND_STALKING = "stalking"
+KIND_STAND_DOWN = "stand_down"
+KIND_TEST = "test"
+
+TRUTHY = {"1", "true", "yes", "on"}
+FALSY = {"0", "false", "no", "off"}
+
+DISCLAIMER = ("Read-only reference from closed MT5 candles — not a signal and "
+              "not an order. Verify broker spread and the news calendar before "
+              "any manual execution.")
+
+
+# --------------------------------------------------------------------------- #
+# configuration
+# --------------------------------------------------------------------------- #
+def parse_env_file(path) -> dict[str, str]:
+    """`KEY=VALUE` pairs from a dotenv-style file; `{}` when it cannot be read.
+
+    Accepts `KEY=value`, `KEY="value"`, `KEY='value'`, `export KEY=value`,
+    blank lines and `#` comments. Surrounding quotes (the format used for the
+    Telegram keys: `TELEGRAM_BOT_TOKEN="..."`) and whitespace are stripped; an
+    unquoted value loses an inline ` # comment`.
+    """
+    out: dict[str, str] = {}
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return out
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        key, sep, value = line.partition("=")
+        if not sep:
+            continue
+        key = key.strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1].strip()
+        else:
+            cut = re.search(r"\s+#", value)
+            if cut:
+                value = value[:cut.start()].rstrip()
+        out[key] = value
+    return out
+
+
+def _first_token(raw) -> str:
+    """`'0   # off'` → `'0'`: systemd's EnvironmentFile keeps a trailing comment
+    inside an unquoted value, so only the first token is the setting."""
+    return str(raw if raw is not None else "").strip().split()[0] if str(raw or "").strip() else ""
+
+
+def _to_bool(raw, default: bool) -> bool:
+    value = _first_token(raw).lower()
+    if not value:
+        return default
+    if value in TRUTHY:
+        return True
+    if value in FALSY:
+        return False
+    return default
+
+
+def mask_token(token: str) -> str:
+    """`123456789:AAH…xyz` — enough to recognise a bot, never enough to use it."""
+    token = str(token or "")
+    if not token:
+        return ""
+    if len(token) <= 12:
+        return token[:3] + "…"
+    return token[:10] + "…" + token[-3:]
+
+
+def mask_chat(chat_id: str) -> str:
+    chat_id = str(chat_id or "")
+    if not chat_id:
+        return ""
+    return ("•" * max(0, len(chat_id) - 4)) + chat_id[-4:]
+
+
+def redact(text, *secrets) -> str:
+    """Replace every secret in `text` so an error never leaks the bot token."""
+    out = str(text if text is not None else "")
+    for secret in secrets:
+        secret = str(secret or "")
+        if len(secret) >= 6:
+            out = out.replace(secret, "***")
+    return out
+
+
+def _load_tz(name: str):
+    """`(tzinfo, label)` for an IANA name; UTC for '', 'UTC' or anything unknown."""
+    clean = _first_token(name)
+    if not clean or clean.upper() in {"UTC", "Z", "ETC/UTC", "GMT"}:
+        return timezone.utc, "UTC"
+    if ZoneInfo is None:
+        return timezone.utc, "UTC"
+    try:
+        tz = ZoneInfo(clean)
+    except Exception:
+        return timezone.utc, "UTC"
+    label = datetime(2026, 1, 1, tzinfo=tz).tzname() or ""
+    if not label or label.startswith(("+", "-")):
+        # Modern tzdata carries no abbreviations for most zones (Asia/Kuala_
+        # Lumpur reports '+08'); the city part of the key is the honest label.
+        label = clean.split("/")[-1].replace("_", " ")
+    return tz, label
+
+
+def load_telegram_config(environ=None, env_file=None) -> dict:
+    """Merged Telegram configuration: process env first, then the `.env` file.
+
+    Never raises. `configured` is False (and `missing` names the keys) when
+    either the bot token or the chat id is absent or empty — the empty-string
+    placeholders in `.env.example` count as absent.
+    """
+    env = dict(os.environ if environ is None else environ)
+    file_values = parse_env_file(ENV_FILE if env_file is None else env_file)
+    merged = dict(file_values)
+    for key, value in env.items():
+        if value is not None and str(value).strip() != "":
+            merged[key] = str(value).strip()
+    from_env = all(str(env.get(k) or "").strip() for k in (TOKEN_KEY, CHAT_KEY))
+
+    token = str(merged.get(TOKEN_KEY) or "").strip()
+    chat_id = str(merged.get(CHAT_KEY) or "").strip()
+    missing = [key for key, value in ((TOKEN_KEY, token), (CHAT_KEY, chat_id)) if not value]
+    tz, tz_label = _load_tz(merged.get(TZ_KEY) or "UTC")
+    try:
+        timeout = float(_first_token(merged.get(TIMEOUT_KEY)) or SEND_TIMEOUT_SECONDS)
+    except (TypeError, ValueError):
+        timeout = SEND_TIMEOUT_SECONDS
+    timeout = min(max(timeout, 1.0), 60.0)
+    return {
+        "configured": not missing,
+        "missing": missing,
+        "source": "env" if from_env else ("file" if not missing else "none"),
+        "bot_token": token,
+        "chat_id": chat_id,
+        "token_masked": mask_token(token),
+        "chat_masked": mask_chat(chat_id),
+        "timezone": _first_token(merged.get(TZ_KEY)) or "UTC",
+        "tz": tz,
+        "tz_label": tz_label,
+        "notify_ready": _to_bool(merged.get(READY_KEY), True),
+        "notify_stalking": _to_bool(merged.get(STALKING_KEY), True),
+        "notify_stand_down": _to_bool(merged.get(STAND_DOWN_KEY), True),
+        "repeat": _to_bool(merged.get(REPEAT_KEY), False),
+        "api_base": str(merged.get(API_BASE_KEY) or API_BASE).rstrip("/"),
+        "timeout": timeout,
+    }
+
+
+def public_config(cfg: dict) -> dict:
+    """The configuration without secrets — for `--status`, logs and the page."""
+    return {
+        "configured": bool(cfg.get("configured")),
+        "missing": list(cfg.get("missing") or []),
+        "source": cfg.get("source"),
+        "token_masked": cfg.get("token_masked"),
+        "chat_masked": cfg.get("chat_masked"),
+        "timezone": cfg.get("timezone"),
+        "tz_label": cfg.get("tz_label"),
+        "notify_ready": cfg.get("notify_ready"),
+        "notify_stalking": cfg.get("notify_stalking"),
+        "notify_stand_down": cfg.get("notify_stand_down"),
+        "repeat": cfg.get("repeat"),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# formatting helpers
+# --------------------------------------------------------------------------- #
+_TIME_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S",
+                 "%Y-%m-%dT%H:%M", "%Y-%m-%d")
+
+
+def parse_utc(text) -> datetime | None:
+    """Parse the card's 'YYYY-MM-DD HH:MM' UTC stamps (ISO forms accepted)."""
+    if not text:
+        return None
+    if isinstance(text, datetime):
+        return text if text.tzinfo else text.replace(tzinfo=timezone.utc)
+    raw = str(text).strip().replace("Z", "+00:00")
+    try:
+        return datetime.fromisoformat(raw)
+    except ValueError:
+        pass
+    for fmt in _TIME_FORMATS:
+        try:
+            return datetime.strptime(raw, fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def epoch_of(text) -> float | None:
+    stamp = parse_utc(text)
+    return stamp.timestamp() if stamp is not None else None
+
+
+def fmt_time(utc_text, cfg: dict | None = None) -> str:
+    """`10:35 UTC` — plus `(18:35 Kuala Lumpur)` when a timezone is configured."""
+    stamp = parse_utc(utc_text)
+    if stamp is None:
+        return str(utc_text or "—")
+    base = stamp.strftime("%H:%M") + " UTC"
+    cfg = cfg or {}
+    tz = cfg.get("tz") or timezone.utc
+    if cfg.get("tz_label") == "UTC" or tz is timezone.utc:
+        return base
+    try:
+        local = stamp.astimezone(tz)
+    except Exception:
+        return base
+    if local.utcoffset() == timedelta(0):
+        return base
+    clock = local.strftime("%H:%M")
+    if local.date() != stamp.date():
+        clock = local.strftime("%a ") + clock
+    return f"{base} ({clock} {cfg.get('tz_label') or ''})".rstrip()
+
+
+def _esc(value) -> str:
+    return html.escape(str(value if value is not None else ""), quote=False)
+
+
+def _money(value) -> str:
+    if value is None:
+        return "—"
+    try:
+        return "${:,.2f}".format(float(value))
+    except (TypeError, ValueError):
+        return _esc(value)
+
+
+def _num(value, default: str = "—") -> str:
+    if value is None:
+        return default
+    return _esc(value)
+
+
+def _clip(text: str, limit: int = MESSAGE_LIMIT) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit - 1].rstrip() + "…"
+
+
+def _symbol(setup: dict) -> str:
+    return _esc(setup.get("symbol") or "GOLD")
+
+
+# --------------------------------------------------------------------------- #
+# messages
+# --------------------------------------------------------------------------- #
+def format_ready_message(setup: dict, cfg: dict | None = None) -> str:
+    """The full A+ card: Entry, Stop Loss, TP1/TP2/TP3, validity, trigger."""
+    cfg = cfg or {}
+    plan = setup.get("primary") or {}
+    validity = setup.get("validity") or {}
+    side = plan.get("side") or setup.get("side") or ""
+    icon = "🔴" if side == "SELL" else "🟢"
+    remaining = validity.get("remaining_minutes")
+    remaining_txt = f"{int(round(float(remaining)))} min left" if remaining is not None else "re-evaluating"
+    picture = setup.get("picture")
+    direction = setup.get("consensus_direction")
+    session = (setup.get("session") or {}).get("name")
+    lines = [
+        f"{icon} <b>A+ {_esc(side)} SETUP READY</b> — Gold ({_symbol(setup)})",
+        f"<b>Entry</b> {_money(plan.get('entry'))} · zone {_money(plan.get('entry_zone_low'))}–"
+        f"{_money(plan.get('entry_zone_high'))} · {_esc(plan.get('order_type'))}",
+        f"<b>Stop Loss</b> {_money(plan.get('stop_loss'))} "
+        f"(1R = {_money(plan.get('risk_distance'))}, {_num(plan.get('sl_atr_mult'))}× ATR)",
+        f"<b>TP1</b> {_money(plan.get('tp1'))} (+{_num(plan.get('tp1_r'))}R → SL to BE {_money(plan.get('be_lock_price'))})",
+        f"<b>TP2</b> {_money(plan.get('tp2'))} (+{_num(plan.get('tp2_r'))}R · primary target)",
+        f"<b>TP3</b> {_money(plan.get('tp3'))} (+{_num(plan.get('tp3_r'))}R · runner)",
+        f"⏳ <b>Valid until</b> {_esc(fmt_time(validity.get('expires_at'), cfg))} · {remaining_txt} · "
+        f"anchored on the {_esc(fmt_time(validity.get('anchor_closed_at'), cfg))} 5m close",
+        " · ".join(b for b in (
+            _esc(session) if session else None,
+            f"{_num(setup.get('gates_passed'))}/{_num(setup.get('gates_total'))} gates",
+            f"5m consensus {_esc(direction)}" if direction else None,
+            _esc(picture) if picture else None,
+            f"next 5m close {_esc(fmt_time(validity.get('next_5m_reeval_at'), cfg))}",
+        ) if b),
+        f"🎯 {_esc(plan.get('trigger'))}",
+        f"⛔ {_esc(plan.get('invalidation'))}",
+        f"⚠️ {DISCLAIMER}",
+    ]
+    return _clip("\n".join(line for line in lines if line))
+
+
+def format_stalking_message(setup: dict, cfg: dict | None = None) -> str:
+    """Heads-up: consensus aligned, waiting for the entry zone / 1m timing."""
+    cfg = cfg or {}
+    plan = setup.get("primary") or {}
+    validity = setup.get("validity") or {}
+    side = plan.get("side") or setup.get("side") or ""
+    missing = setup.get("missing_conditions") or []
+    missing_txt = "; ".join(_esc(str(item)) for item in missing[:3]) or "—"
+    session = (setup.get("session") or {}).get("name")
+    lines = [
+        f"🟡 <b>{_esc(side)} CONSENSUS ALIGNED — WAIT FOR ENTRY ZONE</b> — Gold ({_symbol(setup)})",
+        f"Entry zone {_money(plan.get('entry_zone_low'))}–{_money(plan.get('entry_zone_high'))} · "
+        f"SL {_money(plan.get('stop_loss'))} · TP1 {_money(plan.get('tp1'))} / "
+        f"TP2 {_money(plan.get('tp2'))} / TP3 {_money(plan.get('tp3'))}",
+        f"Last 5m close {_money(plan.get('reference_close'))} · {_esc(plan.get('order_type'))}",
+        f"Missing: {missing_txt}",
+        " · ".join(b for b in (
+            f"{_num(setup.get('gates_passed'))}/{_num(setup.get('gates_total'))} gates",
+            _esc(session) if session else None,
+            f"next 5m close {_esc(fmt_time(validity.get('next_5m_reeval_at'), cfg))}",
+        ) if b),
+        "⚠️ Read-only reference — not a signal. The full A+ card is sent once all 6 gates pass.",
+    ]
+    return _clip("\n".join(line for line in lines if line))
+
+
+def format_stand_down_message(previous: dict, setup: dict, cfg: dict | None = None) -> str:
+    """The earlier card is no longer active — do not act on its levels."""
+    cfg = cfg or {}
+    summary = (previous or {}).get("summary") or {}
+    side = (previous or {}).get("side") or summary.get("side") or ""
+    status = setup.get("status") or ""
+    headline = setup.get("headline") or ""
+    reason = setup.get("wait_reason") or ""
+    valid_until = previous.get("expires_at") or summary.get("expires_at")
+    valid_txt = f" — was valid until {_esc(fmt_time(valid_until, cfg))}" if valid_until else ""
+    levels = (
+        f"Earlier levels — <b>do not enter on them</b>: Entry {_money(summary.get('entry'))} · "
+        f"SL {_money(summary.get('stop_loss'))} · TP1 {_money(summary.get('tp1'))} / "
+        f"TP2 {_money(summary.get('tp2'))}{valid_txt}"
+        if summary.get("entry") is not None else
+        "Earlier levels — <b>do not enter on them</b>: the card that went out is no longer active."
+    )
+    lines = [
+        f"⚪ <b>{_esc(side)} SETUP NO LONGER ACTIVE</b> — Gold ({_symbol(setup)})",
+        f"Now: <b>{_esc(status)}</b> — {_esc(headline)}",
+        f"Why: {_esc(reason)}" if reason else None,
+        levels,
+        "A new card is sent only when a fresh setup aligns on closed candles.",
+        f"⚠️ {DISCLAIMER}",
+    ]
+    return _clip("\n".join(line for line in lines if line))
+
+
+def format_test_message(cfg: dict, me: dict | None = None) -> str:
+    """What `--test` posts: proves the token, the chat and the toggles at once."""
+    me = me or {}
+    who = f" (@{_esc(me.get('username'))})" if me.get("username") else ""
+    sends = ["A+ SETUP READY card (Entry / SL / TP1–TP3 / validity window)"]
+    if cfg.get("notify_stalking"):
+        sends.append("WAIT FOR ENTRY heads-up while consensus is aligned")
+    if cfg.get("notify_stand_down"):
+        sends.append("stand-down when a card expires or the setup invalidates")
+    tz_txt = (f"UTC and {cfg.get('tz_label')}"
+              if (cfg.get("tz_label") and cfg.get("tz_label") != "UTC") else "UTC")
+    lines = [
+        "✅ <b>Scalper Telegram alerts are armed</b> — A+ Gold Consensus Trade Setup",
+        f"Bot {_esc(cfg.get('token_masked'))}{who} · chat {_esc(cfg.get('chat_masked'))}",
+        f"Sends: {'; '.join(sends)}" + ("; re-sends the READY card on every 5m close (TELEGRAM_SETUP_REPEAT=1)" if cfg.get("repeat") else "") + ".",
+        f"Times are shown in {tz_txt}. Checked every minute by scalper-gold-telegram.timer.",
+        f"⚠️ {DISCLAIMER}",
+    ]
+    return _clip("\n".join(lines))
+
+
+# --------------------------------------------------------------------------- #
+# transport
+# --------------------------------------------------------------------------- #
+class _Response:
+    """Minimal file-like answer so tests can fake `open()` without sockets."""
+
+    def __init__(self, status: int, body: bytes):
+        self.status = status
+        self._body = body
+
+    def read(self, *_) -> bytes:
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _post(url: str, form: dict, *, timeout: float, opener):
+    data = urllib.parse.urlencode(form).encode("utf-8")
+    request = urllib.request.Request(
+        url, data=data, method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded",
+                 "User-Agent": "scalper-gold-consensus-telegram/1.0"},
+    )
+    client = opener or urllib.request.build_opener()
+    try:
+        handle = client.open(request, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        body = b""
+        try:
+            body = exc.read()
+        except Exception:
+            pass
+        return exc.code, body
+    with handle:
+        status = getattr(handle, "status", None) or handle.getcode()
+        return int(status), handle.read()
+
+
+def _decode(body: bytes) -> dict:
+    try:
+        parsed = json.loads(body.decode("utf-8", "replace") or "{}")
+    except Exception:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def send_message(cfg: dict, text: str, *, opener=None, timeout: float | None = None,
+                 api_base: str | None = None) -> dict:
+    """One `sendMessage` to the configured chat. Never raises.
+
+    HTML parse mode with every dynamic value escaped; if Telegram still
+    refuses the entities (HTTP 400) the text is retried once as plain text.
+    The result carries `ok`, `status_code`, a token-redacted `description`,
+    `message_id` and the parse mode that was accepted.
+    """
+    token = str(cfg.get("bot_token") or "")
+    chat_id = str(cfg.get("chat_id") or "")
+    base = str(api_base or cfg.get("api_base") or API_BASE).rstrip("/")
+    timeout = float(timeout if timeout is not None else cfg.get("timeout") or SEND_TIMEOUT_SECONDS)
+    text = _clip(str(text or ""))
+    result = {"ok": False, "status_code": None, "description": "", "message_id": None,
+              "parse_mode": None, "attempts": 0}
+    if not token or not chat_id:
+        result["description"] = "Telegram is not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)"
+        return result
+    url = f"{base}/bot{token}/sendMessage"
+    for parse_mode in ("HTML", None):
+        form = {"chat_id": chat_id, "text": text, "disable_web_page_preview": "true"}
+        if parse_mode:
+            form["parse_mode"] = parse_mode
+        result["attempts"] += 1
+        try:
+            status, body = _post(url, form, timeout=timeout, opener=opener)
+        except Exception as exc:                       # network / DNS / timeout
+            result["status_code"] = None
+            result["description"] = f"{type(exc).__name__}: {redact(exc, token)}"
+            result["parse_mode"] = parse_mode
+            return result
+        payload = _decode(body)
+        description = redact(payload.get("description") or f"HTTP {status}", token)
+        result["status_code"] = int(status)
+        result["parse_mode"] = parse_mode
+        if 200 <= status < 300 and payload.get("ok") is not True:
+            # A 200 without Telegram's {"ok": true} (proxy / captive portal, or
+            # an API error Telegram chose to answer 200 for) is not a delivery:
+            # fail closed rather than report a card as sent.
+            result["description"] = (payload.get("description")
+                                     or "unexpected 200 response without Telegram's ok:true")
+            return result
+        if 200 <= status < 300:
+            sent = payload.get("result") or {}
+            result.update(ok=True, description=description or "OK",
+                          message_id=sent.get("message_id") if isinstance(sent, dict) else None)
+            return result
+        result["description"] = description
+        retry_plain = status == 400 and parse_mode == "HTML" and "parse" in description.lower()
+        if not retry_plain:
+            return result
+    return result
+
+
+def verify_bot(cfg: dict, *, opener=None, timeout: float | None = None,
+               api_base: str | None = None) -> dict:
+    """`getMe`: proves the token without posting anything. Never raises."""
+    token = str(cfg.get("bot_token") or "")
+    base = str(api_base or cfg.get("api_base") or API_BASE).rstrip("/")
+    timeout = float(timeout if timeout is not None else cfg.get("timeout") or SEND_TIMEOUT_SECONDS)
+    if not token:
+        return {"ok": False, "description": "Telegram is not configured (TELEGRAM_BOT_TOKEN)"}
+    url = f"{base}/bot{token}/getMe"
+    try:
+        status, body = _post(url, {}, timeout=timeout, opener=opener)
+    except Exception as exc:
+        return {"ok": False, "description": f"{type(exc).__name__}: {redact(exc, token)}"}
+    payload = _decode(body)
+    me = payload.get("result") if isinstance(payload.get("result"), dict) else {}
+    ok = 200 <= status < 300 and bool(me.get("id"))
+    return {"ok": ok, "status_code": int(status),
+            "description": redact(payload.get("description") or f"HTTP {status}", token),
+            "id": me.get("id"), "username": me.get("username"), "first_name": me.get("first_name")}
+
+
+def send_test(cfg: dict, *, opener=None, timeout: float | None = None,
+              api_base: str | None = None) -> dict:
+    """`getMe` then a test card; the result names the bot that answered."""
+    me = verify_bot(cfg, opener=opener, timeout=timeout, api_base=api_base)
+    if not me.get("ok"):
+        return {"ok": False, "stage": "getMe", "description": me.get("description"),
+                "status_code": me.get("status_code")}
+    sent = send_message(cfg, format_test_message(cfg, me), opener=opener,
+                        timeout=timeout, api_base=api_base)
+    sent["stage"] = "sendMessage"
+    sent["bot_username"] = me.get("username")
+    return sent
+
+
+# --------------------------------------------------------------------------- #
+# state (deduplication)
+# --------------------------------------------------------------------------- #
+def default_state() -> dict:
+    return {"version": STATE_VERSION, "updated_at": None, "last": None,
+            "last_check": None, "last_error": None,
+            "counts": {"sent": 0, "failed": 0, "skipped": 0}}
+
+
+def _normalise_state(raw) -> dict:
+    state = default_state()
+    if not isinstance(raw, dict):
+        return state
+    state["updated_at"] = raw.get("updated_at")
+    state["last"] = raw.get("last") if isinstance(raw.get("last"), dict) else None
+    state["last_check"] = raw.get("last_check") if isinstance(raw.get("last_check"), dict) else None
+    state["last_error"] = raw.get("last_error") if isinstance(raw.get("last_error"), dict) else None
+    counts = raw.get("counts")
+    if isinstance(counts, dict):
+        for key in state["counts"]:
+            try:
+                state["counts"][key] = int(counts.get(key) or 0)
+            except (TypeError, ValueError):
+                pass
+    return state
+
+
+def load_state(path=None) -> dict:
+    """The notifier's memory. A missing or corrupt file is an empty state."""
+    path = Path(path or STATE_PATH)
+    try:
+        return _normalise_state(json.loads(path.read_text(encoding="utf-8")))
+    except Exception:
+        return default_state()
+
+
+def save_state(state: dict, path=None) -> bool:
+    """Atomic write (temp file + rename); True when the file is in place."""
+    path = Path(path or STATE_PATH)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        return False
+
+
+def _iso(stamp: datetime) -> str:
+    return stamp.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _summary_for(kind: str, setup: dict, previous: dict | None) -> dict:
+    plan = setup.get("primary") or {}
+    if kind == KIND_STAND_DOWN:
+        return dict((previous or {}).get("summary") or {})
+    return {
+        "side": plan.get("side") or setup.get("side"),
+        "entry": plan.get("entry"),
+        "entry_zone_low": plan.get("entry_zone_low"),
+        "entry_zone_high": plan.get("entry_zone_high"),
+        "stop_loss": plan.get("stop_loss"),
+        "tp1": plan.get("tp1"),
+        "tp2": plan.get("tp2"),
+        "tp3": plan.get("tp3"),
+        "expires_at": (setup.get("validity") or {}).get("expires_at"),
+    }
+
+
+def _skip(reason: str, **extra) -> dict:
+    return {"action": "skip", "kind": None, "reason": reason, "message": None,
+            "key": None, "record": None, **extra}
+
+
+def _send(kind: str, message: str, key: str, record: dict) -> dict:
+    return {"action": "send", "kind": kind, "reason": None, "message": message,
+            "key": key, "record": record}
+
+
+def decide(setup: dict | None, state: dict | None, cfg: dict, *,
+           now: datetime | None = None) -> dict:
+    """Pure transition logic: does this card deserve a Telegram message?
+
+    Returns `{"action": "send"|"skip", "kind", "reason", "message", "key",
+    "record"}`. `record` is what becomes `state["last"]` *after a successful
+    send*; a skipped evaluation never changes it, so a feed outage or a
+    failed POST is retried on the next run instead of being forgotten.
+
+    Rules (defaults; every one has a `TELEGRAM_*` toggle):
+
+    * wait / stand-aside            → nothing
+    * unavailable (no closed 5m)    → nothing, state kept (never a false
+                                      stand-down on a dead feed)
+    * anything → A+ READY           → full card. Re-sent on a later 5m anchor
+                                      only after the sent card's validity
+                                      window passed (or every anchor with
+                                      TELEGRAM_SETUP_REPEAT=1); a side flip
+                                      is always a new card
+    * anything → STALKING           → heads-up, re-armed after 30 min per side
+    * READY/STALKING → wait         → stand-down quoting the earlier levels
+    """
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    now_ts = current.timestamp()
+    state = _normalise_state(state)
+    previous = state.get("last") or {}
+    if not setup or not setup.get("available"):
+        return _skip("setup unavailable — no closed 5m MT5 candles; nothing to say")
+    code = setup.get("status_code")
+    side = setup.get("side")
+    plan = setup.get("primary")
+    validity = setup.get("validity") or {}
+    anchor = validity.get("anchor_closed_at") or validity.get("anchor_closed_time") or "bar"
+    prev_kind = previous.get("kind")
+    prev_side = previous.get("side")
+    prev_sent_ts = previous.get("sent_ts")
+    prev_expires_ts = previous.get("expires_ts")
+    prev_ready_active = (prev_kind == KIND_READY and prev_sent_ts is not None
+                         and prev_expires_ts is not None and now_ts < prev_expires_ts)
+
+    if code == "actionable" and side in ("BUY", "SELL") and plan:
+        if not cfg.get("notify_ready", True):
+            return _skip("A+ READY notifications are disabled (TELEGRAM_NOTIFY_READY=0)")
+        if prev_ready_active and prev_side == side:
+            new_anchor = anchor != previous.get("anchor")
+            if not (cfg.get("repeat") and new_anchor):
+                left = max(0, int(round((prev_expires_ts - now_ts) / 60)))
+                return _skip(f"the {side} A+ card for this setup was already sent "
+                             f"({left} min of its validity left)")
+        expires_ts = epoch_of(validity.get("expires_at"))
+        if expires_ts is None:
+            anchor_ts = epoch_of(anchor)
+            expires_ts = (anchor_ts + DEFAULT_REARM_SECONDS) if anchor_ts else now_ts + DEFAULT_REARM_SECONDS
+        record = {
+            "kind": KIND_READY, "side": side, "status_code": code, "anchor": anchor,
+            "expires_at": validity.get("expires_at"), "expires_ts": expires_ts,
+            "sent_at": _iso(current), "sent_ts": now_ts,
+            "summary": _summary_for(KIND_READY, setup, None),
+        }
+        return _send(KIND_READY, format_ready_message(setup, cfg),
+                     f"READY|{side}|{anchor}", record)
+
+    if code == "stalking" and side in ("BUY", "SELL") and plan:
+        if not cfg.get("notify_stalking", True):
+            return _skip("STALKING notifications are disabled (TELEGRAM_NOTIFY_STALKING=0)")
+        if prev_kind == KIND_STALKING and prev_side == side and prev_sent_ts is not None \
+                and (now_ts - float(prev_sent_ts)) < STALKING_REARM_SECONDS:
+            return _skip(f"the {side} WAIT FOR ENTRY heads-up was sent less than 30 min ago")
+        record = {
+            "kind": KIND_STALKING, "side": side, "status_code": code, "anchor": anchor,
+            "expires_at": None, "expires_ts": None,
+            "sent_at": _iso(current), "sent_ts": now_ts,
+            "summary": _summary_for(KIND_STALKING, setup, None),
+        }
+        return _send(KIND_STALKING, format_stalking_message(setup, cfg),
+                     f"STALK|{side}|{anchor}", record)
+
+    if prev_kind in (KIND_READY, KIND_STALKING):
+        if not cfg.get("notify_stand_down", True):
+            return _skip("stand-down notifications are disabled (TELEGRAM_NOTIFY_STAND_DOWN=0)")
+        record = {
+            "kind": KIND_STAND_DOWN, "side": prev_side, "status_code": code, "anchor": anchor,
+            "expires_at": None, "expires_ts": None,
+            "sent_at": _iso(current), "sent_ts": now_ts,
+            "summary": _summary_for(KIND_STAND_DOWN, setup, previous),
+        }
+        return _send(KIND_STAND_DOWN, format_stand_down_message(previous, setup, cfg),
+                     f"DOWN|{prev_side}|{prev_kind}|{anchor}", record)
+
+    return _skip(f"no active setup ({setup.get('status') or code}); nothing to say")
+
+
+def status_snapshot(path=None, cfg: dict | None = None) -> dict:
+    """What the dashboard shows: armed or not, and the last card that went out.
+
+    Secrets never leave this function — only the masked token and chat id.
+    """
+    cfg = cfg if cfg is not None else load_telegram_config()
+    state = load_state(path)
+    last = state.get("last") or {}
+    error = state.get("last_error") or {}
+    return {
+        **public_config(cfg),
+        "last_kind": last.get("kind"),
+        "last_side": last.get("side"),
+        "last_anchor": last.get("anchor"),
+        "last_sent_at": last.get("sent_at"),
+        "last_ok": True if last else None,
+        "last_error": {k: error.get(k) for k in ("kind", "at", "status_code", "description")} if error else None,
+        "counts": dict(state.get("counts") or {}),
+        "state_path": str(Path(path or STATE_PATH)),
+    }
