@@ -1,32 +1,33 @@
-"""Read-only Gold price reference for the dashboard's `/gold` tab.
+"""Read-only Gold candle analytics for the dashboard's `/gold` tab.
 
-This view is deliberately separate from the execution engine: it never imports
-`config`/`mt5_bridge`, touches engine logs, reads research CSVs, or places
-trades. It is stdlib-only (plus the shared pure-Python indicators in
-`btc_view`) and fails closed: when no trusted feed answers, it reports the
-error and invents no price, direction or level.
+This module is separate from the execution engine: it never imports `config` or
+`mt5_bridge`, touches engine logs, reads research CSVs, or places trades. It is
+stdlib-only (plus the shared pure-Python indicators in `btc_view`) and fails
+closed when its selected feed is unavailable.
 
-Data sources (fail closed, in order)
-------------------------------------
+The `/gold` route injects the dashboard's read-only MT5 adapter and configured
+broker symbol. That route does not fall back to a public feed or another
+instrument. The default `build()` transport remains available for isolated
+viewer diagnostics and legacy/offline tests:
+
 1. Optional local viewer fixtures under `data_dir` (default `data/gold_view/`:
-   `XAUUSD_<tf>.csv`, `gold_<tf>.csv` or `<tf>.csv`) — exact offline/replay
-   input for tests and disconnected boxes. Never a research dataset.
+   `XAUUSD_<tf>.csv`, `gold_<tf>.csv` or `<tf>.csv`) — offline/replay inputs,
+   never a research dataset.
 2. Yahoo Finance v8 chart JSON for **`GC=F`** (COMEX front-month gold) on
    `query1.finance.yahoo.com`, retried on `query2.finance.yahoo.com` when the
-   first host 404s/429s/times out. `XAUUSD=X` is retired: Yahoo returns HTTP
-   404 for that symbol (the old `/gold` failure), so it is never requested.
-3. A public spot-price proxy (`api.gold-api.com`, keyless), fetched once per
-   render, that only labels the newest **5m/15m** bar close — clearly marked as
-   a *public proxy*, never XM's executable Gold CFD bid/ask. It never invents a
-   bar series, never touches 1h/4h/1D or a local fixture, and its absence is
-   reported (`spot_proxy_error`), not filled in.
+   first host 404s/429s/times out. `XAUUSD=X` is retired and never requested.
+3. An optional public spot-price proxy (`api.gold-api.com`) for the default
+   Yahoo view only. It is separate from every candle and never rewrites OHLC;
+   it is not XM's executable Gold CFD bid/ask. The MT5 `/gold` route disables
+   this quote entirely.
 
 Minute timeframes (1m → 4m)
 ---------------------------
-Yahoo serves **1m** bars for `GC=F` (`interval=1m`, requested as a whole number
-  of bars via `period1`/`period2`) and *not* 2m/3m/4m. The 1m feed is therefore
-  the only sub-5m source, and **2m / 3m / 4m are aggregated from it** in
-  UTC-aligned buckets (`resample_minute_bars`). Two rules keep that honest:
+The selected candle provider supplies **1m** bars (native MT5 `TIMEFRAME_M1`
+in dashboard mode; the default Yahoo diagnostic serves native `GC=F` 1m bars)
+and not 2m/3m/4m. The 1m feed is the only sub-5m source, and **2m / 3m / 4m
+are aggregated from it** in UTC-aligned buckets (`resample_minute_bars`). Two
+rules keep that honest:
 
 * the 1m feed must be verified before any derived bar is published — it needs
   at least `MIN_1M_BARS` bars, aligned 1-minute stamps, no duplicate stamps, a
@@ -44,10 +45,11 @@ signals, strategy gates or evidence of edge.
 
 Honesty about the instrument
 ----------------------------
-`GC=F` is a COMEX futures contract (exchange hours, contract roll), not the XM
-Gold CFD, not spot XAU/USD and not an execution feed. The dashboard states this
-on every screen and in `/api/gold`; nothing here is a trade signal or
-strategy-gate evidence.
+Source labels follow the selected provider. `GC=F` is a COMEX futures contract
+(exchange hours, contract roll), not the XM Gold CFD. MT5 dashboard mode uses
+the configured broker symbol's candles, but those OHLC bars still are not a
+live bid/ask or guaranteed fill price. Both modes are read-only; no displayed
+pattern is a trade signal or strategy-gate evidence.
 """
 from __future__ import annotations
 
@@ -126,19 +128,20 @@ VOL_NOTICE_LABELS = ("Rapid move", "Volatility expansion", "Range expansion", "P
 # view uses; query2 is the documented fallback for a host-level 404/429/outage.
 YAHOO_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
 
-# Public, keyless spot quote used only to label the newest bar. It is a
-# reference price from a third party — never XM's bid/ask, never an order.
+# Public, keyless spot quote shown separately from the Yahoo candle series.
+# It is a reference price from a third party — never XM's bid/ask, never an order.
 SPOT_PROXY_URL = "https://api.gold-api.com/price/XAU"
 SPOT_PROXY_PROVIDER = "api.gold-api.com"
 SPOT_PROXY_LABEL = "Public spot price proxy (api.gold-api.com)"
 PROXY_LABEL = "Public gold price proxy"
-SPOT_OVERLAY_TFS = ("5m", "15m")      # only intraday bars get the live overlay
+SPOT_REFERENCE_TFS = ("5m", "15m")    # preferred timeframes for quote provenance
 SPOT_QUOTE_TTL_SECONDS = 30.0
 
 PROXY_NOTE = (
-    "Public COMEX gold futures (GC=F) candles with a public spot quote "
-    "cross-check. A read-only reference, never the XM Gold CFD bid/ask, an "
-    "execution feed, a trade signal, or strategy-gate evidence."
+    "Public COMEX gold futures (GC=F) candles; a separate public spot quote "
+    "may be shown for reference but does not alter candle OHLC or analytics. "
+    "A read-only reference, never the XM Gold CFD bid/ask, an execution feed, "
+    "a trade signal, or strategy-gate evidence."
 )
 TIMEFRAME_NOTE = (
     "1m / 5m / 15m / 1h / 1D are exchange-session futures bars (sessions are "
@@ -157,8 +160,9 @@ CROSS_CHECK_NOTE = (
     "A failed check removes 1m–4m and states why; nothing is interpolated."
 )
 INSTRUMENT_NOTE = (
-    "Gold price reference only: Yahoo Finance GC=F futures proxy plus a public "
-    "spot cross-check; not the XM Gold CFD bid/ask or execution feed."
+    "Gold price reference only: Yahoo Finance GC=F futures proxy; a public spot "
+    "quote is separate and never rewrites its candles. Neither is the XM Gold "
+    "CFD bid/ask or execution feed."
 )
 EXECUTION_NOTE = (
     "Futures proxy versus executable price: GC=F is a COMEX futures print with "
@@ -185,6 +189,147 @@ SOURCE_DESCRIPTIONS = {
     "1d": "Yahoo Finance GC=F 1d futures bars (native)",
 }
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) ScalperGoldPriceRef/1.0"
+
+
+def _source_profile(source_mode: str, symbol: str) -> dict:
+    """Public-facing labels for the active chart source, never inferred by price."""
+    if source_mode != "mt5":
+        return {
+            "mode": "yahoo",
+            "source_label": "Yahoo Finance GC=F futures proxy",
+            "data_description": "COMEX gold futures",
+            "display_symbol": DISPLAY_SYMBOL,
+            "retired_symbols": list(RETIRED_SYMBOLS),
+            "proxy_label": PROXY_LABEL,
+            "proxy_note": PROXY_NOTE,
+            "instrument_note": INSTRUMENT_NOTE,
+            "execution_note": EXECUTION_NOTE,
+            "warnings_note": WARNINGS_NOTE,
+            "timeframe_note": TIMEFRAME_NOTE,
+            "minute_note": MINUTE_NOTE,
+            "minute_source_label": SOURCE_DESCRIPTIONS["1m"],
+            "connection_note": "No MT5 connection; no engine state is read or written.",
+            "feed_error_headline": "Gold price feed unavailable from this host right now.",
+            "feed_unavailable_note": "No price or direction is being invented and no candle is fabricated — this page fails closed.",
+            "minute_intro": "Sub-5m candles come from the GC=F 1-minute futures feed.",
+            "notice_source": "futures",
+            "manual_scenario_note": "Reference scenarios only — not a signal, recommendation or executable order. These levels use unmodified 5m COMEX futures candles, not XM Gold CFD prices; do not copy them into MT5. The latest candle may still be forming. No edge or readiness is implied.",
+            "alerts_note": "Alerts follow the same 5m guide rules: pattern changes, downside radar and pinned entry zone, TP1 and SL, using the sampled GC=F 5m futures close — not the XM bid/ask. A pattern is not an executable trade signal. Polling every 60s may miss moves between samples; the last candle may be incomplete. Keep this tab open, allow sound, and verify all prices and risk with your broker. While Alerts are ON the full-screen auto-refresh is paused (so a reload cannot drop the audio context) and the 60s poll updates the guide plus the header price and timestamp; turn Alerts OFF for full-screen refresh every 60s.",
+            "playbook_note": "The shared guide’s EMA, RSI, structure and multi-timeframe rules are applied to gold futures without evidence that they work for gold. BUY READY describes a price pattern only, not a recommendation. Gold spread, contract size, news and market hours are not checked; verify broker conditions independently. Latest candles may be incomplete.",
+            "calculator_note": "Enter your own broker's mid-price levels and contract details below. This calculator never imports the futures reference levels. It assumes USD account currency, USD per troy ounce and symmetric, constant spread; ask your broker to confirm its contract and quote units. Estimates exclude gaps, swap and currency conversion. Stops and targets are not guaranteed.",
+            "manual_levels_note": "Entry is the latest futures close; SL is 1.5 × 5m ATR away, and targets are 1.5 and 2.5 times that distance. Both directions are hypothetical, not a choice of direction. Costs and slippage are excluded.",
+            "before_manual_note": "Before any manual trade, independently check current broker bid/ask, spread, contract size, market hours, news and risk; calculate position size and stops for the actual instrument. These proxy levels cannot be translated directly to a CFD. Practice on demo first.",
+            "symbol": SYMBOL,
+            "source_descriptions": SOURCE_DESCRIPTIONS,
+        }
+
+    source_descriptions = {
+        "1m": f"MT5 broker {symbol} 1m candles (native)",
+        "2m": f"MT5 broker {symbol} 1m candles aggregated to 2m UTC buckets",
+        "3m": f"MT5 broker {symbol} 1m candles aggregated to 3m UTC buckets",
+        "4m": f"MT5 broker {symbol} 1m candles aggregated to 4m UTC buckets",
+        "5m": f"MT5 broker {symbol} 5m candles (native)",
+        "15m": f"MT5 broker {symbol} 15m candles (native)",
+        "1h": f"MT5 broker {symbol} 1h candles (native)",
+        "4h": f"MT5 broker {symbol} 1h candles resampled to 4h UTC buckets",
+        "1d": f"MT5 broker {symbol} 1d candles (native)",
+    }
+    return {
+        "mode": "mt5",
+        "source_label": f"MT5 broker OHLC ({symbol})",
+        "data_description": f"MT5 broker OHLC candles for {symbol}",
+        "display_symbol": f"Gold (MT5 broker {symbol})",
+        "retired_symbols": [],
+        "proxy_label": f"MT5 broker candle feed ({symbol})",
+        "proxy_note": (
+            f"Charts and analytics use the configured MT5 broker symbol {symbol} "
+            "OHLC candles directly. This read-only history feed does not provide "
+            "a guaranteed executable bid/ask and this page sends no orders or "
+            "changes trading settings."
+        ),
+        "instrument_note": (
+            f"The chart source is the configured MT5 broker symbol {symbol}; "
+            "the bars reflect that broker's symbol and server data. This viewer "
+            "reads OHLC history only."
+        ),
+        "execution_note": (
+            f"MT5 {symbol} candle closes are historical OHLC values, not a current "
+            "bid/ask or guaranteed fill price. The chart does not invoke the "
+            "trading engine, submit orders, or change TRADING_MODE or other "
+            "execution settings. Verify live bid/ask, spread, contract size, "
+            "stop rules and risk independently."
+        ),
+        "warnings_note": (
+            f"Read-only observations of the MT5 broker {symbol} candle tape. "
+            "Fixed thresholds describe bars that have already printed; they "
+            "are not predictions, trade signals, filters or strategy-gate evidence."
+        ),
+        "timeframe_note": (
+            "1m / 5m / 15m / 1h / 1D use native MT5 broker candles; 2m / 3m / "
+            "4m are aggregated from native 1m candles in UTC buckets, and 4h "
+            "is resampled from 1h UTC bars. Broker sessions and history coverage "
+            "may differ by symbol."
+        ),
+        "minute_note": (
+            f"Sub-5m candles use MT5 broker {symbol} 1m bars (1m native; "
+            "2m/3m/4m aggregated in UTC buckets). The newest unclosed bucket is "
+            "flagged incomplete. These are OHLC history bars, not bid/ask ticks "
+            "or an order feed."
+        ),
+        "minute_source_label": source_descriptions["1m"],
+        "connection_note": (
+            "The dashboard opens a bounded read-only RPyC session to the existing "
+            "MT5 bridge for symbol metadata and candle history only. It does not "
+            "initialize/shut down the terminal, read positions or account state, "
+            "or call any order method."
+        ),
+        "feed_error_headline": f"MT5 candle history for configured symbol {symbol} is unavailable.",
+        "feed_unavailable_note": (
+            "No Yahoo/public quote or alternate symbol is substituted; no price "
+            "or direction is invented and this page fails closed."
+        ),
+        "minute_intro": f"Sub-5m candles come from the configured MT5 {symbol} 1-minute feed.",
+        "notice_source": f"MT5 broker {symbol}",
+        "manual_scenario_note": (
+            f"Reference scenarios only — not a signal, recommendation or executable "
+            f"order. These levels use unmodified MT5 {symbol} 5m candles; they are "
+            "not live bid/ask prices and must not be copied into an order. The "
+            "latest candle may still be forming. No edge or readiness is implied."
+        ),
+        "alerts_note": (
+            f"Alerts use the sampled MT5 {symbol} 5m candle close for the guide "
+            "and pinned reference levels, not a live bid/ask or broker order signal. "
+            "Polling every 60s may miss moves; the last candle may be incomplete. "
+            "The 60s poll updates the guide and header while full-page refresh is "
+            "paused; turn Alerts OFF for full-screen refresh."
+        ),
+        "playbook_note": (
+            f"The shared guide's EMA, RSI, structure and multi-timeframe rules are "
+            f"applied to MT5 {symbol} candles without evidence that they work for "
+            "gold. BUY READY describes a price pattern only, not a recommendation. "
+            "Spread, contract size, news and market hours are not checked; verify "
+            "broker conditions independently. Latest candles may be incomplete."
+        ),
+        "calculator_note": (
+            "Enter broker prices and contract details independently. The manual "
+            "calculator does not import chart candles or reference levels; confirm "
+            "quote units and contract economics with your broker. Estimates "
+            "exclude gaps, swap and currency conversion; stops and targets are "
+            "not guaranteed."
+        ),
+        "manual_levels_note": (
+            f"Entry is the latest MT5 {symbol} 5m candle close; SL is 1.5 × 5m "
+            "ATR away, and targets are 1.5 and 2.5 times that distance. Both "
+            "directions are hypothetical; costs and slippage are excluded."
+        ),
+        "before_manual_note": (
+            "Before any manual trade, independently check current broker bid/ask, "
+            "spread, contract size, market hours, news and risk. Candle-based "
+            "reference levels are not a quote or a trade recommendation."
+        ),
+        "symbol": symbol,
+        "source_descriptions": source_descriptions,
+    }
 
 
 def _num(value):
@@ -394,12 +539,13 @@ def spot_quote(*, cache: BarCache | None = None, refresh: bool = False,
 
 
 def apply_spot_proxy(parsed: dict, spot: dict) -> dict:
-    """Label the newest bar with the public spot quote.
+    """Explicitly create a spot-labelled synthetic last-bar copy.
 
-    The bar's O/H/L stay the futures print except that the envelope is widened
-    to contain the quote (the live bar may not have printed it yet); the close
-    becomes the quoted price and the bar is flagged, so nothing is presented as
-    an unlabelled futures print.
+    This opt-in compatibility helper is not used by :func:`build`: dashboard
+    charts and analytics must retain the provider's original candle series.
+    For callers that deliberately request an overlay, the bar's O/H/L stay the
+    futures print except that the envelope is widened to contain the quote; the
+    close becomes the quoted price and the bar is flagged as a proxy.
     """
     bars = list(parsed.get("bars") or [])
     price = _num((spot or {}).get("price"))
@@ -609,9 +755,18 @@ def annotate_minute_bars(bars: list[dict], tf: str, *, now: datetime | None = No
     }
 
 
-def _stale_market_note(now: datetime | None = None) -> str:
-    """Explain a stale sub-5m feed without pretending to know the cause."""
+def _stale_market_note(now: datetime | None = None, *,
+                       source_mode: str = "yahoo",
+                       symbol: str = SYMBOL) -> str:
+    """Explain stale sub-5m data without guessing broker/session state."""
     current = _utc_now(now)
+    if source_mode == "mt5":
+        return (
+            f"No fresh 1m candles for MT5 symbol {symbol}. The broker session may "
+            "be closed, history may be delayed, or the MT5 bridge may be "
+            "unavailable. Treat the shown bars as historical until a new candle "
+            "arrives; verify the terminal and broker feed."
+        )
     weekday, hour = current.weekday(), current.hour
     weekend = weekday >= 5 or (weekday == 6) or (weekday == 4 and hour >= 22)
     if weekend:
@@ -637,32 +792,29 @@ def _pct_change(a: float | None, b: float | None) -> float | None:
 def compute_volatility_notices(*, bars_1m: list[dict] | None = None,
                                bars_5m: list[dict] | None = None,
                                bars_15m: list[dict] | None = None,
-                               now: datetime | None = None) -> dict:
-    """Descriptive tape observations from the futures proxy, fail closed.
-
-    Nothing here is a signal, a prediction, a filter or a gate. Each item says
-    what has already printed and by how much against a fixed threshold. With
-    no 5m feed the result is `available: False` and zero notices.
-    """
+                               now: datetime | None = None,
+                               source_label: str = "futures",
+                               note: str = WARNINGS_NOTE) -> dict:
+    """Descriptive candle-tape observations, fail closed; never a signal."""
     base = {
         "available": False,
         "notices": [],
         "labels": list(VOL_NOTICE_LABELS),
-        "note": WARNINGS_NOTE,
+        "note": note,
         "thresholds": {
             "fast_bar_atr_mult": NOTICE_FAST_BAR_MULT,
             "vol_expansion_ratio": NOTICE_VOL_EXPANSION_RATIO,
             "range_expansion_of_24h": NOTICE_RANGE_EXPANSION,
             "min_gap_pct": NOTICE_MIN_GAP_PCT,
         },
-        "reason": "No 5m futures feed to observe.",
+        "reason": f"No 5m {source_label} feed to observe.",
         "observed_at": _utc_now(now).strftime("%Y-%m-%d %H:%M:%S UTC"),
     }
     bars_5m = bars_5m or []
     if not bars_5m:
         return base
     if len(bars_5m) < 20:
-        return {**base, "reason": "Fewer than 20 5m futures bars; no observation is made."}
+        return {**base, "reason": f"Fewer than 20 5m {source_label} bars; no observation is made."}
     notices = []
 
     atr_all = _indicators.atr_series(bars_5m, 14)
@@ -677,7 +829,7 @@ def compute_volatility_notices(*, bars_1m: list[dict] | None = None,
                 "key": "fast_bar", "label": "Rapid move", "severity": "elevated",
                 "bar_time": last.get("time"),
                 "observed": f"{multiple:.2f}× ATR(14)",
-                "detail": (f"The newest 5m futures bar has already printed a "
+                "detail": (f"The newest 5m {source_label} bar has already printed a "
                            f"${last_range:,.2f} range ({multiple:.2f}× the 5m "
                            f"ATR(14) of ${atr14:,.2f}) and closed {direction}."),
             })
@@ -708,7 +860,7 @@ def compute_volatility_notices(*, bars_1m: list[dict] | None = None,
                 "key": "range_expansion", "label": "Range expansion",
                 "severity": "info", "bar_time": window[-1].get("time"),
                 "observed": f"{window_range / day_range * 100:.0f}% of the 24h range",
-                "detail": (f"The last hour of 15m futures prints spans "
+                "detail": (f"The last hour of 15m {source_label} prints spans "
                            f"${window_range:,.2f} — "
                            f"{window_range / day_range * 100:.0f}% of the 24h range "
                            f"(${day_range:,.2f})."),
@@ -742,7 +894,7 @@ def fetch_bars(tf: str, *, data_dir=DEFAULT_DATA_DIR, live_fetch=True,
 
     Read order: local fixture -> TTL cache -> injected `fetcher` (tests) ->
     live `GC=F` candles on Yahoo (query1, then query2). The public spot quote
-    is applied once per `build()`, never to a local fixture.
+    is fetched once per `build()` and remains separate from every candle.
     """
     local = _load_local(data_dir, tf)
     if local:
@@ -774,10 +926,12 @@ def fetch_bars(tf: str, *, data_dir=DEFAULT_DATA_DIR, live_fetch=True,
 
 
 def compute_manual_5m_guide(result: dict, now: datetime | None = None) -> dict:
-    """Illustrative futures-only levels, not Gold CFD orders or signals.
+    """Illustrative candle-based levels, never orders or trading signals.
 
-    Use the unmodified futures candles, never the synthetic spot overlay. A
-    recent bar is required; exchange closures and stale feeds fail closed.
+    Use the selected feed's unmodified candle closes, never a separate spot
+    quote. Yahoo diagnostic mode uses GC=F; the active dashboard injects the
+    configured MT5 broker symbol. A recent bar is required and stale feeds fail
+    closed.
     """
     bars = result.get("bars") or []
     unavailable = {"available": False, "bars": len(bars)}
@@ -806,31 +960,39 @@ def compute_manual_5m_guide(result: dict, now: datetime | None = None) -> dict:
             "risk_distance": risk, "buy": scenario("BUY", 1), "sell": scenario("SELL", -1)}
 
 
-def compute_gold_playbook(fetched: dict, guide: dict, now: datetime | None = None) -> dict:
-    """Bitcoin's display heuristics on raw gold futures, never broker signals.
+def compute_gold_playbook(fetched: dict, guide: dict, now: datetime | None = None,
+                          *, instrument_label: str = "Gold futures") -> dict:
+    """Apply display-only pattern rules to Gold candles, never broker signals.
 
     BTC's absolute spread thresholds and position-sizing assumptions are not
     valid for gold. Withhold the spread check instead of inventing a value.
     All three timeframes must be fresh; the 5m bar may still be forming.
     """
-    unavailable = {"available": False, "reason": "Fresh 5m, 15m and 1h futures candles are required for the pattern guide."}
+    unavailable = {
+        "available": False,
+        "reason": (f"Fresh 5m, 15m and 1h {instrument_label} candles are required "
+                   "for the pattern guide."),
+    }
     if not guide.get("available"):
         return {**unavailable, "reason": guide.get("reason", unavailable["reason"])}
     current = _utc_now(now)
     rows = {}
+    source_symbol = str((fetched.get("5m") or {}).get("symbol") or SYMBOL)
     for tf, max_age in (("5m", 900), ("15m", 2700), ("1h", 10800)):
         result = fetched.get(tf) or {}
         bars = result.get("bars") or []
         timestamp = _indicators._parse_bar_dt(bars[-1].get("time")) if bars else None
         if (not result.get("ok") or len(bars) < 20 or timestamp is None
                 or not -60 <= (current - timestamp).total_seconds() <= max_age):
-            return {**unavailable, "reason": f"{tf} futures feed is missing, stale or has fewer than 20 candles."}
+            return {**unavailable, "reason": f"{tf} {instrument_label} feed is missing, stale or has fewer than 20 candles."}
         rows[tf] = _indicators.analyze_timeframe(
-            bars, tf=tf, source=result.get("source", "Gold futures"), symbol=SYMBOL, name="Gold")
+            bars, tf=tf, source=result.get("source", "Gold futures"),
+            symbol=source_symbol, name="Gold")
     bars = fetched["5m"]["bars"]
     radar = _indicators.compute_downside_radar(bars, rows)
-    radar["note"] = "Unvalidated display-only downside pressure heuristic on gold futures, not a prediction or trading signal."
-    radar["latency_note"] = "The page polls the futures guide every 60 seconds; moves between samples can be missed."
+    radar["note"] = (f"Unvalidated display-only downside pressure heuristic on "
+                     f"{instrument_label}, not a prediction or trading signal.")
+    radar["latency_note"] = "The page polls the Gold guide every 60 seconds; moves between samples can be missed."
     radar.pop("history", None)  # BTC's coincidence calculation is not gold validation.
     playbook = _indicators.compute_manual_5m_guide(bars, rows, radar=radar, reference_spread=None)
     if not playbook.get("available"):
@@ -840,14 +1002,17 @@ def compute_gold_playbook(fetched: dict, guide: dict, now: datetime | None = Non
         plan = playbook[key]
         levels = [plan.get(field) for field in ("entry", "sl", "tp1", "tp2", "zone_low", "zone_high")]
         if not all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0 for x in levels):
-            return {**unavailable, "reason": "Gold futures cannot produce valid positive reference levels."}
+            return {**unavailable, "reason": f"{instrument_label} cannot produce valid positive reference levels."}
         if not (plan["sl"] < plan["entry"] < plan["tp1"] < plan["tp2"] if plan["side"] == "BUY"
                 else plan["tp2"] < plan["tp1"] < plan["entry"] < plan["sl"]):
-            return {**unavailable, "reason": "Gold futures reference levels failed the geometry check."}
+            return {**unavailable, "reason": f"{instrument_label} reference levels failed the geometry check."}
         # BTC sizing assumes BTC contract units and a BTC spread; never expose it for gold.
         plan.pop("sizing", None)
     if playbook["status"] == "BUY READY":
-        playbook["action_note"] = "The BTC-style price pattern is present on the gold futures proxy; spread, news, market hours and broker execution have not been checked."
+        playbook["action_note"] = (f"The BTC-style price pattern is present on the "
+                                    f"{instrument_label} reference tape; spread, "
+                                    "news, market hours and broker execution have "
+                                    "not been checked.")
     return playbook
 
 def _fetch_minute(tf: str, *, data_dir, live_fetch, cache, refresh, timeout,
@@ -887,9 +1052,22 @@ def build(*, tf: str | None = None, refresh: bool = False,
           cache: BarCache | None = _CACHE, timeout: float = DEFAULT_TIMEOUT_SECONDS,
           fetcher=None, now: datetime | None = None,
           spot_cache: BarCache | None = _SPOT_CACHE,
-          spot_fetcher=None) -> dict:
-    """Build read-only Gold price and multi-timeframe analytics."""
+          spot_fetcher=None, include_spot_proxy: bool = True) -> dict:
+    """Build read-only Gold price and multi-timeframe analytics.
+
+    An injected fetcher may expose ``source_mode`` and ``symbol`` attributes to
+    select accurate per-source labels. The MT5 dashboard mode disables the
+    unrelated public spot quote and never falls back to Yahoo or another symbol.
+    """
     tf_key = normalize_tf(tf)
+    source_mode = str(getattr(fetcher, "source_mode", "yahoo") or "yahoo").lower()
+    source_symbol = str(getattr(fetcher, "symbol", SYMBOL) or SYMBOL)
+    profile = _source_profile(source_mode, source_symbol)
+    source_descriptions = profile["source_descriptions"]
+    market_fallback = (f"MT5 broker candle feed ({source_symbol})"
+                       if source_mode == "mt5" else "COMEX futures")
+    instrument_label = (f"MT5 broker {source_symbol}"
+                        if source_mode == "mt5" else "Gold futures")
     direct_tfs = ("5m", "15m", "1h", "1d")
 
     # Sub-5m block first: one 1m read verifies the feed and feeds the derived
@@ -910,17 +1088,17 @@ def build(*, tf: str | None = None, refresh: bool = False,
                                bars_5m=(fetched.get("5m") or {}).get("bars"))
     minute_block = {
         "available": False, "source_tf": MINUTE_SOURCE_TF,
-        "source_label": SOURCE_DESCRIPTIONS[MINUTE_SOURCE_TF],
+        "source_label": profile["minute_source_label"],
         "timeframes": list(MINUTE_TFS),
         "derived": list(DERIVED_MINUTE_TFS),
         "feed_ok": bool(feed_check.get("ok")),
         "feed_check": feed_check,
         "feed_error": None if feed_check.get("ok") else (
             minute.get("error") or feed_check.get("reason")),
-        "note": MINUTE_NOTE,
+        "note": profile["minute_note"],
         "cross_check_note": CROSS_CHECK_NOTE,
         "bars_by_tf": {}, "incomplete": {}, "stale": None,
-        "market": (minute.get("market") or "COMEX futures") if minute.get("ok") else None,
+        "market": (minute.get("market") or market_fallback) if minute.get("ok") else None,
         "source": minute.get("source") if minute.get("ok") else None,
         "stale_note": None,
     }
@@ -930,13 +1108,13 @@ def build(*, tf: str | None = None, refresh: bool = False,
         for derived in DERIVED_MINUTE_TFS:
             series[derived] = resample_minute_bars(
                 raw_1m, TIMEFRAMES[derived]["bucket_minutes"])
-        market = minute.get("market") or "COMEX futures"
+        market = minute.get("market") or market_fallback
         for key in MINUTE_TFS:
             annotated = annotate_minute_bars(series.get(key) or [], key,
                                              now=now, market=market)
             fetched[key] = {
-                "ok": True, "symbol": SYMBOL, "bars": annotated["bars"],
-                "source": SOURCE_DESCRIPTIONS[key],
+                "ok": True, "symbol": source_symbol, "bars": annotated["bars"],
+                "source": source_descriptions[key],
                 "market": market, "meta": minute.get("meta"),
             }
             minute_block["bars_by_tf"][key] = annotated["bars"]
@@ -953,32 +1131,45 @@ def build(*, tf: str | None = None, refresh: bool = False,
                 minute_block["last_bar_time"] = annotated["last_bar_time"]
         minute_block["available"] = True
         if minute_block["stale"]:
-            minute_block["stale_note"] = _stale_market_note(now)
+            minute_block["stale_note"] = _stale_market_note(
+                now, source_mode=source_mode, symbol=source_symbol)
     else:
         for key in MINUTE_TFS:
             fetched[key] = {"ok": False, "tf": key,
                             "error": minute_block["feed_error"] or "1m feed unavailable"}
 
-    # Capture unmodified 5m/15m futures bars before the public spot overlay;
-    # the manual guide and the read-only notices must see the raw futures tape.
+    # Scenarios and notices use the native source candles, never a separate
+    # public quote. On MT5, all displayed candles remain from configured symbol.
     raw_5m = list((fetched.get("5m") or {}).get("bars") or [])
     raw_15m = list((fetched.get("15m") or {}).get("bars") or [])
     manual_5m = compute_manual_5m_guide(fetched.get("5m") or {}, now=now)
-    manual_5m["playbook"] = compute_gold_playbook(fetched, manual_5m, now=now)
+    manual_5m["playbook"] = compute_gold_playbook(
+        fetched, manual_5m, now=now, instrument_label=instrument_label)
 
-    # One public spot quote per build labels the newest intraday close. Only a
-    # non-local candle feed may be labelled, so a fixture never receives it.
+    # The optional public spot reference is only relevant to the legacy Yahoo
+    # display. The MT5 broker-candle view disables it: no external quote is
+    # fetched and no unrelated price can enter the chart or API compatibility field.
     spot_error = None
-    overlay_key = next((key for key in SPOT_OVERLAY_TFS
-                        if fetched.get(key, {}).get("ok")
-                        and "local gold_view CSV" not in str(fetched[key].get("source", ""))),
-                       None)
-    if overlay_key is not None:
+    quote_key = (next((key for key in SPOT_REFERENCE_TFS
+                       if fetched.get(key, {}).get("ok")
+                       and "local gold_view CSV" not in str(fetched[key].get("source", ""))),
+                      None)
+                 if include_spot_proxy and source_mode != "mt5" else None)
+    if quote_key is not None:
         quote = spot_quote(cache=spot_cache, refresh=refresh, timeout=timeout,
                            fetcher=spot_fetcher)
         if quote.get("ok"):
             labelled = {k: v for k, v in quote.items() if k != "ok"}
-            fetched[overlay_key] = apply_spot_proxy(fetched[overlay_key], labelled)
+            result = fetched[quote_key]
+            fetched[quote_key] = {
+                **result,
+                "spot_proxy": labelled,
+                "spot_note": (
+                    f"A separate public spot quote from {SPOT_PROXY_PROVIDER}; "
+                    "the Yahoo GC=F candle OHLC is unchanged. This is a public "
+                    "proxy, not XM's bid/ask."
+                ),
+            }
         else:
             spot_error = quote.get("error")
 
@@ -986,9 +1177,9 @@ def build(*, tf: str | None = None, refresh: bool = False,
     if local_4h:
         fetched["4h"] = {"ok": True, **local_4h}
     elif fetched.get("1h", {}).get("ok"):
-        source = fetched["1h"].get("source", "Yahoo Finance")
+        source = fetched["1h"].get("source", profile["source_label"])
         resampled = _indicators.resample_1h_to_4h(fetched["1h"]["bars"])
-        fetched["4h"] = ({"ok": True, "symbol": SYMBOL, "bars": resampled,
+        fetched["4h"] = ({"ok": True, "symbol": source_symbol, "bars": resampled,
                           "source": f"{source} (1h→4h resample)",
                           "market": fetched["1h"].get("market"),
                           "meta": fetched["1h"].get("meta")}
@@ -1006,13 +1197,38 @@ def build(*, tf: str | None = None, refresh: bool = False,
             row = _indicators.analyze_timeframe(
                 bars, tf=key, meta=result.get("meta"),
                 source=result.get("source", "live"),
-                symbol=SYMBOL, name="Gold")
+                symbol=source_symbol, name="Gold")
             # `btc_view` normalizes unknown keys to its own 1h default, so the
             # sub-5m windows must state their own key and label explicitly.
             row["tf"] = key
             row["tf_label"] = TIMEFRAMES[key]["label"]
-            row["source_description"] = SOURCE_DESCRIPTIONS.get(key, row["source"])
+            is_local_fixture = "local gold_view CSV" in str(result.get("source", ""))
+            row["source_description"] = (
+                "Local gold_view CSV fixture" if is_local_fixture
+                else source_descriptions.get(key, row["source"])
+            )
             row["derived_from"] = TIMEFRAMES[key].get("derive_from")
+            # Keep the actual candle close explicit. The legacy `price` field
+            # may carry a separate public quote in Yahoo mode; charts and OHLC
+            # must always display this unchanged source candle value.
+            row["candle_close"] = row["price"]
+            if is_local_fixture:
+                row["price_basis"] = "Local gold_view fixture candle close"
+            elif source_mode == "mt5":
+                row["broker_price"] = row["price"]
+                row["price_basis"] = f"MT5 {source_symbol} candle close"
+            else:
+                row["futures_price"] = row["price"]
+                row["price_basis"] = "COMEX GC=F candle close"
+            proxy = result.get("spot_proxy") or {}
+            proxy_price = _num(proxy.get("price"))
+            if proxy_price is not None and proxy_price > 0:
+                row["price"] = round(proxy_price, 2)  # compatibility/API field
+                row["spot_proxy_price"] = round(proxy_price, 2)
+                row["price_basis"] = (
+                    "Public spot quote in compatibility price field; "
+                    "chart and candle values remain GC=F"
+                )
             if key in minute_block["incomplete"] and minute_block["available"]:
                 row["incomplete"] = minute_block["incomplete"][key]["flag"]
                 row["incomplete_bar"] = minute_block["incomplete"][key]["bar"]
@@ -1036,13 +1252,15 @@ def build(*, tf: str | None = None, refresh: bool = False,
         bars_5m=raw_5m or None,
         bars_15m=raw_15m or None,
         now=now,
+        source_label=profile["notice_source"],
+        note=profile["warnings_note"],
     )
     spotlight = by_tf.get("5m") or by_tf.get("15m") or by_tf.get("1h") or focus
-    # Surface the shared public quote once, with the timeframe it labelled.
-    # `candles_from_yahoo` is False when the candles came from a local fixture
-    # or a test mock, so the page never attributes a fixture price to the net.
+    # Surface the shared public quote once, with its preferred timeframe.
+    # It is never injected into the candle series. `candles_from_yahoo` is False
+    # when the quote is associated with a local fixture or a test mock.
     spot_proxy = None
-    for key in SPOT_OVERLAY_TFS:
+    for key in SPOT_REFERENCE_TFS:
         candidate = fetched.get(key) or {}
         if candidate.get("ok") and candidate.get("spot_proxy"):
             spot_proxy = {**candidate["spot_proxy"], "tf": key,
@@ -1050,15 +1268,30 @@ def build(*, tf: str | None = None, refresh: bool = False,
                           "candles_from_yahoo": "Yahoo Finance" in str(candidate.get("source", ""))}
             break
     return {
-        "available": bool(rows), "symbol": SYMBOL, "display_symbol": DISPLAY_SYMBOL,
-        "retired_symbols": list(RETIRED_SYMBOLS),
-        "proxy_label": PROXY_LABEL,
-        "proxy_note": PROXY_NOTE,
-        "instrument_note": INSTRUMENT_NOTE,
-        "execution_note": EXECUTION_NOTE,
-        "warnings_note": WARNINGS_NOTE,
-        "timeframe_note": TIMEFRAME_NOTE,
-        "minute_note": MINUTE_NOTE,
+        "available": bool(rows),
+        "source_mode": profile["mode"],
+        "source_label": profile["source_label"],
+        "data_description": profile["data_description"],
+        "symbol": profile["symbol"],
+        "display_symbol": profile["display_symbol"],
+        "retired_symbols": profile["retired_symbols"],
+        "proxy_label": profile["proxy_label"],
+        "proxy_note": profile["proxy_note"],
+        "instrument_note": profile["instrument_note"],
+        "execution_note": profile["execution_note"],
+        "warnings_note": profile["warnings_note"],
+        "timeframe_note": profile["timeframe_note"],
+        "minute_note": profile["minute_note"],
+        "minute_intro": profile["minute_intro"],
+        "connection_note": profile["connection_note"],
+        "feed_error_headline": profile["feed_error_headline"],
+        "feed_unavailable_note": profile["feed_unavailable_note"],
+        "manual_scenario_note": profile["manual_scenario_note"],
+        "alerts_note": profile["alerts_note"],
+        "playbook_note": profile["playbook_note"],
+        "calculator_note": profile["calculator_note"],
+        "manual_levels_note": profile["manual_levels_note"],
+        "before_manual_note": profile["before_manual_note"],
         "minute": minute_block,
         "volatility_notices": notices,
         "manual_5m": manual_5m,
@@ -1067,11 +1300,12 @@ def build(*, tf: str | None = None, refresh: bool = False,
         "tf": focus["tf"] if focus else tf_key, "requested_tf": tf_key,
         "timeframes": [{"key": key, "label": TIMEFRAMES[key]["label"],
                         "derived": TIMEFRAMES[key].get("derive_from") is not None,
-                        "source": SOURCE_DESCRIPTIONS.get(key)}
+                        "source": source_descriptions.get(key)}
                        for key in DISPLAY_TF_ORDER],
         "rows": rows, "failed": failed, "focus": focus,
         "spot": ({"price": spotlight["price"], "last_bar_time": spotlight["last_bar_time"],
                   "source": spotlight["source"], "tf_label": spotlight["tf_label"],
+                  "price_basis": spotlight.get("price_basis"),
                   "proxy": bool(spot_proxy and spotlight["tf"] == spot_proxy.get("tf"))}
                  if spotlight else None),
         "window_1h": next((window for window in windows if window["label"] == "1H"), None),

@@ -1,9 +1,21 @@
 # Dashboard `/gold` — Gold feed 404 fix and public-proxy labelling (2026-11-30)
 
+> **Further follow-up (2026-12-01):** the active dashboard now reads configured
+> MT5 broker candles and no longer uses this Yahoo/`GC=F` path. See
+> [`dashboard_gold_mt5_readonly_2026-12-01.md`](dashboard_gold_mt5_readonly_2026-12-01.md).
+
 The **Gold Price** tab (`/gold`, `/api/gold`) failed closed with an HTTP 404 from
 Yahoo Finance. The cause was the symbol, not the host: Yahoo no longer serves a
 chart for **`XAUUSD=X`** (spot gold). The tab now reads a symbol Yahoo actually
 serves and states exactly what that symbol is.
+
+> **Follow-ups (2026-12-01):** The public spot quote was first separated from
+> Yahoo candle closes (see the historical
+> [`dashboard_gold_chart_integrity_2026-12-01.md`](dashboard_gold_chart_integrity_2026-12-01.md)),
+> then the active dashboard switched to read-only MT5 candles for configured
+> `config.SYMBOL`. See
+> [`dashboard_gold_mt5_readonly_2026-12-01.md`](dashboard_gold_mt5_readonly_2026-12-01.md)
+> for the current route; this file describes the standalone/legacy Yahoo path.
 
 ## 1. What was wrong
 

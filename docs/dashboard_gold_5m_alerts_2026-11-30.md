@@ -1,20 +1,28 @@
 # Gold 5m manual guide and browser alerts — 2026-11-30
 
-The `/gold` page and `/api/gold` retain the existing illustrative scenarios
-and add `manual_5m.playbook`: the same 5m EMA/RSI/ATR, pullback, breakout,
-higher-timeframe confluence, bearish reference and downside-radar heuristics as
-the BTC guide, calculated on **unmodified GC=F gold futures** candles. These
-heuristics have **not been validated on gold**. Their labels, including
+> **Current source note (2026-12-01):** the display-only guide/alerts remain, but
+> the active dashboard now supplies configured-symbol MT5 candles, not `GC=F`.
+> The Yahoo/futures wording and copy-label behavior below describe the original
+> implementation only. Current route, price basis, and read-only limits are in
+> [`dashboard_gold_mt5_readonly_2026-12-01.md`](dashboard_gold_mt5_readonly_2026-12-01.md).
+
+The `/gold` page and `/api/gold` retain the illustrative scenarios and
+`manual_5m.playbook`: the same 5m EMA/RSI/ATR, pullback, breakout,
+higher-timeframe confluence, bearish-reference and downside-radar heuristics as
+the BTC guide. In the original implementation these used **unmodified GC=F
+futures**; the active route now applies them to configured-symbol MT5 candles.
+The heuristics have **not been validated on gold**. Their labels, including
 `BUY READY`, describe a pattern, not a recommendation or execution signal.
 They are not the gold engine's strategy and do not establish an edge or LIVE
 readiness. The newest candles can still be forming.
 
 ## Important gold differences
 
-- GC=F is a futures proxy, not the XM Gold CFD bid/ask. Futures basis, contract
-  roll, exchange hours, feed delay, broker spread and slippage can differ.
-  Never copy futures levels into an MT5 order. Independently check the broker's
-  price, spread, contract size, news, hours and risk; practise on demo.
+- In the original Yahoo version, GC=F was a futures proxy, not the XM Gold CFD
+  bid/ask; futures basis, contract roll and exchange hours could differ. The
+  active MT5 route uses broker-symbol OHLC history, still not a live bid/ask or
+  guaranteed fill. Verify the current broker price, spread, contract size, news,
+  hours and risk independently; never treat candle levels as order prices.
 - The BTC guide's fixed $40 spread and $75/$120 BTC volatility thresholds do
   not apply. Gold's spread check is explicitly **Unknown**, contributes no
   bullish confluence point, and does not gate the pattern status. A BUY READY
@@ -57,11 +65,13 @@ readiness. The newest candles can still be forming.
 
 The primary reference displays entry, entry zone, stop, TP1, TP2, a visual
 price ladder, trigger and stop basis; the alternate, bearish reference,
-confluence details and radar remain visible when available. Copying the primary
-explicitly labels it as **GC=F futures**, not broker prices.
+confluence details and radar remain visible when available. In this historical
+Yahoo implementation, copying the primary explicitly labelled **GC=F futures**.
+The active MT5 route labels the configured broker symbol and still marks copied
+levels as candle references, not quotes or orders.
 
 The calculator is a browser-only arithmetic preview. It starts blank and never
-imports futures prices or assumes a gold spread, contract size, fees or broker
+imports chart levels or assumes a gold spread, contract size, fees or broker
 lot step. Enter broker **mid-price** entry, stop and targets (USD/oz), ounces
 per lot, volume in lots, full spread and round-trip slippage (USD/oz), round-trip
 commission (USD/lot), and a USD risk budget. The direction and level geometry

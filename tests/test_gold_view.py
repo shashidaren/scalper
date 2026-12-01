@@ -99,6 +99,36 @@ def fake_fetcher(tf):
 TAPE_NOW = T0 + timedelta(minutes=620) + timedelta(seconds=20)
 
 
+class FakeMT5GoldFetcher:
+    """Broker-candle fixture matching the adapter's source metadata contract."""
+    source_mode = "mt5"
+    symbol = "GOLD"
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, tf):
+        self.calls.append(tf)
+        if tf in ("2m", "3m", "4m", "4h"):
+            raise RuntimeError(f"{tf} is derived, never fetched")
+        if tf == "1m":
+            bars = tape_1m()
+        elif tf == "5m":
+            bars = gold_view.resample_minute_bars(tape_1m(), 5)
+        elif tf == "15m":
+            bars = gold_view.resample_minute_bars(tape_1m(), 15)
+        else:
+            bars = make_bars(90, delta=DELTAS[tf])
+        return {
+            "symbol": self.symbol,
+            "bars": bars,
+            "source": f"MT5 broker OHLC ({self.symbol})",
+            "market": f"MT5 broker candle feed ({self.symbol})",
+            "meta": {"name": "Gold", "symbol": self.symbol,
+                    "currency": "USD", "exchange": "MT5 broker"},
+        }
+
+
 # --------------------------------------------------------------------------- #
 # faked transport: records every URL, answers from a routing table
 # --------------------------------------------------------------------------- #
@@ -669,6 +699,69 @@ def main() -> int:
     check("notices never alter engine or strategy state (pure dict out)",
           isinstance(loud, dict) and set(loud) == set(quiet))
 
+    # ------------------------------------------ configured MT5 candle source
+    print("read-only MT5 broker candles for the configured symbol")
+    mt5_fetcher = FakeMT5GoldFetcher()
+    public_quote_calls = []
+    mt5_view = gold_view.build(
+        tf="5m", data_dir=temp / "missing", live_fetch=False,
+        fetcher=mt5_fetcher, cache=gold_view.BarCache(),
+        include_spot_proxy=False,
+        spot_fetcher=lambda timeout: public_quote_calls.append(timeout),
+        now=TAPE_NOW,
+    )
+    check("MT5 feed returns all display intervals, with 2m/3m/4m and 4h derived",
+          mt5_view["available"]
+          and [row["tf"] for row in mt5_view["rows"]]
+          == list(gold_view.DISPLAY_TF_ORDER)
+          and all(tf in mt5_fetcher.calls for tf in ("1m", "5m", "15m", "1h", "1d"))
+          and not any(tf in mt5_fetcher.calls for tf in ("2m", "3m", "4m", "4h")))
+    check("the configured broker symbol and MT5 provenance label every row",
+          mt5_view["source_mode"] == "mt5" and mt5_view["symbol"] == "GOLD"
+          and "MT5 broker OHLC (GOLD)" in mt5_view["source_label"]
+          and all("MT5 broker GOLD" in row["source_description"]
+                  for row in mt5_view["rows"]),
+          str([row["source_description"] for row in mt5_view["rows"]]))
+    check("MT5 prices stay on the candle close; no futures or proxy price is applied",
+          all(row["price"] == row["candle_close"] == row["broker_price"]
+              and "futures_price" not in row
+              and row["price_basis"] == "MT5 GOLD candle close"
+              for row in mt5_view["rows"])
+          and mt5_view["spot_proxy"] is None and mt5_view["spot_proxy_error"] is None
+          and mt5_view["retired_symbols"] == [])
+    check("MT5 mode never requests the unrelated public spot quote",
+          public_quote_calls == [] and mt5_view["spot"] is not None
+          and mt5_view["spot"]["price"] == mt5_view["focus"]["candle_close"])
+    check("MT5 minute-derived bars are labelled and cross-checked",
+          mt5_view["minute"]["available"] and mt5_view["minute"]["feed_ok"]
+          and "MT5 broker GOLD 1m" in mt5_view["minute"]["source_label"]
+          and mt5_view["minute"]["market"] == "MT5 broker candle feed (GOLD)"
+          and all("MT5 broker GOLD" in row["source_description"]
+                  for row in mt5_view["rows"] if row["tf"] in gold_view.MINUTE_TFS))
+    check("MT5 labels contain no Yahoo, COMEX or GC=F provenance",
+          all(token not in str(mt5_view)
+              for token in ("Yahoo Finance", "COMEX", "GC=F")))
+
+    def disconnected_mt5(tf):
+        raise RuntimeError("mock MT5 bridge offline")
+    disconnected_mt5.source_mode = "mt5"
+    disconnected_mt5.symbol = "GOLD"
+    disconnected = gold_view.build(
+        tf="5m", data_dir=None, live_fetch=False, fetcher=disconnected_mt5,
+        cache=gold_view.BarCache(), include_spot_proxy=False,
+        spot_fetcher=lambda timeout: public_quote_calls.append(timeout),
+        now=TAPE_NOW,
+    )
+    check("an offline MT5 bridge fails closed with no Yahoo or spot substitution",
+          disconnected["available"] is False
+          and disconnected["source_mode"] == "mt5"
+          and disconnected["symbol"] == "GOLD"
+          and disconnected["rows"] == []
+          and all("Yahoo" not in failure["error"]
+                  for failure in disconnected["failed"])
+          and sum("mock MT5 bridge offline" in failure["error"]
+                  for failure in disconnected["failed"]) == len(gold_view.DISPLAY_TF_ORDER) - 1
+          and public_quote_calls == [])
 
     # ------------------------------------------------------- read-only
     print("read-only / stdlib-only")

@@ -11,14 +11,17 @@ run.py                         engine loop (risk gates, kill switch, stale-tick,
   live_ledger.LiveLedger       LIVE realized PnL, logs/live_ledger.json
   spread_gate.py               entry veto + dashboard banner (does not change the gate)
   logger.py                    logs/{system,trades}.jsonl, live_status.json, …
-dashboard.py                   reads those files only, :8088 — Overview + Scalp +
-                               Gold Price + BTC Price + Readiness (per-book
-                               document: gold vs Bitcoin)
+dashboard.py                   :8088 — Overview + Scalp + Gold Price + BTC Price +
+                               Readiness. File-backed views stay read-only; `/gold`
+                               opens a bounded RPyC client for configured-symbol
+                               OHLC reads only (no MT5 lifecycle/orders/account)
 scalp_view.py                  read-only projections for the Scalp tab: the open
                                trade and the paired win/loss record (no new state)
-gold_view.py                   read-only /gold reference: Yahoo Finance GC=F
-                               (query1→query2) + a labelled public spot proxy;
-                               stdlib-only, no config/MT5, fails closed offline
+gold_view.py                   pure read-only Gold candle analytics. Active `/gold`
+                               injects MT5 broker candles for config.SYMBOL and
+                               fails closed with no Yahoo/spot fallback; the
+                               standalone default Yahoo/GC=F diagnostic remains
+                               isolated from the dashboard route
 deploy.sh                      manual deploy: git pull --ff-only; restart only if a runtime path changed
 tools/autosync.sh              cron: publish paper state, merge origin/main behind a smoke gate
 plans/gold.json                machine-readable execution plan (phases, exit gates,
@@ -36,6 +39,20 @@ btc/dashboard.py               same shim, :8089
 btc/strategy_btc.py            DonchianBreakoutStrategy, inert until BTC_STRATEGY=donchian
 btc/_instance.py               sys.modules["config"] swap, so research scripts cannot grab gold
 ```
+
+### Gold dashboard candle boundary
+
+`dashboard.gold_price_context()` creates a short-lived `_ReadOnlyMT5GoldFeed`
+against the configured RPyC host/port and reads only `symbol_info(config.SYMBOL)`
+and `copy_rates_from_pos()` for native M1/M5/M15/H1/D1 charts (`last_error()`
+is used only to explain empty rate responses). The dashboard closes its RPyC
+socket after each build; it never constructs `MT5Bridge`, calls
+MT5 `initialize`/`symbol_select`/`shutdown`, reads account or positions, or calls
+order methods. `gold_view.build()` receives that feed as an injected provider,
+labels every series from the configured symbol, derives 2m/3m/4m from M1 and 4h
+from H1, and disables the Yahoo/public-spot fallback for this route. An
+unavailable bridge/history is an honest fail-closed response. This separation
+is viewer-only: no strategy, execution or `TRADING_MODE` input is changed.
 
 Every engine module does a bare `import config`. Whichever `config.py` is registered first is the instance. `btc/tool.py` is how research runs under the BTC config. Do not `import config` from a script that has already imported the gold one.
 

@@ -2,13 +2,15 @@
 """
 Dashboard for the Scalper bot.
 
-Reads ONLY from status/log files written by the bot (via logger.LOG_DIR, so a
-second instance such as btc/ shows its own book). Never opens its own MT5 /
-RPyC connection.
+The Overview/Scalp/Readiness views read status and log files. The Gold chart
+makes a bounded, read-only RPyC connection to the existing MT5 bridge solely to
+request OHLC history for the configured symbol; it never initializes or shuts
+down MT5, reads positions/account state, or submits orders.
 """
 
 import json
 import math
+import threading
 import traceback
 from pathlib import Path
 from datetime import datetime, timezone
@@ -136,12 +138,196 @@ def btc_price_context(tf: str = btc_view.DEFAULT_TF,
     }
 
 
+class _ReadOnlyMT5GoldFeed:
+    """Short-lived, read-only MT5 OHLC adapter for the `/gold` dashboard.
+
+    This client deliberately makes no `initialize`, `symbol_select`, shutdown,
+    account, position, or order calls. The Gold engine owns terminal lifecycle;
+    this viewer only reads the configured symbol's candle history.
+    """
+
+    source_mode = "mt5"
+    INTERVAL_CONSTANTS = {
+        "1m": "TIMEFRAME_M1",
+        "5m": "TIMEFRAME_M5",
+        "15m": "TIMEFRAME_M15",
+        "1h": "TIMEFRAME_H1",
+        "1d": "TIMEFRAME_D1",
+    }
+
+    def __init__(self, symbol: str | None = None):
+        self.symbol = str(symbol or getattr(config, "SYMBOL", "GOLD")).strip()
+        self._lock = threading.RLock()
+        self._conn = None
+        self._mt5 = None
+        self._symbol_info = None
+        self._error = None
+
+    @staticmethod
+    def _field(row, name, default=None):
+        try:
+            return row[name]
+        except Exception:
+            return getattr(row, name, default)
+
+    def _connect_locked(self):
+        if self._error:
+            raise RuntimeError(self._error)
+        if self._conn is not None:
+            return
+        host = str(getattr(config, "HOST", "localhost") or "localhost")
+        port = int(getattr(config, "PORT", 18812))
+        timeout = min(float(getattr(config, "CONNECT_TIMEOUT_SECONDS", 5)), 5.0)
+        try:
+            import socket
+            from rpyc.core.service import MasterService
+            from rpyc.utils.factory import connect as rpyc_connect
+
+            # Bound the viewer's connection probe so a missing terminal cannot
+            # hang the dashboard request. The engine remains the MT5 owner.
+            with socket.create_connection((host, port), timeout=timeout):
+                pass
+            self._conn = rpyc_connect(
+                host,
+                port,
+                service=MasterService,
+                config={
+                    "sync_request_timeout": min(
+                        float(getattr(config, "RPC_TIMEOUT_SECONDS", 5)), 5.0),
+                    "allow_all_attrs": True,
+                    "allow_pickle": True,
+                    "allow_getattr": True,
+                    "allow_setattr": False,
+                    "allow_delattr": False,
+                    "import_custom_exceptions": True,
+                    "instantiate_custom_exceptions": True,
+                },
+                keepalive=True,
+            )
+            self._mt5 = self._conn.modules.MetaTrader5
+            self._symbol_info = self._mt5.symbol_info(self.symbol)
+            if self._symbol_info is None:
+                raise RuntimeError(
+                    f"MT5 symbol_info({self.symbol!r}) returned no symbol; "
+                    "confirm the configured Gold symbol is available in the terminal"
+                )
+        except Exception as exc:
+            self._error = f"MT5 read-only feed unavailable ({host}:{port}): {exc}"
+            self.close()
+            raise RuntimeError(self._error) from exc
+
+    def __call__(self, tf: str) -> dict:
+        constant = self.INTERVAL_CONSTANTS.get(tf)
+        if not constant:
+            raise ValueError(f"MT5 native chart interval is not configured for {tf}")
+        with self._lock:
+            self._connect_locked()
+            try:
+                from rpyc.utils.classic import obtain as rpyc_obtain
+
+                interval = getattr(self._mt5, constant)
+                raw = self._mt5.copy_rates_from_pos(
+                    self.symbol, interval, 0, gold_view.MAX_BARS)
+                if raw is None:
+                    try:
+                        detail = self._mt5.last_error()
+                    except Exception:
+                        detail = "unknown MT5 error"
+                    raise RuntimeError(f"copy_rates_from_pos returned no {tf} bars: {detail}")
+                rates = rpyc_obtain(raw)
+            except Exception as exc:
+                self._error = f"MT5 {self.symbol} {tf} history read failed: {exc}"
+                self.close()
+                raise RuntimeError(self._error) from exc
+
+            parsed = []
+            for rate in (() if rates is None else rates):
+                try:
+                    stamp = int(self._field(rate, "time"))
+                    if stamp <= 0:
+                        continue
+                    opened, high, low, close = (
+                        float(self._field(rate, name))
+                        for name in ("open", "high", "low", "close")
+                    )
+                    raw_volume = self._field(rate, "tick_volume", None)
+                    if raw_volume is None:
+                        raw_volume = self._field(rate, "real_volume", 0)
+                    volume = max(0.0, float(raw_volume or 0.0))
+                    if (not all(math.isfinite(value) for value in
+                                (opened, high, low, close, volume))
+                            or min(opened, high, low, close) <= 0
+                            or high < max(opened, close)
+                            or low > min(opened, close)):
+                        continue
+                    parsed.append((stamp, {
+                        "time": datetime.fromtimestamp(
+                            stamp, tz=timezone.utc).strftime("%Y-%m-%d %H:%M"),
+                        "open": opened, "high": high, "low": low,
+                        "close": close, "volume": volume,
+                    }))
+                except (OverflowError, OSError, TypeError, ValueError):
+                    continue
+            parsed.sort(key=lambda item: item[0])
+            if len(parsed) < 2:
+                raise RuntimeError(
+                    f"MT5 returned only {len(parsed)} valid {tf} bars for {self.symbol}"
+                )
+            if any(parsed[index][0] == parsed[index - 1][0]
+                   for index in range(1, len(parsed))):
+                raise RuntimeError(f"MT5 returned duplicate {tf} candle timestamps")
+
+            info = self._symbol_info
+            description = str(self._field(info, "description", "") or "").strip()
+            currency = str(self._field(info, "currency_profit", "USD") or "USD")
+            return {
+                "symbol": self.symbol,
+                "bars": [bar for _, bar in parsed[-gold_view.MAX_BARS:]],
+                "source": f"MT5 broker OHLC ({self.symbol})",
+                "market": f"MT5 broker candle feed ({self.symbol})",
+                "meta": {
+                    "name": description or f"Gold ({self.symbol})",
+                    "symbol": self.symbol,
+                    "currency": currency,
+                    "exchange": "MT5 broker",
+                },
+            }
+
+    def close(self):
+        """Close only this dashboard client's RPyC socket, never MT5 itself."""
+        with self._lock:
+            conn, self._conn = self._conn, None
+            self._mt5 = None
+            self._symbol_info = None
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+
+_GOLD_MT5_CACHE = gold_view.BarCache()
+
+
 def gold_price_context(tf: str = gold_view.DEFAULT_TF,
                        refresh: bool = False) -> dict:
-    """Read-only public Gold spot-proxy price reference."""
+    """Gold charts from read-only MT5 broker candles; never submits trades."""
+    feed = _ReadOnlyMT5GoldFeed()
+    try:
+        view = gold_view.build(
+            tf=tf,
+            refresh=bool(refresh),
+            data_dir=None,
+            live_fetch=False,
+            fetcher=feed,
+            cache=_GOLD_MT5_CACHE,
+            include_spot_proxy=False,
+        )
+    finally:
+        feed.close()
     return {
         "tab": "gold",
-        "gold": gold_view.build(tf=tf, refresh=bool(refresh)),
+        "gold": view,
         "live": get_live_status(),
         "config": config_snapshot(),
         "title": DASHBOARD_TITLE,
@@ -290,7 +476,7 @@ async def api_scalp(result: str = "all", limit: int = scalp_view.DEFAULT_LIMIT):
 async def gold_price(request: Request,
                      tf: str = gold_view.DEFAULT_TF,
                      refresh: bool = False):
-    """Read-only Gold spot-proxy price reference for manual market context."""
+    """Read-only configured-symbol MT5 candle view; never submits orders."""
     try:
         return templates.TemplateResponse(
             request=request,

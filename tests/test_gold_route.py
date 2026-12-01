@@ -1,20 +1,18 @@
 """Route tests for the read-only `/gold` tab and `/api/gold` endpoint.
 
-Pins (the 2026-11-30 Gold feed 404 fix):
-  * `/gold` and `/api/gold` render on both dashboard instances (Gold `:8088`,
-    BTC `:8089`) and report the live symbol `GC=F` — never `XAUUSD=X`, which
-    Yahoo answers with HTTP 404;
-  * the page states the instrument honestly: a COMEX futures proxy plus a
-    clearly labelled public spot proxy, never XM's executable bid/ask, never a
-    trade signal;
-  * mocked public bars render rolling moves, UTC sessions, the MTF matrix and
-    recent candles, and the gold analytics never say "Bitcoin";
-  * when the feed is unreachable `/gold` fails closed: 200 OK, an honest
-    notice naming `GC=F` and both Yahoo hosts, zero invented prices;
-  * both routes are read-only — nothing is written under `LOG_DIR`;
-  * the 1m/2m/3m/4m block names its source, flags an incomplete newest bucket
-    and stale data, and withholds every sub-5m candle when the 1m feed fails
-    verification while the 5m+ page keeps rendering.
+Pins:
+  * the active dashboard context uses configured-symbol MT5 OHLC candles only;
+    mocked tests verify the configured symbol and ensure no Yahoo/spot fallback;
+  * the MT5 adapter makes symbol-info/rates reads only, with no initialize,
+    shutdown, account, position or order calls;
+  * legacy `gold_view.build()` / injected public fixtures still identify their
+    GC=F futures and separate public quote honestly (these are not the active
+    dashboard source);
+  * both routes remain read-only — nothing is written under `LOG_DIR`;
+  * minute candles are cross-checked; incomplete/stale buckets are labelled,
+    and a failed 1m check withholds 1m–4m while higher timeframes can render.
+
+All broker responses are mocked; tests make no MT5 connection or rates request.
 """
 import sys
 import tempfile
@@ -69,6 +67,110 @@ def _fake_fetch(tf):
     }
 
 
+def _recent_mt5_bars(tf, minute_bars=None):
+    """Coherent UTC fixture whose 1m and 5m bars cross-check exactly."""
+    now = datetime.now(timezone.utc)
+    deltas = {"1m": timedelta(minutes=1), "1h": timedelta(hours=1),
+              "1d": timedelta(days=1)}
+    if tf in deltas:
+        delta = deltas[tf]
+        last = now.replace(second=0, microsecond=0)
+        if tf == "1h":
+            last = last.replace(minute=0)
+        elif tf == "1d":
+            last = last.replace(hour=0, minute=0)
+        count = 240 if tf == "1m" else 90
+        start = last - (count - 1) * delta
+        bars = []
+        for i in range(count):
+            close = 3600.0 + i * (0.05 if tf == "1m" else 1.5)
+            bars.append({
+                "time": (start + i * delta).strftime("%Y-%m-%d %H:%M"),
+                "open": close - 0.2, "high": close + 0.5,
+                "low": close - 0.5, "close": close, "volume": 100.0,
+            })
+        return bars
+    if tf in ("5m", "15m"):
+        minute_bars = minute_bars or _recent_mt5_bars("1m")
+        return gold_view.resample_minute_bars(minute_bars, int(tf[:-1]))
+    raise RuntimeError(f"{tf} is derived, never fetched")
+
+
+class _FakeMT5DashboardFeed:
+    source_mode = "mt5"
+
+    def __init__(self):
+        self.symbol = dashboard.config.SYMBOL
+        self.calls = []
+        self.closed = False
+        self.minute_bars = _recent_mt5_bars("1m")
+
+    def __call__(self, tf):
+        self.calls.append(tf)
+        bars = (self.minute_bars if tf == "1m"
+                else _recent_mt5_bars(tf, self.minute_bars))
+        return {
+            "symbol": self.symbol,
+            "bars": bars,
+            "source": f"MT5 broker OHLC ({self.symbol})",
+            "market": f"MT5 broker candle feed ({self.symbol})",
+            "meta": {"name": "Gold", "symbol": self.symbol,
+                    "currency": "USD", "exchange": "MT5 broker"},
+        }
+
+    def close(self):
+        self.closed = True
+
+
+class _ProbeSocket:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class _FakeRPCConnection:
+    def __init__(self, mt5):
+        self.modules = type("Modules", (), {"MetaTrader5": mt5})()
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+class _FakeMT5Module:
+    TIMEFRAME_M1 = 1
+    TIMEFRAME_M5 = 5
+    TIMEFRAME_M15 = 15
+    TIMEFRAME_H1 = 60
+    TIMEFRAME_D1 = 1440
+
+    def __init__(self):
+        self.calls = []
+        base = int(T0.timestamp())
+        self.rates = [
+            {"time": base + 600, "open": 3602, "high": 3604,
+             "low": 3601, "close": 3603, "tick_volume": 12},
+            {"time": base, "open": 3600, "high": 3602,
+             "low": 3599, "close": 3601, "tick_volume": 10},
+            {"time": base + 300, "open": 3601, "high": 3603,
+             "low": 3600, "close": 3602, "tick_volume": 11},
+        ]
+
+    def symbol_info(self, symbol):
+        self.calls.append(("symbol_info", symbol))
+        return {"description": "Gold spot", "currency_profit": "USD"}
+
+    def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
+        self.calls.append(("copy_rates_from_pos", symbol, timeframe,
+                           start_pos, count))
+        return self.rates
+
+    def last_error(self):
+        return (0, "ok")
+
+
 def _quote(timeout=None):
     return {"price": 3697.4, "provider": "api.gold-api.com",
             "updated_at": "2026-11-30T03:14:29Z",
@@ -85,6 +187,7 @@ def _patched_gold_build(data_dir, *, quote=None, fetcher=_fake_fetch,
                        "cache": gold_view.BarCache(),
                        "spot_cache": gold_view.BarCache(),
                        "fetcher": fetcher,
+                       "include_spot_proxy": True,
                        "now": now or _TAPE_NOW})
         if quote is not None:
             kwargs["spot_fetcher"] = quote
@@ -99,10 +202,159 @@ class GoldRouteTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.patcher = patch.object(dashboard, "LOG_DIR", self.root)
         self.patcher.start()
+        dashboard._GOLD_MT5_CACHE.clear()
 
     def tearDown(self):
         self.patcher.stop()
         self.tmp.cleanup()
+
+    def test_read_only_mt5_adapter_fetches_configured_symbol_rates_only(self):
+        api = _FakeMT5Module()
+        rpc = _FakeRPCConnection(api)
+        with patch("socket.create_connection", return_value=_ProbeSocket()) as probe, \
+                patch("rpyc.utils.factory.connect", return_value=rpc) as connect:
+            feed = dashboard._ReadOnlyMT5GoldFeed(symbol="GOLD")
+            result = feed("5m")
+            feed.close()
+
+        self.assertEqual(result["symbol"], "GOLD")
+        self.assertEqual(result["source"], "MT5 broker OHLC (GOLD)")
+        self.assertEqual(result["market"], "MT5 broker candle feed (GOLD)")
+        self.assertEqual([bar["close"] for bar in result["bars"]],
+                         [3601.0, 3602.0, 3603.0])
+        self.assertEqual([bar["volume"] for bar in result["bars"]],
+                         [10.0, 11.0, 12.0])
+        self.assertEqual(api.calls, [
+            ("symbol_info", "GOLD"),
+            ("copy_rates_from_pos", "GOLD", api.TIMEFRAME_M5,
+             0, gold_view.MAX_BARS),
+        ])
+        self.assertTrue(rpc.closed)
+        probe.assert_called_once()
+        connect.assert_called_once()
+        rpc_config = connect.call_args.kwargs["config"]
+        self.assertFalse(rpc_config["allow_setattr"])
+        self.assertFalse(rpc_config["allow_delattr"])
+        self.assertEqual(dashboard._ReadOnlyMT5GoldFeed().symbol,
+                         dashboard.config.SYMBOL)
+        with patch.object(dashboard.config, "SYMBOL", "BROKER_GOLD"):
+            self.assertEqual(dashboard._ReadOnlyMT5GoldFeed().symbol,
+                             "BROKER_GOLD")
+
+        # The read adapter does not invoke lifecycle, account, position, or
+        # trade functions and does not request non-native derived intervals.
+        with patch("socket.create_connection", return_value=_ProbeSocket()), \
+                patch("rpyc.utils.factory.connect", return_value=rpc):
+            derived_feed = dashboard._ReadOnlyMT5GoldFeed(symbol="GOLD")
+            with self.assertRaisesRegex(ValueError, "not configured"):
+                derived_feed("2m")
+            derived_feed.close()
+        self.assertFalse(any(name in {call[0] for call in api.calls}
+                             for name in ("initialize", "symbol_select", "shutdown",
+                                          "order_send", "positions_get", "account_info")))
+
+    def test_history_read_failure_closes_only_the_viewer_connection(self):
+        class FailingMT5(_FakeMT5Module):
+            def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
+                super().copy_rates_from_pos(symbol, timeframe, start_pos, count)
+                raise RuntimeError("mock history request failed")
+
+        api = FailingMT5()
+        rpc = _FakeRPCConnection(api)
+        with patch("socket.create_connection", return_value=_ProbeSocket()), \
+                patch("rpyc.utils.factory.connect", return_value=rpc):
+            feed = dashboard._ReadOnlyMT5GoldFeed(symbol="GOLD")
+            with self.assertRaisesRegex(RuntimeError, "history read failed"):
+                feed("5m")
+            feed.close()
+
+        self.assertTrue(rpc.closed)
+        self.assertEqual([call[0] for call in api.calls],
+                         ["symbol_info", "copy_rates_from_pos"])
+        self.assertFalse(any(name in {call[0] for call in api.calls}
+                             for name in ("initialize", "symbol_select", "shutdown",
+                                          "order_send", "positions_get", "account_info")))
+
+    def test_gold_context_uses_only_configured_mt5_candles(self):
+        feeds = []
+
+        def feed_factory():
+            feed = _FakeMT5DashboardFeed()
+            feeds.append(feed)
+            return feed
+
+        with patch.object(dashboard, "_ReadOnlyMT5GoldFeed", side_effect=feed_factory):
+            with TestClient(dashboard.app) as client:
+                page = client.get("/gold?tf=5m&refresh=1")
+                api = client.get("/api/gold?tf=5m&refresh=1")
+
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("MT5 broker GOLD", page.text)
+        self.assertIn("MT5 broker OHLC candles", page.text)
+        self.assertIn("configured MT5 broker symbol GOLD", page.text)
+        self.assertIn("does not", page.text)
+        self.assertNotIn("GC=F", page.text)
+        self.assertNotIn("COMEX", page.text)
+        self.assertNotIn("Yahoo Finance", page.text)
+
+        body = api.json()
+        self.assertTrue(body["available"])
+        self.assertEqual(body["source_mode"], "mt5")
+        self.assertEqual(body["symbol"], "GOLD")
+        self.assertEqual(body["display_symbol"], "Gold (MT5 broker GOLD)")
+        self.assertEqual(body["minute"]["source_label"],
+                         "MT5 broker GOLD 1m candles (native)")
+        self.assertTrue(body["minute"]["available"])
+        self.assertTrue(body["minute"]["feed_ok"])
+        self.assertIsNone(body["spot_proxy"])
+        self.assertIsNone(body["spot_proxy_error"])
+        self.assertTrue(all(row["price"] == row["candle_close"]
+                            and row["price_basis"] == "MT5 GOLD candle close"
+                            for row in body["rows"]))
+        self.assertTrue(all("MT5 broker GOLD" in row["source_description"]
+                            for row in body["rows"]))
+        self.assertFalse(any(token in str(body)
+                             for token in ("GC=F", "COMEX", "Yahoo Finance")))
+        self.assertEqual(len(feeds), 2)
+        self.assertTrue(all(feed.closed for feed in feeds))
+        self.assertTrue(all("2m" not in feed.calls and "3m" not in feed.calls
+                            and "4m" not in feed.calls and "4h" not in feed.calls
+                            for feed in feeds))
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_disconnected_mt5_route_fails_closed_without_other_feed_fallback(self):
+        class OfflineFeed:
+            source_mode = "mt5"
+            symbol = "GOLD"
+
+            def __call__(self, tf):
+                raise RuntimeError("mock MT5 bridge unavailable")
+
+            def close(self):
+                pass
+
+        with patch.object(dashboard, "_ReadOnlyMT5GoldFeed", return_value=OfflineFeed()):
+            with TestClient(dashboard.app) as client:
+                page = client.get("/gold?tf=5m&refresh=1")
+                api = client.get("/api/gold?tf=5m&refresh=1")
+
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("MT5 candle history for configured symbol GOLD is unavailable", page.text)
+        self.assertIn("No Yahoo/public quote or alternate symbol is substituted", page.text)
+        self.assertNotIn("GC=F", page.text)
+        body = api.json()
+        self.assertFalse(body["available"])
+        self.assertEqual(body["source_mode"], "mt5")
+        self.assertEqual(body["symbol"], "GOLD")
+        self.assertEqual(body["rows"], [])
+        self.assertIsNone(body["spot_proxy"])
+        self.assertTrue(body["failed"])
+        self.assertTrue(all("mock MT5 bridge unavailable" in failed["error"]
+                            or failed["tf"] == "4h"
+                            for failed in body["failed"]))
+        self.assertFalse(any("Yahoo" in failed["error"]
+                             for failed in body["failed"]))
+        self.assertEqual(list(self.root.iterdir()), [])
 
     def test_nav_and_offline_page_fail_closed_without_inventing_prices(self):
         offline = gold_view.build(tf="1h", live_fetch=False,
@@ -334,12 +586,17 @@ class GoldRouteTests(unittest.TestCase):
         self.assertEqual(body["execution_note"], gold_view.EXECUTION_NOTE)
         self.assertEqual(list(self.root.iterdir()), [])
 
-    def test_legacy_gold_context_still_uses_gold_view_defaults(self):
+    def test_gold_context_uses_configured_symbol_and_mt5_mode(self):
         self.assertEqual(dashboard.gold_view.DEFAULT_TF, gold_view.DEFAULT_TF)
-        context = dashboard.gold_price_context()
+        fake_feed = _FakeMT5DashboardFeed()
+        with patch.object(dashboard, "_ReadOnlyMT5GoldFeed", return_value=fake_feed):
+            context = dashboard.gold_price_context(refresh=True)
         self.assertEqual(context["tab"], "gold")
         self.assertIn("gold", context)
-        self.assertEqual(context["gold"]["symbol"], "GC=F")
+        self.assertEqual(context["gold"]["symbol"], "GOLD")
+        self.assertEqual(context["gold"]["source_mode"], "mt5")
+        self.assertIsNone(context["gold"]["spot_proxy"])
+        self.assertTrue(fake_feed.closed)
 
 
 if __name__ == "__main__":
