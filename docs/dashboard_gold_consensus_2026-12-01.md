@@ -1,0 +1,123 @@
+# Dashboard `/gold/consensus` — Gold-only, read-only Gold Consensus (2026-12-01)
+
+## Decision and scope
+
+A new **Gold Consensus** tab (`/gold/consensus`, `/api/gold/consensus`) shows a
+descriptive read of Gold price action: three evidence families — trend,
+momentum and price structure — each cast at most one vote per timeframe on
+1m (fast timing), 5m (main context), 15m and 1h (higher-timeframe context).
+The timeframes are *compared* against the 5m context, never summed into a
+majority; a 1m result never overrides 5m/15m/1h.
+
+It is **viewer-only and Gold-only**. Nothing on the page is a signal, a
+probability, evidence of edge, a strategy gate or an engine input. No order,
+sizing, account/position read, `TRADING_MODE` or execution setting is touched.
+Both books stay `FORWARD_TEST`; LIVE remains NO-GO. The tab is offered only on
+the Gold instance (`config.SYMBOL == "GOLD"`, via the existing
+`dashboard.book_kind()`); on the BTC dashboard the nav link is absent and the
+route fails closed without building a feed.
+
+## Data path (reused, not duplicated)
+
+`dashboard.gold_consensus_context()` creates the same short-lived
+`_ReadOnlyMT5GoldFeed` that `/gold` uses, for the configured `SYMBOL`, and
+calls `gold_view.build(..., data_dir=None, live_fetch=False,
+include_spot_proxy=False, include_bars=True)` against the shared 60 s candle
+cache (`_GOLD_MT5_CACHE`), so a consensus render usually costs no extra MT5
+read beyond the Gold Price tab. The only change to `gold_view` is the opt-in
+`include_bars` flag, which returns the already-rendered `bars_by_tf` series;
+it changes nothing about what is fetched, rendered or served by `/api/gold`
+(default off). The adapter still calls only `symbol_info()` and
+`copy_rates_from_pos()` (plus `last_error()` for an empty response) and closes
+only its own RPyC socket.
+
+`gold_consensus.build(view)` accepts **only** `source_mode == "mt5"` views; a
+Yahoo/public view is rejected fail-closed and nothing is ever fetched by the
+module (stdlib-only: `math`, `datetime`, the shared `btc_view` indicators and
+`gold_view`'s constants/parser). The standalone `gold_view.build()` Yahoo
+diagnostic is unchanged and is not used by the route.
+
+## Closed candles and data states
+
+* A candle is **definitely closed** once its window has ended plus a 5 s
+  grace (`CLOSED_GRACE_SECONDS`). The newest forming candle is reported
+  (`candles.forming_bar`, close so far) and excluded from every vote.
+* **Stale**: the newest closed candle older than the limit gets no vote — 1m
+  keeps the Gold page's existing `STALE_AFTER_MINUTES` (10 min) and its stale
+  flag; 5m/15m/1h use six candles of their own size (30 / 90 / 360 min).
+* **Invalid** OHLC (non-positive, non-finite, high/low inconsistent) and
+  **future-dated** candles are excluded and labelled; a future-dated or
+  non-monotonic (duplicate/out-of-order) series fails the whole timeframe.
+* **1m reuses the existing M1 verification**: the 1m vote exists only when
+  `gold_view.check_1m_feed()` passed in the same build (`minute.feed_ok`:
+  ≥ 120 bars, ≥ 60 min span, ≥ 97 % one-minute alignment, ≥ 99 % unique
+  stamps, sane clock, ≤ 0.35 % M1-vs-M5 close agreement). A failure withholds
+  the 1m vote with the reason; nothing is relaxed.
+* Timeframe status (`ok` / `stale` / `insufficient` / `invalid` /
+  `unavailable`) and the reason are shown per timeframe; any non-`ok` status
+  yields **INSUFFICIENT DATA**.
+
+## Voting design
+
+| Family | Indicators (closed candles) | One vote when | Min closed |
+|---|---|---|---|
+| Trend | Close vs EMA(20); EMA(20) vs EMA(50); EMA(20) 5-candle slope (flat inside ±0.1 × ATR) | ≥ 2 of 3 agree | 50 |
+| Momentum | RSI(14) ≥ 55 / ≤ 45; 5-candle change ≥ +0.5 / ≤ −0.5 × ATR(14) | both agree | 20 |
+| Price structure | Close in upper/lower third of the 20-candle range; 5-candle swing HH+HL / LH+LL vs the prior 5 | both agree | 30 |
+
+* Equal family weights (1 / 1 / 1). A family with several agreeing indicators
+  still casts **one** vote; it abstains below its own minimum.
+* Per timeframe: ≥ 2 bullish → **BULLISH**; ≥ 2 bearish → **BEARISH**; votes on
+  both sides with no pair, or no pair agreeing → **MIXED / NO CONSENSUS**
+  (reason names the conflict or the lone vote); fewer than two families able
+  to evaluate → **INSUFFICIENT DATA**.
+* **Volatility / data quality add caution labels only** (ATR(14) ≥ 1.25× or
+  ≤ 0.78× its trailing 50-candle mean; forming candle excluded; invalid
+  candles; gaps; abstentions; stale/insufficient). They never add or remove a
+  vote — `combine_votes()` has no caution input.
+* **Cross-timeframe picture** (5m main context): `ALIGNED` (5m direction,
+  ≥ 1 higher timeframe agrees, none conflicts), `CONFLICT` (a higher timeframe
+  reads the other way), `SINGLE TIMEFRAME` (no higher-timeframe direction),
+  `NO DIRECTION` (5m has no consensus), `INSUFFICIENT DATA` (5m unusable).
+  1m is listed separately as fast timing with its relation to 5m and never
+  changes the picture. The "n of 3 context timeframes" figure is a
+  descriptive count, labelled as not a probability and not a majority vote.
+
+The rules, family definitions, per-family reasons and individual indicator
+readings are rendered on the page and present in the JSON payload.
+
+## Read-only and safety boundaries
+
+No order call, strategy gate, engine input, account/position read, MT5
+`initialize`/`symbol_select`/`shutdown`, `MT5Bridge` construction, or change
+to `TRADING_MODE` / execution settings. `config.py` and `btc/config.py` keep
+`TRADING_MODE = "FORWARD_TEST"`. `deploy.sh` and `tools/autosync.sh` list
+`gold_consensus.py` as a viewer-only input (dashboards restart, neither book),
+exactly like `gold_view.py`.
+
+## Verification (mocked; no live MT5 request was made)
+
+* `tests/test_gold_consensus.py` (57 checks, stdlib-only, pinned clock):
+  bullish / bearish / lone-vote / flat / within-timeframe conflict /
+  insufficient tapes; `combine_votes` rule table; family independence and
+  equal weights; closed/forming/stale/invalid/future/duplicate candles;
+  failed, missing and stale-flagged M1 verification; cross-timeframe
+  aligned / 1m-conflict-does-not-overrule / 1h-conflict / single / no
+  direction / stale-5m; volatility and data cautions add no vote;
+  configured-symbol labels; Yahoo view rejected; no candle series → no vote;
+  integration through `gold_view.build(include_bars=True)` with a mocked
+  MT5-style fetcher; AST import/I/O scan; zero files written.
+* `tests/test_gold_consensus_route.py` (5 cases, fastapi + mocked RPyC):
+  configured-symbol labels and nav link; offline fail-closed page/API without
+  public-feed wording; Gold-only gating (no feed constructed on a BTC
+  instance, nav link hidden); adapter call allow-list (no lifecycle/account/
+  position/order call), route source free of order/`TRADING_MODE` references,
+  both configs `FORWARD_TEST`, nothing written under `LOG_DIR`; shared-cache
+  behaviour.
+* `tools/smoke_test.py` 29/29 (0 skipped) with `gold_consensus` in the import
+  check and both suites registered; `tests/test_deploy_services.sh` 59/59 and
+  `tests/test_autosync.sh` 105/105 (new viewer-only cases);
+  `tools/execution_plan.py --validate` OK; `git diff --check` clean.
+
+Live broker behaviour can only be checked on the MT5-connected box
+(`RUNBOOK.md` → "`/gold/consensus`"). This checkout made no such check.

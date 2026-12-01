@@ -44,7 +44,66 @@ browser alerts remain unvalidated display-only heuristics; they are not broker
 execution signals. For source details and limits, see
 [`docs/dashboard_gold_mt5_readonly_2026-12-01.md`](docs/dashboard_gold_mt5_readonly_2026-12-01.md).
 
+## Gold Consensus tab (`/gold/consensus`)
+
+A second Gold-only, read-only tab next to Gold Price. It evaluates the **same
+configured-symbol MT5 candles** (`config.SYMBOL`, currently `GOLD`; same
+read-only adapter and 60 s candle cache — no second feed path, no Yahoo, public
+spot quote, fixture or other symbol) and describes price action as three
+evidence families — **trend, momentum, price structure** — on 1m (fast timing),
+5m (main context), 15m and 1h (higher-timeframe context):
+
+* **Closed candles only.** A forming candle is shown and excluded; stale,
+  invalid, future-dated or insufficient data is labelled as such and gets no
+  vote. The 1m vote exists only when the Gold Price tab's M1 verification
+  passed in the same build (the check is reused, not relaxed).
+* **One vote per family per timeframe**, equal weights. Two independent
+  families must agree for a directional outcome (`BULLISH` / `BEARISH`);
+  otherwise `MIXED / NO CONSENSUS`, or `INSUFFICIENT DATA` when fewer than two
+  families could evaluate. Volatility and data-quality observations add
+  **caution labels only**, never a vote.
+* **Timeframes are compared, not counted.** 15m/1h are reported as agreeing or
+  conflicting with the 5m context; 1m is fast timing and never overrides a
+  higher timeframe. Any "n of m" figure is a descriptive count, not a
+  probability or proof of edge.
+
+The page explains the rules, each family's indicators and every individual
+vote with its reason; `/api/gold/consensus` returns the same payload. It is
+offered only on the Gold instance (hidden and fail-closed on the BTC
+dashboard). It is **not** a trade signal, strategy gate or engine input: no
+order, sizing, account/position read, `TRADING_MODE` or execution setting is
+touched, and both books stay `FORWARD_TEST`. Design note:
+[`docs/dashboard_gold_consensus_2026-12-01.md`](docs/dashboard_gold_consensus_2026-12-01.md).
+Checks: `python3 tests/test_gold_consensus.py` (stdlib, pinned clock) and
+`python3 tests/test_gold_consensus_route.py` (needs `fastapi`/`httpx`/`rpyc`).
+
 ## Changelog
+
+### 2026-12-01 – Gold Consensus tab (`/gold/consensus`), Gold-only and read-only
+
+- Added `gold_consensus.py` (pure, stdlib-only analytics), the
+  `/gold/consensus` page (`templates/gold_consensus.html`, nav link on the Gold
+  instance only) and `/api/gold/consensus`. Three equally weighted evidence
+  families — trend (EMA 20/50 structure and slope), momentum (RSI(14) + 5-candle
+  push in ATR) and price structure (20-candle range position + 5-candle swing)
+  — each cast at most one vote per timeframe on **definitely closed** candles
+  of 1m / 5m / 15m / 1h. Two independent families must agree for a direction;
+  otherwise MIXED / NO CONSENSUS, or INSUFFICIENT DATA. Volatility/data quality
+  add caution labels only. Cross-timeframe agreement/conflict is stated against
+  the 5m context; timeframes are never majority-counted and 1m never overrides
+  5m/15m/1h.
+- Data path reused: the same `_ReadOnlyMT5GoldFeed` + shared candle cache as
+  `/gold`, with a new opt-in `gold_view.build(include_bars=True)` that returns
+  the already-rendered series (default off; `/api/gold` unchanged). The 1m vote
+  requires the existing M1 verification and inherits its stale flag; forming,
+  stale, invalid, future-dated or insufficient data is labelled and gets no
+  vote; a non-MT5 view is rejected and nothing is ever fetched by the module.
+- Viewer-only: no order/strategy/account/position call, no MT5 lifecycle call,
+  no `TRADING_MODE` or execution change; `gold_consensus.py` is inert for both
+  books in `deploy.sh`/`autosync.sh` (dashboards restart only). Tests:
+  `tests/test_gold_consensus.py` 57/57, `tests/test_gold_consensus_route.py`
+  5/5, `tools/smoke_test.py` 29/29. No live MT5 request was made. Details:
+  [`docs/dashboard_gold_consensus_2026-12-01.md`](docs/dashboard_gold_consensus_2026-12-01.md).
 
 ### 2026-12-01 – `/gold` uses configured-symbol MT5 candles (read-only)
 

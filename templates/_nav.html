@@ -3,6 +3,11 @@
   <a href="/" class="{% if tab == 'overview' %}active{% endif %}">Overview</a>
   <a href="/scalp" class="{% if tab == 'scalp' %}active{% endif %}">Scalp</a>
   <a href="/gold" class="{% if tab == 'gold' %}active{% endif %}">Gold Price</a>
+  {# Gold Consensus is Gold-only: offered on the Gold instance, never on the
+     shared BTC dashboard (which would otherwise read another symbol). #}
+  {% if config is defined and config and config.is_gold_book %}
+  <a href="/gold/consensus" class="{% if tab == 'gold_consensus' %}active{% endif %}">Gold Consensus</a>
+  {% endif %}
   <a href="/btc" class="{% if tab == 'btc' %}active{% endif %}">BTC Price</a>
   {# Both instances have a roadmap now: gold's gates and BTC's gates are
      separate documents, rendered by the same /readiness route. #}

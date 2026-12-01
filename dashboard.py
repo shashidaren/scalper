@@ -20,6 +20,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 import btc_view
+import gold_consensus
 import gold_view
 import config
 import scalp_view
@@ -77,6 +78,9 @@ def config_snapshot() -> dict:
         "max_spread": getattr(config, "MAX_SPREAD_POINTS", 80),
         "max_daily_loss": getattr(config, "MAX_DAILY_LOSS", 30),
         "max_trades": getattr(config, "MAX_TRADES_PER_DAY", 15),
+        # Gold-only views (the Gold Consensus tab) are offered only on the Gold
+        # instance; the shared BTC dashboard never links to them.
+        "is_gold_book": book_kind() == "gold",
     }
 
 
@@ -335,6 +339,48 @@ def gold_price_context(tf: str = gold_view.DEFAULT_TF,
     }
 
 
+def gold_consensus_context(refresh: bool = False) -> dict:
+    """Gold-only consensus tab: the same read-only MT5 candles as `/gold`.
+
+    One short-lived `_ReadOnlyMT5GoldFeed` for `config.SYMBOL` feeds one
+    `gold_view.build()` call (shared 60 s candle cache, no Yahoo/public
+    quote/fixture fallback); `gold_consensus.build()` then evaluates closed
+    candles only. On a non-Gold instance nothing is fetched at all: the tab
+    fails closed instead of reading another symbol. Never writes state, never
+    touches orders, account, positions or `TRADING_MODE`.
+    """
+    if book_kind() != "gold":
+        symbol = str(getattr(config, "SYMBOL", "GOLD"))
+        consensus = gold_consensus.unavailable(
+            symbol, "mt5",
+            reason=(f"Gold Consensus is a Gold-only view; this instance's configured "
+                    f"symbol is {symbol}. No candle history is read and no vote is taken."))
+    else:
+        feed = _ReadOnlyMT5GoldFeed()
+        try:
+            view = gold_view.build(
+                tf=gold_consensus.PRIMARY_TF,
+                refresh=bool(refresh),
+                data_dir=None,
+                live_fetch=False,
+                fetcher=feed,
+                cache=_GOLD_MT5_CACHE,
+                include_spot_proxy=False,
+                include_bars=True,
+            )
+        finally:
+            feed.close()
+        consensus = gold_consensus.build(view)
+    return {
+        "tab": "gold_consensus",
+        "consensus": consensus,
+        "live": get_live_status(),
+        "config": config_snapshot(),
+        "title": DASHBOARD_TITLE,
+        "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
 def error_page(e: Exception) -> HTMLResponse:
     tb = traceback.format_exc()
     print("DASHBOARD ERROR:", tb)
@@ -492,6 +538,28 @@ async def api_gold(tf: str = gold_view.DEFAULT_TF, refresh: bool = False):
     try:
         context = gold_price_context(tf=tf, refresh=refresh)
         return {**context["gold"], "timestamp": datetime.now().isoformat()}
+    except Exception as e:
+        return {"error": str(e), "timestamp": datetime.now().isoformat()}
+
+
+@app.get("/gold/consensus", response_class=HTMLResponse)
+async def gold_consensus_page(request: Request, refresh: bool = False):
+    """Read-only Gold-only consensus tab; never submits or sizes orders."""
+    try:
+        return templates.TemplateResponse(
+            request=request,
+            name="gold_consensus.html",
+            context=gold_consensus_context(refresh=refresh),
+        )
+    except Exception as e:
+        return error_page(e)
+
+
+@app.get("/api/gold/consensus")
+async def api_gold_consensus(refresh: bool = False):
+    try:
+        context = gold_consensus_context(refresh=refresh)
+        return {**context["consensus"], "timestamp": datetime.now().isoformat()}
     except Exception as e:
         return {"error": str(e), "timestamp": datetime.now().isoformat()}
 

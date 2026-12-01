@@ -162,6 +162,16 @@ run_case btc_view_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashbo
 run_case gold_view_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
   DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
   GIT_DIFF='gold_view.py'
+# gold_consensus.py backs the Gold-only /gold/consensus tab and, like gold_view.py,
+# is imported by dashboard.py: a viewer change restarts both dashboards and
+# neither book. Without its inert-list entry an unrecognised new module would
+# fail safe and bounce both trading engines.
+run_case gold_consensus_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF='gold_consensus.py'
+run_case gold_consensus_template_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF=$'gold_consensus.py\ntemplates/gold_consensus.html\ntemplates/_nav.html\ndashboard.py'
 
 # btc/config.py IS a runtime input for gold's shared portfolio gate.
 run_case btc_config_restarts_gold scalper-bot GIT_DIFF=btc/config.py

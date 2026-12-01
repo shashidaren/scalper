@@ -318,6 +318,16 @@ not_called "restart scalper-bot" "gold_view.py never restarts the gold book"
 not_called "restart scalper-btc-bot" "gold_view.py never restarts the btc book"
 
 # --------------------------------------------------------------------------- #
+echo "== 4d. gold_consensus.py (Gold Consensus tab) is viewer-only too"
+setup
+seed_change "gold_consensus.py" "TF_ORDER = (\"1m\", \"5m\", \"15m\", \"1h\")"
+run_autosync
+called "restart scalper-dashboard" "gold_consensus.py restarts the dashboard"
+not_called "stop scalper-bot" "gold_consensus.py never stops the gold book"
+not_called "restart scalper-bot" "gold_consensus.py never restarts the gold book"
+not_called "restart scalper-btc-bot" "gold_consensus.py never restarts the btc book"
+
+# --------------------------------------------------------------------------- #
 echo "== 5. a failing smoke gate rolls back and still restarts the engine"
 setup
 seed_change "config.py" "MAX_SPREAD_POINTS = 999"
