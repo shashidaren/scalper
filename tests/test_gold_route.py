@@ -14,6 +14,7 @@ Pins:
 
 All broker responses are mocked; tests make no MT5 connection or rates request.
 """
+import re
 import sys
 import tempfile
 import unittest
@@ -482,6 +483,15 @@ class GoldRouteTests(unittest.TestCase):
         # 1h analytics are still the futures print, not the spot quote.
         self.assertNotEqual(
             next(r for r in body2["rows"] if r["tf"] == "1h")["price"], 3697.4)
+        # The header shows the focused source candle close, so the alerts poll
+        # (which writes #gold-spot-price from /api/gold) must use that same
+        # figure — never the separate public proxy quote in `spot`.
+        header = re.search(r'id="gold-spot-price">([^<]*)<', page.text)
+        self.assertIsNotNone(header)
+        self.assertEqual(header.group(1), f"${body2['focus']['candle_close']:,.2f}")
+        self.assertNotEqual(body2["spot"]["price"], body2["focus"]["candle_close"],
+                            "fixture must keep the proxy quote distinct from the 1h close")
+        self.assertNotIn(header.group(1), "$3,697.40")
         self.assertEqual(list(self.root.iterdir()), [])
 
 

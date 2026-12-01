@@ -158,7 +158,14 @@
       // Keep the header visibly live while full-screen refresh is paused for
       // alerts: the poll already fetches the whole /api/gold payload.
       if (data.generated_at && $('refreshed-at')) $('refreshed-at').textContent = data.generated_at;
-      if (data.spot && Number.isFinite(data.spot.price) && $('gold-spot-price')) $('gold-spot-price').textContent = money(data.spot.price);
+      // Write the same figure the server rendered: the focused timeframe's
+      // source candle close. `data.spot` is the separate public proxy quote
+      // (always the 5m row), never the header value.
+      const f = data.focus;
+      const close = f && Number.isFinite(f.candle_close) ? f.candle_close
+        : (f && Number.isFinite(f.price) ? f.price
+          : (data.spot && Number.isFinite(data.spot.price) ? data.spot.price : null));
+      if (close !== null && $('gold-spot-price')) $('gold-spot-price').textContent = money(close);
       renderGuide();
       if (!valid(guide)) { previous = null; previousPattern = previousRadar = null; status('Alerts paused: 5m Gold candle feed is unavailable, invalid or stale.'); return; }
       status('Alerts ON • checked ' + new Date().toLocaleTimeString() + ' • 5m Gold candle ' + guide.last_bar_time + ' UTC. Header price and timestamp update on each poll; full-screen refresh is paused.' + (!prefs.muted && (!audio || audio.state !== 'running') ? ' Click Test Sound to unlock audio.' : ''));
