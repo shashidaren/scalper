@@ -119,6 +119,46 @@ Nothing in `gold_view.check_1m_feed`, the future-stamp gate in
 The rules, family definitions, per-family reasons and individual indicator
 readings are rendered on the page and present in the JSON payload.
 
+## Top-of-page A+ Consensus Trade Setup (`trade_setup`)
+
+At the top of `/gold/consensus` (above the Cross-Timeframe Picture) and in
+`/api/gold/consensus` (`trade_setup`), `gold_consensus.build_trade_setup()`
+synthesises a read-only, closed-candle Gold (XAUUSD) setup card with explicit
+**Entry**, **Stop Loss**, **Take Profit ladder (TP1 / TP2 / TP3)**, **patience
+("wait for good conditions") checklist**, and **validity window**:
+
+* **6-Gate A+ Readiness Checklist**:
+  1. Multi-timeframe consensus aligned (`ALIGNED` on 5m + ≥1 of 15m/1h, zero HTF conflict).
+  2. Independent 5m family conviction (≥ 2 of 3 equal-weight families agreeing on closed 5m candles).
+  3. Prime London / New York Gold liquidity session (`07:00–20:00 UTC`, Mon–Fri, flat from Friday `20:00 UTC` weekend-gap cutoff).
+  4. Healthy 5m ATR(14) volatility regime (not in a ≤ 0.78× compressed squeeze).
+  5. Unstretched 5m EMA(20) value-zone location (not chasing > 0.65× ATR from EMA(20) or RSI ≥ 72 / ≤ 28; otherwise stalks a limit pullback/rally to EMA(20)).
+  6. Verified 1m fast timing confirmation (`status == "ok"` and not actively conflicting with 5m).
+* **States**: `A+ SETUP READY` (all 6 gates pass), `WAIT FOR ENTRY / PULLBACK`
+  (core MTF + session + volatility pass, waiting for price to dip into the
+  5m EMA(20) zone or for a 1m counter-move to finish), `WAIT FOR GOOD CONDITIONS`
+  (stands aside with the exact missing condition when timeframes conflict, lack
+  direction, or sit in off-peak Asian/rollover/weekend hours), and `UNAVAILABLE`
+  (fail-closed when closed 5m MT5 candles are missing or stale).
+* **Entry, Stop Loss & Take Profit geometry** (from closed 5m candles only):
+  * **Entry**: 5m EMA(20) value zone (close when unstretched inside zone; limit
+    pullback `EMA(20) ± 0.15×ATR` when stretched; stop reclaim `EMA(20) ± 0.10×ATR`
+    when counter-side).
+  * **Stop Loss (1R)**: anchored beyond the 10-candle 5m swing low/high ±
+    `0.25×ATR(14)` buffer, bounded between `1.50×ATR` (floor against Gold stop
+    sweeps) and `2.20×ATR` (cap).
+  * **Take Profit ladder**: **TP1 = +1.5R** (scale out & ratchet Stop Loss to
+    breakeven at entry, matching the repo's measured `BE_TRIGGER_R = 1.5`),
+    **TP2 = +2.5R** (primary target), **TP3 = +3.5R** (session trend runner).
+* **How long the setup is valid**: anchored to the newest definitely closed 5m
+  candle (`anchor_closed_at`) and valid for **6 closed 5m candles (30 minutes)**
+  with a live countdown (`expires_at`, `remaining_seconds`, `next_5m_in_seconds`),
+  plus immediate invalidation on a closed 5m breach of SL, HTF flip into
+  `CONFLICT`, or Friday `20:00 UTC` / daily rollover cutoff.
+
+Still strictly viewer-only: it places no orders, reads no account/positions, and
+feeds no strategy or `TRADING_MODE` setting.
+
 ## Read-only and safety boundaries
 
 No order call, strategy gate, engine input, account/position read, MT5
