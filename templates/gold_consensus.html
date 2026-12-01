@@ -29,6 +29,21 @@
     .headline .big {font-size:1.25rem;font-weight:700}
     .rules li {margin:.3rem 0 .3rem 1.1rem;font-size:.84rem}
     .pill-row {display:flex;flex-wrap:wrap;gap:.4rem;margin:.35rem 0}
+    .setup-card {border-width:2px}
+    .setup-card.ready-buy {border-color:rgba(34,197,94,.55);background:linear-gradient(180deg,rgba(34,197,94,.07),var(--card))}
+    .setup-card.ready-sell {border-color:rgba(239,68,68,.55);background:linear-gradient(180deg,rgba(239,68,68,.07),var(--card))}
+    .setup-card.stalking {border-color:rgba(59,130,246,.5)}
+    .setup-card.waiting {border-color:rgba(234,179,8,.45)}
+    .level-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.65rem;margin:.75rem 0}
+    .level-box {background:rgba(15,23,42,.6);border:1px solid var(--border);border-radius:.55rem;padding:.7rem .8rem}
+    .level-box .lbl {display:block;color:var(--muted);font-size:.73rem;text-transform:uppercase;letter-spacing:.03em}
+    .level-box strong {display:block;font-size:1.12rem;margin-top:.15rem}
+    .level-box .sub {color:var(--muted);font-size:.74rem;margin-top:.2rem}
+    .setup-ladder {position:relative;height:12px;background:linear-gradient(to right,#ef4444,#3b82f6,#22c55e);border-radius:1rem;margin:.95rem .3rem .35rem}
+    .setup-ladder span {position:absolute;top:-5px;width:2px;height:22px;background:#f8fafc}
+    .setup-ladder-labels {display:flex;justify-content:space-between;font-size:.73rem;color:var(--muted);margin-bottom:.5rem}
+    .gate-row {display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;font-size:.82rem;padding:.38rem 0;border-bottom:1px dashed rgba(51,65,85,.65)}
+    .gate-row:last-child {border:0}
   </style>
 </head>
 <body>
@@ -85,6 +100,152 @@
     <div class="note">No Yahoo feed, public spot quote, local fixture or alternate symbol is substituted to fill this page. Nothing here is a price or a direction.</div>
   </div></div>
   {% endif %}
+
+  {# ---- top-of-page: A+ Consensus Trade Setup ---------------------------- #}
+  {% set s = c.trade_setup %}
+  <h2 class="section-title">A+ Gold Consensus Trade Setup — Entry, Stop Loss, Take Profit &amp; Validity</h2>
+  <div class="card setup-card {{ 'ready-buy' if s.status_code == 'actionable' and s.side == 'BUY' else 'ready-sell' if s.status_code == 'actionable' and s.side == 'SELL' else 'stalking' if s.status_code == 'stalking' else 'waiting' }}" style="margin-bottom:1.5rem" id="consensus-trade-setup">
+    <div class="headline">
+      <span class="dir-badge {{ s.status_badge }}">{{ s.status }}</span>
+      {% if s.side %}<span class="dir-badge {{ 'up-strong' if s.side == 'BUY' else 'down-strong' }}">{{ s.side }}</span>{% endif %}
+      <span class="big">{{ s.headline }}</span>
+      <span class="dir-badge {{ 'up' if s.gates_passed == s.gates_total and s.available else 'flat' if s.available else 'muted' }}">{{ s.gates_passed }} / {{ s.gates_total }} quality gates</span>
+      <span class="dir-badge {{ 'up' if s.session.in_session else 'flat' }}">{{ s.session.name }}</span>
+    </div>
+    <p><strong>Condition check:</strong> {{ s.wait_reason }}</p>
+    <p class="note"><strong>Patience discipline:</strong> {{ s.patience_note }}</p>
+
+    {% if s.available and s.primary %}
+    {% set p = s.primary %}
+    <div class="level-grid" id="consensus-setup-levels">
+      <div class="level-box">
+        <span class="lbl">Direction &amp; Order Type</span>
+        <strong class="{{ 'positive' if p.side == 'BUY' else 'negative' }}">{{ p.side }}</strong>
+        <div class="sub">{{ p.order_type }}</div>
+      </div>
+      <div class="level-box">
+        <span class="lbl">Entry Price</span>
+        <strong class="mono">{{ p.entry|usd }}</strong>
+        <div class="sub mono">Zone {{ p.entry_zone_low|usd }}–{{ p.entry_zone_high|usd }}</div>
+      </div>
+      <div class="level-box">
+        <span class="lbl">Stop Loss (1R Risk)</span>
+        <strong class="mono negative">{{ p.stop_loss|usd }}</strong>
+        <div class="sub mono">Risk {{ p.risk_distance|usd }} ({{ p.sl_atr_mult }}× ATR)</div>
+      </div>
+      <div class="level-box">
+        <span class="lbl">TP1 (+{{ p.tp1_r }}R • Lock BE)</span>
+        <strong class="mono positive">{{ p.tp1|usd }}</strong>
+        <div class="sub mono">+{{ p.tp1_distance|usd }} → SL to {{ p.be_lock_price|usd }}</div>
+      </div>
+      <div class="level-box">
+        <span class="lbl">TP2 (+{{ p.tp2_r }}R • Primary)</span>
+        <strong class="mono positive">{{ p.tp2|usd }}</strong>
+        <div class="sub mono">+{{ p.tp2_distance|usd }} core target</div>
+      </div>
+      <div class="level-box">
+        <span class="lbl">TP3 (+{{ p.tp3_r }}R • Runner)</span>
+        <strong class="mono positive">{{ p.tp3|usd }}</strong>
+        <div class="sub mono">+{{ p.tp3_distance|usd }} trend extension</div>
+      </div>
+      <div class="level-box">
+        <span class="lbl">Setup Valid For</span>
+        <strong class="mono" id="setup-valid-remaining" data-expires-at="{{ s.validity.expires_at or '' }}" data-remaining-secs="{{ s.validity.remaining_seconds if s.validity.remaining_seconds is not none else '' }}">
+          {% if s.validity.remaining_minutes is not none and not s.validity.expired %}{{ s.validity.remaining_minutes }} min ({{ s.validity.valid_bars_5m }} × 5m){% else %}Re-evaluating{% endif %}
+        </strong>
+        <div class="sub mono">{% if s.validity.expires_at %}Until {{ s.validity.expires_at }} UTC{% else %}Wait for next 5m close{% endif %}</div>
+      </div>
+    </div>
+
+    <div class="setup-ladder" aria-hidden="true">
+      <span style="left:{{ p.ladder.sl_pct }}%;background:#ef4444" title="Stop Loss {{ p.stop_loss|usd }}"></span>
+      <span style="left:{{ p.ladder.entry_pct }}%;background:#93c5fd" title="Entry {{ p.entry|usd }}"></span>
+      <span style="left:{{ p.ladder.tp1_pct }}%;background:#86efac" title="TP1 {{ p.tp1|usd }}"></span>
+      <span style="left:{{ p.ladder.tp2_pct }}%;background:#22c55e" title="TP2 {{ p.tp2|usd }}"></span>
+      <span style="left:{{ p.ladder.tp3_pct }}%;background:#16a34a" title="TP3 {{ p.tp3|usd }}"></span>
+      <span style="left:{{ p.ladder.close_pct }}%;background:#facc15;width:3px" title="Last closed 5m {{ p.reference_close|usd }}"></span>
+    </div>
+    <div class="setup-ladder-labels">
+      <span>Red: SL ({{ p.stop_loss|usd }})</span>
+      <span>Blue: Entry ({{ p.entry|usd }})</span>
+      <span>Green: TP1 ({{ p.tp1|usd }}) · TP2 ({{ p.tp2|usd }}) · TP3 ({{ p.tp3|usd }})</span>
+      <span>Yellow: 5m Close ({{ p.reference_close|usd }})</span>
+    </div>
+    <div class="note"><strong>Trigger:</strong> {{ p.trigger }}</div>
+    <div class="note"><strong>Stop Loss basis:</strong> {{ p.sl_basis }} • <strong>Trade management:</strong> {{ p.management }}</div>
+    <div class="note"><strong>Invalidation:</strong> {{ p.invalidation }}</div>
+    {% elif s.available %}
+    <div class="portfolio-banner warn" style="margin:.85rem 0" id="consensus-setup-waiting">
+      <div>
+        <div class="label">No Active Entry Right Now — Wait for Good Conditions</div>
+        <div><strong>Standing aside protects capital when consensus or liquidity is incomplete.</strong> Watch the checklist below; levels unlock automatically as soon as 5m and higher timeframes (15m/1h) align with zero conflict.</div>
+        {% if s.scenarios.buy and s.scenarios.sell %}
+        <div class="note mono" style="margin-top:.4rem">
+          Conditional watch levels (only if consensus aligns):
+          BUY zone {{ s.scenarios.buy.entry_zone_low|usd }}–{{ s.scenarios.buy.entry_zone_high|usd }} (SL {{ s.scenarios.buy.stop_loss|usd }}, TP1 {{ s.scenarios.buy.tp1|usd }}, TP2 {{ s.scenarios.buy.tp2|usd }}) •
+          SELL zone {{ s.scenarios.sell.entry_zone_low|usd }}–{{ s.scenarios.sell.entry_zone_high|usd }} (SL {{ s.scenarios.sell.stop_loss|usd }}, TP1 {{ s.scenarios.sell.tp1|usd }}, TP2 {{ s.scenarios.sell.tp2|usd }})
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="two-col" style="margin-top:.9rem">
+      <div class="card" style="padding:.95rem 1.05rem;background:rgba(15,23,42,.45)">
+        <h2>6-Gate A+ Condition Checklist (Wait Until Green)</h2>
+        {% if s.checklist %}
+        {% for g in s.checklist %}
+        <div class="gate-row">
+          <div>
+            <span class="dot {{ 'bullish' if g.passed else 'neutral' }}" style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:.45rem;background:{{ 'var(--green)' if g.passed else 'var(--yellow)' }}"></span>
+            <strong>{{ g.label }}</strong>
+            <div class="note" style="margin:.15rem 0 0 1rem">{{ g.detail }}</div>
+          </div>
+          <span class="dir-badge {{ 'up' if g.passed else 'flat' }}">{{ 'READY' if g.passed else 'WAIT' }}</span>
+        </div>
+        {% endfor %}
+        {% else %}
+        <p class="note">Checklist unavailable until verified closed 5m MT5 candles load.</p>
+        {% endif %}
+      </div>
+
+      <div class="card" style="padding:.95rem 1.05rem;background:rgba(15,23,42,.45)">
+        <h2>How Long Is This Setup Valid? &amp; Expiry Rules</h2>
+        <div class="metric"><span class="k">Validity window</span><span class="v mono">{{ s.validity.valid_bars_5m }} closed 5m candles ({{ s.validity.window_minutes }} min)</span></div>
+        <div class="metric"><span class="k">Anchored 5m close</span><span class="v mono">{{ s.validity.anchor_closed_at ~ ' UTC' if s.validity.anchor_closed_at else '—' }}</span></div>
+        <div class="metric"><span class="k">Setup expires at</span><span class="v mono">{{ s.validity.expires_at ~ ' UTC' if s.validity.expires_at else '—' }}{% if s.validity.remaining_minutes is not none and not s.validity.expired %} ({{ s.validity.remaining_minutes }} min left){% endif %}</span></div>
+        <div class="metric"><span class="k">Next 5m candle close</span><span class="v mono">{% if s.validity.next_5m_reeval_at %}{{ s.validity.next_5m_reeval_at }} UTC (<span id="setup-next-5m" data-next-secs="{{ s.validity.next_5m_in_seconds }}">{{ s.validity.next_5m_in_seconds }}s</span>){% else %}—{% endif %}</span></div>
+        <div class="metric"><span class="k">Prime Gold session</span><span class="v mono">{{ s.session.window }}</span></div>
+        <p class="note"><strong>Summary:</strong> {{ s.validity.summary }}</p>
+        <ul class="rules" style="margin-top:.45rem">
+          {% for rule in s.validity.invalidation_rules %}<li class="note" style="margin:.2rem 0 .2rem 1.1rem">{{ rule }}</li>{% endfor %}
+        </ul>
+      </div>
+    </div>
+    <p class="note" style="margin-top:.65rem"><strong>{{ s.disclaimer }}</strong></p>
+  </div>
+  <script>
+    (function () {
+      var remEl = document.getElementById("setup-valid-remaining");
+      var nextEl = document.getElementById("setup-next-5m");
+      if (!remEl && !nextEl) return;
+      var startMs = Date.now();
+      var initRem = remEl && remEl.getAttribute("data-remaining-secs") !== "" ? parseInt(remEl.getAttribute("data-remaining-secs"), 10) : null;
+      var initNext = nextEl && nextEl.getAttribute("data-next-secs") !== "" ? parseInt(nextEl.getAttribute("data-next-secs"), 10) : null;
+      setInterval(function () {
+        var elapsed = Math.floor((Date.now() - startMs) / 1000);
+        if (remEl && initRem !== null && !isNaN(initRem)) {
+          var left = Math.max(0, initRem - elapsed);
+          var mins = Math.floor(left / 60), secs = left % 60;
+          remEl.textContent = left > 0 ? (mins + "m " + (secs < 10 ? "0" : "") + secs + "s (6 × 5m)") : "Expired — refresh";
+        }
+        if (nextEl && initNext !== null && !isNaN(initNext)) {
+          var nleft = Math.max(0, initNext - elapsed);
+          nextEl.textContent = nleft + "s";
+        }
+      }, 1000);
+    })();
+  </script>
 
   {# ---- headline: the cross-timeframe picture ---------------------------- #}
   <h2 class="section-title">Cross-Timeframe Picture</h2>

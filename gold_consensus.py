@@ -154,6 +154,37 @@ PICTURE_SINGLE = "SINGLE TIMEFRAME"
 PICTURE_NO_DIRECTION = "NO DIRECTION"
 PICTURE_INSUFFICIENT = "INSUFFICIENT DATA"
 
+# --- A+ Consensus Trade Setup card (read-only manual reference) ----------- #
+# Fixed, source-level institutional Gold (XAUUSD) price-action rules for the
+# top-of-page setup card on `/gold/consensus`. Never feeds any engine/order.
+SETUP_SESSION_START_UTC = 7     # London Open (07:00 UTC)
+SETUP_SESSION_END_UTC = 20      # NY Close before daily rollover (20:00 UTC)
+SETUP_FRIDAY_CUTOFF_UTC = 20    # Friday 20:00 UTC weekend flat boundary
+SETUP_VALID_BARS_5M = 6         # Setup validity window: 6 × 5m closed bars (30 min)
+SETUP_SWING_BARS_5M = 10        # 10-candle 5m swing structure anchor
+SETUP_SL_BUFFER_ATR = 0.25      # Structural stop buffer in 5m ATR(14)
+SETUP_SL_MIN_ATR = 1.50         # Volatility stop floor (1.5× 5m ATR)
+SETUP_SL_MAX_ATR = 2.20         # Volatility stop cap (2.2× 5m ATR)
+SETUP_BE_TRIGGER_R = 1.5        # Move stop to breakeven at +1.5R (TP1)
+SETUP_TP1_R = 1.5               # TP1 scale-out / breakeven lock (+1.5R)
+SETUP_TP2_R = 2.5               # TP2 primary target (+2.5R)
+SETUP_TP3_R = 3.5               # TP3 trend-runner target (+3.5R)
+SETUP_MAX_STRETCH_ATR = 0.65    # Max distance from 5m EMA(20) before stalking limit dip
+SETUP_RSI_OVERBOUGHT = 72.0     # Avoid buying stretched 5m impulse; wait for dip
+SETUP_RSI_OVERSOLD = 28.0       # Avoid selling stretched 5m flush; wait for rally
+
+SETUP_STATE_ACTIONABLE = "A+ SETUP READY"
+SETUP_STATE_STALKING = "WAIT FOR ENTRY / PULLBACK"
+SETUP_STATE_WAIT = "WAIT FOR GOOD CONDITIONS"
+SETUP_STATE_UNAVAILABLE = "UNAVAILABLE"
+
+SETUP_DISCLAIMER = (
+    "Read-only reference setup derived from closed MT5 broker candles — not an "
+    "automated order, not broker bid/ask, and not evidence of live edge. Wait "
+    "patiently until every checklist gate is green, verify live broker spread "
+    "and news independently, and never enter after the validity window expires."
+)
+
 DISCLAIMER = ("Descriptive read of closed candles only — not a trade signal, not a "
               "probability, not evidence of edge, and not an instruction to buy or sell. "
               "No order, strategy gate or engine input reads this page.")
@@ -742,6 +773,544 @@ def build_cautions(by_tf: dict) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- #
+# A+ Consensus Trade Setup — Entry, Stop Loss, TP Ladder, Wait Gates, Validity
+# --------------------------------------------------------------------------- #
+def _session_gate(current: datetime) -> dict:
+    """Evaluate institutional Gold liquidity session & weekend-gap window (UTC)."""
+    wd = current.weekday()          # Mon=0 .. Sun=6
+    hour = current.hour
+    hm = current.strftime("%H:%M")
+    if wd in (5, 6) or (wd == 4 and hour >= SETUP_FRIDAY_CUTOFF_UTC):
+        return {
+            "in_session": False,
+            "weekend_blocked": True,
+            "window": f"{SETUP_SESSION_START_UTC:02d}:00–{SETUP_SESSION_END_UTC:02d}:00 UTC (Mon–Fri, flat Fri {SETUP_FRIDAY_CUTOFF_UTC:02d}:00 UTC)",
+            "name": "Weekend Close / Gap Protection",
+            "detail": (f"Current UTC {hm} is inside the Friday {SETUP_FRIDAY_CUTOFF_UTC:02d}:00 → "
+                       f"Monday {SETUP_SESSION_START_UTC:02d}:00 UTC weekend protection window; "
+                       "avoid new Gold positions across weekend reopening gaps."),
+        }
+    if SETUP_SESSION_START_UTC <= hour < 12:
+        sess_name = "London Session"
+    elif 12 <= hour < 17:
+        sess_name = "London / New York Overlap (Prime Gold Liquidity)"
+    elif 17 <= hour < SETUP_SESSION_END_UTC:
+        sess_name = "New York Afternoon Session"
+    else:
+        sess_name = "Asian / Rollover Off-Peak"
+
+    in_sess = SETUP_SESSION_START_UTC <= hour < SETUP_SESSION_END_UTC
+    if in_sess:
+        detail = (f"{sess_name} active ({hm} UTC inside "
+                  f"{SETUP_SESSION_START_UTC:02d}:00–{SETUP_SESSION_END_UTC:02d}:00 UTC prime window).")
+    elif hour >= 20:
+        detail = (f"Off-peak / daily rollover ({hm} UTC): spreads widen around 21:00–22:00 UTC "
+                  f"swap break. Wait for London Open at {SETUP_SESSION_START_UTC:02d}:00 UTC.")
+    else:
+        detail = (f"Asian session ({hm} UTC): thinner Gold range and higher false-break rate. "
+                  f"Wait for London Open at {SETUP_SESSION_START_UTC:02d}:00 UTC.")
+    return {
+        "in_session": in_sess,
+        "weekend_blocked": False,
+        "window": f"{SETUP_SESSION_START_UTC:02d}:00–{SETUP_SESSION_END_UTC:02d}:00 UTC",
+        "name": sess_name,
+        "detail": detail,
+    }
+
+
+def _build_side_plan(*, side: str, closed_5m: list[dict], ema20: float,
+                     ema50: float, atr14: float, rsi14: float | None,
+                     active: bool) -> dict:
+    """Compute closed-candle Entry, Entry Zone, Stop Loss, BE, and TP1/TP2/TP3."""
+    sign = 1.0 if side == "BUY" else -1.0
+    price = float(closed_5m[-1]["close"])
+    swing_bars = closed_5m[-SETUP_SWING_BARS_5M:]
+    swing_low = min(float(b["low"]) for b in swing_bars)
+    swing_high = max(float(b["high"]) for b in swing_bars)
+    window_20 = closed_5m[-STRUCTURE_WINDOW:]
+    high_20 = max(float(b["high"]) for b in window_20)
+    low_20 = min(float(b["low"]) for b in window_20)
+
+    dist_ema20_atr = (price - ema20) / atr14
+    stretched = (
+        (side == "BUY" and (dist_ema20_atr > SETUP_MAX_STRETCH_ATR
+                            or (rsi14 is not None and rsi14 >= SETUP_RSI_OVERBOUGHT)))
+        or (side == "SELL" and (dist_ema20_atr < -SETUP_MAX_STRETCH_ATR
+                                or (rsi14 is not None and rsi14 <= SETUP_RSI_OVERSOLD)))
+    )
+
+    if side == "BUY":
+        if -0.30 <= dist_ema20_atr <= SETUP_MAX_STRETCH_ATR and (rsi14 is None or rsi14 < SETUP_RSI_OVERBOUGHT):
+            entry = price
+            order_type = "Buy Near 5m EMA(20) Value Zone"
+            zone_lo = ema20 - 0.15 * atr14
+            zone_hi = max(price, ema20 + 0.45 * atr14)
+            trigger = (f"5m closed inside the EMA(20) value zone ({zone_lo:.2f}–{zone_hi:.2f}) "
+                       "with trend & HTF alignment.")
+        elif dist_ema20_atr > SETUP_MAX_STRETCH_ATR or (rsi14 is not None and rsi14 >= SETUP_RSI_OVERBOUGHT):
+            entry = ema20 + 0.15 * atr14
+            order_type = "Buy Limit on Pullback to 5m EMA(20)"
+            zone_lo = ema20 - 0.15 * atr14
+            zone_hi = ema20 + 0.35 * atr14
+            trigger = (f"5m close ({price:.2f}) is stretched {dist_ema20_atr:+.2f}×ATR above EMA(20) "
+                       f"({ema20:.2f}) — do not chase; stalk pullback into {zone_lo:.2f}–{zone_hi:.2f}.")
+        else:
+            entry = ema20 + 0.10 * atr14
+            order_type = "Buy Stop on 5m Close Reclaiming EMA(20)"
+            zone_lo = ema20
+            zone_hi = ema20 + 0.30 * atr14
+            trigger = (f"Wait for a definitely closed 5m candle reclaiming {entry:.2f} "
+                       f"(5m EMA20 {ema20:.2f} + 0.10×ATR).")
+
+        struct_sl = swing_low - SETUP_SL_BUFFER_ATR * atr14
+        raw_dist = entry - struct_sl
+        if raw_dist < SETUP_SL_MIN_ATR * atr14:
+            sl_dist = SETUP_SL_MIN_ATR * atr14
+            sl_basis = (f"{SETUP_SL_MIN_ATR:.2f}× 5m ATR(14) volatility floor "
+                        f"(10-candle low {swing_low:.2f} is tighter than {SETUP_SL_MIN_ATR:.2f}×ATR)")
+        elif raw_dist > SETUP_SL_MAX_ATR * atr14:
+            sl_dist = SETUP_SL_MAX_ATR * atr14
+            sl_basis = (f"{SETUP_SL_MAX_ATR:.2f}× 5m ATR(14) max stop cap "
+                        f"(10-candle low {swing_low:.2f} is wider than {SETUP_SL_MAX_ATR:.2f}×ATR)")
+        else:
+            sl_dist = raw_dist
+            sl_basis = (f"Below 10-candle 5m swing low ({swing_low:.2f}) "
+                        f"minus {SETUP_SL_BUFFER_ATR:.2f}×ATR buffer")
+        invalidation = (f"Setup invalidated if a 5m candle closes below SL ({entry - sl_dist:.2f}) "
+                        f"or 15m/1h consensus flips BEARISH.")
+    else:
+        if -SETUP_MAX_STRETCH_ATR <= dist_ema20_atr <= 0.30 and (rsi14 is None or rsi14 > SETUP_RSI_OVERSOLD):
+            entry = price
+            order_type = "Sell Near 5m EMA(20) Supply Zone"
+            zone_lo = min(price, ema20 - 0.45 * atr14)
+            zone_hi = ema20 + 0.15 * atr14
+            trigger = (f"5m closed inside the EMA(20) supply zone ({zone_lo:.2f}–{zone_hi:.2f}) "
+                       "with bearish trend & HTF alignment.")
+        elif dist_ema20_atr < -SETUP_MAX_STRETCH_ATR or (rsi14 is not None and rsi14 <= SETUP_RSI_OVERSOLD):
+            entry = ema20 - 0.15 * atr14
+            order_type = "Sell Limit on Rally to 5m EMA(20)"
+            zone_lo = ema20 - 0.35 * atr14
+            zone_hi = ema20 + 0.15 * atr14
+            trigger = (f"5m close ({price:.2f}) is stretched {abs(dist_ema20_atr):.2f}×ATR below EMA(20) "
+                       f"({ema20:.2f}) — do not chase; stalk rally into {zone_lo:.2f}–{zone_hi:.2f}.")
+        else:
+            entry = ema20 - 0.10 * atr14
+            order_type = "Sell Stop on 5m Close Breaking Below EMA(20)"
+            zone_lo = ema20 - 0.30 * atr14
+            zone_hi = ema20
+            trigger = (f"Wait for a definitely closed 5m candle breaking below {entry:.2f} "
+                       f"(5m EMA20 {ema20:.2f} − 0.10×ATR).")
+
+        struct_sl = swing_high + SETUP_SL_BUFFER_ATR * atr14
+        raw_dist = struct_sl - entry
+        if raw_dist < SETUP_SL_MIN_ATR * atr14:
+            sl_dist = SETUP_SL_MIN_ATR * atr14
+            sl_basis = (f"{SETUP_SL_MIN_ATR:.2f}× 5m ATR(14) volatility floor "
+                        f"(10-candle high {swing_high:.2f} is tighter than {SETUP_SL_MIN_ATR:.2f}×ATR)")
+        elif raw_dist > SETUP_SL_MAX_ATR * atr14:
+            sl_dist = SETUP_SL_MAX_ATR * atr14
+            sl_basis = (f"{SETUP_SL_MAX_ATR:.2f}× 5m ATR(14) max stop cap "
+                        f"(10-candle high {swing_high:.2f} is wider than {SETUP_SL_MAX_ATR:.2f}×ATR)")
+        else:
+            sl_dist = raw_dist
+            sl_basis = (f"Above 10-candle 5m swing high ({swing_high:.2f}) "
+                        f"plus {SETUP_SL_BUFFER_ATR:.2f}×ATR buffer")
+        invalidation = (f"Setup invalidated if a 5m candle closes above SL ({entry + sl_dist:.2f}) "
+                        f"or 15m/1h consensus flips BULLISH.")
+
+    entry_r = round(entry, 2)
+    risk_pts = max(0.10, round(sl_dist, 2))
+    sl_r = round(entry_r - sign * risk_pts, 2)
+    risk_pts = round(abs(entry_r - sl_r), 2)
+    tp1_dist = round(SETUP_TP1_R * risk_pts, 2)
+    tp2_dist = round(SETUP_TP2_R * risk_pts, 2)
+    tp3_dist = round(SETUP_TP3_R * risk_pts, 2)
+    tp1_r = round(entry_r + sign * tp1_dist, 2)
+    tp2_r = round(entry_r + sign * tp2_dist, 2)
+    tp3_r = round(entry_r + sign * tp3_dist, 2)
+    z_lo = round(min(zone_lo, zone_hi), 2)
+    z_hi = round(max(zone_lo, zone_hi), 2)
+    in_zone = z_lo <= price <= z_hi
+
+    band_lo = min(sl_r, tp3_r, price)
+    band_hi = max(sl_r, tp3_r, price)
+    band_span = max(0.01, band_hi - band_lo)
+
+    def _pos(val: float) -> float:
+        return round(max(0.0, min(100.0, (val - band_lo) / band_span * 100.0)), 1)
+
+    return {
+        "side": side,
+        "active": bool(active),
+        "stretched": bool(stretched),
+        "in_entry_zone": bool(in_zone),
+        "order_type": order_type,
+        "reference_close": _r(price),
+        "entry": _r(entry_r),
+        "entry_zone_low": _r(z_lo),
+        "entry_zone_high": _r(z_hi),
+        "distance_to_entry": _r(entry_r - price),
+        "stop_loss": _r(sl_r),
+        "risk_distance": _r(risk_pts),
+        "sl_atr_mult": _r(risk_pts / atr14) if atr14 > 0 else None,
+        "sl_basis": sl_basis,
+        "be_trigger_r": SETUP_BE_TRIGGER_R,
+        "be_trigger_price": _r(tp1_r),
+        "be_lock_price": _r(entry_r),
+        "tp1": _r(tp1_r),
+        "tp1_r": SETUP_TP1_R,
+        "tp1_distance": _r(tp1_dist),
+        "tp2": _r(tp2_r),
+        "tp2_r": SETUP_TP2_R,
+        "tp2_distance": _r(tp2_dist),
+        "tp3": _r(tp3_r),
+        "tp3_r": SETUP_TP3_R,
+        "tp3_distance": _r(tp3_dist),
+        "ema20": _r(ema20),
+        "ema50": _r(ema50),
+        "atr14": _r(atr14),
+        "rsi14": _r(rsi14, 1),
+        "swing_low_10": _r(swing_low),
+        "swing_high_10": _r(swing_high),
+        "range_high_20": _r(high_20),
+        "range_low_20": _r(low_20),
+        "trigger": trigger,
+        "invalidation": invalidation,
+        "management": (
+            f"1R risk = ${risk_pts:.2f}/oz. At TP1 ({tp1_r:.2f}, +{SETUP_TP1_R:g}R), "
+            f"ratchet Stop Loss to breakeven ({entry_r:.2f}); primary target TP2 "
+            f"({tp2_r:.2f}, +{SETUP_TP2_R:g}R); runner target TP3 ({tp3_r:.2f}, +{SETUP_TP3_R:g}R)."
+        ),
+        "ladder": {
+            "min": _r(band_lo),
+            "max": _r(band_hi),
+            "sl_pct": _pos(sl_r),
+            "entry_pct": _pos(entry_r),
+            "tp1_pct": _pos(tp1_r),
+            "tp2_pct": _pos(tp2_r),
+            "tp3_pct": _pos(tp3_r),
+            "close_pct": _pos(price),
+        },
+    }
+
+
+def unavailable_trade_setup(symbol: str, *, reason: str, now: datetime | None = None) -> dict:
+    """Fail-closed setup card when closed 5m MT5 candles are unavailable or stale."""
+    current = _utc_now(now)
+    session = _session_gate(current)
+    return {
+        "available": False,
+        "symbol": symbol,
+        "status": SETUP_STATE_UNAVAILABLE,
+        "status_code": "unavailable",
+        "status_badge": "muted",
+        "actionable": False,
+        "can_wait": True,
+        "side": None,
+        "headline": "Stand aside — waiting for verified closed 5m MT5 Gold candles",
+        "wait_reason": reason,
+        "patience_note": (
+            "We wait until we get good conditions: verified closed MT5 candles, "
+            "aligned 5m + 15m/1h consensus, London/NY session liquidity, and a "
+            "clean EMA(20) pullback entry."
+        ),
+        "primary": None,
+        "scenarios": {"buy": None, "sell": None},
+        "checklist": [],
+        "gates_passed": 0,
+        "gates_total": 6,
+        "missing_conditions": [reason],
+        "validity": {
+            "valid_bars_5m": SETUP_VALID_BARS_5M,
+            "window_minutes": SETUP_VALID_BARS_5M * 5,
+            "anchor_closed_at": None,
+            "expires_at": None,
+            "remaining_seconds": None,
+            "remaining_minutes": None,
+            "next_5m_reeval_at": None,
+            "next_5m_in_seconds": None,
+            "expired": True,
+            "summary": "No active setup clock — waiting for fresh closed 5m MT5 candles.",
+            "invalidation_rules": [
+                "Setup expires automatically after 6 closed 5m candles (30 minutes) from the anchor 5m close.",
+                "Invalidated immediately if a closed 5m candle breaches Stop Loss or 15m/1h flips into CONFLICT.",
+                "Invalidated at Friday 20:00 UTC weekend-gap cutoff or if feed becomes stale.",
+            ],
+        },
+        "session": session,
+        "disclaimer": SETUP_DISCLAIMER,
+    }
+
+
+def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
+                      symbol: str, now: datetime | None = None) -> dict:
+    """Build the top-of-page Best Trade Setup card from closed MT5 candles."""
+    current = _utc_now(now)
+    row_5m = by_tf.get(PRIMARY_TF) or {}
+    closed_5m = (closed_by_tf or {}).get(PRIMARY_TF) or []
+    if row_5m.get("status") != "ok" or len(closed_5m) < FAMILY_MIN_CLOSED_BARS["trend"]:
+        reason = (row_5m.get("reason")
+                  or f"Needs ≥ {FAMILY_MIN_CLOSED_BARS['trend']} definitely closed 5m candles "
+                     "to anchor EMA(20/50), ATR(14) and 10-bar swing structure.")
+        return unavailable_trade_setup(symbol, reason=reason, now=current)
+
+    closes_5m = _closes(closed_5m)
+    ema20_all = _indicators.ema_series(closes_5m, EMA_FAST)
+    ema50_all = _indicators.ema_series(closes_5m, EMA_SLOW)
+    atr_all = _indicators.atr_series(closed_5m, ATR_PERIOD)
+    rsi_all = _indicators.rsi_series(closes_5m, RSI_PERIOD)
+    ema20 = ema20_all[-1] if ema20_all else None
+    ema50 = ema50_all[-1] if ema50_all else None
+    atr14 = atr_all[-1] if atr_all else None
+    rsi14 = rsi_all[-1] if rsi_all else None
+    if ema20 is None or ema50 is None or atr14 is None or atr14 <= 0:
+        return unavailable_trade_setup(
+            symbol,
+            reason="5m EMA(20/50) or ATR(14) is zero/undefined on closed candles — cannot compute valid SL/TP.",
+            now=current,
+        )
+
+    # Validity clock anchored to the newest definitely closed 5m candle.
+    candles_meta = row_5m.get("candles") or {}
+    closes_at_txt = candles_meta.get("last_closed_closes_at")
+    closes_at_dt = _parse_utc(closes_at_txt)
+    window_secs = SETUP_VALID_BARS_5M * BAR_SECONDS["5m"]
+    now_ts = current.timestamp()
+    next_5m_ts = (int(now_ts) // BAR_SECONDS["5m"] + 1) * BAR_SECONDS["5m"]
+    next_5m_in = max(0, int(round(next_5m_ts - now_ts)))
+    if closes_at_dt is not None:
+        anchor_ts = closes_at_dt.timestamp()
+        expires_ts = anchor_ts + window_secs
+        rem_secs = max(0, int(round(expires_ts - now_ts)))
+        rem_mins = round(rem_secs / 60.0, 1)
+        expired = rem_secs <= 0
+        expires_txt = _fmt_utc(expires_ts)
+    else:
+        rem_secs, rem_mins, expired, expires_txt = 0, 0.0, True, None
+
+    picture = cross.get("picture")
+    direction = cross.get("direction")          # 'bullish', 'bearish', or None
+    side = "BUY" if direction == "bullish" else ("SELL" if direction == "bearish" else None)
+
+    buy_plan = _build_side_plan(
+        side="BUY", closed_5m=closed_5m, ema20=ema20, ema50=ema50,
+        atr14=atr14, rsi14=rsi14, active=(side == "BUY" and picture == PICTURE_ALIGNED),
+    )
+    sell_plan = _build_side_plan(
+        side="SELL", closed_5m=closed_5m, ema20=ema20, ema50=ema50,
+        atr14=atr14, rsi14=rsi14, active=(side == "SELL" and picture == PICTURE_ALIGNED),
+    )
+    candidate = buy_plan if side == "BUY" else (sell_plan if side == "SELL" else None)
+
+    # --- 6-Gate A+ Readiness Checklist ----------------------------------- #
+    checklist = []
+    # Gate 1: Cross-timeframe alignment (5m + 15m/1h ALIGNED, zero HTF conflict)
+    g1_ok = picture == PICTURE_ALIGNED and side in ("BUY", "SELL")
+    higher_summary = ", ".join(f"{h['label']} {h['outcome']}" for h in (cross.get("higher") or []))
+    checklist.append({
+        "key": "mtf_alignment",
+        "label": "1. Multi-timeframe consensus aligned (5m + 15m/1h)",
+        "passed": g1_ok,
+        "state": "pass" if g1_ok else "wait",
+        "detail": (f"Picture is {picture} ({side}); {higher_summary}."
+                   if g1_ok else
+                   f"Picture is {picture} (5m: {row_5m.get('outcome')}; {higher_summary}) — "
+                   "require ALIGNED 5m + ≥1 higher timeframe with zero HTF conflict."),
+    })
+
+    # Gate 2: Primary 5m conviction (≥ 2 of 3 independent families agreeing)
+    votes_5m = row_5m.get("votes") or {}
+    agree_5m = votes_5m.get("bullish" if side == "BUY" else "bearish", 0) if side else max(
+        votes_5m.get("bullish", 0), votes_5m.get("bearish", 0)
+    )
+    g2_ok = side is not None and agree_5m >= MIN_AGREEING_FAMILIES
+    checklist.append({
+        "key": "family_conviction",
+        "label": "2. Independent 5m family conviction (≥ 2 of 3 families)",
+        "passed": g2_ok,
+        "state": "pass" if g2_ok else "wait",
+        "detail": (f"{agree_5m} of 3 independent families agree {direction} on closed 5m candles."
+                   if g2_ok else
+                   f"5m votes: {votes_5m.get('bullish', 0)} bull / {votes_5m.get('bearish', 0)} bear / "
+                   f"{votes_5m.get('neutral', 0)} neutral — wait for ≥ 2 families to agree."),
+    })
+
+    # Gate 3: Session & weekend liquidity window (07:00–20:00 UTC Mon–Fri)
+    session = _session_gate(current)
+    g3_ok = bool(session["in_session"]) and not bool(session["weekend_blocked"])
+    checklist.append({
+        "key": "session_liquidity",
+        "label": "3. Prime London / NY Gold session (07:00–20:00 UTC, no weekend gap)",
+        "passed": g3_ok,
+        "state": "pass" if g3_ok else "wait",
+        "detail": session["detail"],
+    })
+
+    # Gate 4: 5m ATR volatility regime healthy (not ultra-compressed squeeze)
+    vol_notice_5m = volatility_caution("5m", closed_5m)
+    compressed_5m = bool(vol_notice_5m and "compressed" in vol_notice_5m["label"].lower())
+    g4_ok = not compressed_5m and atr14 >= 0.50
+    checklist.append({
+        "key": "volatility_regime",
+        "label": "4. Healthy 5m ATR(14) volatility regime (not compressed)",
+        "passed": g4_ok,
+        "state": "pass" if g4_ok else "wait",
+        "detail": (f"5m ATR(14) is ${atr14:.2f}/oz"
+                   + (f" ({vol_notice_5m['label']}: {vol_notice_5m['ratio']}× mean — size conservatively)."
+                      if vol_notice_5m and not compressed_5m else " — clean range vs spread.")
+                   if g4_ok else
+                   (vol_notice_5m["detail"] if vol_notice_5m else f"5m ATR(14) ${atr14:.2f} too thin.")),
+    })
+
+    # Gate 5: Value-zone location (not chasing stretched impulse > 0.65×ATR from EMA20)
+    if candidate is not None:
+        g5_ok = not candidate["stretched"] and candidate["in_entry_zone"]
+        g5_detail = (
+            f"5m close ${candidate['reference_close']:.2f} is inside entry zone "
+            f"${candidate['entry_zone_low']:.2f}–${candidate['entry_zone_high']:.2f} "
+            f"(RSI {candidate['rsi14'] if candidate['rsi14'] is not None else '—'})."
+            if g5_ok else candidate["trigger"]
+        )
+    else:
+        g5_ok = False
+        g5_detail = (f"5m close ${closes_5m[-1]:.2f} vs EMA(20) ${ema20:.2f} — "
+                     "waiting for directional consensus first.")
+    checklist.append({
+        "key": "entry_location",
+        "label": "5. Unstretched 5m EMA(20) value zone (no impulse chasing)",
+        "passed": g5_ok,
+        "state": "pass" if g5_ok else "wait",
+        "detail": g5_detail,
+    })
+
+    # Gate 6: Fast 1m timing confirmation (not actively opposing 5m setup)
+    row_1m = by_tf.get(FAST_TF) or {}
+    fast_rel = (cross.get("fast") or {}).get("relation")
+    g6_ok = row_1m.get("status") == "ok" and fast_rel != "conflicts"
+    if g6_ok:
+        g6_detail = (f"1m fast timing is {row_1m.get('outcome')} ({fast_rel} with 5m) — "
+                     "no counter-spike against entry.")
+    elif row_1m.get("status") != "ok":
+        g6_detail = f"1m verification unavailable/stale ({row_1m.get('status')}) — wait for verified 1m timing."
+    else:
+        g6_detail = (f"1m reads {row_1m.get('outcome')} (conflicts with 5m {direction}) — "
+                     "wait 1–3 minutes for the 1m counter-move to finish before entering.")
+    checklist.append({
+        "key": "fast_timing_1m",
+        "label": "6. 1m fast timing confirmation (verified & not opposing 5m)",
+        "passed": g6_ok,
+        "state": "pass" if g6_ok else "wait",
+        "detail": g6_detail,
+    })
+
+    gates_passed = sum(1 for item in checklist if item["passed"])
+    gates_total = len(checklist)
+    missing = [item["detail"] for item in checklist if not item["passed"]]
+
+    # --- State decision: A+ READY vs STALKING vs WAIT FOR GOOD CONDITIONS -- #
+    core_aligned = g1_ok and g2_ok and not expired
+    if core_aligned and g3_ok and g4_ok and g5_ok and g6_ok:
+        status = SETUP_STATE_ACTIONABLE
+        status_code = "actionable"
+        status_badge = "up-strong" if side == "BUY" else "down-strong"
+        actionable = True
+        primary = candidate
+        headline = (f"A+ {side} Setup Aligned — Entry ${primary['entry']:.2f} • "
+                    f"SL ${primary['stop_loss']:.2f} • TP1 ${primary['tp1']:.2f} / TP2 ${primary['tp2']:.2f}")
+        wait_reason = ("All 6 quality gates are aligned on closed candles. Confirm live broker "
+                       "bid/ask spread and economic calendar before any manual execution.")
+    elif core_aligned and g3_ok and g4_ok:
+        status = SETUP_STATE_STALKING
+        status_code = "stalking"
+        status_badge = "up" if side == "BUY" else "down"
+        actionable = False
+        primary = candidate
+        headline = (f"{side} Consensus Aligned — Wait for Entry Zone "
+                    f"${primary['entry_zone_low']:.2f}–${primary['entry_zone_high']:.2f} / 1m Timing")
+        wait_reason = " ".join(missing)
+    else:
+        status = SETUP_STATE_WAIT
+        status_code = "wait"
+        status_badge = "flat"
+        actionable = False
+        primary = candidate if (g1_ok and g2_ok) else None
+        if picture == PICTURE_CONFLICT:
+            headline = "Stand Aside & Wait — 5m Conflicts With Higher Timeframe (15m/1h)"
+        elif picture in (PICTURE_NO_DIRECTION, PICTURE_SINGLE):
+            headline = "Stand Aside & Wait for Good Conditions — No Multi-Timeframe Alignment Yet"
+        elif not g3_ok:
+            headline = f"Stand Aside & Wait for Prime Liquidity ({session['name']})"
+        else:
+            headline = "Stand Aside & Wait for Good Conditions — Quality Gates Incomplete"
+        wait_reason = missing[0] if missing else "Waiting for all 6 A+ confluence gates to align."
+
+    validity_summary = (
+        f"Valid for {SETUP_VALID_BARS_5M} closed 5m candles ({SETUP_VALID_BARS_5M * 5} min) "
+        f"from {closes_at_txt} UTC → expires {expires_txt} UTC "
+        f"({rem_mins:.1f} min remaining; next 5m candle closes in {next_5m_in}s at {_fmt_utc(next_5m_ts)} UTC)."
+        if closes_at_txt and expires_txt and not expired else
+        "Setup window expired — wait for the next closed 5m candle re-evaluation."
+    )
+    if status == SETUP_STATE_WAIT:
+        validity_summary = (
+            f"No active trade trigger right now — re-evaluates on the next 5m candle close "
+            f"at {_fmt_utc(next_5m_ts)} UTC (in {next_5m_in}s). Once all gates align, a setup "
+            f"remains valid for {SETUP_VALID_BARS_5M} closed 5m candles ({SETUP_VALID_BARS_5M * 5} min) "
+            "or until structure / consensus breaks."
+        )
+
+    return {
+        "available": True,
+        "symbol": symbol,
+        "status": status,
+        "status_code": status_code,
+        "status_badge": status_badge,
+        "actionable": actionable,
+        "can_wait": True,
+        "side": side if primary is not None else None,
+        "consensus_direction": direction,
+        "picture": picture,
+        "headline": headline,
+        "wait_reason": wait_reason,
+        "patience_note": (
+            "Capital preservation rule: sitting on hands IS a position. Wait until "
+            "5m + 15m/1h align inside 07:00–20:00 UTC, enter near 5m EMA(20) value "
+            "instead of chasing breakouts, lock breakeven at +1.5R (TP1), and stand "
+            "down immediately if the 30-minute validity window expires."
+        ),
+        "primary": primary,
+        "scenarios": {"buy": buy_plan, "sell": sell_plan},
+        "checklist": checklist,
+        "gates_passed": gates_passed,
+        "gates_total": gates_total,
+        "missing_conditions": missing,
+        "validity": {
+            "valid_bars_5m": SETUP_VALID_BARS_5M,
+            "window_minutes": SETUP_VALID_BARS_5M * 5,
+            "anchor_closed_time": candles_meta.get("last_closed_time"),
+            "anchor_closed_at": closes_at_txt,
+            "expires_at": expires_txt,
+            "remaining_seconds": rem_secs,
+            "remaining_minutes": rem_mins,
+            "next_5m_reeval_at": _fmt_utc(next_5m_ts),
+            "next_5m_in_seconds": next_5m_in,
+            "expired": expired,
+            "summary": validity_summary,
+            "invalidation_rules": [
+                f"Time expiry: valid for at most {SETUP_VALID_BARS_5M} closed 5m candles "
+                f"({SETUP_VALID_BARS_5M * 5} min, until {expires_txt or 'next window'} UTC) without filling.",
+                "Price invalidation: cancelled immediately if a closed 5m candle breaches the Stop Loss level.",
+                "Consensus invalidation: cancelled if 5m loses consensus or 15m/1h flips into CONFLICT.",
+                f"Session cutoff: stand down before Friday {SETUP_FRIDAY_CUTOFF_UTC:02d}:00 UTC weekend close "
+                "and 21:00–22:00 UTC daily rollover spread widening.",
+            ],
+        },
+        "session": session,
+        "disclaimer": SETUP_DISCLAIMER,
+    }
+
+
+# --------------------------------------------------------------------------- #
 # assembly
 # --------------------------------------------------------------------------- #
 def from_bars(bars_by_tf: dict, *, symbol: str, source_mode: str,
@@ -764,10 +1333,16 @@ def from_bars(bars_by_tf: dict, *, symbol: str, source_mode: str,
     for row in results:
         by_tf[row["tf"]] = row
     cautions = build_cautions(by_tf)
+    closed_by_tf = {}
     for row in results:
         if row.get("candles"):
-            row["candles"].pop("_closed_bars", None)
+            closed_bars = row["candles"].pop("_closed_bars", None)
+            if closed_bars:
+                closed_by_tf[row["tf"]] = closed_bars
     cross = cross_timeframe(by_tf)
+    trade_setup = build_trade_setup(
+        by_tf, cross, closed_by_tf, symbol=symbol, now=current,
+    )
     available = any(row["status"] == "ok" for row in results)
     return {
         "available": available,
@@ -795,6 +1370,7 @@ def from_bars(bars_by_tf: dict, *, symbol: str, source_mode: str,
         "results": results,
         "by_tf": by_tf,
         "cross": cross,
+        "trade_setup": trade_setup,
         "headline": {"label": cross["headline"], "picture": cross["picture"],
                      "direction": cross["direction"],
                      "primary_tf": PRIMARY_TF},
@@ -885,6 +1461,7 @@ def unavailable(symbol: str, source_mode: str, *, reason: str,
         "results": results,
         "by_tf": by_tf,
         "cross": cross_timeframe(by_tf),
+        "trade_setup": unavailable_trade_setup(symbol, reason=reason, now=current),
         "headline": {"label": "Insufficient data for a cross-timeframe picture",
                      "picture": PICTURE_INSUFFICIENT, "direction": None,
                      "primary_tf": PRIMARY_TF},
