@@ -236,10 +236,18 @@ def main() -> int:
 
     # --- 3. time formatting ---------------------------------------------- #
     check("UTC-only config prints UTC", tn.fmt_time("2026-12-01 10:35", env_cfg) == "10:35 UTC")
-    check("configured timezone is appended in parentheses",
-          tn.fmt_time("2026-12-01 10:35", cfg) == f"10:35 UTC (18:35 {tz_label})", tn.fmt_time("2026-12-01 10:35", cfg))
-    cross = tn.fmt_time("2026-12-01 17:30", cfg)
-    check("a local date change shows the weekday", "Wed 01:30" in cross, cross)
+    # Hermetic: the gate must not depend on the box's system tzdata. When the
+    # zone cannot load, the code falls back to UTC; the suite verifies whichever
+    # branch this host provides, never the other one.
+    if bool(tn.ZoneInfo) and cfg["tz"] is not timezone.utc:
+        check("configured timezone is appended in parentheses",
+              tn.fmt_time("2026-12-01 10:35", cfg) == f"10:35 UTC (18:35 {tz_label})",
+              tn.fmt_time("2026-12-01 10:35", cfg))
+        cross = tn.fmt_time("2026-12-01 17:30", cfg)
+        check("a local date change shows the weekday", "Wed 01:30" in cross, cross)
+    else:
+        check("no system tzdata → the configured zone degrades to UTC-only times (never an error)",
+              tn.fmt_time("2026-12-01 10:35", cfg) == "10:35 UTC" and tz_label == "UTC", tz_label)
     check("unparseable / missing stamps never raise", tn.fmt_time(None, cfg) == "—" and tn.fmt_time("garbage", cfg) == "garbage")
     check("ISO stamps parse too", tn.epoch_of("2026-12-01T10:35:00Z") == datetime(2026, 12, 1, 10, 35, tzinfo=timezone.utc).timestamp())
 
