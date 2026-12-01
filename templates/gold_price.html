@@ -40,6 +40,60 @@
   {% include "_nav.html" %}
   <h1>{{ title }} — Gold Price</h1>
   <p class="subtitle">Read-only COMEX gold futures (<span class="mono">{{ gold.symbol }}</span>) price action and multi-timeframe analytics — a reference, never the XM Gold CFD bid/ask • Updated <span id="refreshed-at">{{ gold.generated_at }}</span> • <span id="refresh-status">Auto-refresh every 60s</span></p>
+  <script>
+    (function () {
+      var tf = {{ gold.tf|tojson }};
+      var REFRESH_MS = 60000;
+      var reloadTimer = null;
+      var countdownTimer = null;
+      var paused = false;
+      var deadline = 0;
+
+      function countdownEl() { return document.getElementById("gold-refresh-countdown"); }
+
+      function tickCountdown() {
+        var el = countdownEl();
+        if (!el) return;
+        if (paused) { el.textContent = ""; return; }
+        var remain = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+        el.textContent = "Next auto-refresh in " + remain + "s";
+      }
+
+      function scheduleReload() {
+        if (reloadTimer !== null) { clearTimeout(reloadTimer); reloadTimer = null; }
+        if (countdownTimer !== null) { clearInterval(countdownTimer); countdownTimer = null; }
+        if (paused) return;
+        deadline = Date.now() + REFRESH_MS;
+        tickCountdown();
+        countdownTimer = setInterval(tickCountdown, 1000);
+        reloadTimer = setTimeout(function () {
+          if (!paused) {
+            window.location.assign("/gold?tf=" + encodeURIComponent(tf));
+          }
+        }, REFRESH_MS);
+      }
+
+      window.__goldRefreshCtrl = {
+        tf: tf,
+        pause: function () {
+          paused = true;
+          if (reloadTimer !== null) { clearTimeout(reloadTimer); reloadTimer = null; }
+          if (countdownTimer !== null) { clearInterval(countdownTimer); countdownTimer = null; }
+          tickCountdown();
+        },
+        resume: function () {
+          paused = false;
+          scheduleReload();
+        },
+        refreshNow: function () {
+          window.location.assign("/gold?tf=" + encodeURIComponent(tf) + "&refresh=1");
+        },
+        isPaused: function () { return paused; }
+      };
+
+      scheduleReload();
+    })();
+  </script>
   <div class="portfolio-banner">
     <div><div class="label">Gold Price Reference • Read-only Analytics</div>
       <div>Tracks public <strong>{{ gold.symbol }}</strong> (COMEX gold futures) candles across 1m / 2m / 3m / 4m / 5m / 15m / 1h / 4h / 1D, with EMA(20/50/200), RSI(14), ATR(14), rolling ranges and UTC sessions. <strong>{{ gold.proxy_note }}</strong></div>
@@ -48,7 +102,7 @@
       <div class="note">{{ gold.instrument_note }} No MT5 connection; no engine state is read or written.</div>
     </div><div><a href="/api/gold?tf={{ gold.tf|urlencode }}" style="color:var(--blue)">JSON API</a></div>
   </div>
-  <div class="card" style="margin-bottom:1.25rem"><div class="toolbar"><div class="pills"><span class="note">Focus timeframe:</span>{% for item in gold.timeframes %}<a href="/gold?tf={{ item.key }}" class="{% if gold.tf == item.key %}active{% endif %}">{{ item.label }}</a>{% endfor %}</div><div class="pills"><a class="button" href="/gold?tf={{ gold.tf|urlencode }}&amp;refresh=1">Refresh Gold Feed</a></div></div></div>
+  <div class="card" style="margin-bottom:1.25rem"><div class="toolbar"><div class="pills"><span class="note">Focus timeframe:</span>{% for item in gold.timeframes %}<a href="/gold?tf={{ item.key }}" class="{% if gold.tf == item.key %}active{% endif %}">{{ item.label }}</a>{% endfor %}</div><div class="pills"><span class="note" id="gold-refresh-countdown" aria-live="polite"></span><a class="button" href="/gold?tf={{ gold.tf|urlencode }}&amp;refresh=1">Refresh screen now</a></div></div></div>
   {% if gold.failed %}<div class="portfolio-banner warning" id="gold-feed-notice"><div><div class="label">Gold Feed Notice</div><div>{% if not gold.available %}<strong>Gold price feed unavailable from this host right now.</strong> No price or direction is being invented and no candle is fabricated — this page fails closed.{% else %}Some timeframes were withheld (fail closed, nothing is interpolated):{% endif %} <span class="mono">{% for f in gold.failed %}{{ f.label }} ({{ f.error }}){% if not loop.last %}; {% endif %}{% endfor %}</span></div></div></div>{% endif %}
 
   {# ---- 1m-4m block: source, verification, incomplete and stale state ---- #}
@@ -131,7 +185,7 @@
       <div class="note" id="gold-alert-status" role="status" aria-live="polite"></div>
       <div class="note mono" id="gold-alert-pin"></div>
       <div class="note" id="gold-alert-last" role="status" aria-live="polite"></div>
-      <p class="note">Alerts follow the same 5m guide rules: pattern changes, downside radar and pinned entry zone, TP1 and SL, using the sampled GC=F 5m futures close — not the XM bid/ask. A pattern is not an executable trade signal. Polling every 60s may miss moves between samples; the last candle may be incomplete. Keep this tab open, allow sound, and verify all prices and risk with your broker. Other page panels are not updated during alert polling.</p>
+      <p class="note">Alerts follow the same 5m guide rules: pattern changes, downside radar and pinned entry zone, TP1 and SL, using the sampled GC=F 5m futures close — not the XM bid/ask. A pattern is not an executable trade signal. Polling every 60s may miss moves between samples; the last candle may be incomplete. Keep this tab open, allow sound, and verify all prices and risk with your broker. While Alerts are ON the full-screen auto-refresh is paused (so a reload cannot drop the audio context) and the 60s poll updates the guide plus the header price and timestamp; turn Alerts OFF for full-screen refresh every 60s.</p>
     </div>
     <script id="gold-alert-data" type="application/json">{{ {"tf": gold.tf, "manual_5m": g}|tojson }}</script>
     <div id="gold-pattern-guide" style="margin:1rem 0" aria-live="polite">
@@ -196,7 +250,7 @@
   {% if gold.available and gold.focus %}
   {% set f = gold.focus %}{% set m = gold.mtf %}
   <div class="grid">
-    <div class="card"><h2>{{ gold.display_symbol }}</h2><div class="value">{{ gold.spot.price|usd if gold.spot else f.price|usd }}</div>
+    <div class="card"><h2>{{ gold.display_symbol }}</h2><div class="value" id="gold-spot-price">{{ gold.spot.price|usd if gold.spot else f.price|usd }}</div>
       {% if gold.spot_proxy %}<div class="metric"><span class="k">{{ gold.spot_proxy.label }}</span><span class="v mono">{{ gold.spot_proxy.price|usd }}</span></div><div class="note">{% if gold.spot_proxy.updated_at %}{{ gold.spot_proxy.updated_at }} • {% endif %}labels the {{ gold.spot_proxy.tf }} bar close only. A public proxy price, <strong>not</strong> XM's bid/ask.</div>{% endif %}<div style="font-size:.85rem;margin-top:.35rem">{% if gold.window_24h %}24h: <strong class="{% if gold.window_24h.chg_abs >= 0 %}positive{% else %}negative{% endif %}">{{ gold.window_24h.chg_abs|usd_signed }} ({{ "%+.2f"|format(gold.window_24h.chg_pct) }}%)</strong>{% endif %}{% if gold.window_1h %}<br><span style="color:var(--muted)">1h: <strong class="{% if gold.window_1h.chg_abs >= 0 %}positive{% else %}negative{% endif %}">{{ gold.window_1h.chg_abs|usd_signed }} ({{ "%+.2f"|format(gold.window_1h.chg_pct) }}%)</strong></span>{% endif %}</div><div class="note">{{ gold.spot.source if gold.spot else f.source }} • {{ gold.spot.last_bar_time if gold.spot else f.last_bar_time }}</div></div>
     <div class="card"><h2>{{ f.tf_label }} Direction Bias</h2><span class="dir-badge {{ f.badge }}">{{ f.direction }}</span><strong class="mono {% if f.score >= 20 %}positive{% elif f.score <= -20 %}negative{% endif %}" style="margin-left:.4rem">{{ "%+d"|format(f.score) }}/100</strong><div class="note">{{ f.note }}</div><div class="note">RSI(14): <strong>{{ f.rsi14 if f.rsi14 is not none else "—" }}</strong> ({{ f.rsi_label }})</div></div>
     <div class="card"><h2>24h Range &amp; Volatility</h2>{% if gold.window_24h %}<div class="value small mono">{{ gold.window_24h.low|usd }} – {{ gold.window_24h.high|usd }}</div><div class="range-track"><div class="range-fill" style="width:{{ gold.window_24h.pos_pct }}%"></div></div><div class="note">Swing {{ gold.window_24h.range_abs|usd }} ({{ "%.2f"|format(gold.window_24h.range_pct) }}%) • {{ "%.0f"|format(gold.window_24h.pos_pct) }}% of range</div>{% else %}<div class="value small mono">{{ f.low_20|usd }} – {{ f.high_20|usd }}</div>{% endif %}<div class="note">ATR(14): <strong>{{ f.atr14|usd if f.atr14 is not none else "—" }}</strong> {% if f.atr_pct is not none %}({{ "%.2f"|format(f.atr_pct) }}%){% endif %} {% if f.vol_regime %}• {{ f.vol_regime }}{% if f.vol_ratio is not none %} ({{ "%.2f"|format(f.vol_ratio) }}×){% endif %}{% endif %}</div></div>
