@@ -192,6 +192,12 @@ class GoldConsensusRouteTests(unittest.TestCase):
         self.assertIn("not a trade signal, not a probability, not evidence of edge", page.text)
         self.assertIn("A+ Gold Consensus Trade Setup", page.text)
         self.assertIn('id="consensus-trade-setup"', page.text)
+        self.assertIn('id="consensus-alerts"', page.text)
+        self.assertIn('id="consensus-alert-toggle"', page.text)
+        self.assertIn('id="consensus-alert-test"', page.text)
+        self.assertIn("Test 3 Beeps", page.text)
+        self.assertIn("playThreeBeeps", page.text)
+        self.assertIn("3 beeps on A+ SETUP READY", page.text)
         self.assertIn("How Long Is This Setup Valid?", page.text)
         self.assertIn("6-Gate A+ Condition Checklist", page.text)
         self.assertLess(page.text.index('id="consensus-trade-setup"'),

@@ -105,16 +105,35 @@
   {% set s = c.trade_setup %}
   <h2 class="section-title">A+ Gold Consensus Trade Setup — Entry, Stop Loss, Take Profit &amp; Validity</h2>
   <div class="card setup-card {{ 'ready-buy' if s.status_code == 'actionable' and s.side == 'BUY' else 'ready-sell' if s.status_code == 'actionable' and s.side == 'SELL' else 'stalking' if s.status_code == 'stalking' else 'waiting' }}" style="margin-bottom:1.5rem" id="consensus-trade-setup">
-    <div class="headline">
+    <div class="headline" id="consensus-setup-headline">
       <span class="dir-badge {{ s.status_badge }}">{{ s.status }}</span>
       {% if s.side %}<span class="dir-badge {{ 'up-strong' if s.side == 'BUY' else 'down-strong' }}">{{ s.side }}</span>{% endif %}
       <span class="big">{{ s.headline }}</span>
       <span class="dir-badge {{ 'up' if s.gates_passed == s.gates_total and s.available else 'flat' if s.available else 'muted' }}">{{ s.gates_passed }} / {{ s.gates_total }} quality gates</span>
       <span class="dir-badge {{ 'up' if s.session.in_session else 'flat' }}">{{ s.session.name }}</span>
     </div>
-    <p><strong>Condition check:</strong> {{ s.wait_reason }}</p>
+    <p id="consensus-setup-wait-reason"><strong>Condition check:</strong> {{ s.wait_reason }}</p>
     <p class="note"><strong>Patience discipline:</strong> {{ s.patience_note }}</p>
 
+    <div class="consensus-alerts" id="consensus-alerts" style="border:1px solid var(--border);background:rgba(15,23,42,.55);border-radius:.55rem;padding:.75rem .9rem;margin:.8rem 0">
+      <div class="pills">
+        <button type="button" class="button" id="consensus-alert-toggle" aria-pressed="false">Alerts: OFF</button>
+        <button type="button" class="button" id="consensus-alert-mute" aria-pressed="false">Sound: ON</button>
+        <label class="note" style="margin-top:0">Volume <input id="consensus-alert-volume" type="range" min="0" max="100" step="5" value="85"></label>
+        <button type="button" class="button" id="consensus-alert-test">Test 3 Beeps</button>
+        <button type="button" class="button" id="consensus-alert-notify" aria-pressed="false">Notify: OFF</button>
+        <button type="button" class="button" id="consensus-check-now" disabled>Check Now</button>
+        <label class="note" style="margin-top:0"><input id="consensus-trigger-ready" type="checkbox" checked> 3 beeps on A+ SETUP READY</label>
+        <label class="note" style="margin-top:0"><input id="consensus-trigger-stalking" type="checkbox"> 3 beeps on STALKING</label>
+        <label class="note" style="margin-top:0"><input id="consensus-trigger-repeat" type="checkbox"> Repeat every 5m close while A+ stays active</label>
+      </div>
+      <div class="note" id="consensus-alert-status" role="status" aria-live="polite">Alerts OFF • turn Alerts ON and click Test 3 Beeps before stepping away from your desk.</div>
+      <div class="note mono" id="consensus-alert-last" role="status" aria-live="polite"></div>
+      <div class="note">Away-from-desk mode: turning <strong>Alerts: ON (3 Beeps)</strong> pauses full-page reload so your browser keeps speaker audio unlocked, polls <span class="mono">/api/gold/consensus</span> every 30s, and plays <strong>3 clear audible beeps</strong> when an A+ setup aligns.</div>
+    </div>
+    <script id="consensus-alert-data" type="application/json">{{ {"symbol": c.symbol, "source_label": c.source_label, "trade_setup": s}|tojson }}</script>
+
+    <div id="consensus-setup-body">
     {% if s.available and s.primary %}
     {% set p = s.primary %}
     <div class="level-grid" id="consensus-setup-levels">
@@ -189,10 +208,12 @@
       </div>
     </div>
     {% endif %}
+    </div>
 
     <div class="two-col" style="margin-top:.9rem">
       <div class="card" style="padding:.95rem 1.05rem;background:rgba(15,23,42,.45)">
         <h2>6-Gate A+ Condition Checklist (Wait Until Green)</h2>
+        <div id="consensus-setup-checklist">
         {% if s.checklist %}
         {% for g in s.checklist %}
         <div class="gate-row">
@@ -207,9 +228,10 @@
         {% else %}
         <p class="note">Checklist unavailable until verified closed 5m MT5 candles load.</p>
         {% endif %}
+        </div>
       </div>
 
-      <div class="card" style="padding:.95rem 1.05rem;background:rgba(15,23,42,.45)">
+      <div class="card" id="consensus-setup-validity-box" style="padding:.95rem 1.05rem;background:rgba(15,23,42,.45)">
         <h2>How Long Is This Setup Valid? &amp; Expiry Rules</h2>
         <div class="metric"><span class="k">Validity window</span><span class="v mono">{{ s.validity.valid_bars_5m }} closed 5m candles ({{ s.validity.window_minutes }} min)</span></div>
         <div class="metric"><span class="k">Anchored 5m close</span><span class="v mono">{{ s.validity.anchor_closed_at ~ ' UTC' if s.validity.anchor_closed_at else '—' }}</span></div>
@@ -226,14 +248,20 @@
   </div>
   <script>
     (function () {
-      var remEl = document.getElementById("setup-valid-remaining");
-      var nextEl = document.getElementById("setup-next-5m");
-      if (!remEl && !nextEl) return;
-      var startMs = Date.now();
-      var initRem = remEl && remEl.getAttribute("data-remaining-secs") !== "" ? parseInt(remEl.getAttribute("data-remaining-secs"), 10) : null;
-      var initNext = nextEl && nextEl.getAttribute("data-next-secs") !== "" ? parseInt(nextEl.getAttribute("data-next-secs"), 10) : null;
+      var startMs = Date.now(), initRem = null, initNext = null;
+      function syncTimers() {
+        startMs = Date.now();
+        var remEl = document.getElementById("setup-valid-remaining");
+        var nextEl = document.getElementById("setup-next-5m");
+        initRem = remEl && remEl.getAttribute("data-remaining-secs") !== "" ? parseInt(remEl.getAttribute("data-remaining-secs"), 10) : null;
+        initNext = nextEl && nextEl.getAttribute("data-next-secs") !== "" ? parseInt(nextEl.getAttribute("data-next-secs"), 10) : null;
+      }
+      window.__goldConsensusResetTimers = syncTimers;
+      syncTimers();
       setInterval(function () {
         var elapsed = Math.floor((Date.now() - startMs) / 1000);
+        var remEl = document.getElementById("setup-valid-remaining");
+        var nextEl = document.getElementById("setup-next-5m");
         if (remEl && initRem !== null && !isNaN(initRem)) {
           var left = Math.max(0, initRem - elapsed);
           var mins = Math.floor(left / 60), secs = left % 60;
@@ -246,6 +274,7 @@
       }, 1000);
     })();
   </script>
+  <script>{% include "_gold_consensus_alerts.js.html" %}</script>
 
   {# ---- headline: the cross-timeframe picture ---------------------------- #}
   <h2 class="section-title">Cross-Timeframe Picture</h2>

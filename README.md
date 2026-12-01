@@ -116,9 +116,19 @@ Checks: `python3 tests/test_gold_consensus.py` (stdlib, pinned clock) and
   UTC` cutoff), ATR regime, value-zone location, or 1m fast timing is not ready,
   and a **30-minute (6 × 5m closed candles) validity window** with live
   countdown and invalidation rules.
+- Added an opt-in **3-beep away-from-desk notification bar**
+  (`templates/_gold_consensus_alerts.js.html` inside `#consensus-trade-setup`):
+  plays **3 crisp Web Audio beeps** (ascending for BUY, descending for SELL)
+  when an **A+ SETUP READY** (or optional **STALKING**) setup aligns, with a
+  **Test 3 Beeps** button to unlock browser speaker audio, volume slider
+  (default 85%), optional desktop notifications, per-5m-candle deduplication
+  (plus optional 5m repeat), and background 30s polling of `/api/gold/consensus`
+  that pauses full-page reload while Alerts are ON so `AudioContext` stays
+  unlocked away from the desk.
 - Viewer-only: no engine, strategy, `TRADING_MODE`, config or MT5 call-set
   change. Tests: `tests/test_gold_consensus.py` 65/65,
-  `tests/test_gold_consensus_route.py` 8/8, `tools/smoke_test.py` 29/29.
+  `tests/test_gold_consensus_route.py` 8/8,
+  `node tools/check_gold_consensus_alerts.js`, `tools/smoke_test.py` 29/29.
 
 ### 2026-12-01 – Broker server time → UTC on the `/gold` candle path
 
