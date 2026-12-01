@@ -203,6 +203,7 @@ class GoldRouteTests(unittest.TestCase):
         self.patcher = patch.object(dashboard, "LOG_DIR", self.root)
         self.patcher.start()
         dashboard._GOLD_MT5_CACHE.clear()
+        dashboard._forget_server_offset()
 
     def tearDown(self):
         self.patcher.stop()
@@ -597,6 +598,216 @@ class GoldRouteTests(unittest.TestCase):
         self.assertEqual(context["gold"]["source_mode"], "mt5")
         self.assertIsNone(context["gold"]["spot_proxy"])
         self.assertTrue(fake_feed.closed)
+
+
+# --- broker server time → UTC (the 2026-12-01 live finding) ----------------- #
+# MT5 stamps bars in the broker's SERVER time (XM: GMT+2 winter / GMT+3 summer),
+# not UTC. Formatted as UTC, every bar lands ~2 h "in the future" and the M1
+# clock check fails closed — the live box reported exactly that
+# ("-119.1 min ahead"). The adapter infers the offset from the live 1m bar.
+SERVER_T0 = datetime(2026, 12, 1, 8, 0, 45, tzinfo=timezone.utc)   # pinned clock for unit tests
+SERVER_SECS = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
+
+
+def _server_tape(tf, offset_seconds, *, now=None, age_seconds=0, count=None):
+    """Bars the way MT5 returns them: `time` is epoch seconds in server time.
+
+    `now=None` builds the tape against the real clock (route tests: the page
+    compares stamps with its own `datetime.now`), otherwise against `now`."""
+    secs = SERVER_SECS[tf]
+    now = now or datetime.now(timezone.utc)
+    server_now = int(now.timestamp()) + offset_seconds - age_seconds
+    last_open = server_now - server_now % secs
+    count = count or {"1m": 400, "5m": 200, "15m": 100, "1h": 100, "1d": 5}[tf]
+    base = last_open - (count - 1) * secs
+    return [{"time": base + i * secs, "open": 3600.0 + i * 0.05,
+             "high": 3600.5 + i * 0.05, "low": 3599.5 + i * 0.05,
+             "close": 3600.0 + i * 0.05, "tick_volume": 10}
+            for i in range(count)]
+
+
+def _aggregate(bars, secs):
+    out = {}
+    for bar in bars:
+        start = bar["time"] - bar["time"] % secs
+        cur = out.get(start)
+        if cur is None:
+            out[start] = dict(bar, time=start)
+        else:
+            cur["high"] = max(cur["high"], bar["high"])
+            cur["low"] = min(cur["low"], bar["low"])
+            cur["close"] = bar["close"]
+            cur["tick_volume"] += bar["tick_volume"]
+    return [out[key] for key in sorted(out)]
+
+
+class _ServerTimeMT5Module(_FakeMT5Module):
+    """A terminal whose clock runs `offset_seconds` ahead of UTC (server time)."""
+
+    def __init__(self, offset_seconds, **tape_kwargs):
+        super().__init__()
+        self.now = tape_kwargs.pop("now", None)
+        self.offset_seconds = offset_seconds
+        self.tape_kwargs = tape_kwargs
+
+    def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
+        self.calls.append(("copy_rates_from_pos", symbol, timeframe, start_pos, count))
+        tf = {self.TIMEFRAME_M1: "1m", self.TIMEFRAME_M5: "5m", self.TIMEFRAME_M15: "15m",
+              self.TIMEFRAME_H1: "1h", self.TIMEFRAME_D1: "1d"}[timeframe]
+        if tf in ("5m", "15m"):      # a broker's higher bars aggregate its own 1m bars
+            return _aggregate(_server_tape("1m", self.offset_seconds, now=self.now, **self.tape_kwargs),
+                              SERVER_SECS[tf])
+        return _server_tape(tf, self.offset_seconds, now=self.now, **self.tape_kwargs)
+
+
+def _live_feed(module, now=None):
+    rpc = _FakeRPCConnection(module)
+    patchers = [patch("socket.create_connection", return_value=_ProbeSocket()),
+                patch("rpyc.utils.factory.connect", return_value=rpc)]
+    for patcher in patchers:
+        patcher.start()
+    try:
+        return dashboard._ReadOnlyMT5GoldFeed(symbol="GOLD", now=now), patchers
+    except Exception:
+        for patcher in patchers:
+            patcher.stop()
+        raise
+
+
+class ServerTimeOffsetTests(unittest.TestCase):
+    """The adapter converts broker server time to UTC; the checks stay intact."""
+
+    def setUp(self):
+        dashboard._GOLD_MT5_CACHE.clear()
+        dashboard._forget_server_offset()
+
+    def tearDown(self):
+        dashboard._forget_server_offset()
+
+    def _read(self, module, now):
+        self.module_calls = module.calls
+        feed, patchers = _live_feed(module, now)
+        try:
+            return feed("1m")
+        finally:
+            feed.close()
+            for patcher in patchers:
+                patcher.stop()
+
+    def test_offset_inference_is_exact_and_rejects_unlive_history(self):
+        infer = dashboard.infer_server_offset_seconds
+        minute = int(SERVER_T0.timestamp()) // 60 * 60
+        newest = minute + 2 * 3600                                   # the live GMT+2 bar, 45 s old
+        self.assertEqual(infer(newest, now=SERVER_T0), (7200, "inferred from the live 1m bar"))
+        self.assertEqual(infer(newest + 3600, now=SERVER_T0)[0], 10800)  # summer GMT+3
+        self.assertEqual(infer(newest - 7200, now=SERVER_T0)[0], 0)      # a UTC server
+        self.assertEqual(infer(minute - 19800, now=SERVER_T0)[0], -19800)  # a −05:30 server
+        self.assertEqual(dashboard._format_server_offset(7200), "+02:00")
+        self.assertEqual(dashboard._format_server_offset(-19800), "−05:30")
+        # The bar the broker has not yet rolled (newest is the previous minute) still infers.
+        self.assertEqual(infer(newest - 60, now=SERVER_T0)[0], 7200)
+        # A 10-minute-old newest bar is not the forming bar: the rounded guess
+        # would be wrong, so nothing is inferred (no vote is bought with it).
+        delayed_offset, delayed_reason = infer(newest - 600, now=SERVER_T0)
+        self.assertIsNone(delayed_offset)
+        self.assertIn("not live enough", delayed_reason)
+        # Nor one stamped ahead of the host even after the correction.
+        self.assertIsNone(infer(newest + 120, now=SERVER_T0)[0])
+        # A weekend-old bar is outside any server zone.
+        closed_offset, closed_reason = infer(newest - 2 * 86400, now=SERVER_T0)
+        self.assertIsNone(closed_offset)
+        self.assertIn("outside any server zone", closed_reason)
+        self.assertIsNone(infer(None, now=SERVER_T0)[0])
+
+    def test_adapter_converts_server_time_to_utc(self):
+        result = self._read(_ServerTimeMT5Module(2 * 3600, now=SERVER_T0), SERVER_T0)
+        # Raw server stamps would read 10:00 UTC; converted they read 08:00 UTC.
+        self.assertEqual(result["bars"][-1]["time"], "2026-12-01 08:00")
+        self.assertEqual(result["server_offset_seconds"], 7200)
+        self.assertIn("broker server time +02:00 removed", result["time_basis"])
+        self.assertIn("inferred from the live 1m bar", result["time_basis"])
+        self.assertEqual(result["meta"]["time_basis"], result["time_basis"])
+        self.assertEqual(result["source"], "MT5 broker OHLC (GOLD)")
+        # Only rates/symbol-info reads: the conversion needs no extra MT5 call.
+        self.assertEqual({call[0] for call in self.module_calls}, {"symbol_info", "copy_rates_from_pos"})
+
+    def test_gold_page_1m_block_verifies_on_server_time_stamps(self):
+        # End to end on the /gold page, fixture built against the real clock:
+        # the M1 clock check passes on real UTC, the newest bar is forming.
+        module = _ServerTimeMT5Module(2 * 3600)
+        before = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        with patch("socket.create_connection", return_value=_ProbeSocket()), \
+                patch("rpyc.utils.factory.connect", return_value=_FakeRPCConnection(module)):
+            with TestClient(dashboard.app) as client:
+                api = client.get("/api/gold?tf=5m&refresh=1").json()
+                page = client.get("/gold?tf=5m&refresh=1")
+        self.assertTrue(api["available"], api.get("error"))
+        minute = api["minute"]
+        self.assertTrue(minute["available"], minute.get("error"))
+        self.assertTrue(minute["feed_ok"], minute["feed_error"])
+        self.assertFalse(minute["stale"])
+        self.assertTrue(minute["incomplete"]["1m"]["flag"])
+        last = datetime.strptime(minute["last_bar_time"], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+        self.assertTrue(before <= last <= datetime.now(timezone.utc), minute["last_bar_time"])
+        self.assertEqual(api["server_offset_seconds"], 7200)
+        self.assertIn("broker server time +02:00 removed", api["time_basis"])
+        self.assertTrue(all("server time +02:00 removed" in (row["time_basis"] or "")
+                            for row in api["rows"]))
+        self.assertNotIn("dated in the future", page.text)
+        self.assertNotIn("GC=F", page.text)
+
+    def test_failed_inference_keeps_last_known_offset_and_never_weakens_checks(self):
+        # First: a live GMT+2 read remembers the offset.
+        self._read(_ServerTimeMT5Module(2 * 3600, now=SERVER_T0), SERVER_T0)
+        self.assertEqual(dashboard._GOLD_MT5_SERVER_OFFSET["seconds"], 7200)
+        # Then: history arrives 10 minutes late — the fresh inference fails, the
+        # last-known offset is reused (and survives), stamps are still UTC.
+        late = self._read(_ServerTimeMT5Module(2 * 3600, now=SERVER_T0, age_seconds=600), SERVER_T0)
+        self.assertEqual(late["server_offset_seconds"], 7200)
+        self.assertIn("offset last inferred at 2026-12-01 08:00 UTC", late["time_basis"])
+        self.assertIn("fresh 1m inference failed", late["time_basis"])
+        self.assertEqual(dashboard._GOLD_MT5_SERVER_OFFSET["seconds"], 7200)
+        self.assertEqual(late["bars"][-1]["time"], "2026-12-01 07:50")
+        # A last-known offset older than a week is not trusted.
+        self.assertEqual(dashboard._last_known_server_offset(now=SERVER_T0 + timedelta(days=8)),
+                         (None, None))
+        self.assertEqual(dashboard._last_known_server_offset(now=SERVER_T0 + timedelta(days=6))[0], 7200)
+
+        # With nothing remembered, a late feed is NOT converted: the existing
+        # clock check fails closed exactly as it did before this change.
+        dashboard._forget_server_offset()
+        late_module = _ServerTimeMT5Module(2 * 3600, age_seconds=600)
+        with patch("socket.create_connection", return_value=_ProbeSocket()), \
+                patch("rpyc.utils.factory.connect", return_value=_FakeRPCConnection(late_module)):
+            with TestClient(dashboard.app) as client:
+                api = client.get("/api/gold?tf=5m&refresh=1").json()
+        self.assertFalse(api["minute"]["feed_ok"])
+        self.assertIn("dated in the future", api["minute"]["feed_error"])
+        self.assertIn("UTC offset NOT inferred", api["time_basis"])
+        self.assertIn("not live enough", api["time_basis"])
+
+        # A closed market (weekend-old bars) with nothing remembered is
+        # labelled, not guessed; stamps stay raw server time (2 h ahead).
+        closed = self._read(_ServerTimeMT5Module(2 * 3600, now=SERVER_T0, age_seconds=2 * 86400),
+                            SERVER_T0)
+        self.assertIsNone(closed["server_offset_seconds"])
+        self.assertIn("UTC offset NOT inferred", closed["time_basis"])
+        self.assertIn("outside any server zone", closed["time_basis"])
+        self.assertEqual(closed["bars"][-1]["time"], "2026-11-29 10:00")
+
+    def test_fixture_timestamps_are_untouched_when_nothing_can_be_inferred(self):
+        # The pre-existing adapter fixture (2026-11-20 stamps) is far in the
+        # past: no inference, no conversion, identical output as before.
+        api = _FakeMT5Module()
+        with patch("socket.create_connection", return_value=_ProbeSocket()), \
+                patch("rpyc.utils.factory.connect", return_value=_FakeRPCConnection(api)):
+            feed = dashboard._ReadOnlyMT5GoldFeed(symbol="GOLD")
+            result = feed("5m")
+            feed.close()
+        self.assertEqual([bar["time"] for bar in result["bars"]],
+                         ["2026-11-20 00:00", "2026-11-20 00:05", "2026-11-20 00:10"])
+        self.assertIsNone(result["server_offset_seconds"])
+        self.assertIn("UTC offset NOT inferred", result["time_basis"])
 
 
 if __name__ == "__main__":

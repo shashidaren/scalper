@@ -1122,6 +1122,9 @@ def build(*, tf: str | None = None, refresh: bool = False,
                 "ok": True, "symbol": source_symbol, "bars": annotated["bars"],
                 "source": source_descriptions[key],
                 "market": market, "meta": minute.get("meta"),
+                # the derived windows inherit the 1m read's stamp basis
+                "time_basis": minute.get("time_basis"),
+                "server_offset_seconds": minute.get("server_offset_seconds"),
             }
             minute_block["bars_by_tf"][key] = annotated["bars"]
             minute_block["incomplete"][key] = {
@@ -1188,7 +1191,10 @@ def build(*, tf: str | None = None, refresh: bool = False,
         fetched["4h"] = ({"ok": True, "symbol": source_symbol, "bars": resampled,
                           "source": f"{source} (1h→4h resample)",
                           "market": fetched["1h"].get("market"),
-                          "meta": fetched["1h"].get("meta")}
+                          "meta": fetched["1h"].get("meta"),
+                          # the resample inherits the 1h read's stamp basis
+                          "time_basis": fetched["1h"].get("time_basis"),
+                          "server_offset_seconds": fetched["1h"].get("server_offset_seconds")}
                          if len(resampled) >= 2 else
                          {"ok": False, "tf": "4h", "error": "Not enough 1h bars to resample"})
     else:
@@ -1218,6 +1224,9 @@ def build(*, tf: str | None = None, refresh: bool = False,
             # may carry a separate public quote in Yahoo mode; charts and OHLC
             # must always display this unchanged source candle value.
             row["candle_close"] = row["price"]
+            # What the bar stamps represent (MT5 mode states the server-time
+            # correction; fixtures/Yahoo leave it None).
+            row["time_basis"] = result.get("time_basis")
             if is_local_fixture:
                 row["price_basis"] = "Local gold_view fixture candle close"
             elif source_mode == "mt5":
@@ -1320,6 +1329,16 @@ def build(*, tf: str | None = None, refresh: bool = False,
         "sessions": _indicators.compute_sessions(bars_by_tf.get("1h") or []) if rows else [],
         "mtf": _indicators.summarize_mtf(rows, failed, name="Gold"),
         "generated_at": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        # Bar-stamp basis from the injected provider (MT5: server time corrected to
+        # UTC, or an explicit "offset not inferred" label); None for fixtures/Yahoo.
+        "time_basis": (minute.get("time_basis") if minute.get("ok") else None) or next(
+            (fetched[key].get("time_basis") for key in direct_tfs
+             if (fetched.get(key) or {}).get("time_basis")), None),
+        # Broker server offset (seconds) the provider removed; None when unknown.
+        "server_offset_seconds": next(
+            ((fetched.get(key) or {}).get("server_offset_seconds")
+             for key in ["1m", *direct_tfs]
+             if (fetched.get(key) or {}).get("server_offset_seconds") is not None), None),
         # Opt-in: the exact rendered series (annotated minute bars included), so a
         # sibling viewer never needs its own fetch path. Not part of /api/gold.
         **({"bars_by_tf": bars_by_tf} if include_bars else {}),

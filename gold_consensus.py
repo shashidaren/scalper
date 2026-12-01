@@ -748,7 +748,8 @@ def from_bars(bars_by_tf: dict, *, symbol: str, source_mode: str,
               now: datetime | None = None, minute_block: dict | None = None,
               failed: list | None = None, source_descriptions: dict | None = None,
               display_symbol: str | None = None, source_label: str | None = None,
-              data_description: str | None = None) -> dict:
+              data_description: str | None = None, time_basis: str | None = None,
+              server_offset_seconds: int | None = None) -> dict:
     """Build the consensus payload from already-fetched candles (no I/O)."""
     current = _utc_now(now)
     errors = {str(item.get("tf")): item.get("error")
@@ -777,6 +778,8 @@ def from_bars(bars_by_tf: dict, *, symbol: str, source_mode: str,
         "source_label": source_label or f"MT5 broker OHLC candles ({symbol})",
         "data_description": data_description or f"configured MT5 broker symbol {symbol}",
         "config_key": "config.SYMBOL",
+        "time_basis": time_basis or "not stated by the candle view",
+        "server_offset_seconds": server_offset_seconds,
         "families": [{"key": key, "label": FAMILY_LABELS[key],
                       "weight": FAMILY_WEIGHTS[key],
                       "indicators": FAMILY_INDICATORS[key],
@@ -823,7 +826,9 @@ def build(view: dict | None, *, now: datetime | None = None) -> dict:
             reason=("Gold Consensus reads the configured-symbol MT5 candle path only; "
                     f"a '{source_mode or 'unknown'}' source is not accepted — no Yahoo, "
                     "public spot quote, local fixture or other symbol is substituted."),
-            now=current, display_symbol=view.get("display_symbol"))
+            now=current, display_symbol=view.get("display_symbol"),
+            time_basis=view.get("time_basis"),
+            server_offset_seconds=view.get("server_offset_seconds"))
     bars_by_tf = view.get("bars_by_tf")
     if not isinstance(bars_by_tf, dict):
         return unavailable(
@@ -832,7 +837,8 @@ def build(view: dict | None, *, now: datetime | None = None) -> dict:
                     "(built without include_bars=True); no vote is invented"),
             now=current, display_symbol=view.get("display_symbol"),
             source_label=view.get("source_label"),
-            data_description=view.get("data_description"))
+            data_description=view.get("data_description"), time_basis=view.get("time_basis"),
+            server_offset_seconds=view.get("server_offset_seconds"))
     return from_bars(
         bars_by_tf, symbol=symbol, source_mode=source_mode, now=current,
         minute_block=view.get("minute") or {}, failed=view.get("failed") or [],
@@ -840,12 +846,15 @@ def build(view: dict | None, *, now: datetime | None = None) -> dict:
                              for row in (view.get("rows") or []) if row.get("tf")},
         display_symbol=view.get("display_symbol"),
         source_label=view.get("source_label"),
-        data_description=view.get("data_description"))
+        data_description=view.get("data_description"),
+        time_basis=view.get("time_basis"),
+        server_offset_seconds=view.get("server_offset_seconds"))
 
 
 def unavailable(symbol: str, source_mode: str, *, reason: str,
                 now: datetime | None = None, display_symbol: str | None = None,
-                source_label: str | None = None, data_description: str | None = None) -> dict:
+                source_label: str | None = None, data_description: str | None = None,
+                time_basis: str | None = None, server_offset_seconds: int | None = None) -> dict:
     """A fail-closed payload: every timeframe INSUFFICIENT DATA, no votes."""
     current = _utc_now(now)
     results = [timeframe_result(tf, [], now=current, error=reason) for tf in TF_ORDER]
@@ -859,6 +868,8 @@ def unavailable(symbol: str, source_mode: str, *, reason: str,
         "source_label": source_label or f"MT5 broker OHLC candles ({symbol})",
         "data_description": data_description or f"configured MT5 broker symbol {symbol}",
         "config_key": "config.SYMBOL",
+        "time_basis": time_basis or "not stated by the candle view",
+        "server_offset_seconds": server_offset_seconds,
         "families": [{"key": key, "label": FAMILY_LABELS[key],
                       "weight": FAMILY_WEIGHTS[key],
                       "indicators": FAMILY_INDICATORS[key],
