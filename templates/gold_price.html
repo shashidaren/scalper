@@ -99,6 +99,7 @@
       <div>Tracks <strong>{{ gold.data_description }} ({{ gold.symbol }})</strong> candles across 1m / 2m / 3m / 4m / 5m / 15m / 1h / 4h / 1D, with EMA(20/50/200), RSI(14), ATR(14), rolling ranges and UTC sessions. <strong>{{ gold.proxy_note }}</strong></div>
       <div class="note"><strong>Price basis:</strong> {{ gold.execution_note }}</div>
       <div class="note">{{ gold.timeframe_note }}{% if gold.source_mode == "yahoo" and gold.retired_symbols %} <span class="mono">{{ gold.retired_symbols|join(", ") }}</span> is retired — Yahoo answers HTTP 404 for it, so it is never requested.{% endif %}</div>
+      {% if gold.time_basis %}<div class="note"><strong>Timestamps:</strong> {{ gold.time_basis }}.</div>{% endif %}
       <div class="note">{{ gold.instrument_note }} {{ gold.connection_note }}</div>
     </div><div><a href="/api/gold?tf={{ gold.tf|urlencode }}" style="color:var(--blue)">JSON API</a></div>
   </div>

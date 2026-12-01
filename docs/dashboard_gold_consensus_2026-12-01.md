@@ -37,6 +37,39 @@ module (stdlib-only: `math`, `datetime`, the shared `btc_view` indicators and
 `gold_view`'s constants/parser). The standalone `gold_view.build()` Yahoo
 diagnostic is unchanged and is not used by the route.
 
+## Broker server time → UTC (2026-12-01 live finding)
+
+The first live render on the MT5 box showed `1m data unavailable — the newest
+1m bar is dated in the future (-119.1 min ahead); timestamps disagree with this
+host's clock` on every timeframe. MT5's `copy_rates_from_pos()` stamps bars in
+the **broker's server time** (XM: GMT+2 winter / GMT+3 summer —
+`docs/btc_market_reference_2026-10-03.md`), which the adapter had formatted as
+UTC: 120 min offset minus the ~50 s the forming bar had been open. The M1
+clock check was correct; the labelling was not.
+
+Resolution (adapter-level, shared by `/gold` and `/gold/consensus`):
+
+* `infer_server_offset_seconds(newest_1m_stamp, now)` → `(offset, reason)`.
+  `offset = round((newest − now) / 900) × 900` (zone offsets are 15-min
+  multiples; |offset| ≤ 14 h), accepted only when `now + offset − newest` lies
+  in `[−30 s, 125 s]`, i.e. the newest 1m bar is the forming one (0–60 s) or
+  at most one bar behind. A 10-min-late feed, a weekend-old bar or a bar
+  stamped ahead of the host yields `None` with the reason.
+* Only the 1m read infers. 5m/15m/1h/1d reuse the instance's value, else the
+  process's last-known value if younger than 7 days. A failed inference never
+  erases the last-known value; the label states that it was reused and why.
+* With no offset, stamps stay raw server time, `time_basis` says
+  `broker server time with the UTC offset NOT inferred (…)` and the existing
+  future-stamp / stale gates fail closed exactly as before.
+* Residual ambiguity: the quantization cannot distinguish a live feed from one
+  delayed by a whole zone multiple (≈15 min). The live-bar window makes that
+  the only case, and the result is then a 15-min stamp error flagged nowhere —
+  documented rather than hidden; a `symbol_info_tick()`-based offset would
+  remove it but adds an MT5 call outside the viewer's read set.
+
+Nothing in `gold_view.check_1m_feed`, the future-stamp gate in
+`gold_consensus.split_candles`, or any stale threshold was changed.
+
 ## Closed candles and data states
 
 * A candle is **definitely closed** once its window has ended plus a 5 s

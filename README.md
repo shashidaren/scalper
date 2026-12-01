@@ -67,6 +67,17 @@ evidence families — **trend, momentum, price structure** — on 1m (fast timin
   higher timeframe. Any "n of m" figure is a descriptive count, not a
   probability or proof of edge.
 
+**Broker server time is converted to UTC, never assumed.** MT5 stamps bars
+in the broker's *server* time (XM: GMT+2 winter / GMT+3 summer), not UTC. The
+shared read-only adapter infers the offset from the live 1m bar (the one still
+forming), accepts it only when that bar is 0–2 min old in server time, and
+shifts every stamp to UTC before the existing clock checks run. Both `/gold`
+and `/gold/consensus` print the basis under **Timestamps:** (also
+`time_basis` / `server_offset_seconds` in the JSON). When it cannot be inferred
+(market closed, delayed history, nothing remembered) the stamps stay raw, are
+labelled as such, and the existing future-stamp/stale checks fail closed — the
+checks themselves are unchanged.
+
 The page explains the rules, each family's indicators and every individual
 vote with its reason; `/api/gold/consensus` returns the same payload. It is
 offered only on the Gold instance (hidden and fail-closed on the BTC
@@ -78,6 +89,34 @@ Checks: `python3 tests/test_gold_consensus.py` (stdlib, pinned clock) and
 `python3 tests/test_gold_consensus_route.py` (needs `fastapi`/`httpx`/`rpyc`).
 
 ## Changelog
+
+### 2026-12-01 – Broker server time → UTC on the `/gold` candle path
+
+- Live finding on the MT5 box: `/gold/consensus` (and `/gold`) reported *"the
+  newest 1m bar is dated in the future (-119.1 min ahead)"*. Cause: MT5
+  `copy_rates_from_pos()` stamps bars in the **broker's server time** (XM:
+  GMT+2 winter / GMT+3 summer), which the read-only adapter formatted as UTC.
+  The shared M1 clock check was right to refuse.
+- Fix in `dashboard._ReadOnlyMT5GoldFeed` (single conversion point for both
+  tabs): `infer_server_offset_seconds()` derives the offset from the live 1m
+  bar (`newest − now`, rounded to the 15-min zone quantum) and accepts it
+  only when the bar is the forming one (0–2 min old in server time, ±30 s
+  drift); higher intervals reuse the instance's or the process's last-known
+  value (max age 7 days). A failed inference never erases the last-known
+  value; with nothing known the stamps stay raw and the existing checks
+  fail closed exactly as before. No new MT5 call (`symbol_info` +
+  `copy_rates_from_pos` only), no config/strategy/engine change.
+- `gold_view.build()` passes through `time_basis` / `server_offset_seconds`
+  (derived 2m–4m and the 1h→4h resample inherit them); `gold_consensus`
+  reports them; both templates print **Timestamps:**.
+- Mocked checks: `tests/test_gold_route.py` 17/17 (new: inference unit
+  cases incl. GMT+2/+3/0/−05:30, 10-min-late and weekend-old rejections;
+  real adapter → `/gold` 1m block verifies on server-time stamps; last-known
+  fallback; fail-closed without it), `tests/test_gold_consensus_route.py`
+  8/8 (new: real adapter → `/gold/consensus` votes on all four timeframes
+  for GMT+2/+3/0; late history fails closed; last-known survives), plus the
+  full gate below. No live MT5 request from the sandbox; verify on the box
+  (RUNBOOK).
 
 ### 2026-12-01 – Gold Consensus tab (`/gold/consensus`), Gold-only and read-only
 

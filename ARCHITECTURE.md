@@ -52,7 +52,13 @@ btc/_instance.py               sys.modules["config"] swap, so research scripts c
 `dashboard.gold_price_context()` creates a short-lived `_ReadOnlyMT5GoldFeed`
 against the configured RPyC host/port and reads only `symbol_info(config.SYMBOL)`
 and `copy_rates_from_pos()` for native M1/M5/M15/H1/D1 charts (`last_error()`
-is used only to explain empty rate responses). The dashboard closes its RPyC
+is used only to explain empty rate responses). Bar stamps arrive in the broker's
+**server time**; the adapter infers the zone offset from the live 1m bar
+(`infer_server_offset_seconds`, accepted only while that bar is 0–2 min old),
+reuses a last-known value (≤ 7 d) when the live inference fails, and converts
+every stamp to UTC before it leaves the adapter — or leaves it raw and labelled
+when nothing can be inferred, so the existing clock checks fail closed. The
+dashboard closes its RPyC
 socket after each build; it never constructs `MT5Bridge`, calls
 MT5 `initialize`/`symbol_select`/`shutdown`, reads account or positions, or calls
 order methods. `gold_view.build()` receives that feed as an injected provider,

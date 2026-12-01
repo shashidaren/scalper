@@ -310,6 +310,17 @@ any order API; it only closes its own RPyC client socket. No trade settings or
 `TRADING_MODE` are changed. Candle closes are historical OHLC values, not a
 current executable bid/ask or guaranteed fill.
 
+**Timestamps.** MT5 stamps every bar in the broker's **server time** (XM: GMT+2
+winter / GMT+3 summer, US DST dates), not UTC. The adapter infers the offset
+from the live 1m bar — accepted only while that bar is 0–2 min old in server
+time — and converts every stamp to UTC before the clock checks run. The
+basis is printed under **Timestamps:** on `/gold` and `/gold/consensus` and
+exposed as `time_basis` / `server_offset_seconds` in the JSON. When the
+offset cannot be inferred (market closed, delayed history, no last-known
+value younger than 7 days) the stamps stay raw server time, the label says
+`UTC offset NOT inferred (…)`, and the existing future-stamp/stale checks
+fail closed — do not "fix" that by relaxing a check; fix the feed.
+
 **Verify a live response only on the MT5-connected box** (where the configured
 RPyC bridge is reachable). This checkout has no live-terminal verification:
 
@@ -320,7 +331,10 @@ curl --fail --silent --show-error \
 ```
 
 Expected source is `mt5`, expected symbol is the current configured Gold symbol,
-and `available` should be true when sufficient broker history is loaded. If
+`server_offset_seconds` is the broker's zone offset in seconds (e.g. `7200` for
+XM winter, `10800` in summer, `0` for a UTC server) with `time_basis` starting
+`UTC — broker server time … removed`, and `available` should be true when
+sufficient broker history is loaded. If
 not, inspect `failed[]` and the dashboard service/bridge reachability; do not
 change the symbol, enable order behavior, or add a public-price fallback just
 to populate the chart. In `/api/gold`, prefer `rows[].candle_close` and inspect
@@ -350,6 +364,7 @@ a public feed or relaxing a check:
 | `forming excluded` | newest candle still forming; excluded from every vote | none (normal live state) |
 | `Stale` | newest closed candle older than 10 min (1m) / 6 candles (5m+) | market closed, delayed history or dead bridge — check the bridge |
 | `1m feed verification failed: …` | the Gold Price tab's M1 check failed for this build | same as a failed `/gold` 1m–4m block |
+| `dated in the future (-1xx.x min ahead)` + `Timestamps: … UTC offset NOT inferred` | broker server-time stamps could not be converted: the newest 1m bar was not the forming bar (market closed / delayed history) and no last-known offset (< 7 d) existed | during market hours, check the bridge/history delay; the next live build re-infers and clears it — never by relaxing the check |
 | `unavailable` / `No vote taken — fail closed` | MT5 bridge/history unreachable | `failed[]` / per-timeframe `error` names the cause; nothing is invented |
 
 **Verify only on the MT5-connected box** (no live request is made from a
@@ -357,11 +372,14 @@ checkout):
 
 ```bash
 curl --fail --silent --show-error 'http://127.0.0.1:8088/api/gold/consensus?refresh=1' \
-  | python3 -c 'import json,sys; d=json.load(sys.stdin); print("source:", d.get("source_mode"), d.get("symbol")); print("available:", d.get("available")); print("picture:", (d.get("cross") or {}).get("picture")); [print(r["tf"], r["status"], r["outcome"], r["votes"]) for r in d.get("results", [])]'
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); print("source:", d.get("source_mode"), d.get("symbol")); print("server_offset_seconds:", d.get("server_offset_seconds")); print("time_basis:", d.get("time_basis")); print("picture:", (d.get("cross") or {}).get("picture")); [print(r["tf"], r["status"], r["outcome"], r["votes"]) for r in d.get("results", [])]'
 ```
 
-Expected: `source: mt5 GOLD`, `available: True` while the broker serves
-history, and per-timeframe states that match the Gold Price tab (a stale 1m
+Expected: `source: mt5 GOLD`, `server_offset_seconds` = the broker's zone offset
+(`7200` for XM winter) with `time_basis` starting `UTC — broker server time
++02:00 removed`, all four timeframes `status ok` with `forming 1` during market
+hours, `available: True` while the broker serves history, and per-timeframe states
+that match the Gold Price tab (a stale 1m
 block there is a stale 1m here). If the tab says the 1m verification failed,
 fix the feed (see `/gold` MT5 candle feed above); do not add a fallback. The
 tab is Gold-only: on the BTC dashboard (`:8089`) the nav link is absent and the
