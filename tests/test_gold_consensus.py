@@ -401,6 +401,105 @@ def main() -> int:
           all("MT5 broker GOLD" in (r["source"] or "") for r in consensus["results"])
           and not any(token in str(consensus) for token in ("GC=F", "COMEX", "Yahoo Finance", "gold-api")))
 
+    print("A+ consensus trade setup — entry, stop loss, take profit, wait gates & validity")
+    seq_buy = []
+    p_val = 3600.0
+    for idx in range(70):
+        p_val += (1.2 if idx % 3 != 2 else -0.8)
+        seq_buy.append(round(p_val, 2))
+    seq_buy += [p_val - 2.0, p_val - 3.2, p_val - 2.8, p_val - 2.2, p_val - 2.6,
+                p_val - 1.8, p_val - 1.2, p_val - 0.6, p_val - 0.2, p_val + 0.0]
+    ready_buy = gc.from_bars(
+        {"1m": tape("1m", seq_buy * 3, rng=1.5), "5m": tape("5m", seq_buy, rng=2.2),
+         "15m": tape("15m", seq_buy, rng=2.2), "1h": tape("1h", seq_buy, rng=2.2)},
+        symbol="GOLD", source_mode="mt5", now=NOW, minute_block=minute_ok,
+    )["trade_setup"]
+    pb = ready_buy["primary"]
+    check("A+ BUY setup fires when all 6 gates align inside London/NY overlap near 5m EMA20",
+          ready_buy["available"] is True and ready_buy["status"] == gc.SETUP_STATE_ACTIONABLE
+          and ready_buy["actionable"] is True and ready_buy["side"] == "BUY"
+          and ready_buy["gates_passed"] == 6 and ready_buy["gates_total"] == 6
+          and pb["stop_loss"] < pb["entry"] < pb["tp1"] < pb["tp2"] < pb["tp3"]
+          and round(pb["tp1"] - pb["entry"], 2) == round(1.5 * pb["risk_distance"], 2)
+          and round(pb["tp2"] - pb["entry"], 2) == round(2.5 * pb["risk_distance"], 2)
+          and round(pb["tp3"] - pb["entry"], 2) == round(3.5 * pb["risk_distance"], 2)
+          and pb["be_lock_price"] == pb["entry"],
+          ready_buy["headline"])
+    check("setup validity window is 6 closed 5m candles (30 min) with live remaining countdown",
+          ready_buy["validity"]["valid_bars_5m"] == 6
+          and ready_buy["validity"]["window_minutes"] == 30
+          and ready_buy["validity"]["anchor_closed_at"] == "2026-12-01 12:00"
+          and ready_buy["validity"]["expires_at"] == "2026-12-01 12:30"
+          and ready_buy["validity"]["remaining_seconds"] == 1770
+          and ready_buy["validity"]["expired"] is False)
+
+    seq_sell = [round(7200.0 - x, 2) for x in seq_buy]
+    ready_sell = gc.from_bars(
+        {"1m": tape("1m", seq_sell * 3, rng=1.5), "5m": tape("5m", seq_sell, rng=2.2),
+         "15m": tape("15m", seq_sell, rng=2.2), "1h": tape("1h", seq_sell, rng=2.2)},
+        symbol="GOLD", source_mode="mt5", now=NOW, minute_block=minute_ok,
+    )["trade_setup"]
+    ps = ready_sell["primary"]
+    check("A+ SELL setup mirrors BUY geometry (TP3 < TP2 < TP1 < Entry < Stop Loss)",
+          ready_sell["status"] == gc.SETUP_STATE_ACTIONABLE and ready_sell["side"] == "SELL"
+          and ps["tp3"] < ps["tp2"] < ps["tp1"] < ps["entry"] < ps["stop_loss"],
+          ready_sell["headline"])
+
+    # Stretched uptrend (ramp) → WAIT FOR ENTRY / PULLBACK instead of chasing
+    stalking = consensus["trade_setup"]
+    check("stretched trend enters WAIT FOR ENTRY / PULLBACK with Buy Limit dip zone (never chases)",
+          stalking["status"] == gc.SETUP_STATE_STALKING and stalking["actionable"] is False
+          and stalking["side"] == "BUY" and stalking["primary"]["stretched"] is True
+          and "Limit" in stalking["primary"]["order_type"]
+          and stalking["primary"]["entry"] < stalking["primary"]["reference_close"],
+          stalking["wait_reason"])
+
+    # Opposing 1m timing holds A+ setup in WAIT FOR ENTRY / PULLBACK
+    oppose_1m = gc.from_bars(
+        {"1m": tape("1m", seq_sell * 3, rng=1.5), "5m": tape("5m", seq_buy, rng=2.2),
+         "15m": tape("15m", seq_buy, rng=2.2), "1h": tape("1h", seq_buy, rng=2.2)},
+        symbol="GOLD", source_mode="mt5", now=NOW, minute_block=minute_ok,
+    )["trade_setup"]
+    check("conflicting 1m timing holds setup in stalking mode until 1m counter-move finishes",
+          oppose_1m["status"] == gc.SETUP_STATE_STALKING and oppose_1m["actionable"] is False
+          and not dict((g["key"], g["passed"]) for g in oppose_1m["checklist"])["fast_timing_1m"])
+
+    # Off-session Asian hour (03:00 UTC) and Friday weekend cutoff (Fri 20:30 UTC) → WAIT FOR GOOD CONDITIONS
+    asia_now = datetime(2026, 12, 1, 3, 0, 30, tzinfo=timezone.utc)
+    asia_setup = gc.from_bars(
+        {"1m": tape("1m", seq_buy * 3, now=asia_now, rng=1.5),
+         "5m": tape("5m", seq_buy, now=asia_now, rng=2.2),
+         "15m": tape("15m", seq_buy, now=asia_now, rng=2.2),
+         "1h": tape("1h", seq_buy, now=asia_now, rng=2.2)},
+        symbol="GOLD", source_mode="mt5", now=asia_now, minute_block=minute_ok,
+    )["trade_setup"]
+    fri_now = datetime(2026, 12, 4, 20, 30, 30, tzinfo=timezone.utc)  # Friday 20:30 UTC
+    fri_setup = gc.from_bars(
+        {"1m": tape("1m", seq_buy * 3, now=fri_now, rng=1.5),
+         "5m": tape("5m", seq_buy, now=fri_now, rng=2.2),
+         "15m": tape("15m", seq_buy, now=fri_now, rng=2.2),
+         "1h": tape("1h", seq_buy, now=fri_now, rng=2.2)},
+        symbol="GOLD", source_mode="mt5", now=fri_now, minute_block=minute_ok,
+    )["trade_setup"]
+    check("Asian off-peak and Friday 20:00+ UTC weekend cutoff enforce WAIT FOR GOOD CONDITIONS",
+          asia_setup["status"] == gc.SETUP_STATE_WAIT and asia_setup["actionable"] is False
+          and asia_setup["session"]["in_session"] is False
+          and fri_setup["status"] == gc.SETUP_STATE_WAIT and fri_setup["session"]["weekend_blocked"] is True)
+
+    # Higher-timeframe conflict → WAIT FOR GOOD CONDITIONS with no active primary entry
+    htf_conflict = gc.from_bars(
+        {"1m": tape("1m", seq_buy * 3, rng=1.5), "5m": tape("5m", seq_buy, rng=2.2),
+         "15m": tape("15m", seq_buy, rng=2.2), "1h": tape("1h", seq_sell, rng=2.2)},
+        symbol="GOLD", source_mode="mt5", now=NOW, minute_block=minute_ok,
+    )["trade_setup"]
+    check("5m vs 1h conflict withholds active primary setup and instructs trader to wait",
+          htf_conflict["status"] == gc.SETUP_STATE_WAIT and htf_conflict["primary"] is None
+          and htf_conflict["side"] is None and "Conflict" in htf_conflict["headline"])
+    check("unavailable / non-MT5 consensus fails trade_setup closed",
+          yahoo["trade_setup"]["available"] is False
+          and yahoo["trade_setup"]["status"] == gc.SETUP_STATE_UNAVAILABLE
+          and yahoo["trade_setup"]["primary"] is None)
+
     print("read-only / stdlib-only")
 
     def module_code(path):

@@ -78,6 +78,18 @@ and `/gold/consensus` print the basis under **Timestamps:** (also
 labelled as such, and the existing future-stamp/stale checks fail closed — the
 checks themselves are unchanged.
 
+The page also leads at the very top with an **A+ Consensus Trade Setup** card
+(`trade_setup` in `/api/gold/consensus`) built strictly from definitely closed
+MT5 candles: **Entry & value zone** (5m EMA(20) pullback / reclaim so stretched
+impulses are never chased), **Stop Loss (1R)** (beyond the 10-candle 5m swing ±
+`0.25×ATR(14)`, bounded `1.50–2.20×ATR`), **TP1 (+1.5R, lock SL to breakeven) /
+TP2 (+2.5R, primary) / TP3 (+3.5R, runner)**, a **6-gate "wait for good
+conditions" checklist** (MTF `ALIGNED`, ≥2/3 5m families, `07:00–20:00 UTC`
+London/NY session with Friday `20:00 UTC` weekend cutoff, non-compressed 5m
+ATR, unstretched EMA(20) zone, and non-conflicting verified 1m timing), and an
+explicit **setup validity window** (**6 closed 5m candles = 30 minutes** from
+the anchor 5m close with live countdown and invalidation rules).
+
 The page explains the rules, each family's indicators and every individual
 vote with its reason; `/api/gold/consensus` returns the same payload. It is
 offered only on the Gold instance (hidden and fail-closed on the BTC
@@ -89,6 +101,24 @@ Checks: `python3 tests/test_gold_consensus.py` (stdlib, pinned clock) and
 `python3 tests/test_gold_consensus_route.py` (needs `fastapi`/`httpx`/`rpyc`).
 
 ## Changelog
+
+### 2026-12-01 – Top-of-page A+ Gold Consensus Trade Setup (`/gold/consensus`)
+
+- Added a read-only **A+ Gold Consensus Trade Setup** panel at the top of
+  `/gold/consensus` (`templates/gold_consensus.html`) and `trade_setup` on
+  `/api/gold/consensus` (`gold_consensus.py`), computed strictly from
+  definitely closed configured-symbol MT5 candles (no I/O, no public feed).
+- Exposes **Entry & 5m EMA(20) value zone**, **Stop Loss (1R)** (`10-candle 5m
+  swing ± 0.25×ATR(14)`, `1.50–2.20×ATR` bounds), **TP1 (+1.5R, breakeven
+  ratchet) / TP2 (+2.5R) / TP3 (+3.5R)**, a **6-gate readiness checklist** that
+  defaults to **WAIT FOR GOOD CONDITIONS** / **WAIT FOR ENTRY / PULLBACK**
+  whenever MTF alignment, London/NY session (`07:00–20:00 UTC`, Friday `20:00
+  UTC` cutoff), ATR regime, value-zone location, or 1m fast timing is not ready,
+  and a **30-minute (6 × 5m closed candles) validity window** with live
+  countdown and invalidation rules.
+- Viewer-only: no engine, strategy, `TRADING_MODE`, config or MT5 call-set
+  change. Tests: `tests/test_gold_consensus.py` 65/65,
+  `tests/test_gold_consensus_route.py` 8/8, `tools/smoke_test.py` 29/29.
 
 ### 2026-12-01 – Broker server time → UTC on the `/gold` candle path
 
