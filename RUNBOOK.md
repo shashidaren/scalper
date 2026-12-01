@@ -260,6 +260,8 @@ python3 tests/test_spread_gate.py
 python3 tests/test_risk_sizer.py
 python3 tests/test_gold_view.py              # Gold analytics + mocked Yahoo/MT5 feeds; no live requests
 python3 tests/test_gold_route.py              # routes + mocked read-only MT5 bridge; no live requests
+python3 tests/test_gold_consensus.py         # Gold Consensus votes/states; stdlib, pinned clock, no I/O
+python3 tests/test_gold_consensus_route.py  # /gold/consensus routes + mocked read-only MT5 bridge; no live requests
 python3 tests/test_paper_guards.py
 python3 tests/test_repair_phantom_ledger.py
 python3 btc/preflight_test.py
@@ -325,6 +327,45 @@ to populate the chart. In `/api/gold`, prefer `rows[].candle_close` and inspect
 `rows[].price_basis` plus `rows[].source_description` for provenance. The
 standalone default `gold_view.build()` is retained as an isolated Yahoo
 `GC=F` diagnostic and is **not** the active dashboard route.
+
+## `/gold/consensus` — Gold-only read-only consensus
+
+`/gold/consensus` and `/api/gold/consensus` describe Gold price action from
+the **same configured-symbol MT5 candles** as `/gold` (`config.SYMBOL`,
+currently `GOLD`; same read-only adapter and 60 s candle cache). Three equally
+weighted evidence families — trend, momentum, price structure — each cast at
+most one vote per timeframe on **definitely closed** candles of 1m (fast
+timing), 5m (main context), 15m and 1h. Two families must agree for
+`BULLISH` / `BEARISH`; otherwise `MIXED / NO CONSENSUS` or `INSUFFICIENT DATA`.
+Volatility/data quality add caution labels only. 15m/1h are reported as
+agreeing or conflicting with the 5m context; 1m never overrides them. The page
+is descriptive: it is not a signal, a probability, a strategy gate or an engine
+input, and it never places or sizes an order.
+
+Fail-closed states to expect and **not** "fix" by changing the symbol, adding
+a public feed or relaxing a check:
+
+| Page label | Meaning | Action |
+|---|---|---|
+| `forming excluded` | newest candle still forming; excluded from every vote | none (normal live state) |
+| `Stale` | newest closed candle older than 10 min (1m) / 6 candles (5m+) | market closed, delayed history or dead bridge — check the bridge |
+| `1m feed verification failed: …` | the Gold Price tab's M1 check failed for this build | same as a failed `/gold` 1m–4m block |
+| `unavailable` / `No vote taken — fail closed` | MT5 bridge/history unreachable | `failed[]` / per-timeframe `error` names the cause; nothing is invented |
+
+**Verify only on the MT5-connected box** (no live request is made from a
+checkout):
+
+```bash
+curl --fail --silent --show-error 'http://127.0.0.1:8088/api/gold/consensus?refresh=1' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); print("source:", d.get("source_mode"), d.get("symbol")); print("available:", d.get("available")); print("picture:", (d.get("cross") or {}).get("picture")); [print(r["tf"], r["status"], r["outcome"], r["votes"]) for r in d.get("results", [])]'
+```
+
+Expected: `source: mt5 GOLD`, `available: True` while the broker serves
+history, and per-timeframe states that match the Gold Price tab (a stale 1m
+block there is a stale 1m here). If the tab says the 1m verification failed,
+fix the feed (see `/gold` MT5 candle feed above); do not add a fallback. The
+tab is Gold-only: on the BTC dashboard (`:8089`) the nav link is absent and the
+route answers `available: false` with "Gold-only view".
 
 ### Historical Yahoo behavior (not the active `/gold` source)
 

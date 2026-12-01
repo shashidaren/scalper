@@ -11,10 +11,11 @@ run.py                         engine loop (risk gates, kill switch, stale-tick,
   live_ledger.LiveLedger       LIVE realized PnL, logs/live_ledger.json
   spread_gate.py               entry veto + dashboard banner (does not change the gate)
   logger.py                    logs/{system,trades}.jsonl, live_status.json, …
-dashboard.py                   :8088 — Overview + Scalp + Gold Price + BTC Price +
-                               Readiness. File-backed views stay read-only; `/gold`
-                               opens a bounded RPyC client for configured-symbol
-                               OHLC reads only (no MT5 lifecycle/orders/account)
+dashboard.py                   :8088 — Overview + Scalp + Gold Price + Gold Consensus +
+                               BTC Price + Readiness. File-backed views stay read-only;
+                               `/gold` and `/gold/consensus` open a bounded RPyC client
+                               for configured-symbol OHLC reads only (no MT5
+                               lifecycle/orders/account)
 scalp_view.py                  read-only projections for the Scalp tab: the open
                                trade and the paired win/loss record (no new state)
 gold_view.py                   pure read-only Gold candle analytics. Active `/gold`
@@ -22,6 +23,12 @@ gold_view.py                   pure read-only Gold candle analytics. Active `/go
                                fails closed with no Yahoo/spot fallback; the
                                standalone default Yahoo/GC=F diagnostic remains
                                isolated from the dashboard route
+gold_consensus.py              pure read-only Gold Consensus analytics for
+                               `/gold/consensus`: closed-candle votes by three equal
+                               families (trend/momentum/structure) on 1m/5m/15m/1h,
+                               compared across timeframes, never counted. Consumes
+                               `gold_view.build(include_bars=True)` from the same
+                               MT5 feed/cache; fetches nothing, Gold-only, viewer-only
 deploy.sh                      manual deploy: git pull --ff-only; restart only if a runtime path changed
 tools/autosync.sh              cron: publish paper state, merge origin/main behind a smoke gate
 plans/gold.json                machine-readable execution plan (phases, exit gates,
@@ -53,6 +60,21 @@ labels every series from the configured symbol, derives 2m/3m/4m from M1 and 4h
 from H1, and disables the Yahoo/public-spot fallback for this route. An
 unavailable bridge/history is an honest fail-closed response. This separation
 is viewer-only: no strategy, execution or `TRADING_MODE` input is changed.
+
+### Gold consensus boundary
+
+`dashboard.gold_consensus_context()` reuses that exact path: one short-lived
+`_ReadOnlyMT5GoldFeed` for `config.SYMBOL`, one `gold_view.build(...,
+include_spot_proxy=False, include_bars=True)` call against the shared candle
+cache, then `gold_consensus.build(view)` over the rendered series. The
+consensus module is stdlib-only (`btc_view` indicators + `gold_view`
+constants), performs no I/O, rejects any non-`mt5` view, votes only on
+definitely closed candles, requires the existing M1 verification for the 1m
+vote, and reports forming/stale/invalid/insufficient states instead of
+guessing. It is offered only when `book_kind() == "gold"` (hidden and
+fail-closed on the BTC dashboard) and `deploy.sh`/`autosync.sh` treat it as a
+viewer input (dashboards restart, neither book). Its output is descriptive;
+no engine, strategy, gate, order or `TRADING_MODE` path reads it.
 
 Every engine module does a bare `import config`. Whichever `config.py` is registered first is the instance. `btc/tool.py` is how research runs under the BTC config. Do not `import config` from a script that has already imported the gold one.
 
