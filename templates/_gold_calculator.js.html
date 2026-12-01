@@ -39,6 +39,28 @@
     if (!Number.isFinite(bound)) { $('gold-calc-result').textContent = 'Inputs are outside the supported calculation range.'; return; }
     $('gold-calc-result').textContent = 'Gross stop / TP1 / TP2: −' + usd(grossLoss) + ' / ' + signed(gross1) + ' / ' + signed(gross2) + ' • Estimated round-trip costs: ' + usd(drag) + ' • Estimated stop loss: −' + usd(loss) + ' • TP1: ' + signed(gain1) + ' • TP2: ' + signed(gain2) + ' • Net TP2 / stop risk: ' + netRR.toFixed(2) + 'R • Budget upper bound: ' + bound.toFixed(6) + ' lots (before broker volume rules).';
   }
-  fields.forEach(name => { $('gold-calc-' + name).addEventListener('input', calculate); });
-  $('gold-calc-side').addEventListener('change', calculate);
+  // The screen auto-refreshes every 60s; keep the user's broker inputs across
+  // the reload (sessionStorage, like the BTC calculator) so a refresh never
+  // wipes a half-finished risk preview.
+  const STORE = 'scalper_gold_calculator_v1';
+  function save() {
+    try {
+      const v = {};
+      fields.forEach(name => { v[name] = $('gold-calc-' + name).value; });
+      v.side = $('gold-calc-side').value;
+      sessionStorage.setItem(STORE, JSON.stringify(v));
+    } catch (_) {}
+  }
+  function restore() {
+    try {
+      const v = JSON.parse(sessionStorage.getItem(STORE) || 'null');
+      if (!v) return;
+      fields.forEach(name => { if (typeof v[name] === 'string') $('gold-calc-' + name).value = v[name]; });
+      if (v.side === 'BUY' || v.side === 'SELL') $('gold-calc-side').value = v.side;
+    } catch (_) {}
+  }
+  restore();
+  calculate();
+  fields.forEach(name => { $('gold-calc-' + name).addEventListener('input', () => { save(); calculate(); }); });
+  $('gold-calc-side').addEventListener('change', () => { save(); calculate(); });
 })();

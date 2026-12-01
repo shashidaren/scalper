@@ -154,9 +154,13 @@
       const data = await response.json();
       if (!prefs.enabled || run !== generation) return;
       guide = data.manual_5m;
+      // Keep the header visibly live while full-screen refresh is paused for
+      // alerts: the poll already fetches the whole /api/gold payload.
+      if (data.generated_at && $('refreshed-at')) $('refreshed-at').textContent = data.generated_at;
+      if (data.spot && Number.isFinite(data.spot.price) && $('gold-spot-price')) $('gold-spot-price').textContent = money(data.spot.price);
       renderGuide();
       if (!valid(guide)) { previous = null; previousPattern = previousRadar = null; status('Alerts paused: 5m futures feed is unavailable, invalid or stale.'); return; }
-      status('Alerts ON • checked ' + new Date().toLocaleTimeString() + ' • 5m futures candle ' + guide.last_bar_time + ' UTC. Other panels are not live.' + (!prefs.muted && (!audio || audio.state !== 'running') ? ' Click Test Sound to unlock audio.' : ''));
+      status('Alerts ON • checked ' + new Date().toLocaleTimeString() + ' • 5m futures candle ' + guide.last_bar_time + ' UTC. Header price and timestamp update on each poll; full-screen refresh is paused.' + (!prefs.muted && (!audio || audio.state !== 'running') ? ' Click Test Sound to unlock audio.' : ''));
       evaluatePattern(guide.playbook);
       evaluate(guide.buy.entry);
     } catch (_) {
@@ -165,9 +169,20 @@
   }
   function schedule() {
     clearTimeout(timer); clearInterval(timer);
-    if (prefs.enabled) { poll(); timer = setInterval(poll, 60000); }
-    else { status('Alerts OFF • full-page refresh every 60s.'); timer = setTimeout(() => location.assign('/gold?tf=' + encodeURIComponent(initial.tf)), 60000); }
-    $('refresh-status').textContent = prefs.enabled ? 'Guide polls every 60s; other panels paused' : 'Auto-refresh every 60s';
+    const ctrl = window.__goldRefreshCtrl;
+    if (prefs.enabled) {
+      // Pause the early full-screen refresh so a reload cannot destroy the
+      // AudioContext; the 60s poll below keeps the guide (and header) live.
+      if (ctrl) ctrl.pause();
+      poll(); timer = setInterval(poll, 60000);
+      $('refresh-status').textContent = 'Alerts ON • guide polls every 60s; full-screen refresh paused';
+    } else {
+      status('Alerts OFF • full-page refresh every 60s.');
+      $('refresh-status').textContent = 'Auto-refresh every 60s';
+      if (ctrl) ctrl.resume();
+      // Fallback if the early controller is missing: still refresh the screen.
+      else timer = setTimeout(() => location.assign('/gold?tf=' + encodeURIComponent(initial.tf)), 60000);
+    }
   }
   $('gold-alert-toggle').onclick = () => { prefs.enabled = !prefs.enabled; generation++; previous = null; previousPattern = previousRadar = null; if (prefs.enabled) unlock(); store(); controls(); schedule(); };
   $('gold-alert-mute').onclick = () => { prefs.muted = !prefs.muted; if (!prefs.muted) unlock(); store(); controls(); };

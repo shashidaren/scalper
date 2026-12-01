@@ -128,6 +128,10 @@ class GoldRouteTests(unittest.TestCase):
         # Nothing renders as a price or a direction.
         self.assertNotIn("Direction Bias", page.text)
         self.assertNotIn("Multi-Timeframe Alignment", page.text)
+        # The auto-refresh controller is independent of the feed: even a
+        # failed-closed page still refreshes itself every 60s.
+        self.assertIn("__goldRefreshCtrl", page.text)
+        self.assertIn("Refresh screen now", page.text)
         self.assertEqual(api.status_code, 200)
         body = api.json()
         self.assertFalse(body["available"])
@@ -164,6 +168,19 @@ class GoldRouteTests(unittest.TestCase):
         self.assertIn(
             '<noscript><meta http-equiv="refresh" content="60; url=/gold?tf=1h" /></noscript>',
             page.text)
+        # The screen refreshes itself every 60s via an early controller that
+        # is independent of the alerts script (which can pause it, never
+        # replace it), with a visible countdown and a manual refresh button.
+        self.assertIn("__goldRefreshCtrl", page.text)
+        self.assertIn("pause:", page.text)
+        self.assertIn("resume:", page.text)
+        self.assertIn('id="gold-refresh-countdown"', page.text)
+        self.assertIn("Next auto-refresh in", page.text)
+        self.assertIn("Refresh screen now", page.text)
+        self.assertIn("/gold?tf=1h&amp;refresh=1", page.text)
+        self.assertIn('id="gold-spot-price"', page.text)
+        self.assertIn('id="refreshed-at"', page.text)
+        self.assertIn('id="refresh-status"', page.text)
         # A Gold tab must never inherit the BTC view's copy.
         self.assertNotIn("Bitcoin", page.text)
         self.assertNotIn("XAUUSD=X</strong>", page.text)
