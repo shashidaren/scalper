@@ -142,12 +142,127 @@ def btc_price_context(tf: str = btc_view.DEFAULT_TF,
     }
 
 
+# --- broker server time → UTC ------------------------------------------------
+# MT5's `copy_rates_from_pos()` stamps every bar in the BROKER'S SERVER TIME,
+# not UTC (XM: GMT+2 winter / GMT+3 summer — docs/btc_market_reference_2026-10-03.md).
+# Formatting those stamps as UTC puts every bar 2-3 h "in the future", which the
+# Gold page's M1 clock check (correctly) rejects: that is what the live box
+# reported on 2026-12-01 as "newest 1m bar is dated in the future (-119.1 min)".
+# The MT5 API exposes no server zone, so the offset is inferred from the
+# freshest 1m bar — the one still forming while the market is open — and only
+# accepted when that inference is exact to within one bar. Nothing here
+# weakens a check: an unknown offset leaves the stamps untouched and labelled,
+# and the existing future-stamp gates fail closed exactly as before.
+SERVER_OFFSET_QUANTUM_SECONDS = 900        # every real zone offset is a multiple of 15 min
+SERVER_OFFSET_MAX_SECONDS = 14 * 3600      # |UTC offset| of any real zone
+SERVER_OFFSET_MAX_RESIDUAL_SECONDS = 125   # newest 1m bar age: forming (0-60 s) or one bar behind
+SERVER_OFFSET_MAX_AHEAD_SECONDS = 30       # tolerance for host/broker clock drift
+SERVER_OFFSET_MAX_AGE_SECONDS = 7 * 86400   # a last-known offset older than this is not trusted
+_GOLD_MT5_SERVER_OFFSET = {"seconds": None, "inferred_at": None}   # last-known, process lifetime
+_GOLD_MT5_SERVER_OFFSET_LOCK = threading.Lock()
+
+
+def _utc_now(now: datetime | None = None) -> datetime:
+    current = now or datetime.now(timezone.utc)
+    return current.replace(tzinfo=timezone.utc) if current.tzinfo is None else current
+
+
+def infer_server_offset_seconds(newest_bar_stamp: int | None,
+                                *, now: datetime | None = None) -> tuple[int | None, str]:
+    """`(offset_seconds | None, reason)` where offset = server time − UTC.
+
+    Inferred from the newest 1m bar: while the market is open that bar opened
+    less than a minute ago (server time), so `newest_bar_stamp − utc_now` is
+    the server offset within one bar. Rounding to 15 min is exact because real
+    zone offsets are multiples of 15 min; the residual test then rejects any
+    inference whose bar is not that fresh (closed market, delayed history), so
+    a wrong offset cannot be accepted.
+    """
+    if not newest_bar_stamp or newest_bar_stamp <= 0:
+        return None, "no 1m bar to infer the broker server offset from"
+    now_epoch = _utc_now(now).timestamp()
+    raw = float(newest_bar_stamp) - now_epoch
+    if abs(raw) > SERVER_OFFSET_MAX_SECONDS + SERVER_OFFSET_QUANTUM_SECONDS:
+        return None, (f"newest 1m bar is {raw / 60:+.1f} min from this host's UTC clock — "
+                      "outside any server zone (market closed or delayed history); "
+                      "offset not inferred")
+    offset = int(round(raw / SERVER_OFFSET_QUANTUM_SECONDS)) * SERVER_OFFSET_QUANTUM_SECONDS
+    if abs(offset) > SERVER_OFFSET_MAX_SECONDS:
+        return None, f"inferred offset {_format_server_offset(offset)} is outside any server zone"
+    # The forming 1m bar opened 0-60 s ago in server time (up to ~2 min if the
+    # broker has not opened the new minute's bar yet). Any older bar means the
+    # history is delayed or the market closed, and the rounded guess could be a
+    # whole zone off — so nothing is inferred.
+    residual = (now_epoch + offset) - float(newest_bar_stamp)      # = +age of the bar
+    if not (-SERVER_OFFSET_MAX_AHEAD_SECONDS <= residual <= SERVER_OFFSET_MAX_RESIDUAL_SECONDS):
+        return None, (f"after a {_format_server_offset(offset)} correction the newest 1m bar "
+                      f"would have opened {residual:+.0f} s ago in server time; history is not "
+                      "live enough to infer the offset")
+    return offset, "inferred from the live 1m bar"
+
+
+def _format_server_offset(seconds: int | None) -> str:
+    if seconds is None:
+        return "unknown"
+    minutes = abs(int(seconds)) // 60
+    return f"{'+' if seconds >= 0 else '−'}{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def _remember_server_offset(seconds: int, inferred_at: str) -> None:
+    """Record a *successful* inference; failures never erase the last-known."""
+    with _GOLD_MT5_SERVER_OFFSET_LOCK:
+        _GOLD_MT5_SERVER_OFFSET.update(seconds=int(seconds), inferred_at=inferred_at)
+
+
+def _forget_server_offset() -> None:
+    with _GOLD_MT5_SERVER_OFFSET_LOCK:
+        _GOLD_MT5_SERVER_OFFSET.update(seconds=None, inferred_at=None)
+
+
+def _last_known_server_offset(now: datetime | None = None) -> tuple[int | None, str | None]:
+    """The most recent successful inference, if it is less than a week old.
+
+    A week covers a weekend and a DST switch-over; after that an offset that
+    could not be re-confirmed is treated as unknown rather than trusted.
+    """
+    with _GOLD_MT5_SERVER_OFFSET_LOCK:
+        seconds, inferred_at = _GOLD_MT5_SERVER_OFFSET["seconds"], _GOLD_MT5_SERVER_OFFSET["inferred_at"]
+    if seconds is None or not inferred_at:
+        return None, None
+    try:
+        stamp = datetime.strptime(inferred_at, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None, None
+    age = (_utc_now(now) - stamp).total_seconds()
+    if age < -300 or age > SERVER_OFFSET_MAX_AGE_SECONDS:
+        return None, None
+    return seconds, inferred_at
+
+
+def _time_basis(offset: int | None, how: str | None, inferred_at: str | None = None) -> str:
+    """One honest sentence about what the bar stamps on this page represent."""
+    if offset is None:
+        return ("broker server time with the UTC offset NOT inferred "
+                f"({how or 'no live 1m bar'}); stamps may read ahead of UTC and the "
+                "existing clock checks fail closed")
+    if how and how.startswith("inferred"):
+        return (f"UTC — broker server time {_format_server_offset(offset)} removed "
+                f"({how} at {inferred_at or 'this read'} UTC)")
+    return (f"UTC — broker server time {_format_server_offset(offset)} removed "
+            f"(offset last inferred at {inferred_at or 'an earlier read'} UTC; used here "
+            f"because {how or 'the 1m read did not re-infer it'})")
+
+
 class _ReadOnlyMT5GoldFeed:
     """Short-lived, read-only MT5 OHLC adapter for the `/gold` dashboard.
 
     This client deliberately makes no `initialize`, `symbol_select`, shutdown,
     account, position, or order calls. The Gold engine owns terminal lifecycle;
     this viewer only reads the configured symbol's candle history.
+
+    Bar stamps arrive in the broker's **server time** (see
+    `infer_server_offset_seconds`); they are converted to UTC before leaving
+    this adapter so the Gold page's clock checks judge real time.
     """
 
     source_mode = "mt5"
@@ -159,13 +274,17 @@ class _ReadOnlyMT5GoldFeed:
         "1d": "TIMEFRAME_D1",
     }
 
-    def __init__(self, symbol: str | None = None):
+    def __init__(self, symbol: str | None = None, now: datetime | None = None):
         self.symbol = str(symbol or getattr(config, "SYMBOL", "GOLD")).strip()
+        self._now = now                           # test injection only
         self._lock = threading.RLock()
         self._conn = None
         self._mt5 = None
         self._symbol_info = None
         self._error = None
+        self._offset = None                       # server offset inferred by this instance
+        self._offset_how = None
+        self._offset_at = None
 
     @staticmethod
     def _field(row, name, default=None):
@@ -265,8 +384,6 @@ class _ReadOnlyMT5GoldFeed:
                             or low > min(opened, close)):
                         continue
                     parsed.append((stamp, {
-                        "time": datetime.fromtimestamp(
-                            stamp, tz=timezone.utc).strftime("%Y-%m-%d %H:%M"),
                         "open": opened, "high": high, "low": low,
                         "close": close, "volume": volume,
                     }))
@@ -281,19 +398,47 @@ class _ReadOnlyMT5GoldFeed:
                    for index in range(1, len(parsed))):
                 raise RuntimeError(f"MT5 returned duplicate {tf} candle timestamps")
 
+            # Broker server time → UTC. Only the 1m read is fresh enough to
+            # infer the offset; the other intervals reuse this instance's or
+            # the process's last-known value, or stay unconverted and labelled.
+            current = _utc_now(self._now)
+            offset, how, inferred_at = self._offset, self._offset_how, self._offset_at
+            if tf == "1m":
+                offset, how = infer_server_offset_seconds(parsed[-1][0], now=current)
+                if offset is not None:
+                    inferred_at = current.strftime("%Y-%m-%d %H:%M")
+                    _remember_server_offset(offset, inferred_at)
+                else:
+                    offset, inferred_at = _last_known_server_offset(current)
+                    if offset is not None:
+                        how = f"the fresh 1m inference failed ({how})"
+                self._offset, self._offset_how, self._offset_at = offset, how, inferred_at
+            elif offset is None:
+                offset, inferred_at = _last_known_server_offset(current)
+                how = "the 1m candle read came from the cache in this build" if offset is not None else None
+            basis = _time_basis(offset, how, inferred_at)
+            bars = []
+            for stamp, values in parsed[-gold_view.MAX_BARS:]:
+                utc_stamp = stamp - offset if offset is not None else stamp
+                bars.append({"time": datetime.fromtimestamp(
+                    utc_stamp, tz=timezone.utc).strftime("%Y-%m-%d %H:%M"), **values})
+
             info = self._symbol_info
             description = str(self._field(info, "description", "") or "").strip()
             currency = str(self._field(info, "currency_profit", "USD") or "USD")
             return {
                 "symbol": self.symbol,
-                "bars": [bar for _, bar in parsed[-gold_view.MAX_BARS:]],
+                "bars": bars,
                 "source": f"MT5 broker OHLC ({self.symbol})",
                 "market": f"MT5 broker candle feed ({self.symbol})",
+                "time_basis": basis,
+                "server_offset_seconds": offset,
                 "meta": {
                     "name": description or f"Gold ({self.symbol})",
                     "symbol": self.symbol,
                     "currency": currency,
                     "exchange": "MT5 broker",
+                    "time_basis": basis,
                 },
             }
 

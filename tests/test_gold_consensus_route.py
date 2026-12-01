@@ -163,8 +163,10 @@ class GoldConsensusRouteTests(unittest.TestCase):
         self.patcher = patch.object(dashboard, "LOG_DIR", self.root)
         self.patcher.start()
         dashboard._GOLD_MT5_CACHE.clear()
+        dashboard._forget_server_offset()
 
     def tearDown(self):
+        dashboard._forget_server_offset()
         self.patcher.stop()
         self.tmp.cleanup()
 
@@ -381,6 +383,145 @@ class GoldConsensusRouteTests(unittest.TestCase):
 def rpc_config_allows_writes(connect):
     config = connect.call_args.kwargs["config"]
     return bool(config.get("allow_setattr")) or bool(config.get("allow_delattr"))
+
+
+# --- broker server time → UTC: the 2026-12-01 live finding ------------------- #
+# MT5 stamps bars in the broker's SERVER time (XM: GMT+2 winter / GMT+3 summer),
+# not UTC. Read as UTC, every bar lands ~2 h "in the future" and the shared M1
+# clock check fails closed — the live box showed exactly that on this page:
+# "1m data unavailable — the newest 1m bar is dated in the future (-119.1 min
+# ahead)". The real adapter must infer the offset and correct the stamps so the
+# existing checks pass on real UTC (never by tolerating future stamps).
+SERVER_SECS = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
+
+
+def _server_rates(tf, offset_seconds, *, age_seconds=0, step=0.05):
+    """`copy_rates_from_pos` output: epoch `time` in SERVER time, live edge."""
+    now = datetime.now(timezone.utc)
+    secs = SERVER_SECS[tf]
+    server_now = int(now.timestamp()) + offset_seconds - age_seconds
+    last_open = server_now - server_now % secs
+    count = {"1m": 900, "5m": 300, "15m": 200, "1h": 200, "1d": 5}[tf]
+    base = last_open - (count - 1) * secs
+    rates = [{"time": base + i * secs, "open": 3600.0 + i * step,
+              "high": 3600.5 + i * step, "low": 3599.5 + i * step,
+              "close": 3600.0 + i * step, "tick_volume": 10} for i in range(count)]
+    if tf in ("5m", "15m"):     # a broker's higher bars aggregate its own 1m bars
+        stamped = [{**bar, "time": datetime.fromtimestamp(bar["time"], tz=timezone.utc).strftime("%Y-%m-%d %H:%M")}
+                   for bar in _server_rates("1m", offset_seconds, age_seconds=age_seconds, step=step)]
+        return [{"time": int(datetime.strptime(bar["time"], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc).timestamp()),
+                 "open": bar["open"], "high": bar["high"], "low": bar["low"], "close": bar["close"],
+                 "tick_volume": int(bar.get("volume") or 0)}
+                for bar in gold_view.resample_minute_bars(stamped, int(tf[:-1]))]
+    return rates
+
+
+class _ServerTimeMT5Module(_RecordingMT5Module):
+    """Records every call; answers with server-time stamps (offset ahead of UTC)."""
+
+    def __init__(self, offset_seconds, **tape_kwargs):
+        super().__init__(base=0)
+        self.offset_seconds = offset_seconds
+        self.tape_kwargs = tape_kwargs
+
+    def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
+        self.calls.append(("copy_rates_from_pos", symbol, timeframe, start_pos, count))
+        tf = {self.TIMEFRAME_M1: "1m", self.TIMEFRAME_M5: "5m", self.TIMEFRAME_M15: "15m",
+              self.TIMEFRAME_H1: "1h", self.TIMEFRAME_D1: "1d"}[timeframe]
+        return _server_rates(tf, self.offset_seconds, **self.tape_kwargs)
+
+
+class GoldConsensusServerTimeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.patcher = patch.object(dashboard, "LOG_DIR", self.root)
+        self.patcher.start()
+        dashboard._GOLD_MT5_CACHE.clear()
+        dashboard._forget_server_offset()
+
+    def tearDown(self):
+        dashboard._forget_server_offset()
+        self.patcher.stop()
+        self.tmp.cleanup()
+
+    def _get(self, module):
+        rpc = _FakeRPCConnection(module)
+        with patch("socket.create_connection", return_value=_ProbeSocket()), \
+                patch("rpyc.utils.factory.connect", return_value=rpc):
+            with TestClient(dashboard.app) as client:
+                page = client.get("/gold/consensus?refresh=1")
+                api = client.get("/api/gold/consensus?refresh=1")
+        return page, api
+
+    def test_live_xm_server_time_stamps_are_corrected_and_the_1m_row_votes(self):
+        # Winter GMT+2 — the exact condition behind the live "-119.1 min ahead".
+        for offset_seconds in (2 * 3600, 3 * 3600, 0):
+            dashboard._GOLD_MT5_CACHE.clear()
+            dashboard._forget_server_offset()
+            module = _ServerTimeMT5Module(offset_seconds)
+            page, api = self._get(module)
+            self.assertEqual(page.status_code, 200)
+            consensus = api.json()          # the API body is the consensus dict itself
+            self.assertEqual(consensus["source_mode"], "mt5")
+            self.assertEqual(consensus["server_offset_seconds"], offset_seconds)
+            self.assertIn(f"broker server time {dashboard._format_server_offset(offset_seconds)} removed",
+                          consensus["time_basis"])
+            self.assertIn("inferred from the live 1m bar", consensus["time_basis"])
+            self.assertIn("Timestamps:", page.text)
+            self.assertIn("broker server time", page.text)
+            # The live symptom is gone and every timeframe votes on closed candles.
+            self.assertNotIn("dated in the future", page.text)
+            self.assertNotIn("1m data unavailable", page.text)
+            by_tf = {row["tf"]: row for row in consensus["results"]}
+            for tf in ("1m", "5m", "15m", "1h"):
+                self.assertEqual(by_tf[tf]["status"], "ok", (tf, by_tf[tf]["reason"]))
+                self.assertEqual(by_tf[tf]["outcome"], "BULLISH", tf)
+                self.assertEqual(by_tf[tf]["candles"]["forming"], 1, tf)
+            self.assertEqual(consensus["cross"]["picture"], "ALIGNED")
+            # Only the read-only call set: the correction needs no extra MT5 call.
+            names = {call[0] for call in module.calls}
+            self.assertLessEqual(names, {"symbol_info", "copy_rates_from_pos", "last_error",
+                                         "TIMEFRAME_M1", "TIMEFRAME_M5", "TIMEFRAME_M15",
+                                         "TIMEFRAME_H1", "TIMEFRAME_D1"})
+            self.assertFalse(names & set(FORBIDDEN_CALLS), str(names))
+
+    def test_late_history_with_no_known_offset_still_fails_closed(self):
+        module = _ServerTimeMT5Module(2 * 3600, age_seconds=600)
+        page, api = self._get(module)
+        consensus = api.json()
+        self.assertIn("UTC offset NOT inferred", consensus["time_basis"])
+        self.assertIn("not live enough", consensus["time_basis"])
+        self.assertIn("dated in the future", page.text)
+        by_tf = {row["tf"]: row for row in consensus["results"]}
+        self.assertEqual(by_tf["1m"]["status"], "unavailable")
+        self.assertIn("dated in the future", by_tf["1m"]["reason"])
+        for tf in ("5m", "15m", "1h"):
+            self.assertEqual(by_tf[tf]["status"], "invalid", tf)
+            self.assertIn("dated ahead of this host's clock", by_tf[tf]["reason"])
+        self.assertEqual(consensus["cross"]["picture"], "INSUFFICIENT DATA")
+        self.assertNotEqual(dashboard.config.TRADING_MODE, None)   # untouched, still read-only
+
+    def test_last_known_offset_survives_a_failed_inference(self):
+        # Live read remembers +02:00 ...
+        self._get(_ServerTimeMT5Module(2 * 3600))
+        self.assertEqual(dashboard._GOLD_MT5_SERVER_OFFSET["seconds"], 7200)
+        # ... a later 10-min-late read reuses it and reports the bars as STALE
+        # (honest), not as "in the future", and the offset is not erased.
+        page, api = self._get(_ServerTimeMT5Module(2 * 3600, age_seconds=600))
+        consensus = api.json()
+        self.assertEqual(dashboard._GOLD_MT5_SERVER_OFFSET["seconds"], 7200)
+        self.assertIn("offset last inferred at", consensus["time_basis"])
+        self.assertIn("fresh 1m inference failed", consensus["time_basis"])
+        self.assertNotIn("dated in the future", page.text)
+        by_tf = {row["tf"]: row for row in consensus["results"]}
+        self.assertEqual(by_tf["1m"]["status"], "stale")
+        self.assertIn("M1 block is flagged stale", by_tf["1m"]["reason"])
+        # the higher frames are judged by their own staleness rule (5m: 30 min),
+        # never by a future-stamp rejection; the picture is built from them
+        self.assertEqual(by_tf["5m"]["status"], "ok")
+        self.assertNotIn("future", by_tf["5m"]["reason"] or "")
+        self.assertEqual(consensus["cross"]["picture"], "ALIGNED")
 
 
 if __name__ == "__main__":

@@ -64,7 +64,7 @@
     </div><div><a href="/api/gold/consensus" style="color:var(--blue)">JSON API</a></div>
   </div>
   <div class="card" style="margin-bottom:1.25rem"><div class="toolbar">
-    <div class="pills"><span class="note">Source: <span class="mono">{{ c.source_label }}</span></span><span class="note" id="consensus-refresh-countdown" aria-live="polite"></span></div>
+    <div class="pills"><span class="note">Source: <span class="mono">{{ c.source_label }}</span></span><span class="note">Timestamps: {{ c.time_basis }}</span><span class="note" id="consensus-refresh-countdown" aria-live="polite"></span></div>
     <div class="pills"><button type="button" class="button" id="consensus-pause" aria-pressed="false">Pause auto-refresh</button><a class="button" href="/gold/consensus?refresh=1">Refresh screen now</a><a class="button" href="/gold?tf=5m">Open Gold Price tab</a></div>
   </div></div>
   <script>
