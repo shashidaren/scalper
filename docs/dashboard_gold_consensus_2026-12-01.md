@@ -159,6 +159,38 @@ synthesises a read-only, closed-candle Gold (XAUUSD) setup card with explicit
 Still strictly viewer-only: it places no orders, reads no account/positions, and
 feeds no strategy or `TRADING_MODE` setting.
 
+### 3-Beep Away-From-Desk Browser Notification (`templates/_gold_consensus_alerts.js.html`)
+
+Inside `#consensus-trade-setup` at the top of `/gold/consensus`, an opt-in
+**Consensus Setup Alert & 3-Beep Sound Bar** (`#consensus-alerts`) supports
+monitoring from away from the desk:
+
+* **Controls & Persistence (`scalper_gold_consensus_alerts_v1` in `localStorage`)**:
+  `Alerts: ON (3 Beeps)` / `Alerts: OFF`, `Sound: ON` / `Sound: Muted`,
+  `Volume` slider (default `85%`), **Test 3 Beeps** button (unlocks Web Audio
+  `AudioContext` under browser autoplay policy and previews the chime),
+  optional desktop `Notify: ON/OFF` (`Notification` API), `Check Now`, and
+  trigger checkboxes (`3 beeps on A+ SETUP READY` [default ON],
+  `3 beeps on STALKING`, and `Repeat every 5m close while A+ stays active`).
+* **3-Beep Web Audio Pattern (`playThreeBeeps`)**: schedules **3 crisp,
+  sequentially spaced triangle-wave beeps** (`0.20 s` tone, `0.34 s` step) —
+  ascending `[784, 880, 1046.5] Hz` for `BUY` and descending `[988, 880, 740] Hz`
+  for `SELL` — deduplicated per `(status_code, side, anchor_closed_at)` so a
+  single 5m candle never spams repeated 30-second polls.
+* **Preserving Unlocked Audio While Away From Desk**: browsers suspend or
+  destroy `AudioContext` on full-page navigation/reload. Turning **Alerts: ON**
+  automatically pauses `/gold/consensus`'s 60-second full-page reload
+  (`window.__goldConsensusRefreshCtrl.pause()`) and polls `/api/gold/consensus`
+  every 30 seconds (`cache: 'no-store'`), updating the `#consensus-trade-setup`
+  headline, Entry/SL/TP1–TP3 cards, ladder, 6-gate checklist, countdown timers,
+  and header timestamp in place without losing speaker audio. Turning
+  **Alerts: OFF** resumes standard 60-second page refresh.
+* **Hermetic Verification**: `node tools/check_gold_consensus_alerts.js`
+  verifies the 3-beep oscillator count/spacing, autoplay unlock, full-page
+  refresh pause/resume, A+ BUY/SELL transitions, per-anchor deduplication,
+  optional 5m repeat mode, mute, and fail-closed behaviour when MT5 data is
+  unavailable.
+
 ## Read-only and safety boundaries
 
 No order call, strategy gate, engine input, account/position read, MT5
