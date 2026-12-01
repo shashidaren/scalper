@@ -258,7 +258,8 @@ Fail the gate when net ≤ 0, PF < 1.2, n < 60, or g ≤ c. A pass is a document
 mt5env/bin/python tools/smoke_test.py        # the deploy gate: everything below
 python3 tests/test_spread_gate.py
 python3 tests/test_risk_sizer.py
-python3 tests/test_gold_view.py              # /gold feed: GC=F + query2 fallback, faked network
+python3 tests/test_gold_view.py              # Gold analytics + mocked Yahoo/MT5 feeds; no live requests
+python3 tests/test_gold_route.py              # routes + mocked read-only MT5 bridge; no live requests
 python3 tests/test_paper_guards.py
 python3 tests/test_repair_phantom_ledger.py
 python3 btc/preflight_test.py
@@ -292,63 +293,49 @@ failure — it means the data window rolled. Re-pin **only** after confirming th
 new number is explained, and add a STATUS changelog row; re-pinning to clear a
 red light hides the drift it exists to catch.
 
-## `/gold` feed troubleshooting
+## `/gold` MT5 candle feed (active)
 
-The Gold Price tab reads **`GC=F`** (COMEX gold futures) from Yahoo Finance and
-a clearly labelled public spot quote (`api.gold-api.com`). It is a reference
-only — never XM's bid/ask, never an execution feed.
+The active `/gold` and `/api/gold` route reads MT5 broker candles for
+`config.SYMBOL` (currently `GOLD`) through the existing RPyC bridge. Native
+M1/M5/M15/H1/D1 histories drive charts and analytics; 2m/3m/4m derive from M1,
+and 4h derives from H1. No Yahoo/GC=F candle, public XAU quote, local fixture,
+or alternate symbol is substituted if MT5 is unavailable. The route fails
+closed and identifies the configured symbol/source.
 
-- **`XAUUSD=X` is retired.** Yahoo answers HTTP 404 for that symbol; requesting
-  it again is what broke the tab on 2026-11-30. The page and `/api/gold` publish
-  it as `retired_symbols`.
-- **Check the live feed without opening a browser:**
+The adapter uses `symbol_info()` and `copy_rates_from_pos()` only. It does not
+call MT5 `initialize`, `symbol_select`, `shutdown`, account/position methods or
+any order API; it only closes its own RPyC client socket. No trade settings or
+`TRADING_MODE` are changed. Candle closes are historical OHLC values, not a
+current executable bid/ask or guaranteed fill.
 
-  ```bash
-  python3 - <<'PY'
-  import gold_view
-  v = gold_view.build(tf="1h", refresh=True)
-  print("available:", v["available"], "| symbol:", v["symbol"])
-  print("failed:", [(f["tf"], f["error"][:90]) for f in v["failed"]])
-  print("spot proxy:", (v["spot_proxy"] or {}).get("price"), (v["spot_proxy"] or {}).get("provider"))
-  PY
-  ```
+**Verify a live response only on the MT5-connected box** (where the configured
+RPyC bridge is reachable). This checkout has no live-terminal verification:
 
-- **`available: False` is the honest offline state**, not a bug to paper over:
-  both Yahoo hosts were tried and both errors are printed. The view never
-  invents a price or a direction. Fix the box's egress; do not add a made-up
-  fallback number.
-- **`GC=F` has exchange hours and contract rolls.** Expect missing weekend /
-  holiday bars and occasional gaps at rollover; the 4h series is resampled from
-  1h UTC buckets, not an exchange-printed 4h bar.
-- **1m / 2m / 3m / 4m.** `1m` is Yahoo's only sub-5m gold interval; `2m/3m/4m`
-  are aggregated from it in UTC buckets. The tab withholds 1m–4m (and says why
-  in `minute.feed_error` / `failed[]`) unless the 1m feed passes every check —
-  bar count, 1-minute alignment, no duplicates, a sane clock, and close
-  agreement with the provider's 5m feed. Inspect it with:
+```bash
+curl --fail --silent --show-error \
+  'http://127.0.0.1:8088/api/gold?tf=5m&refresh=1' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); print("source:", d.get("source_mode"), d.get("source_label")); print("symbol:", d.get("symbol")); print("available:", d.get("available")); print("failed:", d.get("failed"))'
+```
 
-  ```bash
-  python3 - <<'PY'
-  import gold_view
-  v = gold_view.build(tf="2m", refresh=True)
-  m = v["minute"]
-  print("feed ok:", m["feed_ok"], "| error:", m["feed_error"])
-  print("checks:", m["feed_check"])
-  print("stale:", m["stale"], "| last 1m:", m["last_bar_time"], "| age:", m["age_minutes"], "min")
-  print("incomplete:", {k: bool(s["flag"]) for k, s in m["incomplete"].items()})
-  print("notices:", [(n["label"], n["observed"]) for n in v["volatility_notices"]["notices"]])
-  PY
-  ```
+Expected source is `mt5`, expected symbol is the current configured Gold symbol,
+and `available` should be true when sufficient broker history is loaded. If
+not, inspect `failed[]` and the dashboard service/bridge reachability; do not
+change the symbol, enable order behavior, or add a public-price fallback just
+to populate the chart. In `/api/gold`, prefer `rows[].candle_close` and inspect
+`rows[].price_basis` plus `rows[].source_description` for provenance. The
+standalone default `gold_view.build()` is retained as an isolated Yahoo
+`GC=F` diagnostic and is **not** the active dashboard route.
 
-  `feed ok: False` is a refusal, not a bug to paper over: do not relax
-  `MIN_1M_*` / `CROSS_CHECK_MAX_PCT` in `gold_view.py` to make a page look
-  complete. A `stale: True` block at a weekend or around 22:00–23:00 UTC is the
-  COMEX session, not a fault.
-- **Offline replay** is `data/gold_view/{XAUUSD,gold,<tf>}.csv` (or
-  `<tf>.csv`). A local file wins over the live feed and carries no live spot
-  overlay.
-- **A deploy of `gold_view.py` restarts both dashboards only** — never
-  `scalper-bot` or `scalper-btc-bot` (asserted in `tests/test_deploy_services.sh`
-  and `tests/test_autosync.sh`).
+### Historical Yahoo behavior (not the active `/gold` source)
+
+The pre-2026-12-01 dashboard used Yahoo Finance `GC=F` plus an optional public
+spot reference. That path remains only as `gold_view.build()`'s default
+diagnostic/test transport; running it with live fetching enabled does **not**
+check the active broker chart. The active route injects the configured MT5 feed
+and will not fall back to Yahoo, spot or local fixtures. For the historical
+feed fix and Yahoo-specific source semantics, see
+[`docs/dashboard_gold_price_2026-11-30.md`](docs/dashboard_gold_price_2026-11-30.md)
+and [`docs/dashboard_gold_chart_integrity_2026-12-01.md`](docs/dashboard_gold_chart_integrity_2026-12-01.md).
 
 ## Ledger integrity
 

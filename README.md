@@ -22,28 +22,63 @@ exactly that command and nothing outside the phase it names.
 
 ## Gold manual reference guide
 
-The `/gold` dashboard and `/api/gold` include `manual_5m`: hypothetical BUY
-and SELL entry, stop and target scenarios using the latest **unmodified GC=F
-futures** 5m close and ATR(14). It is not the Gold engine strategy or a trade
-signal. A missing, stale (over 15 minutes), or insufficient feed and zero ATR
-make the guide unavailable. The latest candle may be incomplete. Futures levels
-are not XM Gold CFD prices: never copy them into a broker order. Verify broker
-quotes, spread, contract specifications and risk independently; practise on demo.
-No execution, sizing, or engine state is changed. Check the guide with
-`python3 tools/check_gold_manual_guide.py`.
+The active `/gold` dashboard and `/api/gold` read OHLC candles from the
+configured MT5 broker symbol (`config.SYMBOL`, currently `GOLD`) through a
+read-only RPyC adapter. They do not fall back to Yahoo, the public XAU quote, or
+another symbol. Native M1/M5/M15/H1/D1 rates feed the charts; 2m/3m/4m are
+aggregated from broker M1 candles, and 4h is resampled from H1. If the bridge or
+history is unavailable, the route fails closed without inventing prices.
 
-The Gold tab also offers a blank-by-default manual broker-input risk preview;
-it does not convert futures levels or assume a gold contract size or spread.
+`manual_5m` contains hypothetical BUY and SELL reference scenarios based on the
+same unmodified broker 5m close and ATR(14). It is not the Gold engine strategy,
+a quote, or a trade signal. Stale/insufficient data and zero ATR make the guide
+unavailable; the newest candle may still be forming. The dashboard makes candle
+history requests only: it does not initialize/shut down MT5, read positions or
+account state, submit orders, or change `TRADING_MODE` or execution settings.
+Verify bid/ask, spread, contract specifications and risk independently. Check
+the guide with `python3 tools/check_gold_manual_guide.py`.
 
-The same 5m pattern playbook and browser alerts used for BTC are also available
-on `/gold`, applied to gold futures with the BTC spread and sizing assumptions
-removed. These rules are unvalidated on gold and the alerts are not broker
-execution signals. For setup, limitations and checks, see
-[`docs/dashboard_gold_5m_alerts_2026-11-30.md`](docs/dashboard_gold_5m_alerts_2026-11-30.md).
+The Gold tab's blank-by-default manual broker-input risk preview does not import
+chart values or assume a contract size or spread. The 5m pattern playbook and
+browser alerts remain unvalidated display-only heuristics; they are not broker
+execution signals. For source details and limits, see
+[`docs/dashboard_gold_mt5_readonly_2026-12-01.md`](docs/dashboard_gold_mt5_readonly_2026-12-01.md).
 
 ## Changelog
 
-### 2026-11-30 – `/gold` minute candles (1m/2m/3m/4m), source & state labels, read-only notices
+### 2026-12-01 – `/gold` uses configured-symbol MT5 candles (read-only)
+
+- The active dashboard context now reads native M1/M5/M15/H1/D1 OHLC history
+  for `config.SYMBOL` (currently `GOLD`) through the existing RPyC bridge.
+  Derived 2m/3m/4m/4h bars keep the same broker candle source; source labels,
+  analytics, chart closes and manual references identify that symbol.
+- The MT5 route disables the unrelated public spot quote and never substitutes
+  Yahoo/GC=F or another instrument. Missing bridge/history fails closed. The
+  adapter calls `symbol_info` and `copy_rates_from_pos` (using `last_error`
+  only to explain an empty history response), closes its own RPyC socket, and
+  does not initialize/select/shut down MT5 or call account, position or order APIs.
+- Viewer-only. No order logic, strategy/risk settings, `TRADING_MODE` or live
+  execution details were changed. All broker responses are mocked in local
+  tests; no connected box or live rates were checked. Details:
+  [`docs/dashboard_gold_mt5_readonly_2026-12-01.md`](docs/dashboard_gold_mt5_readonly_2026-12-01.md).
+
+### 2026-12-01 – `/gold` chart values remain on the futures candle feed (historical)
+
+- Found that the public spot quote had been replacing the newest 5m candle
+  close. This mixed XAU spot with COMEX `GC=F` bars and could skew the 5m chart,
+  indicators and rolling values. The quote is now shown separately; chart
+  polylines, OHLC tables, indicators and rolling windows use unmodified `GC=F`
+  candles across every timeframe.
+- The selected close and matrix use `futures_price` when available. `/api/gold`
+  retains the legacy `rows[].price` field (which can carry the separate quote
+  on the preferred intraday row) and exposes `price_basis`; local fixtures use
+  `price` for their candle close. The public quote is not XM's live `GOLD` /
+  `XAUUSD` CFD feed; this change does not
+  connect the viewer to MT5.
+- Viewer-only; no engine settings or trading behavior changed. Details and
+  offline verification limits: [`docs/dashboard_gold_chart_integrity_2026-12-01.md`](docs/dashboard_gold_chart_integrity_2026-12-01.md).
+
+### 2026-11-30 – `/gold` minute candles (historical Yahoo source, 1m/2m/3m/4m)
 
 - The Gold Price tab now shows **1m, 2m, 3m, 4m** alongside 5m / 15m / 1h / 4h /
   1D. `GC=F` serves **1m natively** (verified: `interval=1m`, `dataGranularity:
@@ -74,7 +109,7 @@ execution signals. For setup, limitations and checks, see
   `docs/dashboard_gold_minute_timeframes_2026-11-30.md`. No strategy parameter,
   `MAX_SPREAD_POINTS`, unit or `TRADING_MODE` touched; LIVE remains **NO-GO**.
 
-### 2026-11-30 – `/gold` Gold feed fixed (`GC=F`, query2 fallback, labelled proxy)
+### 2026-11-30 – `/gold` Yahoo feed repair (historical `GC=F` source)
 
 - The Gold Price tab failed closed with a Yahoo **HTTP 404** because the view
   asked for `XAUUSD=X`, which Yahoo no longer charts. It now reads **`GC=F`**

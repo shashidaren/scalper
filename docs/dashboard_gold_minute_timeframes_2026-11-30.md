@@ -1,11 +1,19 @@
 # Dashboard `/gold` — 1m / 2m / 3m / 4m candles (2026-11-30)
 
-The Gold Price tab tracked 5m / 15m / 1h / 4h / 1D. It now also shows **1m, 2m,
-3m and 4m**, derives the three aggregate intervals from a single verified
-1-minute feed, and labels the data source, incomplete candles, stale data and
-the difference between the **futures proxy** and **executable XM Gold CFD**
-prices on every surface. Read-only: no engine, strategy, parameter or
-`TRADING_MODE` change. LIVE remains **NO-GO**.
+> Historical source note: this document's Yahoo/`GC=F` provider details describe
+> the previous implementation. The active `/gold` route now uses configured
+> MT5 broker candles; see [`dashboard_gold_mt5_readonly_2026-12-01.md`](dashboard_gold_mt5_readonly_2026-12-01.md).
+
+This 2026-11-30 snapshot added **1m, 2m, 3m and 4m** to the then-active Gold
+Price tab, derives the three aggregate intervals from a single verified
+1-minute feed, and records the prior provider's source labels, incomplete/stale
+states, and **futures proxy** versus executable CFD distinction. The Yahoo/
+`GC=F` details below do not describe the active route. The current `/gold` page
+uses configured-symbol MT5 candles and retains validated M1 aggregation, stale
+and incomplete states; see
+[`dashboard_gold_mt5_readonly_2026-12-01.md`](dashboard_gold_mt5_readonly_2026-12-01.md).
+No engine, strategy, parameter or `TRADING_MODE` change. LIVE remains
+**NO-GO**.
 
 ## 1. Is there a Gold 1-minute feed? Yes — one, and it was verified
 
@@ -107,14 +115,16 @@ fired then would hide real data.
   futures print with exchange hours, a basis and rolls; XM's Gold CFD (XAUUSD on
   MT5) is a separate bid/ask with its own spread, swap and stops. Levels and %
   moves on the page are **not** executable XM prices.
-* `proxy_note`, `instrument_note`, `retired_symbols`, `spot_proxy` unchanged
-  (the public spot quote still only labels the newest 5m/15m close).
+* `proxy_note`, `instrument_note`, `retired_symbols`, `spot_proxy` remain
+  available. Since the 2026-12-01 chart-integrity correction, the public spot
+  quote is separate from the candle series and does not replace a 5m/15m close;
+  see [`dashboard_gold_chart_integrity_2026-12-01.md`](dashboard_gold_chart_integrity_2026-12-01.md).
 
 ## 5. Read-only volatility / rapid-move notices
 
 `gold_view.compute_volatility_notices()` is a pure function over the raw
-futures tape (the public spot overlay is applied *after* it, so the notices
-never see a synthetic close). Fixed, source-level thresholds:
+futures tape. The public spot quote stays separate from that tape, so the
+notices and all chart analytics use the original candles. Fixed, source-level thresholds:
 
 | Notice | Rule |
 |---|---|
@@ -129,14 +139,18 @@ and they change no engine behaviour — the page says so above and below the
 list, and `warnings_note` is in the JSON. With fewer than 20 5m bars, or no 5m
 feed at all, the result is `available: False` with the reason and zero notices.
 
-## 6. Read-only by construction (unchanged guarantees)
+## 6. Read-only boundaries (historical implementation and current route)
 
-* stdlib-only plus the shared pure-Python indicators in `btc_view`; no `config`,
-  `mt5_bridge`, `logger`, `paper`, `run`, `strategy`, `portfolio` import
-  (asserted by AST in `tests/test_gold_view.py`);
-* never reads `logs/`, `btc/logs/`, `plans/`, `data/GOLD_M*.csv` or research
-  CSVs; a full build in a probe directory writes **zero** files;
-* never opens MT5/RPyC and never changes a parameter, unit or `TRADING_MODE`;
+* `gold_view.py` remains stdlib-only plus the shared pure-Python indicators in
+  `btc_view`; it imports no `config`, `mt5_bridge`, `logger`, `paper`, `run`,
+  `strategy` or `portfolio` module. Its standalone default Yahoo diagnostic
+  does not open MT5/RPyC, read engine files, or write data (the AST/no-write
+  checks cover this module).
+* The active dashboard is different: `dashboard.py` injects a bounded,
+  read-only MT5/RPyC adapter for configured-symbol OHLC only. It does not
+  initialize/shut down MT5, read account/position state or submit orders, and
+  it does not change a parameter, unit or `TRADING_MODE`. See the current
+  [`dashboard_gold_mt5_readonly_2026-12-01.md`](dashboard_gold_mt5_readonly_2026-12-01.md).
 * `gold_view.py` and `templates/` stay viewer-only in `deploy.sh` and
   `tools/autosync.sh`: a deploy restarts both dashboards, neither book.
 
@@ -164,6 +178,6 @@ nothing is written under `LOG_DIR`.
 
 No strategy parameter, `MAX_SPREAD_POINTS`, `TRADING_MODE`, service unit,
 `plans/gold.json` phase or `plans/btc.json` phase was touched. The 5m manual
-guide (`manual_5m`) keeps using the unmodified 5m futures candles and its
-existing fail-closed rules. LIVE remains **NO-GO**; nothing here is evidence
-toward it.
+guide (`manual_5m`) retains its fail-closed rules; the active route now feeds it
+configured-symbol MT5 candles rather than futures candles. LIVE remains
+**NO-GO**; nothing here is evidence toward it.
