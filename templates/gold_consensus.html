@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ title }} — Gold Consensus</title>
+  <noscript><meta http-equiv="refresh" content="60; url=/gold/consensus" /></noscript>
+  {% include "_style.html" %}
+  <style>
+    .toolbar,.pills {display:flex;flex-wrap:wrap;gap:.65rem;align-items:center;justify-content:space-between}
+    .pills {justify-content:flex-start}
+    .button {color:#93c5fd;background:rgba(59,130,246,.2);border:1px solid rgba(59,130,246,.45);font-size:.82rem;padding:.32rem .8rem;border-radius:999px;cursor:pointer}
+    .mono {font-family:ui-monospace,monospace}
+    .dir-badge {display:inline-block;padding:.16rem .55rem;border-radius:999px;font-size:.72rem;font-weight:700;white-space:nowrap}
+    .dir-badge.up-strong {background:rgba(34,197,94,.25);color:var(--green)}.dir-badge.up {background:rgba(34,197,94,.14);color:#86efac}
+    .dir-badge.flat {background:rgba(234,179,8,.16);color:var(--yellow)}.dir-badge.down {background:rgba(239,68,68,.14);color:#fca5a5}.dir-badge.down-strong {background:rgba(239,68,68,.25);color:var(--red)}
+    .dir-badge.muted {background:rgba(148,163,184,.14);color:var(--muted)}
+    .metric {display:flex;justify-content:space-between;gap:.75rem;font-size:.84rem;padding:.35rem 0;border-bottom:1px dashed rgba(51,65,85,.7)}
+    .metric:last-child {border:0}.metric .k,.note {color:var(--muted)}.metric .v {font-weight:600;text-align:right}
+    .note {font-size:.78rem;margin-top:.45rem}
+    .factor {display:flex;flex-direction:column;gap:.15rem;font-size:.82rem;padding:.4rem 0;border-bottom:1px dashed rgba(51,65,85,.65)}
+    .factor .head {display:flex;justify-content:space-between;gap:.75rem;align-items:center}
+    .factor .dot {display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:.45rem}.dot.bullish{background:var(--green)}.dot.bearish{background:var(--red)}.dot.neutral{background:var(--yellow)}.dot.insufficient{background:var(--muted)}
+    .table-wrap {overflow-x:auto}tr.focused-row{background:rgba(59,130,246,.1)}tr.fast-row{background:rgba(148,163,184,.06)}
+    .two-col {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:1rem}
+    .tf-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:1rem;margin-bottom:1.5rem}
+    .warning {border-color:rgba(234,179,8,.45)}
+    .headline {display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;margin-bottom:.5rem}
+    .headline .big {font-size:1.25rem;font-weight:700}
+    .rules li {margin:.3rem 0 .3rem 1.1rem;font-size:.84rem}
+    .pill-row {display:flex;flex-wrap:wrap;gap:.4rem;margin:.35rem 0}
+  </style>
+</head>
+<body>
+  {% include "_nav.html" %}
+  {% set c = consensus %}
+  <h1>{{ title }} — Gold Consensus</h1>
+  <p class="subtitle">Read-only, Gold-only consensus of <strong>closed</strong> candles for the configured MT5 broker symbol <span class="mono">{{ c.symbol }}</span> (<span class="mono">{{ c.config_key }}</span>) across 1m (fast timing), 5m (main context), 15m and 1h (higher-timeframe context) • Updated <span id="refreshed-at">{{ c.generated_at }}</span> • <span id="refresh-status">Auto-refresh every 60s</span></p>
+  <script>
+    (function () {
+      var REFRESH_MS = 60000, deadline = Date.now() + REFRESH_MS, paused = false;
+      var timer = setTimeout(reload, REFRESH_MS), ticker = setInterval(tick, 1000);
+      function reload() { if (!paused) window.location.assign("/gold/consensus"); }
+      function tick() {
+        var el = document.getElementById("consensus-refresh-countdown");
+        if (!el) return;
+        el.textContent = paused ? "" : "Next auto-refresh in " + Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) + "s";
+      }
+      function setStatus(text) { var el = document.getElementById("refresh-status"); if (el) el.textContent = text; }
+      window.__goldConsensusRefreshCtrl = {
+        pause: function () { paused = true; clearTimeout(timer); clearInterval(ticker); setStatus("Auto-refresh paused"); tick(); },
+        resume: function () { paused = false; deadline = Date.now() + REFRESH_MS; timer = setTimeout(reload, REFRESH_MS); ticker = setInterval(tick, 1000); setStatus("Auto-refresh every 60s"); tick(); },
+        refreshNow: function () { window.location.assign("/gold/consensus?refresh=1"); },
+        isPaused: function () { return paused; }
+      };
+      tick();
+    })();
+  </script>
+  <div class="portfolio-banner">
+    <div><div class="label">Gold Consensus • Read-only Analytics • Descriptive Only</div>
+      <div>Three evidence families — <strong>trend</strong>, <strong>momentum</strong> and <strong>price structure</strong> — each cast at most one vote per timeframe from {{ c.data_description }}. A directional outcome needs two independent families to agree; volatility and data quality add caution labels only.</div>
+      <div class="note"><strong>{{ c.disclaimer }}</strong></div>
+      <div class="note">{{ c.no_fallback_note }}</div>
+    </div><div><a href="/api/gold/consensus" style="color:var(--blue)">JSON API</a></div>
+  </div>
+  <div class="card" style="margin-bottom:1.25rem"><div class="toolbar">
+    <div class="pills"><span class="note">Source: <span class="mono">{{ c.source_label }}</span></span><span class="note" id="consensus-refresh-countdown" aria-live="polite"></span></div>
+    <div class="pills"><button type="button" class="button" id="consensus-pause" aria-pressed="false">Pause auto-refresh</button><a class="button" href="/gold/consensus?refresh=1">Refresh screen now</a><a class="button" href="/gold?tf=5m">Open Gold Price tab</a></div>
+  </div></div>
+  <script>
+    (function () {
+      var btn = document.getElementById("consensus-pause");
+      if (!btn || !window.__goldConsensusRefreshCtrl) return;
+      btn.onclick = function () {
+        var ctrl = window.__goldConsensusRefreshCtrl;
+        if (ctrl.isPaused()) { ctrl.resume(); btn.textContent = "Pause auto-refresh"; btn.setAttribute("aria-pressed", "false"); }
+        else { ctrl.pause(); btn.textContent = "Resume auto-refresh"; btn.setAttribute("aria-pressed", "true"); }
+      };
+    })();
+  </script>
+
+  {% if not c.available %}
+  <div class="portfolio-banner warning" id="consensus-unavailable"><div><div class="label">No vote taken — fail closed</div>
+    <div><strong>{{ c.headline.label }}.</strong> {{ c.reason or "No timeframe has enough definitely closed, verified candle history." }} {% for row in c.results %}{% if row.error %}<span class="mono">{{ row.label }}: {{ row.error }}</span>{% if not loop.last %} · {% endif %}{% endif %}{% endfor %}</div>
+    <div class="note">No Yahoo feed, public spot quote, local fixture or alternate symbol is substituted to fill this page. Nothing here is a price or a direction.</div>
+  </div></div>
+  {% endif %}
+
+  {# ---- headline: the cross-timeframe picture ---------------------------- #}
+  <h2 class="section-title">Cross-Timeframe Picture</h2>
+  <div class="card" style="margin-bottom:1.5rem" id="consensus-headline">
+    {% set x = c.cross %}
+    <div class="headline">
+      <span class="dir-badge {{ 'up-strong' if x.direction == 'bullish' and x.picture == 'ALIGNED' else 'down-strong' if x.direction == 'bearish' and x.picture == 'ALIGNED' else 'down' if x.picture == 'CONFLICT' else 'flat' if x.picture in ['SINGLE TIMEFRAME', 'NO DIRECTION'] else 'muted' }}">{{ x.picture }}</span>
+      <span class="big">{{ x.headline }}</span>
+      {% if x.direction %}<span class="dir-badge {{ 'up' if x.direction == 'bullish' else 'down' }}">5m {{ x.direction }}</span>{% endif %}
+    </div>
+    <p>{{ x.description }}</p>
+    <div class="metric"><span class="k">Main context ({{ x.primary_label }})</span><span class="v">{{ x.primary_outcome }}{% if x.primary_reason %} <span class="note">— {{ x.primary_reason }}</span>{% endif %}</span></div>
+    {% for h in x.higher %}<div class="metric"><span class="k">{{ h.label }} ({{ h.role }})</span><span class="v">{{ h.outcome }} <span class="dir-badge {{ 'up' if h.relation == 'agrees' else 'down' if h.relation == 'conflicts' else 'flat' if h.relation == 'neutral' else 'muted' }}">{{ h.relation }} with 5m</span></span></div>{% endfor %}
+    <div class="metric"><span class="k">{{ x.fast.label }} ({{ x.fast.role }})</span><span class="v">{{ x.fast.outcome }} <span class="dir-badge {{ 'up' if x.fast.relation == 'agrees' else 'down' if x.fast.relation == 'conflicts' else 'flat' if x.fast.relation == 'neutral' else 'muted' }}">{{ x.fast.relation }} with 5m</span> <span class="note">— never overrides 5m/15m/1h</span></span></div>
+    <div class="note"><strong>Descriptive count:</strong> {{ x.count_note }}</div>
+    <div class="note">{{ x.note }}</div>
+  </div>
+
+  {# ---- per-timeframe summary table -------------------------------------- #}
+  <h2 class="section-title">Per-Timeframe Outcomes</h2>
+  <div class="card" style="margin-bottom:1.5rem"><div class="table-wrap"><table>
+    <thead><tr><th>TF</th><th>Role</th><th>Outcome</th><th>Votes (bull / bear / none / abstain)</th><th>Families</th><th>Last closed candle (UTC)</th><th>Close</th><th>Candle state</th><th>Reason</th></tr></thead>
+    <tbody>{% for r in c.results %}<tr class="log-row {% if r.tf == '5m' %}focused-row{% elif r.tf == '1m' %}fast-row{% endif %}">
+      <td><strong>{{ r.label }}</strong></td>
+      <td class="note">{{ r.role }}</td>
+      <td><span class="dir-badge {{ 'up-strong' if r.outcome == 'BULLISH' else 'down-strong' if r.outcome == 'BEARISH' else 'flat' if r.outcome != 'INSUFFICIENT DATA' else 'muted' }}">{{ r.outcome }}</span></td>
+      <td class="mono">{{ r.votes.bullish }} / {{ r.votes.bearish }} / {{ r.votes.neutral }} / {{ r.votes.insufficient }}</td>
+      <td class="note">{% for f in r.families %}{{ f.label }}: {{ f.vote }}{% if not loop.last %} · {% endif %}{% endfor %}</td>
+      <td class="mono">{{ r.candles.last_closed_time if r.candles else '—' }}</td>
+      <td class="mono">{{ r.candles.last_closed_close|usd if r.candles and r.candles.last_closed_close is not none else '—' }}</td>
+      <td>{% if r.status == 'ok' %}<span class="dir-badge up">{{ r.candles.closed }} closed</span>{% if r.candles.forming %} <span class="dir-badge flat" title="The newest candle is still forming and is excluded from every vote">forming excluded</span>{% endif %}{% if r.candles.invalid %} <span class="dir-badge down">{{ r.candles.invalid }} invalid excluded</span>{% endif %}{% elif r.status == 'stale' %}<span class="dir-badge down">Stale</span>{% elif r.status == 'unavailable' %}<span class="dir-badge muted">Unavailable</span>{% else %}<span class="dir-badge muted">{{ r.status }}</span>{% endif %}</td>
+      <td class="note">{{ r.reason }}</td>
+    </tr>{% endfor %}</tbody></table></div>
+    <p class="note">Each family contributes at most one vote per timeframe; the vote columns count families, not indicators. "Abstain" means the family lacked enough closed candles. 1m is shown for fast timing only and is never summed with 5m/15m/1h.</p>
+  </div>
+
+  {# ---- per-timeframe detail --------------------------------------------- #}
+  <h2 class="section-title">Family Detail — Individual Votes and Reasons</h2>
+  <div class="tf-grid">
+    {% for r in c.results %}
+    <div class="card" id="consensus-tf-{{ r.tf }}">
+      <h2>{{ r.label }} • {{ r.role }} • <span class="dir-badge {{ 'up-strong' if r.outcome == 'BULLISH' else 'down-strong' if r.outcome == 'BEARISH' else 'flat' if r.outcome != 'INSUFFICIENT DATA' else 'muted' }}">{{ r.outcome }}</span></h2>
+      <p class="note"><strong>{{ r.reason }}</strong></p>
+      {% if r.candles %}
+      <div class="metric"><span class="k">Closed candles used</span><span class="v mono">{{ r.candles.closed }} of {{ r.candles.total }} (grace {{ r.candles.closed_grace_seconds }}s)</span></div>
+      <div class="metric"><span class="k">Newest closed candle</span><span class="v mono">{{ r.candles.last_closed_time }} → {{ r.candles.last_closed_closes_at }} UTC • {{ r.candles.last_closed_close|usd }}</span></div>
+      <div class="metric"><span class="k">Forming (excluded)</span><span class="v">{% if r.candles.forming_bar %}<span class="mono">{{ r.candles.forming_bar.time }} UTC, close so far {{ r.candles.forming_bar.close|usd }}</span>{% else %}none{% endif %}</span></div>
+      <div class="metric"><span class="k">Stale after</span><span class="v mono">{{ r.candles.stale_after_seconds // 60 }} min{% if r.candles.age_seconds is not none %} • age {{ r.candles.age_seconds }}s{% endif %}</span></div>
+      {% if r.candles.invalid or r.candles.future or r.candles.gaps %}<div class="metric"><span class="k">Excluded</span><span class="v mono">{{ r.candles.invalid }} invalid • {{ r.candles.future }} future-dated • {{ r.candles.gaps }} gaps</span></div>{% endif %}
+      {% endif %}
+      {% if r.feed_check %}<div class="note">M1 verification (reused from the Gold page): <span class="mono">{{ r.feed_check }}</span></div>{% endif %}
+      {% for f in r.families %}
+      <div class="factor"><div class="head"><span><span class="dot {{ f.vote }}"></span><strong>{{ f.label }}</strong> <span class="note">(weight {{ f.weight|round(1) }})</span></span><span class="dir-badge {{ 'up' if f.vote == 'bullish' else 'down' if f.vote == 'bearish' else 'flat' if f.vote == 'neutral' else 'muted' }}">{{ f.vote }}</span></div>
+        <div class="note">{{ f.reason }}</div>
+        {% for ch in f.checks %}<div class="note mono" style="margin-left:1rem">• {{ ch.label }}: {{ ch.state }} — {{ ch.detail }}</div>{% endfor %}
+      </div>
+      {% endfor %}
+      <div class="note">{{ r.source or c.source_label }}</div>
+    </div>
+    {% endfor %}
+  </div>
+
+  {# ---- cautions ---------------------------------------------------------- #}
+  <h2 class="section-title">Caution Labels — Volatility &amp; Data Quality (never a vote)</h2>
+  <div class="card" style="margin-bottom:1.5rem" id="consensus-cautions">
+    <p class="note">These labels describe volatility or the state of the data. They cannot add or remove a bullish or bearish vote.</p>
+    {% if c.cautions %}{% for n in c.cautions %}<div class="metric"><span class="k"><span class="dir-badge {{ 'flat' if n.kind == 'volatility' else 'down' }}">{{ n.label }}</span></span><span class="v note" style="text-align:right;max-width:60%">{{ n.detail }}</span></div>{% endfor %}{% else %}<p class="note">No caution label applies.</p>{% endif %}
+  </div>
+
+  {# ---- rules ------------------------------------------------------------- #}
+  <h2 class="section-title">How the Consensus Is Formed</h2>
+  <div class="two-col" style="margin-bottom:1.5rem">
+    <div class="card"><h2>Evidence families (equal weights)</h2>
+      <div class="table-wrap"><table><thead><tr><th>Family</th><th>Weight</th><th>Indicators</th><th>Rule</th></tr></thead><tbody>
+      {% for f in c.families %}<tr><td><strong>{{ f.label }}</strong></td><td class="mono">{{ f.weight|round(1) }}</td><td class="note">{% for i in f.indicators %}{{ i }}{% if not loop.last %}; {% endif %}{% endfor %}</td><td class="note">{{ f.rule }}</td></tr>{% endfor %}
+      </tbody></table></div>
+      <p class="note">{{ c.weights_note }}</p>
+    </div>
+    <div class="card"><h2>Rules</h2><ul class="rules">{% for rule in c.rules %}<li>{{ rule }}</li>{% endfor %}</ul><p class="note">{{ c.timeframe_note }}</p></div>
+  </div>
+  <div class="card" style="margin-bottom:1.5rem"><h2>Timeframes and data states</h2>
+    <div class="table-wrap"><table><thead><tr><th>TF</th><th>Role</th><th>Candle length</th><th>Stale after</th></tr></thead><tbody>
+    {% for t in c.timeframes %}<tr><td><strong>{{ t.label }}</strong></td><td class="note">{{ t.role }}</td><td class="mono">{{ t.bar_seconds }}s</td><td class="mono">{{ t.stale_after_seconds // 60 }} min</td></tr>{% endfor %}
+    </tbody></table></div>
+    <p class="note">A candle is "definitely closed" once its window has ended plus a 5 s grace. Forming, stale, invalid, future-dated or insufficient data is labelled as such and gets no vote; nothing is interpolated. The 1m vote exists only when the Gold Price tab's M1 verification passed on the same build.</p>
+  </div>
+  <footer>{{ title }} — Gold Consensus (read-only, descriptive) • <a href="/gold?tf=5m" style="color:var(--blue)">Gold Price</a> • <a href="/" style="color:var(--blue)">Overview</a> • <a href="/scalp" style="color:var(--blue)">Scalp</a> • <a href="/readiness" style="color:var(--blue)">Readiness</a> • <a href="/api/gold/consensus" style="color:var(--blue)">JSON</a></footer>
+</body>
+</html>

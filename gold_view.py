@@ -1052,12 +1052,18 @@ def build(*, tf: str | None = None, refresh: bool = False,
           cache: BarCache | None = _CACHE, timeout: float = DEFAULT_TIMEOUT_SECONDS,
           fetcher=None, now: datetime | None = None,
           spot_cache: BarCache | None = _SPOT_CACHE,
-          spot_fetcher=None, include_spot_proxy: bool = True) -> dict:
+          spot_fetcher=None, include_spot_proxy: bool = True,
+          include_bars: bool = False) -> dict:
     """Build read-only Gold price and multi-timeframe analytics.
 
     An injected fetcher may expose ``source_mode`` and ``symbol`` attributes to
     select accurate per-source labels. The MT5 dashboard mode disables the
     unrelated public spot quote and never falls back to Yahoo or another symbol.
+
+    ``include_bars`` (default off) additionally returns the rendered candle
+    series as ``bars_by_tf`` so a sibling read-only view — the Gold Consensus
+    tab — can evaluate closed candles from the *same* fetch/cache instead of
+    opening a second feed path. It never changes what is fetched or rendered.
     """
     tf_key = normalize_tf(tf)
     source_mode = str(getattr(fetcher, "source_mode", "yahoo") or "yahoo").lower()
@@ -1314,4 +1320,7 @@ def build(*, tf: str | None = None, refresh: bool = False,
         "sessions": _indicators.compute_sessions(bars_by_tf.get("1h") or []) if rows else [],
         "mtf": _indicators.summarize_mtf(rows, failed, name="Gold"),
         "generated_at": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        # Opt-in: the exact rendered series (annotated minute bars included), so a
+        # sibling viewer never needs its own fetch path. Not part of /api/gold.
+        **({"bars_by_tf": bars_by_tf} if include_bars else {}),
     }

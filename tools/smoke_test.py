@@ -40,10 +40,10 @@ SKIP_DIRS = {".git", ".venv", "venv", "mt5env", "logs", "data",
 ENGINE_MODULES = [
     "config", "logger", "strategy", "paper", "spread_gate", "risk_sizer",
     "portfolio", "live_ledger", "live_position", "risk_guard", "mt5_bridge", "run",
-    # Read-only projections behind the dashboard's SCALP, Gold Price and BTC
-    # Price tabs. Imported here so a syntax-OK module that cannot resolve its
-    # own imports still fails the gate.
-    "scalp_view", "btc_view", "gold_view",
+    # Read-only projections behind the dashboard's SCALP, Gold Price, Gold
+    # Consensus and BTC Price tabs. Imported here so a syntax-OK module that
+    # cannot resolve its own imports still fails the gate.
+    "scalp_view", "btc_view", "gold_view", "gold_consensus",
 ]
 
 # (label, argv-relative-to-root, modules that must be importable)
@@ -65,10 +65,15 @@ SCRIPTS = [
     # lost query2 host fallback or an unlabelled public price proxy fails the
     # gate without any network access.
     ("gold view", ["tests/test_gold_view.py"], []),
+    # Gold Consensus (/gold/consensus): closed-candle votes, family
+    # independence, cross-timeframe comparison, fail-closed states and the
+    # no-public-fallback rule. stdlib-only and clock-pinned, like the view suite.
+    ("gold consensus", ["tests/test_gold_consensus.py"], []),
     # Read-only /readiness, /gold and /btc routes: need the dashboard's own web
     # deps — the gate SKIPs (never fails) where fastapi/httpx are not installed.
     ("readiness", ["tests/test_readiness.py"], ["fastapi", "httpx"]),
     ("gold route", ["tests/test_gold_route.py"], ["fastapi", "httpx"]),
+    ("gold consensus route", ["tests/test_gold_consensus_route.py"], ["fastapi", "httpx", "rpyc"]),
     ("btc route", ["tests/test_btc_route.py"], ["fastapi", "httpx"]),
     # plans/gold.json + plans/btc.json are the machine-readable roadmaps behind
     # "follow execution plan <book>". A rotted plan must fail the deploy gate,
