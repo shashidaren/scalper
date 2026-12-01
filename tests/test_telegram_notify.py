@@ -33,6 +33,7 @@ import fcntl
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import urllib.error
@@ -158,6 +159,14 @@ def make_context(setup):
 
 # --------------------------------------------------------------------------- #
 def main() -> int:
+    # Hermetic: autosync's unit loads .env (EnvironmentFile), so the box's REAL
+    # TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID are exported into the gate's
+    # environment. The tool is right to prefer the process env; the suite must
+    # never see those values, or "--status / --test with an absent env file ⇒
+    # not configured" would fail only under autosync (2026-12-01 19:30 UTC:
+    # 181/183 → rollback). Remove them for the whole run.
+    for key in [k for k in os.environ if k.startswith("TELEGRAM_")]:
+        os.environ.pop(key, None)
     tmp = Path(tempfile.mkdtemp(prefix="tg_"))
 
     # --- 1. .env parsing (the user's quoted format) ---------------------- #
