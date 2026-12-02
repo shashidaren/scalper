@@ -357,6 +357,17 @@ agreeing or conflicting with the 5m context; 1m never overrides them. The page
 is descriptive: it is not a signal, a probability, a strategy gate or an engine
 input, and it never places or sizes an order.
 
+The **Volume & Stop-Run Context** block (and `volume_context` /
+`trade_setup.volume_timing` in the JSON) compares the last closed candle's
+volume with its prior 50 closed candles (spike = mean + 2 stdev, rolling, not
+time-of-day adjusted), locates it against the prior 20-bar channel
+(0.25×ATR tolerance), labels upthrusts / springs / breakouts / breakdowns, and
+localizes a 5m spike to the exact closed 1m bar. It is a label only: it adds no
+vote, gate, setup state or order, and broker tick volume is an activity proxy,
+not centralized futures volume. Treat a `Volume spike + upthrust` / `spring`
+line as a reason to wait for a closed reclaim/rejection, never as a direction.
+Details: `docs/dashboard_gold_volume_context_2026-12-02.md`.
+
 Fail-closed states to expect and **not** "fix" by changing the symbol, adding
 a public feed or relaxing a check:
 
@@ -373,7 +384,7 @@ checkout):
 
 ```bash
 curl --fail --silent --show-error 'http://127.0.0.1:8088/api/gold/consensus?refresh=1' \
-  | python3 -c 'import json,sys; d=json.load(sys.stdin); print("source:", d.get("source_mode"), d.get("symbol")); print("server_offset_seconds:", d.get("server_offset_seconds")); print("time_basis:", d.get("time_basis")); print("picture:", (d.get("cross") or {}).get("picture")); [print(r["tf"], r["status"], r["outcome"], r["votes"]) for r in d.get("results", [])]'
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); print("source:", d.get("source_mode"), d.get("symbol")); print("server_offset_seconds:", d.get("server_offset_seconds")); print("time_basis:", d.get("time_basis")); print("picture:", (d.get("cross") or {}).get("picture")); print("5m volume:", ((d.get("volume_context") or {}).get("timeframes", {}).get("5m", {}) or {}).get("headline")); [print(r["tf"], r["status"], r["outcome"], r["votes"]) for r in d.get("results", [])]'
 ```
 
 Expected: `source: mt5 GOLD`, `server_offset_seconds` = the broker's zone offset

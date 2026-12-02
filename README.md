@@ -66,6 +66,13 @@ evidence families — **trend, momentum, price structure** — on 1m (fast timin
   conflicting with the 5m context; 1m is fast timing and never overrides a
   higher timeframe. Any "n of m" figure is a descriptive count, not a
   probability or proof of edge.
+* **Volume / stop-run context.** The last closed candle's volume is compared
+  with its prior 50 closed candles (spike = mean + 2 stdev, rolling and not
+  time-of-day adjusted) and located against the prior 20-bar channel
+  (0.25×ATR tolerance). Upthrusts, springs, breakouts/breakdowns and an M5→M1
+  localization of the spike bar are **labels only** — they never add a vote, a
+  quality gate or an order. Broker tick volume is an activity proxy, not
+  centralized futures volume.
 
 **Broker server time is converted to UTC, never assumed.** MT5 stamps bars
 in the broker's *server* time (XM: GMT+2 winter / GMT+3 summer), not UTC. The
@@ -106,8 +113,10 @@ vote with its reason; `/api/gold/consensus` returns the same payload. It is
 offered only on the Gold instance (hidden and fail-closed on the BTC
 dashboard). It is **not** a trade signal, strategy gate or engine input: no
 order, sizing, account/position read, `TRADING_MODE` or execution setting is
-touched, and both books stay `FORWARD_TEST`. Design note:
-[`docs/dashboard_gold_consensus_2026-12-01.md`](docs/dashboard_gold_consensus_2026-12-01.md).
+touched, and both books stay `FORWARD_TEST`. Design notes:
+[`docs/dashboard_gold_consensus_2026-12-01.md`](docs/dashboard_gold_consensus_2026-12-01.md)
+and
+[`docs/dashboard_gold_volume_context_2026-12-02.md`](docs/dashboard_gold_volume_context_2026-12-02.md).
 Checks: `python3 tests/test_gold_consensus.py` (stdlib, pinned clock),
 `python3 tests/test_gold_consensus_route.py` (needs `fastapi`/`httpx`/`rpyc`)
 and `python3 tests/test_telegram_notify.py` (stdlib, fake Bot API).

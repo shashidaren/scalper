@@ -114,6 +114,7 @@
     </div>
     <p id="consensus-setup-wait-reason"><strong>Condition check:</strong> {{ s.wait_reason }}</p>
     <p class="note"><strong>Patience discipline:</strong> {{ s.patience_note }}</p>
+    {% if s.volume_timing %}<p class="note" id="consensus-setup-volume-timing"><strong>Volume timing (context only):</strong> {{ s.volume_timing.detail }}</p>{% endif %}
 
     <div class="consensus-alerts" id="consensus-alerts" style="border:1px solid var(--border);background:rgba(15,23,42,.55);border-radius:.55rem;padding:.75rem .9rem;margin:.8rem 0">
       <div class="pills">
@@ -287,6 +288,33 @@
     })();
   </script>
   <script>{% include "_gold_consensus_alerts.js.html" %}</script>
+
+  {# ---- volume / stop-run context (labels only) --------------------------- #}
+  {% set vc = c.volume_context %}
+  <h2 class="section-title">Volume &amp; Stop-Run Context (never a vote or gate)</h2>
+  <div class="card" style="margin-bottom:1.5rem" id="consensus-volume-context">
+    <p class="note">{{ vc.note }} {{ vc.source_note }}</p>
+    {% if vc.available %}
+      {% for tf in ('5m', '1m', '15m', '1h') %}
+        {% set v = vc.timeframes[tf] if vc.timeframes else none %}
+        {% if v %}
+        <div class="metric">
+          <span class="k">{{ v.label }} • <span class="dir-badge {{ 'down' if v.spike else 'flat' if v.available else 'muted' }}">{{ v.headline if v.available else v.status }}</span></span>
+          <span class="v note" style="text-align:right;max-width:62%">
+            {% if v.available %}
+              volume {{ v.last_volume }} vs {{ v.baseline_mean }} baseline (z={{ v.z }}{% if v.rvol is not none %}, {{ v.rvol }}×{% endif %})
+              {%- if v.channel_high is not none %} • prior {{ v.channel_bars }}-bar channel {{ v.channel_low|usd }}–{{ v.channel_high|usd }}{% endif %}
+              {%- if v.patterns %} • {{ v.patterns|join(', ') }}{% endif %}
+              {% if v.localization %}<br><span class="mono">M1 localization: {{ v.localization.detail }}</span>{% endif %}
+            {% else %}{{ v.reason }}{% endif %}
+          </span>
+        </div>
+        {% endif %}
+      {% endfor %}
+    {% else %}
+      <p class="note">{{ vc.reason or "No volume context is available." }}</p>
+    {% endif %}
+  </div>
 
   {# ---- headline: the cross-timeframe picture ---------------------------- #}
   <h2 class="section-title">Cross-Timeframe Picture</h2>
