@@ -500,6 +500,105 @@ def main() -> int:
           and yahoo["trade_setup"]["status"] == gc.SETUP_STATE_UNAVAILABLE
           and yahoo["trade_setup"]["primary"] is None)
 
+    print("volume / stop-run context: descriptive only, never a vote or gate")
+
+    def vol_tape(tf, closes, volumes, **kwargs):
+        bars = tape(tf, closes, **kwargs)
+        for bar, volume in zip(bars, volumes):
+            bar["volume"] = float(volume)
+        return bars
+
+    base_closes = [3600.0] * 60
+    base_volumes = [90.0 if i % 2 else 110.0 for i in range(59)] + [100.0]
+    normal_bars = vol_tape("5m", base_closes, base_volumes, forming=False)
+    normal_ctx = gc.volume_context_for("5m", normal_bars)
+    check("a flat volume baseline is not a spike",
+          normal_ctx["available"] and normal_ctx["status"] == "normal"
+          and normal_ctx["z"] == 0.0 and normal_ctx["rvol"] == 1.0
+          and normal_ctx["patterns"] == [] and not normal_ctx["spike"],
+          str(normal_ctx.get("headline")))
+    check("volume context fails closed on short or zero-volume series",
+          gc.volume_context_for("5m", normal_bars[:20])["status"] == "insufficient"
+          and gc.volume_context_for("5m", [dict(b, volume=0.0) for b in normal_bars])["available"] is False)
+
+    upthrust = [dict(b) for b in normal_bars]
+    upthrust[-1].update({"open": 3600.0, "high": 3601.5, "low": 3599.7,
+                         "close": 3600.1, "volume": 1000.0})
+    up_ctx = gc.volume_context_for("5m", upthrust)
+    check("a volume spike piercing the prior channel high and closing back below is an upthrust",
+          up_ctx["available"] and up_ctx["spike"] and up_ctx["pattern"] == "upthrust"
+          and up_ctx["at_swing_high"] and "stop run" in up_ctx["headline"]
+          and "adds no vote" in up_ctx["detail"], str(up_ctx.get("headline")))
+
+    spring = [dict(b) for b in normal_bars]
+    spring[-1].update({"open": 3600.0, "high": 3600.2, "low": 3598.5,
+                       "close": 3599.9, "volume": 1000.0})
+    spring_ctx = gc.volume_context_for("5m", spring)
+    check("a volume spike piercing the prior channel low and closing back above is a spring",
+          spring_ctx["spike"] and spring_ctx["pattern"] == "spring"
+          and spring_ctx["at_swing_low"] and "sell-stop run" in spring_ctx["headline"],
+          str(spring_ctx.get("headline")))
+
+    breakout = [dict(b) for b in normal_bars]
+    breakout[-1].update({"open": 3600.0, "high": 3601.3, "low": 3599.9,
+                         "close": 3601.0, "volume": 1000.0})
+    breakout_ctx = gc.volume_context_for("5m", breakout)
+    check("a volume-backed channel close is labelled breakout, not a stop-run",
+          breakout_ctx["spike"] and breakout_ctx["pattern"] == "breakout"
+          and "stop-run" not in breakout_ctx["headline"], str(breakout_ctx.get("headline")))
+
+    t5 = gc._parse_utc(upthrust[-1]["time"])
+    m1 = [{"time": gc._fmt_utc(t5.timestamp() + k * 60), "open": 3600.0,
+           "high": 3600.2, "low": 3599.9, "close": 3600.1, "volume": 10.0}
+          for k in range(5)]
+    m1[3]["volume"] = 500.0
+    localized = gc.build_volume_context(
+        {"5m": {"status": "ok"}, "1m": {"status": "ok"}},
+        {"5m": upthrust, "1m": m1})["timeframes"]["5m"]["localization"]
+    check("the 5m spike is localized to the exact 1m bar (M5 → M1 drill-down)",
+          localized is not None and localized["bars"] == 5
+          and localized["bar_time"] == gc._fmt_utc(t5.timestamp() + 180)
+          and localized["share_pct"] == 92.6, str(localized))
+    check("volume labels are separate from the volatility/data caution list",
+          all(item["kind"] == "volume" for item in gc.build_volume_context(
+              {"5m": {"status": "ok"}}, {"5m": upthrust})["labels"]))
+
+    shared = {
+        "1m": tape("1m", ramp(200), rng=0.5),
+        "5m": tape("5m", ramp(80), rng=0.5),
+        "15m": tape("15m", ramp(80), rng=0.5),
+        "1h": tape("1h", ramp(80), rng=0.5),
+    }
+    normal_set = {tf: [dict(b) for b in bars] for tf, bars in shared.items()}
+    spike_set = {tf: [dict(b) for b in bars] for tf, bars in shared.items()}
+    for bars in (normal_set["5m"], spike_set["5m"]):
+        for i, bar in enumerate(bars[:-1]):       # closed bars only; forming is last
+            bar["volume"] = 90.0 if i % 2 else 110.0
+    normal_set["5m"][-2]["volume"] = 100.0
+    spike_set["5m"][-2]["volume"] = 1000.0
+    p_normal = gc.from_bars(normal_set, symbol="GOLD", source_mode="mt5", now=NOW,
+                            minute_block=minute_ok)
+    p_spike = gc.from_bars(spike_set, symbol="GOLD", source_mode="mt5", now=NOW,
+                           minute_block=minute_ok)
+    signature = lambda p: [(r["tf"], r["outcome"], dict(r["votes"])) for r in p["results"]]
+    check("volume context never changes a vote, outcome, gate or setup level",
+          signature(p_normal) == signature(p_spike)
+          and p_normal["trade_setup"]["status"] == p_spike["trade_setup"]["status"]
+          and p_normal["trade_setup"]["gates_passed"] == p_spike["trade_setup"]["gates_passed"]
+          and (p_normal["trade_setup"]["primary"] or {}).get("entry")
+          == (p_spike["trade_setup"]["primary"] or {}).get("entry")
+          and (p_normal["trade_setup"]["primary"] or {}).get("stop_loss")
+          == (p_spike["trade_setup"]["primary"] or {}).get("stop_loss"))
+    check("the A+ card carries volume timing text without adding a seventh gate",
+          p_normal["volume_context"]["timeframes"]["5m"]["spike"] is False
+          and p_spike["volume_context"]["timeframes"]["5m"]["spike"] is True
+          and p_spike["trade_setup"]["gates_total"] == 6
+          and p_spike["trade_setup"]["volume_timing"] is not None
+          and "no gate or setup state changes" in p_spike["trade_setup"]["volume_timing"]["detail"])
+    check("the unavailable payload fails volume context closed too",
+          gc.build(None, now=NOW)["volume_context"]["available"] is False
+          and gc.build(None, now=NOW)["volume_context"]["timeframes"] == {})
+
     print("read-only / stdlib-only")
 
     def module_code(path):

@@ -105,6 +105,34 @@ VOL_LOOKBACK = 50
 VOL_EXPANDING_AT = 1.25          # same fixed thresholds as btc_view's regime label
 VOL_COMPRESSED_AT = 0.78
 
+# --- volume / stop-run context (descriptive only) ------------------------- #
+# Fixed, source-level rules. These describe the last closed candle's activity
+# and location; they never add/remove a vote, a quality gate or an order.
+VOLUME_LOOKBACK = 50             # prior closed candles for the volume baseline
+VOLUME_SPIKE_Z = 2.0             # volume > mean + 2 * population stdev
+VOLUME_CHANNEL_BARS = 20         # prior channel high/low (current bar excluded)
+VOLUME_LEVEL_TOLERANCE_ATR = 0.25
+VOLUME_MIN_CLOSED_BARS = VOLUME_LOOKBACK + 1
+VOLUME_RULE = (
+    f"Volume context: the last closed candle's volume is compared with the prior "
+    f"{VOLUME_LOOKBACK} closed candles (spike = mean + {VOLUME_SPIKE_Z:g} population "
+    f"stdev). The baseline is rolling, not time-of-day adjusted, so session opens "
+    f"can read as abnormal. Location is measured against the prior "
+    f"{VOLUME_CHANNEL_BARS}-bar channel with a {VOLUME_LEVEL_TOLERANCE_ATR:g}×ATR(14) "
+    f"tolerance. An upthrust (high above the prior channel high, close back below) or "
+    f"spring (low below the prior channel low, close back above) is a possible stop-run. "
+    f"Closed candles only; the forming candle is never used."
+)
+VOLUME_CONTEXT_NOTE = (
+    "Volume and stop-run observations are descriptive context only: they never "
+    "add or remove a vote, a quality gate, a setup state or an order."
+)
+VOLUME_SOURCE_NOTE = (
+    "Broker candle volume on spot/CFD feeds is a tick/quote-activity proxy, not "
+    "centralized futures contract volume; it is specific to this feed and must be "
+    "forward-tested before any rule is trusted."
+)
+
 FAMILY_RULES = {
     "trend": ("Close vs EMA(20), EMA(20) vs EMA(50) and the EMA(20) 5-candle slope "
               f"(flat inside ±{SLOPE_DEAD_BAND_ATR:g} × ATR). Two of three must agree "
@@ -544,6 +572,291 @@ def volatility_caution(tf: str, closed) -> dict | None:
                        f"{len(window)}-candle mean on {tf} — {detail}. "
                        f"Caution label only; it adds no vote."),
             "ratio": _r(ratio), "atr14": _r(current)}
+
+
+# --------------------------------------------------------------------------- #
+# volume / stop-run context — labels only, never a vote or gate
+# --------------------------------------------------------------------------- #
+def _volume_context_unavailable(tf: str, reason: str) -> dict:
+    return {
+        "tf": tf, "label": TF_LABELS[tf], "available": False,
+        "status": "unavailable", "reason": reason, "bars": 0,
+        "lookback": VOLUME_LOOKBACK, "channel_bars": VOLUME_CHANNEL_BARS,
+        "threshold_z": VOLUME_SPIKE_Z,
+        "tolerance_atr": VOLUME_LEVEL_TOLERANCE_ATR,
+        "spike": False, "patterns": [], "pattern": None,
+        "localization": None,
+        "source_note": VOLUME_SOURCE_NOTE,
+    }
+
+
+def volume_context_for(tf: str, closed) -> dict:
+    """Describe the last closed candle's volume and channel location.
+
+    The baseline uses the prior ``VOLUME_LOOKBACK`` closed candles only, the
+    channel uses the prior ``VOLUME_CHANNEL_BARS`` closed candles only, and the
+    current candle is the last definitely closed one. Nothing here is
+    predictive: it is a label for the A+ card and the JSON payload.
+    """
+    bars = list(closed or [])
+    base = {
+        "tf": tf, "label": TF_LABELS[tf], "available": False,
+        "status": "unavailable", "reason": None, "bars": len(bars),
+        "lookback": VOLUME_LOOKBACK, "channel_bars": VOLUME_CHANNEL_BARS,
+        "threshold_z": VOLUME_SPIKE_Z,
+        "tolerance_atr": VOLUME_LEVEL_TOLERANCE_ATR,
+        "spike": False, "patterns": [], "pattern": None,
+        "localization": None,
+        "source_note": VOLUME_SOURCE_NOTE,
+    }
+    if not bars:
+        return {**base, "reason": f"no definitely closed {tf} candles"}
+    if len(bars) < VOLUME_MIN_CLOSED_BARS:
+        return {**base, "status": "insufficient",
+                "reason": (f"needs ≥ {VOLUME_MIN_CLOSED_BARS} closed {tf} candles for a "
+                           f"{VOLUME_LOOKBACK}-bar volume baseline and a "
+                           f"{VOLUME_CHANNEL_BARS}-bar channel; {len(bars)} available")}
+    volumes = []
+    for bar in bars:
+        try:
+            value = float(bar.get("volume") or 0.0)
+        except (TypeError, ValueError):
+            value = 0.0
+        volumes.append(value if math.isfinite(value) and value > 0 else 0.0)
+    if not any(volumes):
+        return {**base, "reason": f"the {tf} candle series carries no volume on this feed"}
+
+    baseline = volumes[-VOLUME_LOOKBACK - 1:-1]
+    last_volume = volumes[-1]
+    mean = sum(baseline) / len(baseline)
+    stdev = math.sqrt(sum((v - mean) ** 2 for v in baseline) / len(baseline))
+    z = (last_volume - mean) / stdev if stdev > 0 else 0.0
+    rvol = last_volume / mean if mean > 0 else None
+
+    atr = _indicators.atr_series(bars, ATR_PERIOD)[-1]
+    if atr is None or atr <= 0:
+        return {**base, "status": "insufficient",
+                "reason": f"ATR(14) is undefined on the closed {tf} candles"}
+    channel = bars[-VOLUME_CHANNEL_BARS - 1:-1]
+    channel_high = max(float(b["high"]) for b in channel)
+    channel_low = min(float(b["low"]) for b in channel)
+    last = bars[-1]
+    high, low, close = float(last["high"]), float(last["low"]), float(last["close"])
+    tolerance = VOLUME_LEVEL_TOLERANCE_ATR * atr
+    at_high = high >= channel_high - tolerance
+    at_low = low <= channel_low + tolerance
+
+    patterns = []
+    if high > channel_high and close < channel_high:
+        patterns.append("upthrust")
+    if low < channel_low and close > channel_low:
+        patterns.append("spring")
+    if close > channel_high:
+        patterns.append("breakout")
+    if close < channel_low:
+        patterns.append("breakdown")
+    if at_high and at_low:
+        location = "both_extremes"
+    elif at_high:
+        location = "prior_swing_high"
+    elif at_low:
+        location = "prior_swing_low"
+    else:
+        location = "inside_range"
+
+    spike = z >= VOLUME_SPIKE_Z
+    status = "spike" if spike else ("elevated" if z >= 1.0 else "normal")
+    if spike and "upthrust" in patterns:
+        headline = "Volume spike + upthrust at the prior swing high — possible buy-stop run"
+    elif spike and "spring" in patterns:
+        headline = "Volume spike + spring at the prior swing low — possible sell-stop run"
+    elif spike and "breakout" in patterns:
+        headline = "Volume spike on a close above the prior channel high"
+    elif spike and "breakdown" in patterns:
+        headline = "Volume spike on a close below the prior channel low"
+    elif spike and at_high:
+        headline = "Volume spike at the prior swing high"
+    elif spike and at_low:
+        headline = "Volume spike at the prior swing low"
+    elif spike:
+        headline = "Volume spike inside the prior range"
+    elif "upthrust" in patterns:
+        headline = "Upthrust at the prior swing high on normal volume"
+    elif "spring" in patterns:
+        headline = "Spring at the prior swing low on normal volume"
+    else:
+        headline = "No abnormal volume on the last closed candle"
+
+    detail = (
+        f"{tf} closed volume {last_volume:g} vs the prior {VOLUME_LOOKBACK}-bar mean "
+        f"{mean:g} (z={z:+.1f}"
+        + (f", {rvol:.2f}×" if rvol is not None else "")
+        + f"); prior {VOLUME_CHANNEL_BARS}-bar channel {channel_low:.2f}–{channel_high:.2f}, "
+          f"ATR(14) {atr:.2f}; location {location.replace('_', ' ')}. "
+        + (f"Pattern: {', '.join(patterns)}. " if patterns
+           else "No channel break or reclaim pattern. ")
+        + "Context only — adds no vote and changes no gate."
+    )
+    return {
+        **base,
+        "available": True,
+        "status": status,
+        "reason": None,
+        "last_volume": _r(last_volume),
+        "baseline_mean": _r(mean),
+        "baseline_stdev": _r(stdev),
+        "z": _r(z),
+        "rvol": _r(rvol),
+        "atr14": _r(atr),
+        "channel_high": _r(channel_high),
+        "channel_low": _r(channel_low),
+        "distance_to_high_atr": _r((channel_high - close) / atr),
+        "distance_to_low_atr": _r((close - channel_low) / atr),
+        "at_swing_high": bool(at_high),
+        "at_swing_low": bool(at_low),
+        "location": location,
+        "patterns": patterns,
+        "pattern": patterns[0] if patterns else None,
+        "spike": bool(spike),
+        "headline": headline,
+        "detail": detail,
+    }
+
+
+def _m1_volume_localization(bar_5m, closed_1m) -> dict | None:
+    """Pinpoint the 1m bar carrying the most volume inside a 5m spike bar."""
+    start = _parse_utc((bar_5m or {}).get("time"))
+    if start is None:
+        return None
+    start_ts = start.timestamp()
+    end_ts = start_ts + BAR_SECONDS[PRIMARY_TF]
+    inside = []
+    for bar in closed_1m or []:
+        stamp = _parse_utc(bar.get("time"))
+        if stamp is None:
+            continue
+        ts = stamp.timestamp()
+        if not start_ts <= ts < end_ts:
+            continue
+        try:
+            volume = float(bar.get("volume") or 0.0)
+        except (TypeError, ValueError):
+            volume = 0.0
+        inside.append((ts, volume if math.isfinite(volume) and volume > 0 else 0.0))
+    total = sum(volume for _, volume in inside)
+    if not inside or total <= 0:
+        return None
+    peak_ts, peak_volume = max(inside, key=lambda item: item[1])
+    share = peak_volume / total * 100.0
+    return {
+        "bar_time": _fmt_utc(peak_ts),
+        "volume": _r(peak_volume),
+        "bars": len(inside),
+        "total_volume": _r(total),
+        "share_pct": _r(share, 1),
+        "detail": (f"the 5m spike is concentrated in the 1m bar at {_fmt_utc(peak_ts)} UTC "
+                   f"({share:.1f}% of the 5m volume across {len(inside)} closed 1m bars)"),
+    }
+
+
+def build_volume_context(by_tf: dict, closed_by_tf: dict) -> dict:
+    """Per-timeframe volume/stop-run labels from closed candles (no I/O)."""
+    contexts = {}
+    for tf in TF_ORDER:
+        row = by_tf.get(tf) or {}
+        closed = (closed_by_tf or {}).get(tf)
+        if row.get("status") == "ok" and closed:
+            contexts[tf] = volume_context_for(tf, closed)
+        else:
+            contexts[tf] = _volume_context_unavailable(
+                tf, row.get("reason") or f"no usable closed {tf} candles")
+            contexts[tf]["bars"] = len(closed or [])
+    primary = contexts[PRIMARY_TF]
+    if primary.get("available") and primary.get("spike"):
+        primary["localization"] = _m1_volume_localization(
+            (closed_by_tf.get(PRIMARY_TF) or [None])[-1],
+            (closed_by_tf or {}).get(FAST_TF) or [])
+    labels = [
+        {"kind": "volume", "tf": tf, "label": f"{tf}: {contexts[tf]['headline']}",
+         "detail": contexts[tf]["detail"]}
+        for tf in TF_ORDER
+        if contexts[tf].get("available")
+        and (contexts[tf].get("spike") or contexts[tf].get("patterns"))
+    ]
+    available = any(ctx.get("available") for ctx in contexts.values())
+    return {
+        "available": available,
+        "timeframes": contexts,
+        "primary_tf": PRIMARY_TF,
+        "labels": labels,
+        "rule": VOLUME_RULE,
+        "note": VOLUME_CONTEXT_NOTE,
+        "source_note": VOLUME_SOURCE_NOTE,
+        "reason": None if available else contexts[PRIMARY_TF].get("reason"),
+    }
+
+
+def _volume_timing(volume_context: dict | None, side: str | None) -> dict | None:
+    """Translate the 5m volume label into A+ timing text. Never a gate."""
+    ctx = ((volume_context or {}).get("timeframes") or {}).get(PRIMARY_TF) or {}
+    if not ctx.get("available"):
+        return None
+    patterns = list(ctx.get("patterns") or [])
+    relation = "neutral"
+    if side == "BUY":
+        if "upthrust" in patterns:
+            relation = "caution"
+            read = ("the last closed 5m candle swept the prior swing high and closed back "
+                    "below it on abnormal volume — a possible buy-stop run; avoid chasing "
+                    "and wait for a closed reclaim.")
+        elif "spring" in patterns:
+            relation = "watch"
+            read = ("the last closed 5m candle swept the prior swing low and reclaimed it on "
+                    "abnormal volume — a possible sell-stop run; a closed reclaim can support "
+                    "the long timing, but never confirms it.")
+        elif ctx.get("spike") and ctx.get("at_swing_high"):
+            relation = "caution"
+            read = ("abnormal 5m volume printed at the prior swing high — possible stop-run "
+                    "activity; wait for a closed rejection or reclaim rather than chasing.")
+        elif ctx.get("spike"):
+            read = ("abnormal 5m volume printed away from the prior swing high — no "
+                    "directional timing claim is made.")
+        else:
+            read = "5m volume is not abnormal on the last closed candle."
+    elif side == "SELL":
+        if "spring" in patterns:
+            relation = "caution"
+            read = ("the last closed 5m candle swept the prior swing low and closed back above "
+                    "it on abnormal volume — a possible sell-stop run; avoid chasing and wait "
+                    "for a closed rejection.")
+        elif "upthrust" in patterns:
+            relation = "watch"
+            read = ("the last closed 5m candle swept the prior swing high and rejected it on "
+                    "abnormal volume — a possible buy-stop run; a closed rejection can support "
+                    "the short timing, but never confirms it.")
+        elif ctx.get("spike") and ctx.get("at_swing_low"):
+            relation = "caution"
+            read = ("abnormal 5m volume printed at the prior swing low — possible stop-run "
+                    "activity; wait for a closed rejection or reclaim rather than chasing.")
+        elif ctx.get("spike"):
+            read = ("abnormal 5m volume printed away from the prior swing low — no "
+                    "directional timing claim is made.")
+        else:
+            read = "5m volume is not abnormal on the last closed candle."
+    else:
+        read = (f"{ctx.get('headline')}. No directional setup is active; volume context is "
+                "shown for reference only.")
+    return {
+        "tf": PRIMARY_TF,
+        "spike": bool(ctx.get("spike")),
+        "patterns": patterns,
+        "location": ctx.get("location"),
+        "relation": relation,
+        "headline": ctx.get("headline"),
+        "z": ctx.get("z"),
+        "rvol": ctx.get("rvol"),
+        "detail": read + " Context only — no gate or setup state changes.",
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -1038,12 +1351,14 @@ def unavailable_trade_setup(symbol: str, *, reason: str, now: datetime | None = 
             ],
         },
         "session": session,
+        "volume_timing": None,
         "disclaimer": SETUP_DISCLAIMER,
     }
 
 
 def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
-                      symbol: str, now: datetime | None = None) -> dict:
+                      symbol: str, now: datetime | None = None,
+                      volume_context: dict | None = None) -> dict:
     """Build the top-of-page Best Trade Setup card from closed MT5 candles."""
     current = _utc_now(now)
     row_5m = by_tf.get(PRIMARY_TF) or {}
@@ -1306,6 +1621,7 @@ def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
             ],
         },
         "session": session,
+        "volume_timing": _volume_timing(volume_context, side if primary is not None else None),
         "disclaimer": SETUP_DISCLAIMER,
     }
 
@@ -1340,8 +1656,10 @@ def from_bars(bars_by_tf: dict, *, symbol: str, source_mode: str,
             if closed_bars:
                 closed_by_tf[row["tf"]] = closed_bars
     cross = cross_timeframe(by_tf)
+    volume_context = build_volume_context(by_tf, closed_by_tf)
     trade_setup = build_trade_setup(
         by_tf, cross, closed_by_tf, symbol=symbol, now=current,
+        volume_context=volume_context,
     )
     available = any(row["status"] == "ok" for row in results)
     return {
@@ -1371,6 +1689,7 @@ def from_bars(bars_by_tf: dict, *, symbol: str, source_mode: str,
         "by_tf": by_tf,
         "cross": cross,
         "trade_setup": trade_setup,
+        "volume_context": volume_context,
         "headline": {"label": cross["headline"], "picture": cross["picture"],
                      "direction": cross["direction"],
                      "primary_tf": PRIMARY_TF},
@@ -1462,6 +1781,16 @@ def unavailable(symbol: str, source_mode: str, *, reason: str,
         "by_tf": by_tf,
         "cross": cross_timeframe(by_tf),
         "trade_setup": unavailable_trade_setup(symbol, reason=reason, now=current),
+        "volume_context": {
+            "available": False,
+            "timeframes": {},
+            "primary_tf": PRIMARY_TF,
+            "labels": [],
+            "rule": VOLUME_RULE,
+            "note": VOLUME_CONTEXT_NOTE,
+            "source_note": VOLUME_SOURCE_NOTE,
+            "reason": reason,
+        },
         "headline": {"label": "Insufficient data for a cross-timeframe picture",
                      "picture": PICTURE_INSUFFICIENT, "direction": None,
                      "primary_tf": PRIMARY_TF},

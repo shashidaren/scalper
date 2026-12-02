@@ -194,6 +194,8 @@ class GoldConsensusRouteTests(unittest.TestCase):
         self.assertIn("config.SYMBOL", page.text)
         self.assertIn("not a trade signal, not a probability, not evidence of edge", page.text)
         self.assertIn("A+ Gold Consensus Trade Setup", page.text)
+        self.assertIn('id="consensus-volume-context"', page.text)
+        self.assertIn("Volume &amp; Stop-Run Context", page.text)
         self.assertIn('id="consensus-trade-setup"', page.text)
         self.assertIn('id="consensus-alerts"', page.text)
         self.assertIn('id="consensus-alert-toggle"', page.text)
@@ -237,6 +239,10 @@ class GoldConsensusRouteTests(unittest.TestCase):
         self.assertEqual(body["cross"]["direction"], "bullish")
         self.assertEqual(body["cross"]["context_tfs"], ["5m", "15m", "1h"])
         self.assertIn("trade_setup", body)
+        self.assertIn("volume_context", body)
+        self.assertTrue(body["volume_context"]["available"])
+        self.assertTrue(body["volume_context"]["timeframes"]["5m"]["available"])
+        self.assertIn("volume_timing", body["trade_setup"])
         self.assertTrue(body["trade_setup"]["available"])
         self.assertEqual(body["trade_setup"]["validity"]["valid_bars_5m"], 6)
         self.assertEqual(body["trade_setup"]["validity"]["window_minutes"], 30)
@@ -496,6 +502,12 @@ def _server_rates(tf, offset_seconds, *, age_seconds=0, step=0.05):
     secs = SERVER_SECS[tf]
     server_now = int(now.timestamp()) + offset_seconds - age_seconds
     last_open = server_now - server_now % secs
+    if server_now - last_open < 10:
+        # Keep the live edge at least 10 s into the current bar so the previous
+        # bar is definitely closed (5 s grace). Without this, a suite run in the
+        # first 5 s of a minute sees two "forming" bars and the exact-count
+        # assertion below fails on a clock boundary, not on a code regression.
+        last_open -= secs
     count = {"1m": 900, "5m": 300, "15m": 200, "1h": 200, "1d": 5}[tf]
     base = last_open - (count - 1) * secs
     rates = [{"time": base + i * secs, "open": 3600.0 + i * step,
