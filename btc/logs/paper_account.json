@@ -3,12 +3,12 @@
   "position": {
     "side": "SELL",
     "entry": 59757.95,
-    "sl": 60074.55,
+    "sl": 59757.95,
     "tp": 58966.45,
     "sl_dist": 316.59999999999957,
     "tp_dist": 791.4999999999989,
     "volume": 0.01,
-    "be_armed": false,
+    "be_armed": true,
     "time": "2026-12-02 17:00:07"
   },
   "closed": 330,
@@ -16,5 +16,5 @@
   "losses": 258,
   "time_exits": 0,
   "weekend_exits": 0,
-  "updated_at": "2026-12-02 17:00:07"
+  "updated_at": "2026-12-02 21:34:25"
 }
