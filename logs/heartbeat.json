@@ -1,5 +1,5 @@
 {
-  "as_of_utc": "2026-12-02T12:00:12Z",
+  "as_of_utc": "2026-12-02T13:00:17Z",
   "books": {
     "btc": {
       "engine_connected": true,
@@ -28,7 +28,7 @@
       "verdict": "ok"
     }
   },
-  "bucket": "498948",
+  "bucket": "498949",
   "host": "scalping",
   "notes": [
     "gold: engine alive; last paper change 2026-12-02 08:00:25 (quiet periods are normal)",
