@@ -20,6 +20,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 import btc_view
+import btc_consensus
 import gold_consensus
 import gold_view
 import config
@@ -532,6 +533,34 @@ def gold_consensus_context(refresh: bool = False) -> dict:
     }
 
 
+def btc_consensus_context(refresh: bool = False) -> dict:
+    """Bitcoin consensus tab: the same read-only BTC-USD candles as `/btc`.
+
+    One `btc_view.build(include_bars=True)` call feeds `btc_consensus.build()`
+    (shared 60 s candle cache with the BTC Price tab, its local fixtures or the
+    public BTC-USD exchange fallbacks, no other symbol and no MT5 bridge); the
+    module then evaluates closed candles only. Offered on both dashboard
+    instances like `/btc` itself — the view reads a fixed public instrument
+    (btc_view.SYMBOL), never this instance's configured `config.SYMBOL`, so
+    there is nothing to fail closed on. Never writes state, never touches
+    orders, account, positions or `TRADING_MODE`.
+    """
+    view = btc_view.build(
+        tf=btc_consensus.PRIMARY_TF,
+        refresh=bool(refresh),
+        include_bars=True,
+    )
+    consensus = btc_consensus.build(view)
+    return {
+        "tab": "btc_consensus",
+        "consensus": consensus,
+        "live": get_live_status(),
+        "config": config_snapshot(),
+        "title": DASHBOARD_TITLE,
+        "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
 def error_page(e: Exception) -> HTMLResponse:
     tb = traceback.format_exc()
     print("DASHBOARD ERROR:", tb)
@@ -712,6 +741,28 @@ async def api_gold_consensus(refresh: bool = False):
         context = gold_consensus_context(refresh=refresh)
         return {**context["consensus"], "timestamp": datetime.now().isoformat(),
                 "telegram": context.get("telegram")}
+    except Exception as e:
+        return {"error": str(e), "timestamp": datetime.now().isoformat()}
+
+
+@app.get("/btc/consensus", response_class=HTMLResponse)
+async def btc_consensus_page(request: Request, refresh: bool = False):
+    """Read-only Bitcoin consensus tab; never submits or sizes orders."""
+    try:
+        return templates.TemplateResponse(
+            request=request,
+            name="btc_consensus.html",
+            context=btc_consensus_context(refresh=refresh),
+        )
+    except Exception as e:
+        return error_page(e)
+
+
+@app.get("/api/btc/consensus")
+async def api_btc_consensus(refresh: bool = False):
+    try:
+        context = btc_consensus_context(refresh=refresh)
+        return {**context["consensus"], "timestamp": datetime.now().isoformat()}
     except Exception as e:
         return {"error": str(e), "timestamp": datetime.now().isoformat()}
 

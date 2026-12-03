@@ -2396,8 +2396,16 @@ def build(*, tf: str | None = None,
           cache: BarCache | None = _CACHE,
           timeout: float = DEFAULT_TIMEOUT_SECONDS,
           fetcher=None,
-          now: datetime | None = None) -> dict:
-    """Assemble the read-only Bitcoin-Only Price Movements context for `/btc`."""
+          now: datetime | None = None,
+          include_bars: bool = False) -> dict:
+    """Assemble the read-only Bitcoin-Only Price Movements context for `/btc`.
+
+    ``include_bars`` (default off) additionally returns the fetched candle
+    series as ``bars_by_tf`` so a sibling read-only view — the Bitcoin
+    Consensus tab — can evaluate closed candles from the *same* fetch/cache
+    instead of opening a second feed path. It never changes what is fetched,
+    rendered or served by `/api/btc` (default off).
+    """
     tf_key = normalize_tf(tf)
 
     # Fetch native timeframes first; 4h can reuse 1h resampling if needed.
@@ -2521,4 +2529,7 @@ def build(*, tf: str | None = None,
         "manual_5m": manual_5m,
         "radar_5m": radar_5m,
         "generated_at": stamp,
+        # Opt-in: the exact fetched series, so a sibling viewer (Bitcoin
+        # Consensus) never needs its own fetch path. Not part of /api/btc.
+        **({"bars_by_tf": bars_by_tf} if include_bars else {}),
     }
