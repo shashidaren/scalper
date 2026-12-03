@@ -172,6 +172,16 @@ run_case gold_consensus_restarts_both_dashboards 'scalper-dashboard scalper-btc-
 run_case gold_consensus_template_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
   DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
   GIT_DIFF=$'gold_consensus.py\ntemplates/gold_consensus.html\ntemplates/_nav.html\ndashboard.py'
+# btc_consensus.py backs the /btc/consensus Bitcoin Consensus tab and, like
+# gold_consensus.py, is imported by dashboard.py: a viewer change restarts both
+# dashboards and neither book. Without its inert-list entry an unrecognised new
+# module would fail safe and bounce both trading engines.
+run_case btc_consensus_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF='btc_consensus.py'
+run_case btc_consensus_template_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF=$'btc_consensus.py\ntemplates/btc_consensus.html\ntemplates/_nav.html\ndashboard.py'
 # telegram_notify.py backs the /gold/consensus Telegram status line and, like
 # gold_consensus.py, is imported by dashboard.py: a viewer change restarts both
 # dashboards and neither book. Without its inert-list entry it would be an
