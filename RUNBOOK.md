@@ -369,6 +369,14 @@ not centralized futures volume. Treat a `Volume spike + upthrust` / `spring`
 line as a reason to wait for a closed reclaim/rejection, never as a direction.
 Details: `docs/dashboard_gold_volume_context_2026-12-02.md`.
 
+The A+ card keeps the **structural** stop when the 10-candle swing is wider than
+the `2.20×ATR` cap and stands aside instead of tightening it into the swing. A
+`target_path` label warns when the 20-candle range high/low sits between entry
+and a TP. `setup_id`, `levels_id` and `levels_as_of` identify the exact level
+revision; the page and Telegram show them so a new 5m close cannot silently
+change the geometry of a card already sent. Details:
+`docs/dashboard_gold_aplus_refinements_2026-12-03.md`.
+
 Fail-closed states to expect and **not** "fix" by changing the symbol, adding
 a public feed or relaxing a check:
 
@@ -418,6 +426,7 @@ TELEGRAM_CHAT_ID="123456789"              # your chat / group id
 #TELEGRAM_NOTIFY_READY=1                  # the A+ SETUP READY card
 #TELEGRAM_NOTIFY_STALKING=1               # WAIT FOR ENTRY heads-up
 #TELEGRAM_NOTIFY_STAND_DOWN=1             # "no longer active" on expiry / invalidation
+#TELEGRAM_NOTIFY_REVISIONS=1              # same-side READY card when Entry/SL/TP moves materially
 #TELEGRAM_SETUP_REPEAT=0                  # 1 = re-send READY on every 5m close while it stays A+
 ```
 
@@ -437,15 +446,21 @@ What you get, and when:
 | Card | When | Default |
 |---|---|---|
 | 🟢/🔴 **A+ BUY/SELL SETUP READY** — Entry, zone, Stop Loss (1R), TP1 (+1.5R → BE) / TP2 (+2.5R) / TP3 (+3.5R), **Valid until** (UTC, plus the configured clock), session, gates, trigger, invalidation | the 6-gate card turns `actionable` | on |
+| 🟢/🔴 **A+ BUY/SELL SETUP READY — REVISED LEVELS** — the new Entry / SL / TP1–TP3 plus `setup_id` / `levels_id` | a same-side READY card's levels move ≥ `0.25 × 5m ATR`, or its order type changes, while the earlier card is still valid | on (`TELEGRAM_NOTIFY_REVISIONS=0` opts out) |
 | 🟡 **WAIT FOR ENTRY ZONE** — zone / SL / TPs, the missing gates, next 5m close | consensus aligned but not all gates pass | on |
 | ⚪ **SETUP NO LONGER ACTIVE** — the earlier levels, "do not enter on them", why | a sent READY/STALKING card goes back to wait | on |
 
 A READY card is sent **once per setup**: not again while its 30-minute validity
 lasts (even on new 5m closes), re-armed afterwards or on a side flip;
-`TELEGRAM_SETUP_REPEAT=1` re-sends on every 5m close instead. A STALKING
-heads-up re-arms after 30 min per side. A dead/stale feed sends nothing (and
-never a false stand-down); a failed Telegram POST is retried on the next tick
-and shows as a failed unit (`systemctl status scalper-gold-telegram`).
+`TELEGRAM_SETUP_REPEAT=1` re-sends on every 5m close instead. A same-side
+**REVISED LEVELS** card is the exception: when the new closed-candle geometry
+moves Entry / SL / TP by at least `0.25 × 5m ATR` (or changes order type), the
+new card is sent with fresh `setup_id` / `levels_id` so the phone never keeps
+stale levels. Set `TELEGRAM_NOTIFY_REVISIONS=0` to restore the old
+same-side silence. A STALKING heads-up re-arms after 30 min per side. A
+dead/stale feed sends nothing (and never a false stand-down); a failed Telegram
+POST is retried on the next tick and shows as a failed unit
+(`systemctl status scalper-gold-telegram`).
 
 Verify and troubleshoot:
 

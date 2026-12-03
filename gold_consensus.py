@@ -57,6 +57,7 @@ Rules (fixed in source before any live read; none is tuned on inspected data)
 """
 from __future__ import annotations
 
+import hashlib
 import math
 from datetime import datetime, timezone
 
@@ -212,6 +213,34 @@ SETUP_DISCLAIMER = (
     "patiently until every checklist gate is green, verify live broker spread "
     "and news independently, and never enter after the validity window expires."
 )
+
+# A level fingerprint is an identity, not a trading rule. It lets the page and
+# Telegram tell whether two cards carry the same Entry/SL/TP geometry even
+# though each is anchored to a different closed 5m candle.
+SETUP_LEVEL_KEYS = ("side", "order_type", "entry", "stop_loss",
+                    "tp1", "tp2", "tp3")
+
+
+def _levels_fingerprint(plan: dict | None) -> str | None:
+    """Short stable id for a plan's trade levels; ``None`` without a plan."""
+    if not plan:
+        return None
+    raw = "|".join(str(plan.get(key)) for key in SETUP_LEVEL_KEYS)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def _setup_identity(symbol: str, side: str | None, anchor: str | None,
+                    plan: dict | None) -> dict:
+    """Identify the setup (side + anchor) and its exact level revision."""
+    if not side or not plan:
+        return {"setup_id": None, "levels_id": None, "levels_as_of": anchor}
+    safe_symbol = str(symbol or "GOLD").replace("|", "/")
+    safe_anchor = str(anchor or "unknown").replace("|", "/")
+    return {
+        "setup_id": f"{safe_symbol}|{side}|{safe_anchor}",
+        "levels_id": _levels_fingerprint(plan),
+        "levels_as_of": anchor,
+    }
 
 DISCLAIMER = ("Descriptive read of closed candles only — not a trade signal, not a "
               "probability, not evidence of edge, and not an instruction to buy or sell. "
@@ -1186,14 +1215,26 @@ def _build_side_plan(*, side: str, closed_5m: list[dict], ema20: float,
 
         struct_sl = swing_low - SETUP_SL_BUFFER_ATR * atr14
         raw_dist = entry - struct_sl
+        stop_too_wide = raw_dist > SETUP_SL_MAX_ATR * atr14
+        stop_warning = None
         if raw_dist < SETUP_SL_MIN_ATR * atr14:
             sl_dist = SETUP_SL_MIN_ATR * atr14
             sl_basis = (f"{SETUP_SL_MIN_ATR:.2f}× 5m ATR(14) volatility floor "
                         f"(10-candle low {swing_low:.2f} is tighter than {SETUP_SL_MIN_ATR:.2f}×ATR)")
-        elif raw_dist > SETUP_SL_MAX_ATR * atr14:
-            sl_dist = SETUP_SL_MAX_ATR * atr14
-            sl_basis = (f"{SETUP_SL_MAX_ATR:.2f}× 5m ATR(14) max stop cap "
-                        f"(10-candle low {swing_low:.2f} is wider than {SETUP_SL_MAX_ATR:.2f}×ATR)")
+        elif stop_too_wide:
+            # Never pull the stop inside the structure it is meant to sit
+            # behind. Keep the honest structural distance and let the setup
+            # gate stand aside when that distance exceeds the A+ risk cap.
+            sl_dist = raw_dist
+            sl_basis = (f"Below 10-candle 5m swing low ({swing_low:.2f}) "
+                        f"minus {SETUP_SL_BUFFER_ATR:.2f}×ATR buffer; structural "
+                        f"risk is {raw_dist / atr14:.2f}×ATR, beyond the "
+                        f"{SETUP_SL_MAX_ATR:.2f}×ATR A+ cap")
+            stop_warning = (
+                f"Structural SL requires {raw_dist / atr14:.2f}×ATR, beyond the "
+                f"{SETUP_SL_MAX_ATR:.2f}×ATR A+ cap — stand aside rather than "
+                "tighten the stop inside the 10-candle swing low."
+            )
         else:
             sl_dist = raw_dist
             sl_basis = (f"Below 10-candle 5m swing low ({swing_low:.2f}) "
@@ -1225,14 +1266,23 @@ def _build_side_plan(*, side: str, closed_5m: list[dict], ema20: float,
 
         struct_sl = swing_high + SETUP_SL_BUFFER_ATR * atr14
         raw_dist = struct_sl - entry
+        stop_too_wide = raw_dist > SETUP_SL_MAX_ATR * atr14
+        stop_warning = None
         if raw_dist < SETUP_SL_MIN_ATR * atr14:
             sl_dist = SETUP_SL_MIN_ATR * atr14
             sl_basis = (f"{SETUP_SL_MIN_ATR:.2f}× 5m ATR(14) volatility floor "
                         f"(10-candle high {swing_high:.2f} is tighter than {SETUP_SL_MIN_ATR:.2f}×ATR)")
-        elif raw_dist > SETUP_SL_MAX_ATR * atr14:
-            sl_dist = SETUP_SL_MAX_ATR * atr14
-            sl_basis = (f"{SETUP_SL_MAX_ATR:.2f}× 5m ATR(14) max stop cap "
-                        f"(10-candle high {swing_high:.2f} is wider than {SETUP_SL_MAX_ATR:.2f}×ATR)")
+        elif stop_too_wide:
+            sl_dist = raw_dist
+            sl_basis = (f"Above 10-candle 5m swing high ({swing_high:.2f}) "
+                        f"plus {SETUP_SL_BUFFER_ATR:.2f}×ATR buffer; structural "
+                        f"risk is {raw_dist / atr14:.2f}×ATR, beyond the "
+                        f"{SETUP_SL_MAX_ATR:.2f}×ATR A+ cap")
+            stop_warning = (
+                f"Structural SL requires {raw_dist / atr14:.2f}×ATR, beyond the "
+                f"{SETUP_SL_MAX_ATR:.2f}×ATR A+ cap — stand aside rather than "
+                "tighten the stop inside the 10-candle swing high."
+            )
         else:
             sl_dist = raw_dist
             sl_basis = (f"Above 10-candle 5m swing high ({swing_high:.2f}) "
@@ -1254,6 +1304,35 @@ def _build_side_plan(*, side: str, closed_5m: list[dict], ema20: float,
     z_hi = round(max(zone_lo, zone_hi), 2)
     in_zone = z_lo <= price <= z_hi
 
+    # Target-path context: a fixed R multiple says nothing about what sits
+    # between entry and the target. Warn when the 20-candle range extreme is
+    # in the way; never move the target or turn this label into a gate.
+    obstructed = []
+    for label, target in (("TP1", tp1_r), ("TP2", tp2_r), ("TP3", tp3_r)):
+        if side == "BUY" and entry_r < high_20 < target:
+            obstructed.append(label)
+        elif side == "SELL" and target < low_20 < entry_r:
+            obstructed.append(label)
+    if obstructed:
+        level = high_20 if side == "BUY" else low_20
+        kind = "range high" if side == "BUY" else "range low"
+        target_warning = (
+            f"20-candle 5m {kind} {level:.2f} sits between entry and "
+            f"{', '.join(obstructed)} — the R target(s) are beyond a recent "
+            "range extreme; do not assume the path is clear."
+        )
+    else:
+        target_warning = None
+    target_path = {
+        "range_high_20": _r(high_20),
+        "range_low_20": _r(low_20),
+        "obstructed_targets": obstructed,
+        "clear": not obstructed,
+        "warning": target_warning,
+        "note": ("Descriptive 20-candle range-location check only; it never "
+                 "moves a target, changes a gate or proves a clear path."),
+    }
+
     band_lo = min(sl_r, tp3_r, price)
     band_hi = max(sl_r, tp3_r, price)
     band_span = max(0.01, band_hi - band_lo)
@@ -1263,7 +1342,8 @@ def _build_side_plan(*, side: str, closed_5m: list[dict], ema20: float,
 
     return {
         "side": side,
-        "active": bool(active),
+        "active": bool(active and not stop_too_wide),
+        "geometry_valid": not bool(stop_too_wide),
         "stretched": bool(stretched),
         "in_entry_zone": bool(in_zone),
         "order_type": order_type,
@@ -1276,6 +1356,10 @@ def _build_side_plan(*, side: str, closed_5m: list[dict], ema20: float,
         "risk_distance": _r(risk_pts),
         "sl_atr_mult": _r(risk_pts / atr14) if atr14 > 0 else None,
         "sl_basis": sl_basis,
+        "stop_too_wide": bool(stop_too_wide),
+        "stop_within_cap": not bool(stop_too_wide),
+        "stop_warning": stop_warning,
+        "target_path": target_path,
         "be_trigger_r": SETUP_BE_TRIGGER_R,
         "be_trigger_price": _r(tp1_r),
         "be_lock_price": _r(entry_r),
@@ -1329,6 +1413,9 @@ def unavailable_trade_setup(symbol: str, *, reason: str, now: datetime | None = 
         "actionable": False,
         "can_wait": True,
         "side": None,
+        "setup_id": None,
+        "levels_id": None,
+        "levels_as_of": None,
         "headline": "Stand aside — waiting for verified closed 5m MT5 Gold candles",
         "wait_reason": reason,
         "patience_note": (
@@ -1338,6 +1425,7 @@ def unavailable_trade_setup(symbol: str, *, reason: str, now: datetime | None = 
         ),
         "primary": None,
         "scenarios": {"buy": None, "sell": None},
+        "setup_warnings": [],
         "checklist": [],
         "gates_passed": 0,
         "gates_total": 6,
@@ -1425,6 +1513,9 @@ def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
         atr14=atr14, rsi14=rsi14, active=(side == "SELL" and picture == PICTURE_ALIGNED),
     )
     candidate = buy_plan if side == "BUY" else (sell_plan if side == "SELL" else None)
+    identity = _setup_identity(symbol, side, closes_at_txt, candidate)
+    if candidate is not None:
+        candidate.update(identity)
 
     # --- 6-Gate A+ Readiness Checklist ----------------------------------- #
     checklist = []
@@ -1488,20 +1579,25 @@ def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
 
     # Gate 5: Value-zone location (not chasing stretched impulse > 0.65×ATR from EMA20)
     if candidate is not None:
-        g5_ok = not candidate["stretched"] and candidate["in_entry_zone"]
-        g5_detail = (
-            f"5m close ${candidate['reference_close']:.2f} is inside entry zone "
-            f"${candidate['entry_zone_low']:.2f}–${candidate['entry_zone_high']:.2f} "
-            f"(RSI {candidate['rsi14'] if candidate['rsi14'] is not None else '—'})."
-            if g5_ok else candidate["trigger"]
-        )
+        location_ok = not candidate["stretched"] and candidate["in_entry_zone"]
+        g5_ok = location_ok and not candidate["stop_too_wide"]
+        if candidate["stop_too_wide"]:
+            g5_detail = candidate["stop_warning"]
+        elif location_ok:
+            g5_detail = (
+                f"5m close ${candidate['reference_close']:.2f} is inside entry zone "
+                f"${candidate['entry_zone_low']:.2f}–${candidate['entry_zone_high']:.2f} "
+                f"(RSI {candidate['rsi14'] if candidate['rsi14'] is not None else '—'})."
+            )
+        else:
+            g5_detail = candidate["trigger"]
     else:
         g5_ok = False
         g5_detail = (f"5m close ${closes_5m[-1]:.2f} vs EMA(20) ${ema20:.2f} — "
                      "waiting for directional consensus first.")
     checklist.append({
         "key": "entry_location",
-        "label": "5. Unstretched 5m EMA(20) value zone (no impulse chasing)",
+        "label": "5. Unstretched EMA(20) entry + structural stop inside the A+ cap",
         "passed": g5_ok,
         "state": "pass" if g5_ok else "wait",
         "detail": g5_detail,
@@ -1543,7 +1639,9 @@ def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
                     f"SL ${primary['stop_loss']:.2f} • TP1 ${primary['tp1']:.2f} / TP2 ${primary['tp2']:.2f}")
         wait_reason = ("All 6 quality gates are aligned on closed candles. Confirm live broker "
                        "bid/ask spread and economic calendar before any manual execution.")
-    elif core_aligned and g3_ok and g4_ok:
+    elif core_aligned and g3_ok and g4_ok and not (
+            candidate is not None and candidate["stop_too_wide"]
+        ):
         status = SETUP_STATE_STALKING
         status_code = "stalking"
         status_badge = "up" if side == "BUY" else "down"
@@ -1560,6 +1658,8 @@ def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
         primary = candidate if (g1_ok and g2_ok) else None
         if picture == PICTURE_CONFLICT:
             headline = "Stand Aside & Wait — 5m Conflicts With Higher Timeframe (15m/1h)"
+        elif candidate is not None and candidate["stop_too_wide"] and g3_ok and g4_ok:
+            headline = "Stand Aside — Structural Stop Is Wider Than the A+ Risk Cap"
         elif picture in (PICTURE_NO_DIRECTION, PICTURE_SINGLE):
             headline = "Stand Aside & Wait for Good Conditions — No Multi-Timeframe Alignment Yet"
         elif not g3_ok:
@@ -1592,6 +1692,13 @@ def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
         "actionable": actionable,
         "can_wait": True,
         "side": side if primary is not None else None,
+        "setup_id": identity["setup_id"] if primary is not None else None,
+        "levels_id": identity["levels_id"] if primary is not None else None,
+        "levels_as_of": identity["levels_as_of"] if primary is not None else None,
+        "setup_warnings": [w for w in (
+            (primary or {}).get("stop_warning"),
+            ((primary or {}).get("target_path") or {}).get("warning"),
+        ) if w],
         "consensus_direction": direction,
         "picture": picture,
         "headline": headline,

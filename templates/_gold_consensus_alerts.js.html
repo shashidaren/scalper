@@ -198,6 +198,8 @@
         '</div>' +
         '<div class="note"><strong>Trigger:</strong> ' + esc(p.trigger) + '</div>' +
         '<div class="note"><strong>Stop Loss basis:</strong> ' + esc(p.sl_basis) + ' • <strong>Trade management:</strong> ' + esc(p.management) + '</div>' +
+        (p.stop_warning ? '<div class="note" id="consensus-setup-stop-warning"><strong>Stop warning:</strong> ' + esc(p.stop_warning) + '</div>' : '') +
+        (p.target_path && p.target_path.warning ? '<div class="note" id="consensus-setup-target-path"><strong>Target path:</strong> ' + esc(p.target_path.warning) + '</div>' : '') +
         '<div class="note"><strong>Invalidation:</strong> ' + esc(p.invalidation) + '</div>'
       );
     }
@@ -272,6 +274,8 @@
         '<div class="metric"><span class="k">Anchored 5m close</span><span class="v mono">' + (v.anchor_closed_at ? esc(v.anchor_closed_at) + ' UTC' : '—') + '</span></div>' +
         '<div class="metric"><span class="k">Setup expires at</span><span class="v mono">' + (v.expires_at ? esc(v.expires_at) + ' UTC' : '—') + expSuffix + '</span></div>' +
         '<div class="metric"><span class="k">Next 5m candle close</span><span class="v mono">' + nextHtml + '</span></div>' +
+        '<div class="metric"><span class="k">Setup / levels revision</span><span class="v mono">' + esc(s.setup_id || '—') + (s.levels_id ? ' · ' + esc(s.levels_id) : '') + '</span></div>' +
+        '<div class="metric"><span class="k">Levels as of</span><span class="v mono">' + (s.levels_as_of ? esc(s.levels_as_of) + ' UTC' : '—') + ' — a new closed 5m candle can revise Entry / SL / TP</span></div>' +
         '<div class="metric"><span class="k">Prime Gold session</span><span class="v mono">' + esc(sess.window || '—') + '</span></div>' +
         '<p class="note"><strong>Summary:</strong> ' + esc(v.summary) + '</p>' +
         '<ul class="rules" style="margin-top:.45rem">' +

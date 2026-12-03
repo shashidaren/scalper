@@ -70,6 +70,7 @@ READY_KEY = "TELEGRAM_NOTIFY_READY"
 STALKING_KEY = "TELEGRAM_NOTIFY_STALKING"
 STAND_DOWN_KEY = "TELEGRAM_NOTIFY_STAND_DOWN"
 REPEAT_KEY = "TELEGRAM_SETUP_REPEAT"
+REVISION_KEY = "TELEGRAM_NOTIFY_REVISIONS"
 API_BASE_KEY = "TELEGRAM_API_BASE"     # tests / explicit proxy only
 TIMEOUT_KEY = "TELEGRAM_TIMEOUT_SECONDS"
 BTC_ENABLED_KEY = "TELEGRAM_BTC_ENABLED"   # 0 = the Bitcoin sender stays silent
@@ -81,6 +82,10 @@ BTC_ENABLED_KEY = "TELEGRAM_BTC_ENABLED"   # 0 = the Bitcoin sender stays silent
 # message every candle, while a fresh setup is never missed.
 STALKING_REARM_SECONDS = 30 * 60          # Gold: one heads-up per 30-min window
 DEFAULT_REARM_SECONDS = 30 * 60
+# A same-side READY card is revised only when its levels move by at least this
+# many 5m ATR(14) (or the order type changes). Small tick-level recalculations
+# stay deduplicated; a materially different trade does not stay silent.
+LEVEL_REVISION_ATR = 0.25
 
 # --------------------------------------------------------------------------- #
 # instrument profiles
@@ -351,6 +356,7 @@ def load_telegram_config(environ=None, env_file=None, profile=None) -> dict:
         "notify_stalking": _to_bool(merged.get(STALKING_KEY), True),
         "notify_stand_down": _to_bool(merged.get(STAND_DOWN_KEY), True),
         "repeat": _to_bool(merged.get(REPEAT_KEY), False),
+        "notify_revisions": _to_bool(merged.get(REVISION_KEY), True),
         "api_base": str(merged.get(API_BASE_KEY) or API_BASE).rstrip("/"),
         "timeout": timeout,
     }
@@ -372,6 +378,7 @@ def public_config(cfg: dict) -> dict:
         "notify_stalking": cfg.get("notify_stalking"),
         "notify_stand_down": cfg.get("notify_stand_down"),
         "repeat": cfg.get("repeat"),
+        "notify_revisions": cfg.get("notify_revisions"),
     }
 
 
@@ -460,8 +467,13 @@ def _symbol(setup: dict, profile=None) -> str:
 # --------------------------------------------------------------------------- #
 # messages
 # --------------------------------------------------------------------------- #
-def format_ready_message(setup: dict, cfg: dict | None = None, profile=None) -> str:
-    """The full A+ card: Entry, Stop Loss, TP1/TP2/TP3, validity, trigger."""
+def format_ready_message(setup: dict, cfg: dict | None = None, profile=None, *,
+                         revised: bool = False) -> str:
+    """The full A+ card: Entry, Stop Loss, TP1/TP2/TP3, validity, trigger.
+
+    ``revised`` marks a same-side card whose material levels changed while
+    the earlier card was still inside its validity window.
+    """
     cfg = cfg or {}
     prof = profile_for(profile)
     tf = prof["anchor_tf"]
@@ -474,8 +486,17 @@ def format_ready_message(setup: dict, cfg: dict | None = None, profile=None) -> 
     picture = setup.get("picture")
     direction = setup.get("consensus_direction")
     session = (setup.get(prof["session_key"]) or {}).get("name")
+    title = (f"A+ {_esc(side)} SETUP READY — REVISED LEVELS" if revised
+             else f"A+ {_esc(side)} SETUP READY")
+    identity = None
+    if setup.get("setup_id") or setup.get("levels_id"):
+        identity = (f"🆔 {_esc(setup.get('setup_id') or '—')}"
+                    f" · levels {_esc(setup.get('levels_id') or '—')}")
     lines = [
-        f"{icon} <b>A+ {_esc(side)} SETUP READY</b> — {prof['instrument']} ({_symbol(setup, prof)})",
+        f"{icon} <b>{title}</b> — {prof['instrument']} ({_symbol(setup, prof)})",
+        ("🔁 <b>Revised card</b> — Entry / SL / TP changed materially from the "
+         "previous alert; use this version, not the earlier levels.") if revised else None,
+        identity,
         f"<b>Entry</b> {_money(plan.get('entry'))} · zone {_money(plan.get('entry_zone_low'))}–"
         f"{_money(plan.get('entry_zone_high'))} · {_esc(plan.get('order_type'))}",
         f"<b>Stop Loss</b> {_money(plan.get('stop_loss'))} "
@@ -494,6 +515,9 @@ def format_ready_message(setup: dict, cfg: dict | None = None, profile=None) -> 
         ) if b),
         f"🎯 {_esc(plan.get('trigger'))}",
         f"⛔ {_esc(plan.get('invalidation'))}",
+        f"🧱 {_esc(plan.get('stop_warning'))}" if plan.get("stop_warning") else None,
+        (f"🧭 {_esc((plan.get('target_path') or {}).get('warning'))}"
+         if (plan.get("target_path") or {}).get("warning") else None),
         f"⚠️ {disclaimer_for(prof)}",
     ]
     return _clip("\n".join(line for line in lines if line))
@@ -564,6 +588,8 @@ def format_test_message(cfg: dict, me: dict | None = None, profile=None) -> str:
     me = me or {}
     who = f" (@{_esc(me.get('username'))})" if me.get("username") else ""
     sends = ["A+ SETUP READY card (Entry / SL / TP1–TP3 / validity window)"]
+    if cfg.get("notify_revisions", True):
+        sends.append("REVISED LEVELS card when Entry / SL / TP moves materially")
     if cfg.get("notify_stalking"):
         sends.append("WAIT FOR ENTRY heads-up while consensus is aligned")
     if cfg.get("notify_stand_down"):
@@ -779,6 +805,11 @@ def _summary_for(kind: str, setup: dict, previous: dict | None) -> dict:
         return dict((previous or {}).get("summary") or {})
     return {
         "side": plan.get("side") or setup.get("side"),
+        "setup_id": setup.get("setup_id"),
+        "levels_id": setup.get("levels_id"),
+        "levels_as_of": setup.get("levels_as_of"),
+        "order_type": plan.get("order_type"),
+        "atr14": plan.get("atr14"),
         "entry": plan.get("entry"),
         "entry_zone_low": plan.get("entry_zone_low"),
         "entry_zone_high": plan.get("entry_zone_high"),
@@ -798,6 +829,44 @@ def _skip(reason: str, **extra) -> dict:
 def _send(kind: str, message: str, key: str, record: dict) -> dict:
     return {"action": "send", "kind": kind, "reason": None, "message": message,
             "key": key, "record": record}
+
+
+def _material_revision(previous: dict, setup: dict, plan: dict) -> bool:
+    """True when a same-side READY card's trade levels changed materially.
+
+    Identity fields are required: legacy records without them keep the old
+    dedup behaviour. The comparison uses the current 5m ATR(14), so a few
+    cents of recalculation do not produce a new card while a genuinely
+    different entry/stop/target set does.
+    """
+    if not previous or previous.get("kind") != KIND_READY:
+        return False
+    summary = previous.get("summary") or {}
+    old_id = summary.get("levels_id") or previous.get("levels_id")
+    new_id = setup.get("levels_id") or plan.get("levels_id")
+    if not old_id or not new_id or old_id == new_id:
+        return False
+    if summary.get("order_type") and plan.get("order_type") \
+            and summary.get("order_type") != plan.get("order_type"):
+        return True
+    try:
+        atr = float(plan.get("atr14") or summary.get("atr14") or 0.0)
+    except (TypeError, ValueError):
+        atr = 0.0
+    threshold = max(0.0, LEVEL_REVISION_ATR * atr)
+    compared = False
+    for key in ("entry", "stop_loss", "tp1", "tp2", "tp3"):
+        old, new = summary.get(key), plan.get(key)
+        if old is None or new is None:
+            continue
+        try:
+            moved = abs(float(new) - float(old))
+        except (TypeError, ValueError):
+            return True
+        compared = True
+        if moved >= threshold:
+            return True
+    return not compared
 
 
 def decide(setup: dict | None, state: dict | None, cfg: dict, *,
@@ -820,7 +889,10 @@ def decide(setup: dict | None, state: dict | None, cfg: dict, *,
                                       only after the sent card's validity
                                       window passed (or every anchor with
                                       TELEGRAM_SETUP_REPEAT=1); a side flip
-                                      is always a new card
+                                      is always a new card. While the card is
+                                      still valid, a material Entry/SL/TP
+                                      revision sends a REVISED LEVELS card
+                                      unless TELEGRAM_NOTIFY_REVISIONS=0.
     * anything → STALKING           → heads-up, re-armed after one validity
                                       window per side
     * READY/STALKING → wait         → stand-down quoting the earlier levels
@@ -851,12 +923,20 @@ def decide(setup: dict | None, state: dict | None, cfg: dict, *,
     if code == "actionable" and side in ("BUY", "SELL") and plan:
         if not cfg.get("notify_ready", True):
             return _skip("A+ READY notifications are disabled (TELEGRAM_NOTIFY_READY=0)")
+        revision = False
         if prev_ready_active and prev_side == side:
             new_anchor = anchor != previous.get("anchor")
-            if not (cfg.get("repeat") and new_anchor):
+            revision = _material_revision(previous, setup, plan)
+            send_revision = revision and bool(cfg.get("notify_revisions", True))
+            if not (cfg.get("repeat") and new_anchor) and not send_revision:
                 left = max(0, int(round((prev_expires_ts - now_ts) / 60)))
-                return _skip(f"the {side} A+ card for this setup was already sent "
-                             f"({left} min of its validity left)")
+                reason = (f"the {side} A+ card for this setup was already sent "
+                          f"({left} min of its validity left)")
+                if revision and not cfg.get("notify_revisions", True):
+                    reason += "; revised-level alerts are disabled"
+                return _skip(reason)
+        else:
+            send_revision = False
         expires_ts = epoch_of(validity.get("expires_at"))
         if expires_ts is None:
             anchor_ts = epoch_of(anchor)
@@ -866,10 +946,17 @@ def decide(setup: dict | None, state: dict | None, cfg: dict, *,
             "kind": KIND_READY, "side": side, "status_code": code, "anchor": anchor,
             "expires_at": validity.get("expires_at"), "expires_ts": expires_ts,
             "sent_at": _iso(current), "sent_ts": now_ts,
+            "setup_id": setup.get("setup_id"),
+            "levels_id": setup.get("levels_id"),
+            "revised": bool(send_revision),
             "summary": _summary_for(KIND_READY, setup, None),
         }
-        return _send(KIND_READY, format_ready_message(setup, cfg, profile=prof),
-                     f"READY|{side}|{anchor}", record)
+        key = f"READY|{side}|{anchor}"
+        if send_revision:
+            key += f"|REV|{setup.get('levels_id') or 'levels'}"
+        return _send(KIND_READY,
+                     format_ready_message(setup, cfg, profile=prof, revised=send_revision),
+                     key, record)
 
     if code == "stalking" and side in ("BUY", "SELL") and plan:
         if not cfg.get("notify_stalking", True):
@@ -923,6 +1010,9 @@ def status_snapshot(path=None, cfg: dict | None = None, profile=None) -> dict:
         "last_kind": last.get("kind"),
         "last_side": last.get("side"),
         "last_anchor": last.get("anchor"),
+        "last_setup_id": last.get("setup_id"),
+        "last_levels_id": last.get("levels_id"),
+        "last_revised": bool(last.get("revised")),
         "last_sent_at": last.get("sent_at"),
         "last_ok": True if last else None,
         "last_error": {k: error.get(k) for k in ("kind", "at", "status_code", "description")} if error else None,

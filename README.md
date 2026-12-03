@@ -89,13 +89,17 @@ The page also leads at the very top with an **A+ Consensus Trade Setup** card
 (`trade_setup` in `/api/gold/consensus`) built strictly from definitely closed
 MT5 candles: **Entry & value zone** (5m EMA(20) pullback / reclaim so stretched
 impulses are never chased), **Stop Loss (1R)** (beyond the 10-candle 5m swing ±
-`0.25×ATR(14)`, bounded `1.50–2.20×ATR`), **TP1 (+1.5R, lock SL to breakeven) /
-TP2 (+2.5R, primary) / TP3 (+3.5R, runner)**, a **6-gate "wait for good
-conditions" checklist** (MTF `ALIGNED`, ≥2/3 5m families, `07:00–20:00 UTC`
-London/NY session with Friday `20:00 UTC` weekend cutoff, non-compressed 5m
-ATR, unstretched EMA(20) zone, and non-conflicting verified 1m timing), and an
-explicit **setup validity window** (**6 closed 5m candles = 30 minutes** from
-the anchor 5m close with live countdown and invalidation rules).
+`0.25×ATR(14)`, with a `1.50×ATR` floor; a structure wider than the `2.20×ATR`
+A+ cap is shown honestly and stands aside instead of being tightened), **TP1
+(+1.5R, lock SL to breakeven) / TP2 (+2.5R, primary) / TP3 (+3.5R, runner)**,
+a **6-gate "wait for good conditions" checklist** (MTF `ALIGNED`, ≥2/3 5m
+families, `07:00–20:00 UTC` London/NY session with Friday `20:00 UTC` weekend
+cutoff, non-compressed 5m ATR, unstretched EMA(20) zone + acceptable structural
+stop, and non-conflicting verified 1m timing), and an explicit **setup validity
+window** (**6 closed 5m candles = 30 minutes** from the anchor 5m close with
+live countdown and invalidation rules). A descriptive **target-path** warning
+flags a 20-candle range extreme between entry and a TP; `setup_id` /
+`levels_id` identify the setup and its exact level revision.
 
 **Telegram too.** The same card can reach your phone with no browser open:
 `tools/gold_consensus_telegram.py` (started every minute by
@@ -105,8 +109,11 @@ payload and posts a card to the chat configured in `.env`
 **A+ SETUP READY** card (Entry / SL / TP1–TP3 / valid-until), an optional
 **WAIT FOR ENTRY** heads-up, and a **stand-down** when a card expires or the
 setup invalidates. One card per setup (deduplicated for its 30-minute validity;
-`TELEGRAM_SETUP_REPEAT=1` re-sends on every 5m close). Secrets are masked on the
-page and in every log line. Setup and checks: `RUNBOOK.md` → *Telegram alerts*.
+`TELEGRAM_SETUP_REPEAT=1` re-sends on every 5m close). A same-side card whose
+Entry/SL/TP moves materially sends a **REVISED LEVELS** card so the phone never
+keeps stale geometry (`TELEGRAM_NOTIFY_REVISIONS=0` opts out). Secrets are
+masked on the page and in every log line. Setup and checks: `RUNBOOK.md` →
+*Telegram alerts*.
 The Bitcoin Consensus tab has the same server-side sender
 (`tools/btc_consensus_telegram.py`, `services/scalper-btc-telegram.timer`
 every five minutes on the 5m grid, 15m-anchored 90-minute validity, its own dedup state file,
@@ -127,6 +134,17 @@ Checks: `python3 tests/test_gold_consensus.py` (stdlib, pinned clock),
 and `python3 tests/test_telegram_notify.py` (stdlib, fake Bot API).
 
 ## Changelog
+
+### 2026-12-03 – Gold A+ structural-stop, target-path and revision refinements
+
+- The Gold A+ card no longer tightens a stop to the `2.20×ATR` cap when the
+  10-candle structure is wider: the honest structural stop stays visible and
+  gate 5 stands aside. Added descriptive target-path warnings, explicit
+  `setup_id` / `levels_id` / `levels_as_of`, and same-side **REVISED LEVELS**
+  Telegram cards when Entry/SL/TP moves by at least `0.25 × 5m ATR` (or the
+  order type changes; `TELEGRAM_NOTIFY_REVISIONS=0` opts out). No entry rule,
+  R multiple, strategy parameter, `TRADING_MODE`, service unit or order path
+  changed. Details: `docs/dashboard_gold_aplus_refinements_2026-12-03.md`.
 
 ### 2026-12-03 – Telegram alerts for the A+ Bitcoin Consensus Trade Setup
 

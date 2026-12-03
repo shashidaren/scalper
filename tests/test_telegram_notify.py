@@ -403,6 +403,55 @@ def main() -> int:
     d = decided(ready, {**tn.default_state(), "last": {"kind": "ready", "side": "BUY"}})
     check("a legacy record without expiry is treated as expired (re-armed once)", d["action"] == "send")
 
+    # Material level revisions are a new card; sub-threshold noise is not.
+    versioned = make_setup()
+    versioned["setup_id"] = "GOLD|BUY|2026-12-01 10:35"
+    versioned["levels_id"] = "levels-old"
+    versioned["levels_as_of"] = "2026-12-01 10:35"
+    versioned["primary"]["atr14"] = 1.0
+    d = decided(versioned, None)
+    versioned_state = {**tn.default_state(), "last": d["record"]}
+    check("first versioned READY stores setup and level ids",
+          d["record"]["setup_id"] == "GOLD|BUY|2026-12-01 10:35"
+          and d["record"]["levels_id"] == "levels-old"
+          and d["record"]["summary"]["levels_id"] == "levels-old")
+
+    revised = make_setup(anchor="2026-12-01 10:40", expires="2026-12-01 11:10")
+    revised["setup_id"] = "GOLD|BUY|2026-12-01 10:40"
+    revised["levels_id"] = "levels-new"
+    revised["levels_as_of"] = "2026-12-01 10:40"
+    revised["primary"]["atr14"] = 1.0
+    revised["primary"]["entry"] = 2651.0                 # +0.50 = 0.50 ATR
+    d = decided(revised, versioned_state)
+    check("material same-side level revision → REVISED LEVELS card",
+          d["action"] == "send" and d["kind"] == "ready"
+          and d["record"]["revised"] is True
+          and "|REV|levels-new" in d["key"]
+          and "REVISED LEVELS" in d["message"]
+          and "use this version" in d["message"], d.get("key"))
+
+    small = make_setup(anchor="2026-12-01 10:40", expires="2026-12-01 11:10")
+    small["setup_id"] = "GOLD|BUY|2026-12-01 10:40"
+    small["levels_id"] = "levels-small"
+    small["primary"]["atr14"] = 1.0
+    small["primary"]["entry"] = 2650.6                  # +0.10 < 0.25 ATR
+    check("sub-threshold level noise stays deduplicated",
+          decided(small, versioned_state)["action"] == "skip")
+
+    order_change = make_setup(anchor="2026-12-01 10:40", expires="2026-12-01 11:10")
+    order_change["setup_id"] = "GOLD|BUY|2026-12-01 10:40"
+    order_change["levels_id"] = "levels-order"
+    order_change["primary"]["atr14"] = 1.0
+    order_change["primary"]["order_type"] = "Buy Limit on Pullback to 5m EMA(20)"
+    check("order-type change is always a material revision",
+          decided(order_change, versioned_state)["action"] == "send")
+    check("TELEGRAM_NOTIFY_REVISIONS=0 keeps the original dedup behaviour",
+          "disabled" in decided(revised, versioned_state,
+                                {**cfg_on, "notify_revisions": False})["reason"])
+    check("repeat=1 still re-sends on a new anchor when revisions are disabled",
+          decided(revised, versioned_state,
+                  {**cfg_on, "notify_revisions": False, "repeat": True})["action"] == "send")
+
     stalking = make_setup(code="stalking")
     d = decided(stalking, None)
     check("first STALKING → heads-up", d["action"] == "send" and d["kind"] == "stalking" and d["key"].startswith("STALK|BUY|"))

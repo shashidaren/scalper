@@ -28,13 +28,18 @@ gold_consensus.py              pure read-only Gold Consensus analytics for
                                families (trend/momentum/structure) on 1m/5m/15m/1h,
                                compared across timeframes, never counted. Consumes
                                `gold_view.build(include_bars=True)` from the same
-                               MT5 feed/cache; fetches nothing, Gold-only, viewer-only
+                               MT5 feed/cache; fetches nothing, Gold-only, viewer-only.
+                               A+ geometry keeps structural stops (never tightened to
+                               the cap), target-path warnings and setup/level ids
 telegram_notify.py             stdlib-only Telegram transport behind the A+ setup cards:
                                reads TELEGRAM_* from env/.env (quotes stripped), formats
                                the Entry/SL/TP cards, holds the transition + dedup rules
-                               and posts once to the Bot API. Imports nothing from the
-                               engine; masks the token everywhere; `status_snapshot()`
-                               feeds the read-only "Telegram: armed" line on the page.
+                               and posts once to the Bot API. Same-side READY cards
+                               re-send as REVISED LEVELS on a material level move
+                               (TELEGRAM_NOTIFY_REVISIONS=0 opts out). Imports nothing
+                               from the engine; masks the token everywhere;
+                               `status_snapshot()` feeds the read-only
+                               "Telegram: armed" line on the page.
                                One profile per book (GOLD_PROFILE / BTC_PROFILE: label,
                                anchor timeframe, validity keys, re-arm window, state
                                file, timer unit); every function defaults to Gold
