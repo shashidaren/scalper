@@ -202,6 +202,9 @@ def main(argv=None, *, opener=None) -> int:
             context = build_context()
         except Exception as exc:                        # never mask a dead feed as "nothing"
             payload = {"action": "error", "error": f"{type(exc).__name__}: {exc}"}
+            hint = telegram_notify.by_hand_hint(exc)
+            if hint:
+                payload["hint"] = hint
             _emit(verbose, payload)
             return 1
         payload = run_once(cfg=cfg, context=context, state_path=state_path,

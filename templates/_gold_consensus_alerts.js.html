@@ -282,6 +282,21 @@
     if (window.__goldConsensusResetTimers) window.__goldConsensusResetTimers();
   }
 
+  // The notifier's most recent evaluation and why it stayed quiet (or sent).
+  // This is what answers "no card for hours": it is alive, and here is the
+  // setup state it saw and the reason it did not post.
+  function telegramLastCheckHtml(tg) {
+    const c = tg && tg.last_check;
+    if (!c || typeof c !== 'object') return '';
+    const at = '<span class="mono">' + esc(c.at || '—') + '</span>';
+    if (c.action === 'send') {
+      return '<div class="note" style="margin-top:.25rem">Last check ' + at + ': sent ' +
+        esc(c.kind || 'card') + (c.side ? ' ' + esc(c.side) : '') + '</div>';
+    }
+    return '<div class="note" style="margin-top:.25rem">Last check ' + at + ': <span class="mono">' +
+      esc(c.status_code || '—') + '</span>' + (c.reason ? ' — ' + esc(c.reason) : '') + '</div>';
+  }
+
   function renderTelegramStatus(tg) {
     const el = $('consensus-telegram-status');
     if (!el || !tg || typeof tg !== 'object') return;
@@ -296,7 +311,8 @@
     }
     const err = tg.last_error ? ' · <span class="negative">last attempt failed: ' + esc(tg.last_error.description) + '</span>' : '';
     el.innerHTML = '<span class="dir-badge up">Telegram: armed</span> chat <span class="mono">' + esc(tg.chat_masked) +
-      '</span> · bot <span class="mono">' + esc(tg.token_masked) + '</span> · ' + last + err;
+      '</span> · bot <span class="mono">' + esc(tg.token_masked) + '</span> · ' + last + err +
+      telegramLastCheckHtml(tg);
   }
 
   async function poll() {

@@ -263,6 +263,7 @@ python3 tests/test_gold_route.py              # routes + mocked read-only MT5 br
 python3 tests/test_gold_consensus.py         # Gold Consensus votes/states; stdlib, pinned clock, no I/O
 python3 tests/test_gold_consensus_route.py  # /gold/consensus routes + mocked read-only MT5 bridge; no live requests
 python3 tests/test_telegram_notify.py        # Telegram notifier: .env parsing, cards, fake Bot API, dedup rules; stdlib, no network
+python3 tests/test_btc_consensus_telegram.py # Bitcoin Telegram notifier: 15m/90-min rules, own state file, runner; stdlib, no network
 python3 tests/test_paper_guards.py
 python3 tests/test_repair_phantom_ledger.py
 python3 btc/preflight_test.py
@@ -449,11 +450,26 @@ and shows as a failed unit (`systemctl status scalper-gold-telegram`).
 Verify and troubleshoot:
 
 ```bash
-python3 tools/gold_consensus_telegram.py --dry-run       # the card that WOULD be sent now; no HTTP, no state write
-python3 tools/gold_consensus_telegram.py --status        # configured?, masked chat/bot, last_kind/last_side/last_sent_at, last_error
+mt5env/bin/python tools/gold_consensus_telegram.py --dry-run   # the card that WOULD be sent now; no HTTP, no state write
+python3 tools/gold_consensus_telegram.py --status        # configured?, masked chat/bot, last card, last_error, LAST CHECK + its reason
 journalctl -u scalper-gold-telegram -n 50 --no-pager     # one JSON line per sent/failed card; quiet otherwise
 cat logs/telegram_setup_state.json                       # the dedup memory (gitignored, atomic write, flock'ed)
 ```
+
+* **Interpreter.** `--status` and `--test` are stdlib-only and work with any
+  `python3`. Anything that reads candles — `--dry-run` and a plain run —
+  imports the dashboard (FastAPI) and must use the project's venv interpreter,
+  the one the timer unit runs: `mt5env/bin/python tools/gold_consensus_telegram.py …`.
+  With the system `python3` it stops with
+  `{"action": "error", "error": "ModuleNotFoundError: No module named 'fastapi'"}`
+  (the tool now prints a `hint` saying exactly that).
+* **"No card for hours" is answered by `last_check`** in `--status` (and on the
+  `/gold/consensus` Telegram line): the notifier's most recent evaluation and
+  its reason — `wait` / `no active setup (…)`, `unavailable` (a stale or dead
+  MT5 feed), `the BUY A+ card … was already sent (N min of its validity left)`,
+  or a toggle that is off. A healthy notifier with a quiet setup is the normal
+  state, not a fault: Gold only sends inside 07:00–20:00 UTC (15:00–04:00 MYT)
+  and only when the 6-gate card is READY or at least STALKING.
 
 * `--test` exit **2** → not configured (token/chat missing or still `""`);
   exit **1** → `getMe` rejected the token (401) or the chat id is wrong
@@ -465,6 +481,66 @@ cat logs/telegram_setup_state.json                       # the dedup memory (git
   page (masked as `123456789:AAH…xyz`). Rotate it in `.env` if it ever did.
 * Gold only: on the BTC instance the tool exits 0 having read nothing.
   It restarts no service on deploy (`tools/` and `services/*` are inert).
+
+### Telegram alerts for the Bitcoin A+ setup card (`scalper-btc-telegram.timer`)
+
+The Bitcoin twin of the notifier above, added 2026-12-03: `tools/btc_consensus_telegram.py`
+runs every five minutes at `:45s` (on the 5m grid — Bitcoin's fastest gate is
+the 5m fast-timing check) and builds the **same** payload as `/btc/consensus`
+(`btc_view.build(include_bars=True)` + `btc_consensus.build()`, same 60 s candle
+cache), then posts a card on a state transition. Same bot token and chat as
+Gold; **separate** dedup state (`logs/telegram_btc_setup_state.json`), so the two
+books never read or suppress each other. Read-only, viewer-only, no MT5, no
+Gold candle, no order, no account/position read.
+
+One-time setup on the box (after the Gold pair above — same `.env`):
+
+```bash
+cd /root/scalper
+python3 tools/btc_consensus_telegram.py --status          # masked config + state; no feed read, no HTTP
+python3 tools/btc_consensus_telegram.py --test            # getMe + a test card to the chat (exit 0 = delivered)
+cp services/scalper-btc-telegram.service services/scalper-btc-telegram.timer /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now scalper-btc-telegram.timer
+systemctl list-timers scalper-btc-telegram.timer            # NEXT / LAST
+```
+
+`TELEGRAM_BTC_ENABLED=0` in `.env` silences this sender only (Gold keeps
+sending). The card toggles `TELEGRAM_NOTIFY_READY` / `_STALKING` /
+`_STAND_DOWN` / `TELEGRAM_SETUP_REPEAT` are shared with Gold.
+
+What differs from the Gold card — everything else is the same:
+
+| | Gold | Bitcoin |
+|---|---|---|
+| Anchor / validity | 5m close, 6 candles = **30 min** | 15m close, 6 candles = **90 min** |
+| READY re-sent | after the sent card's 30 min, or every 5m close with repeat | after the sent card's 90 min, or every 15m close with repeat |
+| STALKING heads-up re-arms | 30 min per side | 90 min per side (one validity window) |
+| Session gate | 07:00–20:00 UTC, no weekend | none — 24/7, so cards can arrive overnight and at the weekend |
+| State file | `logs/telegram_setup_state.json` | `logs/telegram_btc_setup_state.json` |
+
+Verify and troubleshoot:
+
+```bash
+mt5env/bin/python tools/btc_consensus_telegram.py --dry-run   # the card that WOULD be sent now; no HTTP, no state write
+python3 tools/btc_consensus_telegram.py --status        # configured?, enabled?, masked chat/bot, last card, last_error, LAST CHECK + reason
+journalctl -u scalper-btc-telegram -n 50 --no-pager     # one JSON line per sent/failed card; quiet otherwise
+cat logs/telegram_btc_setup_state.json                  # the dedup memory (gitignored, atomic write, flock'ed)
+```
+
+* Same interpreter rule as Gold: `--status` / `--test` run on any `python3`;
+  `--dry-run` and a plain run need `mt5env/bin/python` (they import the
+  dashboard). `--status` reports `last_check` — the latest evaluation and why
+  it stayed quiet — and `/btc/consensus` shows the same line.
+
+* `/btc/consensus` shows the same line as the Gold tab: `Telegram: armed · chat
+  ••••4789 · last sent …`, `Telegram: off for Bitcoin` (`TELEGRAM_BTC_ENABLED=0`)
+  or `Telegram: not configured`. The line is rendered on **both** dashboard
+  instances because one box-level timer sends the cards.
+* A dead public feed sends nothing and never a false stand-down; a failed
+  Telegram POST is retried on the next tick and shows as a failed unit
+  (`systemctl status scalper-btc-telegram`).
+* It restarts no service on deploy (`tools/` and `services/*` are inert);
+  `telegram_notify.py` is a dashboard input, so both dashboards restart.
 
 ### Historical Yahoo behavior (not the active `/gold` source)
 

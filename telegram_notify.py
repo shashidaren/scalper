@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Telegram transport for the read-only A+ Gold Consensus Trade Setup card.
+Telegram transport for the read-only A+ Consensus Trade Setup cards.
 
 `tools/gold_consensus_telegram.py` (started every minute by
 `services/scalper-gold-telegram.timer`) evaluates exactly what
@@ -11,10 +11,19 @@ named in the repo's `.env`:
     TELEGRAM_BOT_TOKEN="123456789:AA..."      # from @BotFather
     TELEGRAM_CHAT_ID="123456789"              # your chat / group id
 
-This module is the stdlib-only half of that: it reads the configuration
+`tools/btc_consensus_telegram.py` (started every minute by
+`services/scalper-btc-telegram.timer`) does the same for `/btc/consensus`
+with its own state file, its own 15m-anchored validity and `TELEGRAM_BTC_ENABLED`.
+
+This module is the stdlib-only half of both: it reads the configuration
 (process environment first, then the `.env` file, quotes stripped), formats
 the messages, decides whether a transition deserves one (deduplication through
 a small JSON state file) and performs the single HTTPS POST to the Bot API.
+The two books are told apart by a small *profile* (`GOLD_PROFILE` /
+`BTC_PROFILE`: instrument label, anchor timeframe, validity keys, re-arm
+window, state/lock file, timer unit). Every public function takes an optional
+`profile` and defaults to Gold, so the Gold call sites and their pinned
+behaviour are unchanged.
 
 Boundaries — the same as the page it mirrors:
 
@@ -63,14 +72,99 @@ STAND_DOWN_KEY = "TELEGRAM_NOTIFY_STAND_DOWN"
 REPEAT_KEY = "TELEGRAM_SETUP_REPEAT"
 API_BASE_KEY = "TELEGRAM_API_BASE"     # tests / explicit proxy only
 TIMEOUT_KEY = "TELEGRAM_TIMEOUT_SECONDS"
+BTC_ENABLED_KEY = "TELEGRAM_BTC_ENABLED"   # 0 = the Bitcoin sender stays silent
 
-# A READY card is re-sent on a later 5m anchor only once the card that went
-# out has expired (its 30-minute validity window has passed), or on every new
-# anchor with TELEGRAM_SETUP_REPEAT=1. A STALKING heads-up re-arms after this
-# long on the same side. Both keep a market that stays "ready" for hours from
-# producing a message every five minutes, while a fresh setup is never missed.
-STALKING_REARM_SECONDS = 30 * 60
+# A READY card is re-sent on a later anchor only once the card that went out
+# has expired (its validity window has passed), or on every new anchor with
+# TELEGRAM_SETUP_REPEAT=1. A STALKING heads-up re-arms after this long on the
+# same side. Both keep a market that stays "ready" for hours from producing a
+# message every candle, while a fresh setup is never missed.
+STALKING_REARM_SECONDS = 30 * 60          # Gold: one heads-up per 30-min window
 DEFAULT_REARM_SECONDS = 30 * 60
+
+# --------------------------------------------------------------------------- #
+# instrument profiles
+# --------------------------------------------------------------------------- #
+# One notifier per book. The profile carries everything that differs between
+# the Gold and the Bitcoin card: the label, the anchor timeframe the validity
+# clock uses, the validity keys the card builder emits, the re-arm window, the
+# dedup state/lock file and the timer unit that drives it. Nothing here reads a
+# price, a vote or a level — the card itself always comes from the page payload.
+GOLD_PROFILE = {
+    "key": "gold",
+    "instrument": "Gold",
+    "default_symbol": "GOLD",
+    "feed": "MT5",
+    "anchor_tf": "5m",
+    "next_close_key": "next_5m_reeval_at",
+    "session_key": "session",
+    "state_path": STATE_PATH,
+    "lock_path": LOCK_PATH,
+    "stalking_rearm_seconds": STALKING_REARM_SECONDS,
+    "default_rearm_seconds": DEFAULT_REARM_SECONDS,
+    "timer_unit": "scalper-gold-telegram.timer",
+    "check_every": "every minute",
+    "enabled_key": None,               # Gold is always on when configured
+}
+
+BTC_PROFILE = {
+    "key": "btc",
+    "instrument": "Bitcoin",
+    "default_symbol": "BTC-USD",
+    "feed": "BTC-USD",
+    "anchor_tf": "15m",
+    "next_close_key": "next_close_reeval_at",
+    "session_key": "market",
+    "state_path": ROOT / "logs" / "telegram_btc_setup_state.json",
+    "lock_path": ROOT / "logs" / "telegram_btc_setup_state.lock",
+    # Bitcoin's card is 15m-anchored and valid for 6 closed candles = 90 min,
+    # so both re-arm windows follow the card's own validity, exactly as Gold's
+    # 30 minutes follow its 5m card.
+    "stalking_rearm_seconds": 90 * 60,
+    "default_rearm_seconds": 90 * 60,
+    "timer_unit": "scalper-btc-telegram.timer",
+    # The Bitcoin setup is 15m-anchored and its fastest gate is the 5m
+    # fast-timing check, so the timer runs on the 5m grid (:45 past every fifth
+    # minute) instead of every minute like Gold's.
+    "check_every": "every five minutes",
+    "enabled_key": BTC_ENABLED_KEY,
+}
+
+PROFILES = {"gold": GOLD_PROFILE, "btc": BTC_PROFILE}
+
+
+def profile_for(profile=None) -> dict:
+    """`None` / `'gold'` / `'btc'` / a profile dict → that profile dict.
+
+    An unknown name is a programming error (not a configuration, network or API
+    problem), so it raises instead of silently notifying the wrong book.
+    """
+    if profile is None:
+        return GOLD_PROFILE
+    if isinstance(profile, dict):
+        return profile
+    try:
+        return PROFILES[str(profile)]
+    except KeyError:
+        raise ValueError(f"unknown Telegram profile: {profile!r}") from None
+
+
+def state_path_for(profile=None) -> Path:
+    """The dedup state file of a profile, resolved at call time.
+
+    Gold resolves through the module constant `STATE_PATH` (the same lookup the
+    module has always done), so an explicitly overridden constant is honoured;
+    Bitcoin always uses its own file and can never be pointed at Gold's.
+    """
+    prof = profile_for(profile)
+    return STATE_PATH if prof is GOLD_PROFILE else Path(prof["state_path"])
+
+
+def lock_path_for(profile=None) -> Path:
+    """The flock file of a profile, resolved at call time (see `state_path_for`)."""
+    prof = profile_for(profile)
+    return LOCK_PATH if prof is GOLD_PROFILE else Path(prof["lock_path"])
+
 
 KIND_READY = "ready"
 KIND_STALKING = "stalking"
@@ -83,6 +177,31 @@ FALSY = {"0", "false", "no", "off"}
 DISCLAIMER = ("Read-only reference from closed MT5 candles — not a signal and "
               "not an order. Verify broker spread and the news calendar before "
               "any manual execution.")
+BTC_DISCLAIMER = ("Read-only reference from closed BTC-USD candles — not a signal "
+                  "and not an order. Verify the live quote, spread and funding "
+                  "before any manual execution.")
+
+
+def disclaimer_for(profile=None) -> str:
+    """The card's closing line: names the feed the card was actually built from."""
+    return BTC_DISCLAIMER if profile_for(profile)["key"] == "btc" else DISCLAIMER
+
+
+def by_hand_hint(exc) -> str | None:
+    """Why a by-hand run died on an import, or `None` when it is not that.
+
+    `--status` and `--test` need nothing but the standard library, so they work
+    with any interpreter. A run that actually reads candles imports the
+    dashboard (FastAPI) and therefore needs the project's venv interpreter —
+    the one the timer unit uses. Without this the only clue is
+    `ModuleNotFoundError: No module named 'fastapi'`.
+    """
+    if isinstance(exc, ModuleNotFoundError):
+        return ("this run reads candles, so it imports the dashboard (FastAPI): use the "
+                "project's venv interpreter — the one the timer unit runs "
+                "(RUNBOOK: mt5env/bin/python <this tool>). --status and --test are "
+                "stdlib-only and work with any python3")
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -187,13 +306,16 @@ def _load_tz(name: str):
     return tz, label
 
 
-def load_telegram_config(environ=None, env_file=None) -> dict:
+def load_telegram_config(environ=None, env_file=None, profile=None) -> dict:
     """Merged Telegram configuration: process env first, then the `.env` file.
 
     Never raises. `configured` is False (and `missing` names the keys) when
     either the bot token or the chat id is absent or empty — the empty-string
-    placeholders in `.env.example` count as absent.
+    placeholders in `.env.example` count as absent. `enabled` is the per-book
+    switch (`TELEGRAM_BTC_ENABLED`, default on); Gold has none and is always
+    enabled once configured.
     """
+    prof = profile_for(profile)
     env = dict(os.environ if environ is None else environ)
     file_values = parse_env_file(ENV_FILE if env_file is None else env_file)
     merged = dict(file_values)
@@ -211,7 +333,10 @@ def load_telegram_config(environ=None, env_file=None) -> dict:
     except (TypeError, ValueError):
         timeout = SEND_TIMEOUT_SECONDS
     timeout = min(max(timeout, 1.0), 60.0)
+    enabled_key = prof.get("enabled_key")
     return {
+        "profile": prof["key"],
+        "enabled": _to_bool(merged.get(enabled_key), True) if enabled_key else True,
         "configured": not missing,
         "missing": missing,
         "source": "env" if from_env else ("file" if not missing else "none"),
@@ -234,6 +359,8 @@ def load_telegram_config(environ=None, env_file=None) -> dict:
 def public_config(cfg: dict) -> dict:
     """The configuration without secrets — for `--status`, logs and the page."""
     return {
+        "profile": cfg.get("profile") or "gold",
+        "enabled": bool(cfg.get("enabled", True)),
         "configured": bool(cfg.get("configured")),
         "missing": list(cfg.get("missing") or []),
         "source": cfg.get("source"),
@@ -326,16 +453,18 @@ def _clip(text: str, limit: int = MESSAGE_LIMIT) -> str:
     return text[:limit - 1].rstrip() + "…"
 
 
-def _symbol(setup: dict) -> str:
-    return _esc(setup.get("symbol") or "GOLD")
+def _symbol(setup: dict, profile=None) -> str:
+    return _esc(setup.get("symbol") or profile_for(profile)["default_symbol"])
 
 
 # --------------------------------------------------------------------------- #
 # messages
 # --------------------------------------------------------------------------- #
-def format_ready_message(setup: dict, cfg: dict | None = None) -> str:
+def format_ready_message(setup: dict, cfg: dict | None = None, profile=None) -> str:
     """The full A+ card: Entry, Stop Loss, TP1/TP2/TP3, validity, trigger."""
     cfg = cfg or {}
+    prof = profile_for(profile)
+    tf = prof["anchor_tf"]
     plan = setup.get("primary") or {}
     validity = setup.get("validity") or {}
     side = plan.get("side") or setup.get("side") or ""
@@ -344,9 +473,9 @@ def format_ready_message(setup: dict, cfg: dict | None = None) -> str:
     remaining_txt = f"{int(round(float(remaining)))} min left" if remaining is not None else "re-evaluating"
     picture = setup.get("picture")
     direction = setup.get("consensus_direction")
-    session = (setup.get("session") or {}).get("name")
+    session = (setup.get(prof["session_key"]) or {}).get("name")
     lines = [
-        f"{icon} <b>A+ {_esc(side)} SETUP READY</b> — Gold ({_symbol(setup)})",
+        f"{icon} <b>A+ {_esc(side)} SETUP READY</b> — {prof['instrument']} ({_symbol(setup, prof)})",
         f"<b>Entry</b> {_money(plan.get('entry'))} · zone {_money(plan.get('entry_zone_low'))}–"
         f"{_money(plan.get('entry_zone_high'))} · {_esc(plan.get('order_type'))}",
         f"<b>Stop Loss</b> {_money(plan.get('stop_loss'))} "
@@ -355,50 +484,55 @@ def format_ready_message(setup: dict, cfg: dict | None = None) -> str:
         f"<b>TP2</b> {_money(plan.get('tp2'))} (+{_num(plan.get('tp2_r'))}R · primary target)",
         f"<b>TP3</b> {_money(plan.get('tp3'))} (+{_num(plan.get('tp3_r'))}R · runner)",
         f"⏳ <b>Valid until</b> {_esc(fmt_time(validity.get('expires_at'), cfg))} · {remaining_txt} · "
-        f"anchored on the {_esc(fmt_time(validity.get('anchor_closed_at'), cfg))} 5m close",
+        f"anchored on the {_esc(fmt_time(validity.get('anchor_closed_at'), cfg))} {tf} close",
         " · ".join(b for b in (
             _esc(session) if session else None,
             f"{_num(setup.get('gates_passed'))}/{_num(setup.get('gates_total'))} gates",
-            f"5m consensus {_esc(direction)}" if direction else None,
+            f"{tf} consensus {_esc(direction)}" if direction else None,
             _esc(picture) if picture else None,
-            f"next 5m close {_esc(fmt_time(validity.get('next_5m_reeval_at'), cfg))}",
+            f"next {tf} close {_esc(fmt_time(validity.get(prof['next_close_key']), cfg))}",
         ) if b),
         f"🎯 {_esc(plan.get('trigger'))}",
         f"⛔ {_esc(plan.get('invalidation'))}",
-        f"⚠️ {DISCLAIMER}",
+        f"⚠️ {disclaimer_for(prof)}",
     ]
     return _clip("\n".join(line for line in lines if line))
 
 
-def format_stalking_message(setup: dict, cfg: dict | None = None) -> str:
-    """Heads-up: consensus aligned, waiting for the entry zone / 1m timing."""
+def format_stalking_message(setup: dict, cfg: dict | None = None, profile=None) -> str:
+    """Heads-up: consensus aligned, waiting for the entry zone / fast timing."""
     cfg = cfg or {}
+    prof = profile_for(profile)
+    tf = prof["anchor_tf"]
     plan = setup.get("primary") or {}
     validity = setup.get("validity") or {}
     side = plan.get("side") or setup.get("side") or ""
     missing = setup.get("missing_conditions") or []
     missing_txt = "; ".join(_esc(str(item)) for item in missing[:3]) or "—"
-    session = (setup.get("session") or {}).get("name")
+    session = (setup.get(prof["session_key"]) or {}).get("name")
     lines = [
-        f"🟡 <b>{_esc(side)} CONSENSUS ALIGNED — WAIT FOR ENTRY ZONE</b> — Gold ({_symbol(setup)})",
+        f"🟡 <b>{_esc(side)} CONSENSUS ALIGNED — WAIT FOR ENTRY ZONE</b> — "
+        f"{prof['instrument']} ({_symbol(setup, prof)})",
         f"Entry zone {_money(plan.get('entry_zone_low'))}–{_money(plan.get('entry_zone_high'))} · "
         f"SL {_money(plan.get('stop_loss'))} · TP1 {_money(plan.get('tp1'))} / "
         f"TP2 {_money(plan.get('tp2'))} / TP3 {_money(plan.get('tp3'))}",
-        f"Last 5m close {_money(plan.get('reference_close'))} · {_esc(plan.get('order_type'))}",
+        f"Last {tf} close {_money(plan.get('reference_close'))} · {_esc(plan.get('order_type'))}",
         f"Missing: {missing_txt}",
         " · ".join(b for b in (
             f"{_num(setup.get('gates_passed'))}/{_num(setup.get('gates_total'))} gates",
             _esc(session) if session else None,
-            f"next 5m close {_esc(fmt_time(validity.get('next_5m_reeval_at'), cfg))}",
+            f"next {tf} close {_esc(fmt_time(validity.get(prof['next_close_key']), cfg))}",
         ) if b),
         "⚠️ Read-only reference — not a signal. The full A+ card is sent once all 6 gates pass.",
     ]
     return _clip("\n".join(line for line in lines if line))
 
 
-def format_stand_down_message(previous: dict, setup: dict, cfg: dict | None = None) -> str:
+def format_stand_down_message(previous: dict, setup: dict, cfg: dict | None = None,
+                              profile=None) -> str:
     """The earlier card is no longer active — do not act on its levels."""
     cfg = cfg or {}
+    prof = profile_for(profile)
     summary = (previous or {}).get("summary") or {}
     side = (previous or {}).get("side") or summary.get("side") or ""
     status = setup.get("status") or ""
@@ -414,18 +548,19 @@ def format_stand_down_message(previous: dict, setup: dict, cfg: dict | None = No
         "Earlier levels — <b>do not enter on them</b>: the card that went out is no longer active."
     )
     lines = [
-        f"⚪ <b>{_esc(side)} SETUP NO LONGER ACTIVE</b> — Gold ({_symbol(setup)})",
+        f"⚪ <b>{_esc(side)} SETUP NO LONGER ACTIVE</b> — {prof['instrument']} ({_symbol(setup, prof)})",
         f"Now: <b>{_esc(status)}</b> — {_esc(headline)}",
         f"Why: {_esc(reason)}" if reason else None,
         levels,
         "A new card is sent only when a fresh setup aligns on closed candles.",
-        f"⚠️ {DISCLAIMER}",
+        f"⚠️ {disclaimer_for(prof)}",
     ]
     return _clip("\n".join(line for line in lines if line))
 
 
-def format_test_message(cfg: dict, me: dict | None = None) -> str:
+def format_test_message(cfg: dict, me: dict | None = None, profile=None) -> str:
     """What `--test` posts: proves the token, the chat and the toggles at once."""
+    prof = profile_for(profile)
     me = me or {}
     who = f" (@{_esc(me.get('username'))})" if me.get("username") else ""
     sends = ["A+ SETUP READY card (Entry / SL / TP1–TP3 / validity window)"]
@@ -436,11 +571,11 @@ def format_test_message(cfg: dict, me: dict | None = None) -> str:
     tz_txt = (f"UTC and {cfg.get('tz_label')}"
               if (cfg.get("tz_label") and cfg.get("tz_label") != "UTC") else "UTC")
     lines = [
-        "✅ <b>Scalper Telegram alerts are armed</b> — A+ Gold Consensus Trade Setup",
+        f"✅ <b>Scalper Telegram alerts are armed</b> — A+ {prof['instrument']} Consensus Trade Setup",
         f"Bot {_esc(cfg.get('token_masked'))}{who} · chat {_esc(cfg.get('chat_masked'))}",
-        f"Sends: {'; '.join(sends)}" + ("; re-sends the READY card on every 5m close (TELEGRAM_SETUP_REPEAT=1)" if cfg.get("repeat") else "") + ".",
-        f"Times are shown in {tz_txt}. Checked every minute by scalper-gold-telegram.timer.",
-        f"⚠️ {DISCLAIMER}",
+        f"Sends: {'; '.join(sends)}" + (f"; re-sends the READY card on every {prof['anchor_tf']} close (TELEGRAM_SETUP_REPEAT=1)" if cfg.get("repeat") else "") + ".",
+        f"Times are shown in {tz_txt}. Checked {prof['check_every']} by {prof['timer_unit']}.",
+        f"⚠️ {disclaimer_for(prof)}",
     ]
     return _clip("\n".join(lines))
 
@@ -572,13 +707,13 @@ def verify_bot(cfg: dict, *, opener=None, timeout: float | None = None,
 
 
 def send_test(cfg: dict, *, opener=None, timeout: float | None = None,
-              api_base: str | None = None) -> dict:
+              api_base: str | None = None, profile=None) -> dict:
     """`getMe` then a test card; the result names the bot that answered."""
     me = verify_bot(cfg, opener=opener, timeout=timeout, api_base=api_base)
     if not me.get("ok"):
         return {"ok": False, "stage": "getMe", "description": me.get("description"),
                 "status_code": me.get("status_code")}
-    sent = send_message(cfg, format_test_message(cfg, me), opener=opener,
+    sent = send_message(cfg, format_test_message(cfg, me, profile=profile), opener=opener,
                         timeout=timeout, api_base=api_base)
     sent["stage"] = "sendMessage"
     sent["bot_username"] = me.get("username")
@@ -666,7 +801,7 @@ def _send(kind: str, message: str, key: str, record: dict) -> dict:
 
 
 def decide(setup: dict | None, state: dict | None, cfg: dict, *,
-           now: datetime | None = None) -> dict:
+           now: datetime | None = None, profile=None) -> dict:
     """Pure transition logic: does this card deserve a Telegram message?
 
     Returns `{"action": "send"|"skip", "kind", "reason", "message", "key",
@@ -674,19 +809,25 @@ def decide(setup: dict | None, state: dict | None, cfg: dict, *,
     send*; a skipped evaluation never changes it, so a feed outage or a
     failed POST is retried on the next run instead of being forgotten.
 
-    Rules (defaults; every one has a `TELEGRAM_*` toggle):
+    Rules (defaults; every one has a `TELEGRAM_*` toggle). The anchor
+    timeframe and the re-arm windows come from the profile — 5m / 30 min for
+    Gold, 15m / 90 min for Bitcoin:
 
     * wait / stand-aside            → nothing
-    * unavailable (no closed 5m)    → nothing, state kept (never a false
+    * unavailable (no closed bar)   → nothing, state kept (never a false
                                       stand-down on a dead feed)
-    * anything → A+ READY           → full card. Re-sent on a later 5m anchor
+    * anything → A+ READY           → full card. Re-sent on a later anchor
                                       only after the sent card's validity
                                       window passed (or every anchor with
                                       TELEGRAM_SETUP_REPEAT=1); a side flip
                                       is always a new card
-    * anything → STALKING           → heads-up, re-armed after 30 min per side
+    * anything → STALKING           → heads-up, re-armed after one validity
+                                      window per side
     * READY/STALKING → wait         → stand-down quoting the earlier levels
     """
+    prof = profile_for(profile)
+    tf = prof["anchor_tf"]
+    rearm_seconds = prof["stalking_rearm_seconds"]
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
@@ -694,7 +835,7 @@ def decide(setup: dict | None, state: dict | None, cfg: dict, *,
     state = _normalise_state(state)
     previous = state.get("last") or {}
     if not setup or not setup.get("available"):
-        return _skip("setup unavailable — no closed 5m MT5 candles; nothing to say")
+        return _skip(f"setup unavailable — no closed {tf} {prof['feed']} candles; nothing to say")
     code = setup.get("status_code")
     side = setup.get("side")
     plan = setup.get("primary")
@@ -719,29 +860,31 @@ def decide(setup: dict | None, state: dict | None, cfg: dict, *,
         expires_ts = epoch_of(validity.get("expires_at"))
         if expires_ts is None:
             anchor_ts = epoch_of(anchor)
-            expires_ts = (anchor_ts + DEFAULT_REARM_SECONDS) if anchor_ts else now_ts + DEFAULT_REARM_SECONDS
+            fallback = prof["default_rearm_seconds"]
+            expires_ts = (anchor_ts + fallback) if anchor_ts else now_ts + fallback
         record = {
             "kind": KIND_READY, "side": side, "status_code": code, "anchor": anchor,
             "expires_at": validity.get("expires_at"), "expires_ts": expires_ts,
             "sent_at": _iso(current), "sent_ts": now_ts,
             "summary": _summary_for(KIND_READY, setup, None),
         }
-        return _send(KIND_READY, format_ready_message(setup, cfg),
+        return _send(KIND_READY, format_ready_message(setup, cfg, profile=prof),
                      f"READY|{side}|{anchor}", record)
 
     if code == "stalking" and side in ("BUY", "SELL") and plan:
         if not cfg.get("notify_stalking", True):
             return _skip("STALKING notifications are disabled (TELEGRAM_NOTIFY_STALKING=0)")
         if prev_kind == KIND_STALKING and prev_side == side and prev_sent_ts is not None \
-                and (now_ts - float(prev_sent_ts)) < STALKING_REARM_SECONDS:
-            return _skip(f"the {side} WAIT FOR ENTRY heads-up was sent less than 30 min ago")
+                and (now_ts - float(prev_sent_ts)) < rearm_seconds:
+            return _skip(f"the {side} WAIT FOR ENTRY heads-up was sent less than "
+                         f"{int(rearm_seconds // 60)} min ago")
         record = {
             "kind": KIND_STALKING, "side": side, "status_code": code, "anchor": anchor,
             "expires_at": None, "expires_ts": None,
             "sent_at": _iso(current), "sent_ts": now_ts,
             "summary": _summary_for(KIND_STALKING, setup, None),
         }
-        return _send(KIND_STALKING, format_stalking_message(setup, cfg),
+        return _send(KIND_STALKING, format_stalking_message(setup, cfg, profile=prof),
                      f"STALK|{side}|{anchor}", record)
 
     if prev_kind in (KIND_READY, KIND_STALKING):
@@ -753,29 +896,44 @@ def decide(setup: dict | None, state: dict | None, cfg: dict, *,
             "sent_at": _iso(current), "sent_ts": now_ts,
             "summary": _summary_for(KIND_STAND_DOWN, setup, previous),
         }
-        return _send(KIND_STAND_DOWN, format_stand_down_message(previous, setup, cfg),
+        return _send(KIND_STAND_DOWN, format_stand_down_message(previous, setup, cfg, profile=prof),
                      f"DOWN|{prev_side}|{prev_kind}|{anchor}", record)
 
     return _skip(f"no active setup ({setup.get('status') or code}); nothing to say")
 
 
-def status_snapshot(path=None, cfg: dict | None = None) -> dict:
+def status_snapshot(path=None, cfg: dict | None = None, profile=None) -> dict:
     """What the dashboard shows: armed or not, and the last card that went out.
 
     Secrets never leave this function — only the masked token and chat id.
     """
-    cfg = cfg if cfg is not None else load_telegram_config()
-    state = load_state(path)
+    prof = profile_for(profile)
+    cfg = cfg if cfg is not None else load_telegram_config(profile=prof)
+    resolved = Path(path) if path else state_path_for(prof)
+    state = load_state(resolved)
     last = state.get("last") or {}
     error = state.get("last_error") or {}
+    check = state.get("last_check") or {}
     return {
         **public_config(cfg),
+        # The profile argument is authoritative: a caller can hand in a config
+        # loaded for the other book, but the snapshot always names the book it
+        # is reporting on.
+        "profile": prof["key"],
         "last_kind": last.get("kind"),
         "last_side": last.get("side"),
         "last_anchor": last.get("anchor"),
         "last_sent_at": last.get("sent_at"),
         "last_ok": True if last else None,
         "last_error": {k: error.get(k) for k in ("kind", "at", "status_code", "description")} if error else None,
+        # The most recent evaluation, whatever it decided. "No card for hours"
+        # is almost always answered here: the notifier is alive and its reason
+        # for staying quiet (no active setup, a dead feed, a card already sent,
+        # a toggle off) — so it never has to be inferred from the journal.
+        "last_check": ({k: check.get(k) for k in
+                        ("at", "status_code", "side", "anchor", "action", "kind", "reason")}
+                       if check else None),
         "counts": dict(state.get("counts") or {}),
-        "state_path": str(Path(path or STATE_PATH)),
+        "state_path": str(resolved),
+        "timer_unit": prof["timer_unit"],
     }

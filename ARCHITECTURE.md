@@ -29,16 +29,26 @@ gold_consensus.py              pure read-only Gold Consensus analytics for
                                compared across timeframes, never counted. Consumes
                                `gold_view.build(include_bars=True)` from the same
                                MT5 feed/cache; fetches nothing, Gold-only, viewer-only
-telegram_notify.py             stdlib-only Telegram transport behind the A+ setup card:
+telegram_notify.py             stdlib-only Telegram transport behind the A+ setup cards:
                                reads TELEGRAM_* from env/.env (quotes stripped), formats
                                the Entry/SL/TP cards, holds the transition + dedup rules
                                and posts once to the Bot API. Imports nothing from the
                                engine; masks the token everywhere; `status_snapshot()`
-                               feeds the read-only "Telegram: armed" line on the page
+                               feeds the read-only "Telegram: armed" line on the page.
+                               One profile per book (GOLD_PROFILE / BTC_PROFILE: label,
+                               anchor timeframe, validity keys, re-arm window, state
+                               file, timer unit); every function defaults to Gold
 tools/gold_consensus_telegram.py  one-shot notifier (scalper-gold-telegram.timer, every
                                minute): `dashboard.gold_consensus_context()` → `decide()`
                                → `send_message()`; dedup memory in logs/telegram_setup_
                                state.json (flock'ed). Inert for every unit on deploy
+tools/btc_consensus_telegram.py   the Bitcoin twin (scalper-btc-telegram.timer, every
+                               five minutes at :45s on the 5m grid): `dashboard.btc_consensus_context()` →
+                               `decide(profile=BTC_PROFILE)` → `send_message()`; 15m
+                               anchor / 90-min validity; own dedup memory in
+                               logs/telegram_btc_setup_state.json (never Gold's);
+                               `TELEGRAM_BTC_ENABLED=0` silences it. Inert for every
+                               unit on deploy
 deploy.sh                      manual deploy: git pull --ff-only; restart only if a runtime path changed
 tools/autosync.sh              cron: publish paper state, merge origin/main behind a smoke gate
 plans/gold.json                machine-readable execution plan (phases, exit gates,
@@ -108,10 +118,11 @@ Adding a third symbol means another instance dir with its own `config.py` and la
 | `scalper-bot` | `/root/scalper/run.py` | dashboard 8088 |
 | `scalper-dashboard` | `dashboard.py` | 8088 (`/` overview, `/scalp` record) |
 | `scalper-gold-telegram.timer` → `.service` | `tools/gold_consensus_telegram.py` (oneshot, every minute) | — (outbound HTTPS to api.telegram.org only) |
+| `scalper-btc-telegram.timer` → `.service` | `tools/btc_consensus_telegram.py` (oneshot, every 5 min at :45s on the 5m grid) | — (public BTC-USD feeds in, outbound HTTPS to api.telegram.org out) |
 | `scalper-btc-bot` | `/root/scalper/btc/run.py` | — |
 | `scalper-btc-dashboard` | `btc/dashboard.py` | 8089 |
 
-`deploy.sh` defaults to the gold units. BTC is restarted only when `DEPLOY_SERVICES` names it. A failed pull does not restart anything. `tools/*` and `services/*` are inert for every unit (nothing installs unit files automatically — the `/etc/systemd/system` copies are applied by hand, RUNBOOK), so the Telegram notifier and its timer restart nothing on deploy; `telegram_notify.py` is a dashboard input like `gold_consensus.py` (both dashboards restart, neither book).
+`deploy.sh` defaults to the gold units. BTC is restarted only when `DEPLOY_SERVICES` names it. A failed pull does not restart anything. `tools/*` and `services/*` are inert for every unit (nothing installs unit files automatically — the `/etc/systemd/system` copies are applied by hand, RUNBOOK), so the two Telegram notifiers and their timers restart nothing on deploy; `telegram_notify.py` is a dashboard input like `gold_consensus.py` (both dashboards restart, neither book). `.env.example` is in **no** inert list: editing it fails safe and restarts both books, so the Telegram switches are documented in `RUNBOOK.md` rather than there.
 
 ## Image patches not in git
 

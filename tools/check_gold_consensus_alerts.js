@@ -75,7 +75,7 @@ const ids = [
   'consensus-trigger-repeat', 'consensus-alert-status', 'consensus-alert-last',
   'consensus-trade-setup', 'consensus-setup-headline', 'consensus-setup-wait-reason',
   'consensus-setup-body', 'consensus-setup-checklist', 'consensus-setup-validity-box',
-  'consensus-pause', 'refresh-status', 'refreshed-at'
+  'consensus-pause', 'refresh-status', 'refreshed-at', 'consensus-telegram-status'
 ];
 
 const els = Object.fromEntries(ids.map(id => [id, {
@@ -162,6 +162,50 @@ const context = {
 };
 
 vm.runInNewContext(source, context);
+
+// The Telegram line lives inside the page's IIFE, so lift the two functions
+// (and the escaper they use) straight out of the source and run them against
+// a fake element. Nothing here is a copy: the checked code is the shipped code.
+(function checkTelegramStatusLine() {
+  function grab(fn) {
+    const from = source.indexOf('function ' + fn + '(');
+    assert.ok(from >= 0, fn + ' is in the alerts JS');
+    return source.slice(from, source.indexOf('\n  }\n', from) + 5);
+  }
+  const escFrom = source.indexOf('const esc = s =>');
+  const escTo = source.indexOf("');", source.indexOf("&quot;'", escFrom)) + 3;
+  assert.ok(escFrom >= 0 && escTo > escFrom, 'escaper found');
+  const lineEl = {innerHTML: ''};
+  const sandbox = {document: {getElementById: id => id === 'consensus-telegram-status' ? lineEl : null}};
+  vm.runInNewContext("'use strict';\nconst $ = id => document.getElementById(id);\n" +
+    source.slice(escFrom, escTo) + '\n' +
+    grab('telegramLastCheckHtml') + '\n' + grab('renderTelegramStatus') +
+    '\nthis.render = renderTelegramStatus;', sandbox);
+  const tg = {lineEl, render: sandbox.render};
+  // The line is a read-only rendering of the server-side notifier: its masked
+  // state, plus the last evaluation and why it stayed quiet (or sent).
+  const el = tg.lineEl;
+  const base = {configured: true, chat_masked: '•••••4505', token_masked: '8706787487…5QE'};
+  tg.render({...base, last_sent_at: '2026-12-02T15:05:16Z', last_kind: 'stand_down',
+    last_side: 'BUY', last_error: null,
+    last_check: {at: '2026-12-03T06:28:15Z', status_code: 'wait', action: 'skip',
+                 reason: 'no active setup (WAIT FOR GOOD CONDITIONS); nothing to say'}});
+  assert.match(el.innerHTML, /Telegram: armed/);
+  assert.match(el.innerHTML, /last sent 2026-12-02T15:05:16Z \(stand_down BUY\)/);
+  assert.match(el.innerHTML, /Last check <span class="mono">2026-12-03T06:28:15Z<\/span>: <span class="mono">wait<\/span> — no active setup \(WAIT FOR GOOD CONDITIONS\); nothing to say/);
+  tg.render({...base, last_sent_at: '2026-12-03T06:28:15Z', last_kind: 'ready',
+    last_side: 'SELL', last_error: null,
+    last_check: {at: '2026-12-03T06:28:15Z', status_code: 'actionable', action: 'send', kind: 'ready', side: 'SELL'}});
+  assert.match(el.innerHTML, /Last check <span class="mono">2026-12-03T06:28:15Z<\/span>: sent ready SELL/);
+  tg.render({...base});          // never evaluated yet
+  assert.match(el.innerHTML, /no card sent yet/);
+  assert.ok(!/Last check/.test(el.innerHTML), 'no invented last check');
+  tg.render({...base, last_error: {description: 'Unauthorized'}});
+  assert.match(el.innerHTML, /last attempt failed: Unauthorized/);
+  assert.ok(!/TELEGRAM_|api\.telegram\.org/.test(el.innerHTML), 'the rendered line leaks nothing');
+  tg.render({configured: false});
+  assert.match(el.innerHTML, /Telegram: not configured/);
+})();
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const click = id => els[id].onclick();
 
