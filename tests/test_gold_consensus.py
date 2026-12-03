@@ -445,6 +445,64 @@ def main() -> int:
           and ps["tp3"] < ps["tp2"] < ps["tp1"] < ps["entry"] < ps["stop_loss"],
           ready_sell["headline"])
 
+    # A wide structural stop must stay honest: never tighten it to the cap.
+    wide_bars = []
+    for i in range(60):
+        wide_bars.append({
+            "time": f"2026-12-01 10:{i:02d}", "open": 100.0,
+            "high": 112.0 if i == 56 else 101.0,
+            "low": 90.0 if i == 55 else 99.0,
+            "close": 100.0, "volume": 100.0,
+        })
+    wide_buy = gc._build_side_plan(
+        side="BUY", closed_5m=wide_bars, ema20=100.0, ema50=99.0,
+        atr14=1.0, rsi14=50.0, active=True,
+    )
+    wide_sell = gc._build_side_plan(
+        side="SELL", closed_5m=wide_bars, ema20=100.0, ema50=101.0,
+        atr14=1.0, rsi14=50.0, active=True,
+    )
+    check("structural stop wider than the A+ cap is kept, never tightened inside the swing",
+          wide_buy["stop_too_wide"] is True and wide_buy["stop_within_cap"] is False
+          and wide_buy["stop_loss"] == 89.75 and wide_buy["sl_atr_mult"] == 10.25
+          and "stand aside" in wide_buy["stop_warning"],
+          str({k: wide_buy[k] for k in ("stop_loss", "sl_atr_mult", "stop_warning")}))
+    check("SELL structural stop mirrors the no-tightening rule",
+          wide_sell["stop_too_wide"] is True and wide_sell["stop_loss"] == 112.25
+          and wide_sell["sl_atr_mult"] == 12.25, str(wide_sell["stop_loss"]))
+    check("target-path context warns when the 20-candle extreme sits before a TP",
+          wide_buy["target_path"]["clear"] is False
+          and wide_buy["target_path"]["obstructed_targets"] == ["TP1", "TP2", "TP3"]
+          and "112.00" in wide_buy["target_path"]["warning"]
+          and wide_sell["target_path"]["clear"] is False,
+          str(wide_buy["target_path"]))
+    wide_setup = gc.build_trade_setup(
+        {"5m": {"status": "ok", "outcome": "BULLISH",
+                "votes": {"bullish": 2, "bearish": 0, "neutral": 1},
+                "candles": {"last_closed_closes_at": "2026-12-01 12:00",
+                            "last_closed_time": "2026-12-01 11:55"}},
+         "1m": {"status": "ok", "outcome": "BULLISH"}},
+        {"picture": gc.PICTURE_ALIGNED, "direction": "bullish",
+         "higher": [{"label": "15m", "outcome": "BULLISH"},
+                    {"label": "1h", "outcome": "BULLISH"}],
+         "fast": {"relation": "agrees"}},
+        {"5m": wide_bars}, symbol="GOLD", now=NOW,
+    )
+    check("an over-wide structural stop fails the A+ gate instead of becoming READY",
+          wide_setup["status"] == gc.SETUP_STATE_WAIT
+          and wide_setup["gates_passed"] == 5
+          and wide_setup["primary"]["stop_too_wide"] is True
+          and "Structural Stop" in wide_setup["headline"]
+          and wide_setup["setup_warnings"],
+          wide_setup["headline"])
+    check("setup and level identities are explicit and change with the geometry",
+          ready_buy["setup_id"] == "GOLD|BUY|2026-12-01 12:00"
+          and ready_buy["levels_as_of"] == "2026-12-01 12:00"
+          and len(ready_buy["levels_id"]) == 12
+          and gc._levels_fingerprint(pb) == ready_buy["levels_id"]
+          and gc._levels_fingerprint({**pb, "entry": pb["entry"] + 1.0})
+          != ready_buy["levels_id"])
+
     # Stretched uptrend (ramp) → WAIT FOR ENTRY / PULLBACK instead of chasing
     stalking = consensus["trade_setup"]
     check("stretched trend enters WAIT FOR ENTRY / PULLBACK with Buy Limit dip zone (never chases)",
@@ -623,7 +681,7 @@ def main() -> int:
                           "requests", "dashboard"},
           ", ".join(sorted(imported)))
     check("gold_consensus imports only stdlib + the shared indicators + gold_view",
-          imported <= {"__future__", "math", "datetime", "btc_view", "gold_view"},
+          imported <= {"__future__", "hashlib", "math", "datetime", "btc_view", "gold_view"},
           ", ".join(sorted(imported)))
     check("gold_consensus executable code performs no file or network I/O and names no order path",
           "open(" not in source and "write_text" not in source and "urlopen" not in source

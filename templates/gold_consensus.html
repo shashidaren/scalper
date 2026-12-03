@@ -211,6 +211,8 @@
     </div>
     <div class="note"><strong>Trigger:</strong> {{ p.trigger }}</div>
     <div class="note"><strong>Stop Loss basis:</strong> {{ p.sl_basis }} • <strong>Trade management:</strong> {{ p.management }}</div>
+    {% if p.stop_warning %}<div class="note" id="consensus-setup-stop-warning"><strong>Stop warning:</strong> {{ p.stop_warning }}</div>{% endif %}
+    {% if p.target_path and p.target_path.warning %}<div class="note" id="consensus-setup-target-path"><strong>Target path:</strong> {{ p.target_path.warning }}</div>{% endif %}
     <div class="note"><strong>Invalidation:</strong> {{ p.invalidation }}</div>
     {% elif s.available %}
     <div class="portfolio-banner warn" style="margin:.85rem 0" id="consensus-setup-waiting">
@@ -256,6 +258,8 @@
         <div class="metric"><span class="k">Anchored 5m close</span><span class="v mono">{{ s.validity.anchor_closed_at ~ ' UTC' if s.validity.anchor_closed_at else '—' }}</span></div>
         <div class="metric"><span class="k">Setup expires at</span><span class="v mono">{{ s.validity.expires_at ~ ' UTC' if s.validity.expires_at else '—' }}{% if s.validity.remaining_minutes is not none and not s.validity.expired %} ({{ s.validity.remaining_minutes }} min left){% endif %}</span></div>
         <div class="metric"><span class="k">Next 5m candle close</span><span class="v mono">{% if s.validity.next_5m_reeval_at %}{{ s.validity.next_5m_reeval_at }} UTC (<span id="setup-next-5m" data-next-secs="{{ s.validity.next_5m_in_seconds }}">{{ s.validity.next_5m_in_seconds }}s</span>){% else %}—{% endif %}</span></div>
+        <div class="metric"><span class="k">Setup / levels revision</span><span class="v mono">{{ s.setup_id or '—' }}{% if s.levels_id %} · {{ s.levels_id }}{% endif %}</span></div>
+        <div class="metric"><span class="k">Levels as of</span><span class="v mono">{{ s.levels_as_of ~ ' UTC' if s.levels_as_of else '—' }} — a new closed 5m candle can revise Entry / SL / TP</span></div>
         <div class="metric"><span class="k">Prime Gold session</span><span class="v mono">{{ s.session.window }}</span></div>
         <p class="note"><strong>Summary:</strong> {{ s.validity.summary }}</p>
         <ul class="rules" style="margin-top:.45rem">

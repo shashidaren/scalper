@@ -132,7 +132,7 @@ synthesises a read-only, closed-candle Gold (XAUUSD) setup card with explicit
   2. Independent 5m family conviction (≥ 2 of 3 equal-weight families agreeing on closed 5m candles).
   3. Prime London / New York Gold liquidity session (`07:00–20:00 UTC`, Mon–Fri, flat from Friday `20:00 UTC` weekend-gap cutoff).
   4. Healthy 5m ATR(14) volatility regime (not in a ≤ 0.78× compressed squeeze).
-  5. Unstretched 5m EMA(20) value-zone location (not chasing > 0.65× ATR from EMA(20) or RSI ≥ 72 / ≤ 28; otherwise stalks a limit pullback/rally to EMA(20)).
+  5. Unstretched 5m EMA(20) value-zone location (not chasing > 0.65× ATR from EMA(20) or RSI ≥ 72 / ≤ 28; otherwise stalks a limit pullback/rally to EMA(20)) **and** an honest structural stop inside the `2.20×ATR` A+ cap. If the 10-candle structure needs a wider stop, the gate fails and the card stands aside — it never pulls the stop inside the swing.
   6. Verified 1m fast timing confirmation (`status == "ok"` and not actively conflicting with 5m).
 * **States**: `A+ SETUP READY` (all 6 gates pass), `WAIT FOR ENTRY / PULLBACK`
   (core MTF + session + volatility pass, waiting for price to dip into the
@@ -145,11 +145,20 @@ synthesises a read-only, closed-candle Gold (XAUUSD) setup card with explicit
     pullback `EMA(20) ± 0.15×ATR` when stretched; stop reclaim `EMA(20) ± 0.10×ATR`
     when counter-side).
   * **Stop Loss (1R)**: anchored beyond the 10-candle 5m swing low/high ±
-    `0.25×ATR(14)` buffer, bounded between `1.50×ATR` (floor against Gold stop
-    sweeps) and `2.20×ATR` (cap).
+    `0.25×ATR(14)` buffer, with a `1.50×ATR` floor against Gold stop sweeps.
+    The old `2.20×ATR` cap no longer moves the stop: when structure requires
+    more than the cap, the structural stop remains visible and the setup is
+    `WAIT FOR GOOD CONDITIONS` rather than silently tightening risk.
   * **Take Profit ladder**: **TP1 = +1.5R** (scale out & ratchet Stop Loss to
     breakeven at entry, matching the repo's measured `BE_TRIGGER_R = 1.5`),
     **TP2 = +2.5R** (primary target), **TP3 = +3.5R** (session trend runner).
+    A descriptive **target-path** check warns when the 20-candle range high/low
+    sits between entry and a TP; it never moves the target or adds a gate.
+  * **Identity / revisions**: `setup_id` names side + anchor, `levels_id` is a
+    fingerprint of the Entry/SL/TP geometry and `levels_as_of` names the closed
+    candle that produced it. A new 5m close can revise levels; Telegram sends a
+    **REVISED LEVELS** card when the move is material (≥ `0.25 × 5m ATR`, or the
+    order type changes) unless `TELEGRAM_NOTIFY_REVISIONS=0`.
 * **How long the setup is valid**: anchored to the newest definitely closed 5m
   candle (`anchor_closed_at`) and valid for **6 closed 5m candles (30 minutes)**
   with a live countdown (`expires_at`, `remaining_seconds`, `next_5m_in_seconds`),
@@ -225,6 +234,7 @@ last *successfully sent* card in `logs/telegram_setup_state.json`):
 |---|---|---|
 | `A+ SETUP READY` (BUY/SELL) | none / other side / stand-down | **send** full card |
 | `A+ SETUP READY`, same side | READY still inside its 30-min validity | skip (dedup) — also on new 5m anchors |
+| `A+ SETUP READY`, same side | levels moved ≥ `0.25 × 5m ATR`, or order type changed | **send REVISED LEVELS** (unless `TELEGRAM_NOTIFY_REVISIONS=0`) |
 | `A+ SETUP READY`, same side, new anchor | READY whose validity has passed | **send** (re-armed), or on every anchor with `TELEGRAM_SETUP_REPEAT=1` |
 | `WAIT FOR ENTRY / PULLBACK` | none / other side / READY (a downgrade carries the levels) | **send** heads-up |
 | `WAIT FOR ENTRY / PULLBACK`, same side | heads-up < 30 min ago | skip |
