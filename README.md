@@ -107,6 +107,11 @@ payload and posts a card to the chat configured in `.env`
 setup invalidates. One card per setup (deduplicated for its 30-minute validity;
 `TELEGRAM_SETUP_REPEAT=1` re-sends on every 5m close). Secrets are masked on the
 page and in every log line. Setup and checks: `RUNBOOK.md` → *Telegram alerts*.
+The Bitcoin Consensus tab has the same server-side sender
+(`tools/btc_consensus_telegram.py`, `services/scalper-btc-telegram.timer`
+every five minutes on the 5m grid, 15m-anchored 90-minute validity, its own dedup state file,
+`TELEGRAM_BTC_ENABLED=0` to silence it) — see
+[`docs/dashboard_btc_consensus_telegram_2026-12-03.md`](docs/dashboard_btc_consensus_telegram_2026-12-03.md).
 
 The page explains the rules, each family's indicators and every individual
 vote with its reason; `/api/gold/consensus` returns the same payload. It is
@@ -122,6 +127,67 @@ Checks: `python3 tests/test_gold_consensus.py` (stdlib, pinned clock),
 and `python3 tests/test_telegram_notify.py` (stdlib, fake Bot API).
 
 ## Changelog
+
+### 2026-12-03 – Telegram alerts for the A+ Bitcoin Consensus Trade Setup
+
+- The Bitcoin Consensus tab (`/btc/consensus`) had **no server-side Telegram
+  sender** — only the browser's 3-beep alert existed, so no Bitcoin card could
+  reach a phone. Added the Gold pattern's twin: `tools/btc_consensus_telegram.py`
+  + `services/scalper-btc-telegram.{service,timer}` (oneshot, every five minutes
+  at `:45s` on the 5m grid, hand-installed per `RUNBOOK.md`).
+- `telegram_notify.py` gained a per-book **profile** (label, anchor timeframe,
+  validity keys, re-arm window, state/lock file, timer unit); every function
+  still defaults to Gold, whose cards, rules, state file and 183 pinned checks
+  are unchanged (Gold output was diffed byte-for-byte against the previous
+  module). Bitcoin: `Bitcoin (BTC-USD)`, 15m anchor, **90-minute** validity,
+  STALKING re-arms after 90 min, 24/7 market label, and its own
+  `logs/telegram_btc_setup_state.json` so the two books never suppress each
+  other. Same bot token/chat and card toggles as Gold;
+  `TELEGRAM_BTC_ENABLED=0` silences Bitcoin only.
+- `/btc/consensus` and `/api/btc/consensus` now show the masked notifier status
+  (`Telegram: armed / off for Bitcoin / not configured`); the browser still
+  never sends anything. Read-only, viewer-only: no order, account/position read,
+  MT5 call, strategy gate or `TRADING_MODE` input; the only network write is
+  Telegram's `sendMessage`.
+- Deploy: `telegram_notify.py` / `dashboard.py` / `templates/*` are viewer
+  inputs (both dashboards restart, neither book); `tools/*`, `services/*`,
+  `tests/*`, `docs/*`, `*.md` are inert. `.env.example` was **not** edited — it
+  is in no inert list, so a change there would fail safe and restart both
+  books; the switch is documented in `RUNBOOK.md`.
+- Checks: `tests/test_btc_consensus_telegram.py` 176/176 (new; stdlib, fake Bot
+  API, pinned clock, a real `btc_consensus.from_bars()` payload),
+  `tests/test_telegram_notify.py` 186/186, `tests/test_gold_consensus_route.py`
+  9/9, `tests/test_btc_consensus_route.py` 6/6, `tests/test_deploy_services.sh`
+  68/68, `node tools/check_{btc,gold}_consensus_alerts.js` pass. No live feed
+  read and no Telegram send from the sandbox.
+
+### 2026-12-03 – Why the Gold Telegram cards are quiet (diagnosis + `last_check`)
+
+- Box diagnostics for `scalper-gold-telegram` showed a **healthy** sender: 17
+  sent / 0 failed / 2063 skipped, `last_ok: true`, `last_error: null`, `--test`
+  delivered (`HTTP 200`, `message_id 10119`, `Systematic_trade_bot`), and the
+  timer firing every minute at `:15s`. The last card was a `stand_down BUY` at
+  `2026-12-02T15:05:16Z`; nothing since is the rules working (cards only go out
+  on a READY / STALKING / stand-down transition, inside Gold's 07:00–20:00 UTC
+  session gate), not a transport fault. The one failing command, `--dry-run`
+  under the system `python3`, failed with
+  `ModuleNotFoundError: No module named 'fastapi'` — a candle read imports the
+  dashboard, so it needs the project's venv interpreter
+  (`mt5env/bin/python tools/gold_consensus_telegram.py --dry-run --verbose`).
+- So the repo now **says why it is quiet** instead of leaving it to be guessed:
+  `--status` reports `last_check` (the notifier's most recent evaluation —
+  `at`, `status_code`, `side`, `anchor`, `action`, `kind`, `reason`), and both
+  consensus pages show a read-only `Last check … — reason` line under the
+  Telegram status. A wrong-interpreter run now prints a `hint` naming the
+  interpreter to use, and `RUNBOOK.md` states the rule. The notifier already
+  stored `last_check` in its state file; only the surfacing was missing.
+- Checks: `tests/test_telegram_notify.py` 186/186,
+  `tests/test_btc_consensus_telegram.py` 176/176,
+  `tests/test_gold_consensus_route.py` 9/9, `tests/test_btc_consensus_route.py`
+  6/6, `node tools/check_{gold,btc}_consensus_alerts.js` pass (they now render
+  the Telegram line itself). Viewer-only change: dashboards restart, neither
+  book; no service unit, `.env.example`, strategy or `TRADING_MODE` change.
+  Details: `docs/dashboard_gold_telegram_quiet_2026-12-03.md`.
 
 ### 2026-12-01 – Telegram alerts for the A+ Gold Consensus Trade Setup
 
@@ -143,7 +209,7 @@ and `python3 tests/test_telegram_notify.py` (stdlib, fake Bot API).
   `telegram_notify.py` is a dashboard input (dashboards restart, neither book),
   the tool and `services/*` restart nothing (`deploy.sh`/`autosync.sh` now
   classify repo-side unit templates as inert — nothing installs them).
-  Tests: `tests/test_telegram_notify.py` 183/183, `tests/test_gold_consensus_route.py` 9/9,
+  Tests: `tests/test_telegram_notify.py` 186/186, `tests/test_gold_consensus_route.py` 9/9,
   `tests/test_deploy_services.sh` 62/62, `tests/test_autosync.sh` 115/115.
 
 ### 2026-12-01 – Top-of-page A+ Gold Consensus Trade Setup (`/gold/consensus`)

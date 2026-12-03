@@ -129,10 +129,11 @@ land is two merges from `arena/ea14ab1e-scalper`:
 
 ## Follow-up (out of scope here)
 
-* A Bitcoin analogue of `tools/gold_consensus_telegram.py` +
+* ~~A Bitcoin analogue of `tools/gold_consensus_telegram.py` +
   `services/scalper-gold-telegram.{service,timer}` (server-side Telegram card
-  sender polling `dashboard.btc_consensus_context()`) — the browser-side
-  3-beep alerts cover the desk case; a Telegram sender can follow the same
-  pattern if wanted.
+  sender polling `dashboard.btc_consensus_context()`)~~ — **done 2026-12-03**:
+  `tools/btc_consensus_telegram.py` + `services/scalper-btc-telegram.{service,timer}`
+  with their own 15m/90-minute rules and state file. Details:
+  `docs/dashboard_btc_consensus_telegram_2026-12-03.md`.
 * `AGENTS.md` still says "21 suites" (stale; suite-count edits belong in a
   separate maintenance change per that file's own rule).

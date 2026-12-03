@@ -551,9 +551,16 @@ def btc_consensus_context(refresh: bool = False) -> dict:
         include_bars=True,
     )
     consensus = btc_consensus.build(view)
+    # Read-only status of the Bitcoin Telegram notifier (masked config + the
+    # last card it sent), exactly like the Gold tab's line. The page never
+    # sends anything; the notifier is tools/btc_consensus_telegram.py, driven
+    # by one box-level timer, so both dashboard instances report the same
+    # state (its own logs/telegram_btc_setup_state.json, never Gold's).
+    telegram = telegram_notify.status_snapshot(profile=telegram_notify.BTC_PROFILE)
     return {
         "tab": "btc_consensus",
         "consensus": consensus,
+        "telegram": telegram,
         "live": get_live_status(),
         "config": config_snapshot(),
         "title": DASHBOARD_TITLE,
@@ -762,7 +769,8 @@ async def btc_consensus_page(request: Request, refresh: bool = False):
 async def api_btc_consensus(refresh: bool = False):
     try:
         context = btc_consensus_context(refresh=refresh)
-        return {**context["consensus"], "timestamp": datetime.now().isoformat()}
+        return {**context["consensus"], "timestamp": datetime.now().isoformat(),
+                "telegram": context.get("telegram")}
     except Exception as e:
         return {"error": str(e), "timestamp": datetime.now().isoformat()}
 

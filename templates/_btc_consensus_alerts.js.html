@@ -1,8 +1,9 @@
 // Away-from-desk 3-beep alerts for /btc/consensus. Adapted from
 // _gold_consensus_alerts.js.html with Bitcoin's own storage key
-// (scalper_btc_consensus_alerts_v1), the /api/btc/consensus poll target,
-// 15m-anchored validity naming and no Telegram block (the Bitcoin tab has no
-// server-side card sender). Verified hermetically by
+// (scalper_btc_consensus_alerts_v1), the /api/btc/consensus poll target and
+// 15m-anchored validity naming. The Telegram line only *renders* the
+// server-side notifier's masked state (tools/btc_consensus_telegram.py, every
+// five minutes) — this file never sends anything. Verified hermetically by
 // node tools/check_btc_consensus_alerts.js.
 (function () {
   'use strict';
@@ -288,6 +289,43 @@
     if (window.__btcConsensusResetTimers) window.__btcConsensusResetTimers();
   }
 
+  // The notifier's most recent evaluation and why it stayed quiet (or sent).
+  // This is what answers "no card for hours": it is alive, and here is the
+  // setup state it saw and the reason it did not post.
+  function telegramLastCheckHtml(tg) {
+    const c = tg && tg.last_check;
+    if (!c || typeof c !== 'object') return '';
+    const at = '<span class="mono">' + esc(c.at || '—') + '</span>';
+    if (c.action === 'send') {
+      return '<div class="note" style="margin-top:.25rem">Last check ' + at + ': sent ' +
+        esc(c.kind || 'card') + (c.side ? ' ' + esc(c.side) : '') + '</div>';
+    }
+    return '<div class="note" style="margin-top:.25rem">Last check ' + at + ': <span class="mono">' +
+      esc(c.status_code || '—') + '</span>' + (c.reason ? ' — ' + esc(c.reason) : '') + '</div>';
+  }
+
+  function renderTelegramStatus(tg) {
+    const el = $('consensus-telegram-status');
+    if (!el || !tg || typeof tg !== 'object') return;
+    // Server-side notifier state only (masked); the browser never sends anything.
+    if (tg.configured && tg.enabled === false) {
+      el.innerHTML = '<span class="dir-badge flat">Telegram: off for Bitcoin</span> Bitcoin cards are switched off in <span class="mono">.env</span> (RUNBOOK → Telegram) — Gold cards are unaffected';
+      return;
+    }
+    if (!tg.configured) {
+      el.innerHTML = '<span class="dir-badge flat">Telegram: not configured</span> set the bot token / chat id in <span class="mono">.env</span>, run <span class="mono">python3 tools/btc_consensus_telegram.py --test</span>, then enable <span class="mono">scalper-btc-telegram.timer</span> (RUNBOOK → Telegram)';
+      return;
+    }
+    let last = 'no card sent yet — make sure <span class="mono">scalper-btc-telegram.timer</span> is enabled (RUNBOOK → Telegram)';
+    if (tg.last_sent_at) {
+      last = 'last sent ' + esc(tg.last_sent_at) + ' (' + esc(tg.last_kind || '') + (tg.last_side ? ' ' + esc(tg.last_side) : '') + ') · <span class="mono">scalper-btc-telegram.timer</span>';
+    }
+    const err = tg.last_error ? ' · <span class="negative">last attempt failed: ' + esc(tg.last_error.description) + '</span>' : '';
+    el.innerHTML = '<span class="dir-badge up">Telegram: armed</span> chat <span class="mono">' + esc(tg.chat_masked) +
+      '</span> · bot <span class="mono">' + esc(tg.token_masked) + '</span> · ' + last + err +
+      telegramLastCheckHtml(tg);
+  }
+
   async function poll() {
     if (!prefs.enabled || inFlight) return;
     inFlight = true;
@@ -303,6 +341,7 @@
       if (data.generated_at && $('refreshed-at')) $('refreshed-at').textContent = data.generated_at;
       setup = data.trade_setup || null;
       renderSetup(setup);
+      renderTelegramStatus(data.telegram);
       if (!data.available || !setup || !setup.available) {
         lastStateSig = 'unavailable';
         status('Alerts ON • paused waiting for verified closed BTC-USD candles.');

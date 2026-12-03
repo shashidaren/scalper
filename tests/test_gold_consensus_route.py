@@ -437,6 +437,10 @@ class GoldConsensusRouteTests(unittest.TestCase):
         state["last"] = {"kind": "ready", "side": "BUY", "anchor": "2026-12-01 10:35",
                          "sent_at": "2026-12-01T10:36:15Z", "sent_ts": 1.0, "expires_ts": 2.0,
                          "expires_at": "2026-12-01 11:05", "summary": {"entry": 2650.5}}
+        # The notifier's latest evaluation: what it saw and why it is quiet.
+        state["last_check"] = {"at": "2026-12-01T10:38:15Z", "status_code": "wait", "side": None,
+                               "anchor": "2026-12-01 10:35", "action": "skip", "kind": None,
+                               "reason": "no active setup (WAIT FOR GOOD CONDITIONS); nothing to say"}
         telegram_notify.save_state(state, state_path)
         feed = _FakeMT5DashboardFeed()
         with patch.object(telegram_notify, "ENV_FILE", env_file), \
@@ -452,8 +456,12 @@ class GoldConsensusRouteTests(unittest.TestCase):
         self.assertIn("123456789:…xyz", text)        # masked bot token, not the token
         self.assertIn("(ready BUY)", text)           # the last card that went out
         self.assertIn("scalper-gold-telegram.timer", text)
+        self.assertIn("Last check", text)            # why it is quiet right now
+        self.assertIn("no active setup (WAIT FOR GOOD CONDITIONS)", text)
         self.assertTrue(api["telegram"]["configured"])
         self.assertEqual(api["telegram"]["last_side"], "BUY")
+        self.assertEqual(api["telegram"]["last_check"]["status_code"], "wait")
+        self.assertEqual(api["telegram"]["last_check"]["action"], "skip")
         # The configured zone name is reported as written; its label depends on
         # the host's tzdata (UTC fallback where absent), so compare like for like.
         self.assertEqual(api["telegram"]["timezone"], "Asia/Kuala_Lumpur")

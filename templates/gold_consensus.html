@@ -139,6 +139,12 @@
           {%- if tg.last_sent_at %} · last sent {{ tg.last_sent_at }} ({{ tg.last_kind }}{% if tg.last_side %} {{ tg.last_side }}{% endif %}){% else %} · no card sent yet — make sure <span class="mono">scalper-gold-telegram.timer</span> is enabled (RUNBOOK → Telegram){% endif %}
           {%- if tg.last_error %} · <span class="negative">last attempt failed: {{ tg.last_error.description }}</span>{% endif %}
           {%- if tg.last_sent_at %} · <span class="mono">scalper-gold-telegram.timer</span>{% endif %}
+          {%- if tg.last_check %}
+          <div class="note" style="margin-top:.25rem">Last check <span class="mono">{{ tg.last_check.at }}</span>:
+            {%- if tg.last_check.action == 'send' %} sent {{ tg.last_check.kind or 'card' }}{% if tg.last_check.side %} {{ tg.last_check.side }}{% endif %}
+            {%- else %} <span class="mono">{{ tg.last_check.status_code or '—' }}</span>{% if tg.last_check.reason %} — {{ tg.last_check.reason }}{% endif %}
+            {%- endif %}</div>
+          {%- endif %}
         {% else %}
           <span class="dir-badge flat">Telegram: not configured</span> set <span class="mono">TELEGRAM_BOT_TOKEN</span> / <span class="mono">TELEGRAM_CHAT_ID</span> in <span class="mono">.env</span>, run <span class="mono">python3 tools/gold_consensus_telegram.py --test</span>, then enable <span class="mono">scalper-gold-telegram.timer</span>
         {% endif %}

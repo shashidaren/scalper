@@ -1,0 +1,21 @@
+[Unit]
+Description=Run the Bitcoin Consensus Telegram notifier every five minutes
+
+[Timer]
+# :45 past every fifth minute (00, 05, 10 … 55) — i.e. ~45 s after each 5m
+# candle close, once the forming-bar grace has passed, and half a minute away
+# from the Gold notifier's :15 tick. Bitcoin's setup is 15m-anchored and its
+# fastest gate is the 5m fast-timing check, so every state change lands on a 5m
+# boundary and nothing is lost by not polling every minute; a one-minute cadence
+# would refetch four public BTC-USD timeframes 60 times an hour for no extra
+# signal and raise the odds of a rate-limited (skipped) evaluation.
+OnCalendar=*-*-* *:00,05,10,15,20,25,30,35,40,45,50,55:45
+AccuracySec=1s
+RandomizedDelaySec=0
+# No catch-up burst after downtime: the next tick evaluates the current state,
+# and the state file already deduplicates what was sent before the outage.
+Persistent=false
+Unit=scalper-btc-telegram.service
+
+[Install]
+WantedBy=timers.target

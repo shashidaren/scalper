@@ -463,6 +463,20 @@ def main() -> int:
     tn.save_state(st, sp)
     check("status snapshot reports the last error without leaking extra fields",
           set(tn.status_snapshot(sp, cfg)["last_error"]) == {"kind", "at", "status_code", "description"})
+    # "No card for hours" is answered by the last evaluation, not guessed from
+    # the journal: what the notifier saw and why it stayed quiet.
+    st["last_check"] = {"at": "2026-12-01T10:38:15Z", "status_code": "wait", "side": None,
+                        "anchor": "2026-12-01 10:35", "action": "skip", "kind": None,
+                        "reason": "no active setup (WAIT FOR GOOD CONDITIONS); nothing to say",
+                        "dry_run": False, "extra": "dropped"}
+    tn.save_state(st, sp)
+    check("status snapshot reports the last evaluation and its reason, without extra fields",
+          tn.status_snapshot(sp, cfg)["last_check"] == {
+              "at": "2026-12-01T10:38:15Z", "status_code": "wait", "side": None,
+              "anchor": "2026-12-01 10:35", "action": "skip", "kind": None,
+              "reason": "no active setup (WAIT FOR GOOD CONDITIONS); nothing to say"})
+    check("no evaluation yet → last_check is None, never an invented one",
+          tn.status_snapshot(tmp / "never_written.json", cfg)["last_check"] is None)
 
     # --- 8. the one-shot runner ------------------------------------------- #
     state_file = tmp / "logs" / "runner_state.json"
@@ -590,6 +604,17 @@ def main() -> int:
             code = runner.main(["--env-file", str(env), "--state-file", str(fresh)], opener=FakeOpener([]))
         check("a context error is reported (visible) and exits 1",
               code == 1 and '"action": "error"' in out.getvalue() and "mt5 bridge down" in out.getvalue())
+        # The 2026-12-03 by-hand trap: `--dry-run` with the system python3 dies
+        # on `import dashboard` (FastAPI). The error must name the interpreter.
+        runner.build_context = lambda: (_ for _ in ()).throw(
+            ModuleNotFoundError("No module named 'fastapi'"))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = runner.main(["--dry-run", "--env-file", str(env), "--state-file", str(fresh)],
+                               opener=FakeOpener([]))
+        check("a by-hand run on the wrong interpreter says which interpreter to use",
+              code == 1 and "mt5env/bin/python" in out.getvalue() and "fastapi" in out.getvalue(),
+              out.getvalue()[:200])
         runner.build_context = lambda: None
         out = io.StringIO()
         with redirect_stdout(out):

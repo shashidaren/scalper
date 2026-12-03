@@ -83,6 +83,12 @@ SCRIPTS = [
     # retry / 401 / 429 / network), transition + dedup rules, the one-shot
     # runner, and the viewer-only AST boundary. stdlib-only, no network.
     ("telegram notify", ["tests/test_telegram_notify.py"], []),
+    # Bitcoin Telegram notifier (tools/btc_consensus_telegram.py + the
+    # BTC_PROFILE half of telegram_notify.py): the 15m-anchored / 90-minute
+    # card, its own dedup state file (Gold's is never read), the
+    # TELEGRAM_BTC_ENABLED switch, the one-shot runner and the viewer-only AST
+    # boundary. stdlib-only, no network, no feed.
+    ("btc telegram notify", ["tests/test_btc_consensus_telegram.py"], []),
     # Read-only /readiness, /gold and /btc routes: need the dashboard's own web
     # deps — the gate SKIPs (never fails) where fastapi/httpx are not installed.
     ("readiness", ["tests/test_readiness.py"], ["fastapi", "httpx"]),

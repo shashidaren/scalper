@@ -198,6 +198,23 @@ run_case telegram_tool_restarts_nothing '' \
 run_case telegram_units_restart_nothing '' \
   DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
   GIT_DIFF=$'services/scalper-gold-telegram.service\nservices/scalper-gold-telegram.timer'
+# The Bitcoin notifier is the same shape: tools/ and services/ are inert for
+# every unit, so neither the one-shot nor its unit templates restart anything.
+run_case btc_telegram_tool_restarts_nothing '' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF='tools/btc_consensus_telegram.py'
+run_case btc_telegram_units_restart_nothing '' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF=$'services/scalper-btc-telegram.service\nservices/scalper-btc-telegram.timer'
+run_case btc_telegram_suite_restarts_nothing '' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF=$'tests/test_btc_consensus_telegram.py\nRUNBOOK.md\ndocs/dashboard_btc_consensus_telegram_2026-12-03.md'
+# .env.example is NOT in any inert list: an edit there is an unrecognised path
+# that fails safe and restarts both books. The Bitcoin switch is documented in
+# RUNBOOK.md instead of .env.example for exactly that reason.
+run_case env_example_restarts_both_books 'scalper-bot scalper-btc-bot' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF='.env.example'
 
 # btc/config.py IS a runtime input for gold's shared portfolio gate.
 run_case btc_config_restarts_gold scalper-bot GIT_DIFF=btc/config.py
