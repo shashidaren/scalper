@@ -41,9 +41,9 @@ ENGINE_MODULES = [
     "config", "logger", "strategy", "paper", "spread_gate", "risk_sizer",
     "portfolio", "live_ledger", "live_position", "risk_guard", "mt5_bridge", "run",
     # Read-only projections behind the dashboard's SCALP, Gold Price, Gold
-    # Consensus and BTC Price tabs. Imported here so a syntax-OK module that
-    # cannot resolve its own imports still fails the gate.
-    "scalp_view", "btc_view", "gold_view", "gold_consensus",
+    # Consensus, BTC Price and Bitcoin Consensus tabs. Imported here so a
+    # syntax-OK module that cannot resolve its own imports still fails the gate.
+    "scalp_view", "btc_view", "gold_view", "gold_consensus", "btc_consensus",
     # Telegram transport + dedup rules behind the /gold/consensus status line
     # and tools/gold_consensus_telegram.py (stdlib-only; imports no engine).
     "telegram_notify",
@@ -72,6 +72,11 @@ SCRIPTS = [
     # independence, cross-timeframe comparison, fail-closed states and the
     # no-public-fallback rule. stdlib-only and clock-pinned, like the view suite.
     ("gold consensus", ["tests/test_gold_consensus.py"], []),
+    # Bitcoin Consensus (/btc/consensus): the same closed-candle vote contract
+    # adapted to BTC-USD — 24/7 market gate (no session gate, no Friday
+    # cutoff), 5m fast-check feed guard, BTC setup geometry and the no-fallback
+    # rule against any Gold/MT5 substitution. stdlib-only and clock-pinned.
+    ("btc consensus", ["tests/test_btc_consensus.py"], []),
     # Telegram notifier for the A+ setup card (telegram_notify.py +
     # tools/gold_consensus_telegram.py): .env parsing with quotes, masked
     # secrets, HTML-escaped Entry/SL/TP cards, a fake Bot API (200 / 400 parse
@@ -83,6 +88,7 @@ SCRIPTS = [
     ("readiness", ["tests/test_readiness.py"], ["fastapi", "httpx"]),
     ("gold route", ["tests/test_gold_route.py"], ["fastapi", "httpx"]),
     ("gold consensus route", ["tests/test_gold_consensus_route.py"], ["fastapi", "httpx", "rpyc"]),
+    ("btc consensus route", ["tests/test_btc_consensus_route.py"], ["fastapi", "httpx", "rpyc"]),
     ("btc route", ["tests/test_btc_route.py"], ["fastapi", "httpx"]),
     # plans/gold.json + plans/btc.json are the machine-readable roadmaps behind
     # "follow execution plan <book>". A rotted plan must fail the deploy gate,

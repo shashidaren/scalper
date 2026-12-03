@@ -304,7 +304,9 @@ def _direction_word(outcome: str | None) -> str | None:
 # --------------------------------------------------------------------------- #
 # candle state: closed vs forming vs invalid, staleness
 # --------------------------------------------------------------------------- #
-def split_candles(bars, tf: str, *, now: datetime | None = None) -> dict:
+def split_candles(bars, tf: str, *, now: datetime | None = None,
+                  bar_seconds: int | None = None,
+                  stale_after_seconds: int | None = None) -> dict:
     """Separate definitely-closed candles from forming/invalid ones.
 
     Returns a dict with `closed` (chronological `(stamp, bar)` tuples),
@@ -313,8 +315,14 @@ def split_candles(bars, tf: str, *, now: datetime | None = None) -> dict:
     `gaps` (adjacent closed candles further apart than 3 × the timeframe).
     Nothing is repaired or interpolated: a candle either qualifies or is
     reported as excluded.
+
+    `bar_seconds` / `stale_after_seconds` default to this module's Gold
+    timeframe maps. A sibling consensus with its own timeframe layout (the
+    Bitcoin Consensus tab) passes its own fixed values and inherits these
+    exact same closed/forming/invalid/stale rules — one state machine, two
+    instruments; nothing here is relaxed when the caller supplies its own.
     """
-    seconds = int(BAR_SECONDS[tf])
+    seconds = int(bar_seconds if bar_seconds is not None else BAR_SECONDS[tf])
     current = _utc_now(now).timestamp()
     closed: list[tuple[float, dict]] = []
     forming: list[dict] = []
@@ -343,7 +351,8 @@ def split_candles(bars, tf: str, *, now: datetime | None = None) -> dict:
     last_stamp = closed[-1][0] if closed else None
     last_close_time = (last_stamp + seconds) if last_stamp is not None else None
     age_seconds = (current - last_close_time) if last_close_time is not None else None
-    stale_after = int(STALE_AFTER_SECONDS[tf])
+    stale_after = int(stale_after_seconds if stale_after_seconds is not None
+                      else STALE_AFTER_SECONDS[tf])
     stale = age_seconds is None or age_seconds > stale_after
     return {
         "closed": [bar for _, bar in closed],

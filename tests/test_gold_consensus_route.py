@@ -502,11 +502,14 @@ def _server_rates(tf, offset_seconds, *, age_seconds=0, step=0.05):
     secs = SERVER_SECS[tf]
     server_now = int(now.timestamp()) + offset_seconds - age_seconds
     last_open = server_now - server_now % secs
-    if server_now - last_open < 10:
-        # Keep the live edge at least 10 s into the current bar so the previous
-        # bar is definitely closed (5 s grace). Without this, a suite run in the
-        # first 5 s of a minute sees two "forming" bars and the exact-count
-        # assertion below fails on a clock boundary, not on a code regression.
+    if server_now - last_open < 5:
+        # Guard both sides of the 5 s grace at once. The previous bar is
+        # definitely closed only once `now >= its end + 5 s`, and the shifted
+        # live-edge bar still counts as forming only while `now < its end + 5 s`
+        # — so shift back a bar only when the clock is under 5 s into the
+        # current one. The old `< 10` threshold left a 5-second hole (5–10 s
+        # into the bar) where the shifted newest bar was already closed and
+        # `forming == 1` failed on a clock boundary, not on a code regression.
         last_open -= secs
     count = {"1m": 900, "5m": 300, "15m": 200, "1h": 200, "1d": 5}[tf]
     base = last_open - (count - 1) * secs
@@ -623,7 +626,18 @@ class GoldConsensusServerTimeTests(unittest.TestCase):
         self.assertNotIn("dated in the future", page.text)
         by_tf = {row["tf"]: row for row in consensus["results"]}
         self.assertEqual(by_tf["1m"]["status"], "stale")
-        self.assertIn("M1 block is flagged stale", by_tf["1m"]["reason"])
+        # Both stale paths are honest: the clock rule ("more than 10 min ago")
+        # or the adapter's own flag ("the Gold page's M1 block is flagged
+        # stale"). The fixture (age_seconds=600) sits exactly on the 600 s
+        # boundary and the two reads take their own datetime.now(), so either
+        # wording can land first — assert the behaviour (1m stale, no vote),
+        # accept either phrase (STATUS.md 2026-10-31 precedent).
+        self.assertIn("stale:", by_tf["1m"]["reason"])
+        self.assertTrue(
+            "M1 block is flagged stale" in by_tf["1m"]["reason"]
+            or "more than 10 min ago" in by_tf["1m"]["reason"],
+            by_tf["1m"]["reason"])
+        self.assertIn("no vote is taken", by_tf["1m"]["reason"])
         # the higher frames are judged by their own staleness rule (5m: 30 min),
         # never by a future-stamp rejection; the picture is built from them
         self.assertEqual(by_tf["5m"]["status"], "ok")
