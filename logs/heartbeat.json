@@ -1,5 +1,5 @@
 {
-  "as_of_utc": "2026-12-04T15:00:17Z",
+  "as_of_utc": "2026-12-04T16:00:18Z",
   "books": {
     "btc": {
       "engine_connected": true,
@@ -16,7 +16,7 @@
     },
     "gold": {
       "engine_connected": true,
-      "engine_status_age_min": 0.2,
+      "engine_status_age_min": 0.1,
       "last_ledger_event": "2026-12-04 13:35:05",
       "mode": "FORWARD_TEST",
       "open_positions": 1,
@@ -28,7 +28,7 @@
       "verdict": "ok"
     }
   },
-  "bucket": "498999",
+  "bucket": "499000",
   "host": "scalping",
   "notes": [
     "gold: engine alive; last paper change 2026-12-04 14:41:38 (quiet periods are normal)",
