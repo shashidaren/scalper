@@ -261,6 +261,8 @@ python3 tests/test_risk_sizer.py
 python3 tests/test_gold_view.py              # Gold analytics + mocked Yahoo/MT5 feeds; no live requests
 python3 tests/test_gold_route.py              # routes + mocked read-only MT5 bridge; no live requests
 python3 tests/test_gold_consensus.py         # Gold Consensus votes/states; stdlib, pinned clock, no I/O
+python3 tests/test_gold_consensus_accuracy.py # accuracy replay's trade/TP1 arithmetic + no-look-ahead cut; stdlib, <1 s
+python3 research/gold_consensus_accuracy.py  # OPTIONAL, ~40 s: the full accuracy report (spent history, not a gate)
 python3 tests/test_gold_consensus_route.py  # /gold/consensus routes + mocked read-only MT5 bridge; no live requests
 python3 tests/test_telegram_notify.py        # Telegram notifier: .env parsing, cards, fake Bot API, dedup rules; stdlib, no network
 python3 tests/test_btc_consensus_telegram.py # Bitcoin Telegram notifier: 15m/90-min rules, own state file, runner; stdlib, no network

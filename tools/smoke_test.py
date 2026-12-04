@@ -72,6 +72,12 @@ SCRIPTS = [
     # independence, cross-timeframe comparison, fail-closed states and the
     # no-public-fallback rule. stdlib-only and clock-pinned, like the view suite.
     ("gold consensus", ["tests/test_gold_consensus.py"], []),
+    # The accuracy replay in research/ is a measurement tool, not a rule. Its
+    # own suite pins the arithmetic it reports (the TP1 scale-out, worst-case
+    # stop-first, unfilled entries) and, importantly, that the higher
+    # timeframes are cut on their CLOSE so a still-forming 15m/1h bucket can
+    # never leak into a result. stdlib-only, no network, no clock.
+    ("gold consensus accuracy", ["tests/test_gold_consensus_accuracy.py"], []),
     # Bitcoin Consensus (/btc/consensus): the same closed-candle vote contract
     # adapted to BTC-USD — 24/7 market gate (no session gate, no Friday
     # cutoff), 5m fast-check feed guard, BTC setup geometry and the no-fallback

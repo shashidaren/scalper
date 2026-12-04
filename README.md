@@ -135,6 +135,27 @@ and `python3 tests/test_telegram_notify.py` (stdlib, fake Bot API).
 
 ## Changelog
 
+### 2026-12-04 – Gold Consensus accuracy measured (no rule changed)
+
+- Added `research/gold_consensus_accuracy.py`: a read-only replay that calls the
+  **unmodified** `gold_consensus` families, votes, cross-timeframe comparison and
+  A+ level builder over `data/GOLD_M5.csv`. 15m/1h are resampled and cut on their
+  **close**, so no forming higher-timeframe bucket can leak in.
+- Answer to "can accuracy be improved": the tab is working as designed, but on
+  this feed it has **no measurable directional edge**. 5m read 48.6 % at the next
+  bar (48.3–48.5 % when ALIGNED) against a 49.6 % always-long drift; the A+
+  card's walk-forward expectancy is −0.01 to −0.05 R before costs.
+- Notable: **3-of-3 family agreement scores worse than 2-of-3** (a directional
+  consensus already sits ~1.3–1.9 × ATR from the 5m EMA(20), so more agreement
+  selects more extension); **TP2 (+2.5R) is reached on ~23 % of signals and TP3
+  (+3.5R) on ~0 %**; and gate 1 ("needs an extended trend") is in direct tension
+  with gate 5 ("needs a pullback to the EMA") — 4.8 % of ALIGNED bars satisfy
+  both, 18.9 % are rejected on the 2.2×ATR stop cap.
+- **No threshold, template, Telegram card, `TRADING_MODE`, unit or order path
+  changed.** `tests/test_gold_consensus_accuracy.py` pins the replay's arithmetic
+  and look-ahead safety and runs in the smoke gate. Spent history, not cold OOS.
+  Details: `docs/gold_consensus_accuracy_2026-12-04.md`.
+
 ### 2026-12-03 – Gold A+ structural-stop, target-path and revision refinements
 
 - The Gold A+ card no longer tightens a stop to the `2.20×ATR` cap when the
