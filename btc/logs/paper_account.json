@@ -1,10 +1,20 @@
 {
   "balance": 272.84,
-  "position": null,
+  "position": {
+    "side": "SELL",
+    "entry": 53296.55,
+    "sl": 53888.69,
+    "tp": 51816.21,
+    "sl_dist": 592.1357142857117,
+    "tp_dist": 1480.3392857142794,
+    "volume": 0.01,
+    "be_armed": false,
+    "time": "2026-12-04 01:15:08"
+  },
   "closed": 335,
   "wins": 74,
   "losses": 261,
   "time_exits": 0,
   "weekend_exits": 0,
-  "updated_at": "2026-12-03 15:17:15"
+  "updated_at": "2026-12-04 01:15:08"
 }
