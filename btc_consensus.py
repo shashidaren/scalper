@@ -130,7 +130,8 @@ FAST_CHECK_NOTE = (
     f"build: ≥ {FAST_CHECK_MIN_BARS} bars, ≥ {FAST_CHECK_MIN_SPAN_MINUTES} min span, "
     f"≥ {FAST_CHECK_MIN_ALIGNED_RATIO * 100:.0f}% of stamps exactly 5 minutes apart, "
     f"≥ {FAST_CHECK_MIN_UNIQUE_RATIO * 100:.0f}% unique stamps, no future-dated bars, "
-    f"and the 5m tape aggregating to the native 15m closes within "
+    "and, when shared buckets are available, the 5m tape aggregating to the "
+    "native 15m closes within "
     f"{CROSS_CHECK_MAX_PCT}% on their shared buckets. A failure withholds the 5m "
     "vote with the reason; 15m/1h/4h are unaffected."
 )
@@ -209,8 +210,8 @@ NO_FALLBACK_NOTE = ("BTC-USD candles only — the btc_view path (local data/btc_
                     "consulted; missing or unverifiable data is reported as such, never "
                     "invented.")
 WEIGHTS_NOTE = ("Family weights are equal (trend 1, momentum 1, structure 1). A "
-                "directional outcome needs at least two independent families to agree; "
-                "volatility and data-quality labels never add a vote.")
+                "directional outcome needs at least two distinct families to agree; their votes may be correlated because they use "
+                "the same price history. Volatility and data-quality labels never add a vote.")
 TIMEFRAME_NOTE = ("Timeframes are compared, not counted: 15m is the main context, 1h and "
                   "4h are higher-timeframe context, 5m is fast timing only. A 5m result "
                   "never overrides 15m/1h/4h. Any 'n of m' figure is a descriptive "
@@ -220,7 +221,8 @@ RULES = [
     "Votes use definitely closed candles only; a forming candle is shown and excluded, "
     "stale/invalid data gets no vote.",
     "The 5m fast-timing vote exists only when the 5m feed check passed on the same build "
-    "(bar count, span, alignment, duplicates, clock, 5m→15m bucket close cross-check); "
+    "(bar count, span, alignment, duplicates, clock and, when possible, "
+    "5m→15m bucket close cross-check); "
     "a failed check withholds the 5m vote with the reason.",
     "Each family casts at most one vote per timeframe, however many of its indicators agree.",
     "Per timeframe: two or more bullish votes → BULLISH; two or more bearish → BEARISH; "
@@ -1212,7 +1214,7 @@ def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
                    "require ALIGNED 15m + ≥1 higher timeframe with zero HTF conflict."),
     })
 
-    # Gate 2: Primary 15m conviction (≥ 2 of 3 independent families agreeing)
+    # Gate 2: Primary 15m conviction (≥ 2 of 3 distinct families agreeing)
     votes_15m = row_primary.get("votes") or {}
     agree_15m = votes_15m.get("bullish" if side == "BUY" else "bearish", 0) if side else max(
         votes_15m.get("bullish", 0), votes_15m.get("bearish", 0)
@@ -1220,10 +1222,10 @@ def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
     g2_ok = side is not None and agree_15m >= MIN_AGREEING_FAMILIES
     checklist.append({
         "key": "family_conviction",
-        "label": "2. Independent 15m family conviction (≥ 2 of 3 families)",
+        "label": "2. 15m family conviction (≥ 2 of 3 families)",
         "passed": g2_ok,
         "state": "pass" if g2_ok else "wait",
-        "detail": (f"{agree_15m} of 3 independent families agree {direction} on closed 15m candles."
+        "detail": (f"{agree_15m} of 3 distinct families agree {direction} on closed 15m candles."
                    if g2_ok else
                    f"15m votes: {votes_15m.get('bullish', 0)} bull / {votes_15m.get('bearish', 0)} bear / "
                    f"{votes_15m.get('neutral', 0)} neutral — wait for ≥ 2 families to agree."),
@@ -1305,6 +1307,8 @@ def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
     gates_passed = sum(1 for item in checklist if item["passed"])
     gates_total = len(checklist)
     missing = [item["detail"] for item in checklist if not item["passed"]]
+    if expired:
+        missing.insert(0, "Setup window expired or its close time is unavailable — wait for a fresh closed 15m candle.")
 
     # --- State decision: A+ READY vs STALKING vs WAIT FOR GOOD CONDITIONS -- #
     core_aligned = g1_ok and g2_ok and not expired
