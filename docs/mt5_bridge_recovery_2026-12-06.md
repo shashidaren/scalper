@@ -28,10 +28,16 @@ UTC` and size 125,286,088 bytes; a distinct `liveupdate/terminal64.exe` had
 mtime `2026-10-05 05:36:35 UTC` and size 121,825,224 bytes. The published
 16:00:03 heartbeat recorded Gold's engine status age as 27.6 minutes (about
 15:32 UTC), so the active executable's mtime and Gold's last status fall in the
-same minute. File mtime alone does not establish an update, prove causation, or
-explain BTC's earlier stale status (771.6 minutes at 16:00). Do not replace the
-executable with the older `liveupdate` file: its integrity, compatibility and
-relationship to the installation are unverified.
+same minute. The user subsequently supplied a filtered production MT5 log:
+`20261206.log` reports `LiveUpdate` starting `terminal64.exe /update` for
+`C:\MT5` at 15:32:58.317, immediately before the active executable's mtime.
+That confirms an update was initiated and strongly correlates it with Gold's
+outage, but does not establish why the later debugger dialog appeared or explain
+BTC's earlier stale status (771.6 minutes at 16:00). The same filtered log
+reported account authorization at 04:39; that does not establish connectivity
+or account status later in the day. Do not replace the executable with the older
+`liveupdate` file: its integrity, compatibility and relationship to the
+installation are unverified.
 
 The dialog is consistent with a *possible* Wine/MT5 compatibility issue, not
 proof. One [user report](https://www.mql5.com/en/blogs/post/782401) describes
