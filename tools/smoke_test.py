@@ -67,6 +67,7 @@ SCRIPTS = [
     ("XM quote snapshot", ["tests/test_xm_quotes.py"], []),
     ("XM quote route", ["tests/test_xm_quote_route.py"], ["fastapi", "httpx"]),
     ("XM BTC history snapshot", ["tests/test_xm_btc_history.py"], []),
+    ("XM BTC clock conversion", ["tests/test_xm_btc_clock.py"], []),
     ("XM BTC history route", ["tests/test_xm_btc_history_route.py"], ["fastapi", "httpx"]),
     # /gold is the Gold Price reference tab. Its view suite is stdlib-only and
     # fakes urllib, so a wrong symbol (the 2026-11-30 XAUUSD=X HTTP 404), a

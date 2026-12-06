@@ -108,6 +108,20 @@ is not an independent authoritative broker timezone API. The local BTC check
 above observed roughly +02:00 in December. The two contexts must not be
 assumed identical without verification.
 
+`tools/xm_btc_clock.py` adds a **standalone, not yet wired** conversion
+primitive for a future BTC view. It requires the caller to provide bounded
+broker-clock offset intervals with provenance for the same server and a fresh,
+validated XM BTCUSD snapshot. It rejects missing coverage, ambiguous or
+overlapping intervals, candles spanning boundaries, stale publisher data and
+invalid bars; it preserves broker H4/D1 boundaries and labels tick count as
+tick volume. The provenance label is not proof: the caller must independently
+verify account/server identity and each historical interval before using it.
+There are no default offsets and no automatic inference from the Gold
+collector. A fresh publisher can still republish stale or forming candles; the
+primitive does not validate candle recency or closure and must not be used as
+a signal gate. It does not change `/btc`, Consensus, Telegram or the running
+feeds.
+
 ## Manual trial on scalping (after this source is available on the host)
 
 No service unit or deployment is included. Keep the original container and
