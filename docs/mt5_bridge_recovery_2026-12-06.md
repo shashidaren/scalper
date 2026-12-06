@@ -27,8 +27,15 @@ available and 498 MiB swap used; `ps` listed at least 15 `terminal64.exe`
 processes and `docker stats` reported `mt5` using 2.334 GiB against a displayed
 3.023 GiB limit with 85 PIDs. This is evidence of accumulated terminal
 processes and memory pressure, not proof of the precise process-spawning cause
-or Docker's effective enforcement after the allocation change. No successful
-post-incident MT5, bridge, or engine verification has been observed. The user later reported that the active
+or Docker's effective enforcement after the allocation change. After checking
+for open broker positions, the user stopped both `scalper-bot` and
+`scalper-btc-bot` and stopped (did not delete) `mt5`. The host then reported
+5.8 GiB available memory, roughly 836 KiB swap in use, and `mt5` status
+`exited`. This is consistent with the container accounting for much of the
+pressure, though it does not identify why the terminal processes accumulated.
+The services remain enabled and may start following a reboot; the controlled
+pause is not a repair. No successful post-incident MT5, bridge, or engine
+verification has been observed. The user later reported that the active
 `/opt/wineprefix/drive_c/MT5/terminal64.exe` had mtime `2026-12-06 15:32:59
 UTC` and size 125,286,088 bytes; a distinct `liveupdate/terminal64.exe` had
 mtime `2026-10-05 05:36:35 UTC` and size 121,825,224 bytes. The published
