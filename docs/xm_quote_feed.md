@@ -1,4 +1,25 @@
-# XM bid/ask snapshot (read-only staging path)
+# XM market-data setup and safety
+
+The previous production `mt5` container and patched image must be preserved;
+they contain writable terminal state and have no mounted volumes. The two bot
+services and the container were last reported stopped/failed before the staged
+feed was deployed, but the services remain enabled, so recheck after a reboot.
+The old RPyC bridge failed to respond and a debugger dialog was seen; its root
+cause is unknown. The effective systemd startup timeout was 90 seconds versus
+the 180-second wait configured in the scripts; fixing that alone would not
+prove recovery. Do not restart or replace the production container or bots as
+part of this read-only feed. Verify open positions and protection before any
+future disruptive action; test a replacement and rollback before cutover.
+Both books remain `FORWARD_TEST` / NO-GO, and only the user decides go-live.
+
+The new native terminal runs as `scalper-mt5` in a separate Wine prefix on
+`scalping`. Its VNC listens on loopback port 15900 and must be accessed through
+an SSH tunnel; keep the VNC password, terminal state, account credentials and
+logs private. The terminal is connected to an XM real account; exact account
+identity and read-only permissions have not been independently verified. Do
+not enable automated trading or place orders. Do not disturb `metatrade`.
+The user removed the assistant-created lab containers and images; do not
+recreate them or run broad Docker cleanup.
 
 `tools/mt5_xm_quotes.py` runs **Windows Python in the logged-in MT5 Wine
 prefix** and periodically atomically writes a private JSON snapshot for GOLD
@@ -158,4 +179,5 @@ quote publisher nor the history publisher is reboot-persistent. The API
 connection may initialize/launch a terminal but never supplies credentials.
 Do not start or reconfigure bot services to try this preview.
 
-For context see `docs/mt5_bridge_recovery_2026-12-06.md` and `STATUS.md`.
+See `STATUS.md` for current status. The removed detailed incident/lab history
+remains available in Git, e.g. `git show 0e78d8a:docs/mt5_bridge_recovery_2026-12-06.md`.
