@@ -52,7 +52,7 @@
       },
       "label": "Bitcoin (BTCUSD)",
       "paper_account": {
-        "age_hours": 16.86,
+        "age_hours": 17.12,
         "balance": 257.96,
         "closed": 344,
         "losses": 269,
@@ -176,7 +176,7 @@
       },
       "label": "Gold (GOLD)",
       "paper_account": {
-        "age_hours": 48.84,
+        "age_hours": 49.1,
         "balance": 340.01,
         "closed": 162,
         "losses": 119,
