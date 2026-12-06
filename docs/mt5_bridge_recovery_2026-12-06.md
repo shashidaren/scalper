@@ -111,8 +111,12 @@ production container and bots, source hashes, resource limits and Docker
 configuration; these checks cannot prevent concurrent restarts or prove an
 image's contents are clean. Only early fail-closed paths and embedded syntax
 have hermetic tests (`tests/test_mt5_offline_bridge_lab.py`); actual Docker,
-Wine, bridge CLI behavior and initialization are unverified. No host execution
-or production cutover has been authorized by the existence of the helper.
+Wine, bridge CLI behavior and initialization are unverified. A user-run offline,
+read-only client probe of the Debian Wine lab image reported that `python3` was
+not present; that image cannot currently serve as the Python RPyC client. This
+says nothing about the Windows bridge executable or terminal compatibility.
+No host execution or production cutover has been authorized by the existence
+of the helper.
 Upstream's current Docker launcher uses `--host` and `--port`
 (https://github.com/lucas-campagna/mt5linux/blob/main/docker/src/mt5.sh),
 but that does not establish the copied binary's exact version or compatibility.
