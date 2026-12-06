@@ -96,6 +96,27 @@ of the production debugger-dialog cause, of a failed broker login, or that any
 particular newer Wine version works. The screenshot may contain account data;
 it is not stored in the repository.
 
+The user later confirmed the stopped PTY lab's copied bridge executable at
+`/opt/wineprefix/drive_c/mt5server.exe` has SHA-256
+`eda5129716a28450e112856bac627d764198cadf5ca2243c108f6b5a4af60b19`.
+`tools/mt5_offline_bridge_lab.sh` is a **draft, not yet run on Docker**:
+its intended test combines that bridge with the fresh Debian installation in
+an offline lab, probes bounded RPyC and portable MT5 initialization, and calls
+no order API. Its client image must be identified and reviewed first. It copies
+an entire installer-created lab directory, which may contain locally created
+account data; never publish the copied files or private logs. No credentials
+are supplied, but initialization may read saved local state; offline isolation
+is essential and must be confirmed, not assumed. The helper checks the stopped
+production container and bots, source hashes, resource limits and Docker
+configuration; these checks cannot prevent concurrent restarts or prove an
+image's contents are clean. Only early fail-closed paths and embedded syntax
+have hermetic tests (`tests/test_mt5_offline_bridge_lab.py`); actual Docker,
+Wine, bridge CLI behavior and initialization are unverified. No host execution
+or production cutover has been authorized by the existence of the helper.
+Upstream's current Docker launcher uses `--host` and `--port`
+(https://github.com/lucas-campagna/mt5linux/blob/main/docker/src/mt5.sh),
+but that does not establish the copied binary's exact version or compatibility.
+
 The dialog is consistent with a *possible* Wine/MT5 compatibility issue, not
 proof. One [user report](https://www.mql5.com/en/blogs/post/782401) describes
 specific MT5 builds failing on Wine 9.22 through 10.2 and working on 11.6 in a

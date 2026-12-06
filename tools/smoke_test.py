@@ -117,6 +117,7 @@ SCRIPTS = [
     # never crashes or passes on missing inputs. Stdlib-only, no clock reads
     # (--now injected), no real logs/ access.
     ("go-live gate", ["tests/test_go_live_gate.py"], []),
+    ("offline bridge lab preflight", ["tests/test_mt5_offline_bridge_lab.py"], []),
     ("btc preflight", ["btc/preflight_test.py"], ["pandas", "numpy"]),
     ("btc edge screen", ["btc/edge_screen_test.py"], ["pandas", "numpy"]),
     # The 2026-10-31 screen behind BTC-ORB-EU-H1 and the freeze tool that guards
