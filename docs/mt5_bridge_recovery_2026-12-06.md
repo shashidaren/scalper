@@ -262,7 +262,17 @@ timestamp `2026-12-06T23:54:36Z`, age -7197.3 s relative to the Wine Python
 clock. The BTC timestamp is almost two hours in the future and must not be
 assumed fresh or corrected by guesswork; investigate clock and time semantics.
 The old GOLD tick could reflect market closure but that has not been verified.
-Account identity remains unverified. This native-host setup is not a container sandbox,
+A two-sample check at 21:59:12 and 21:59:27 UTC found host timezone `Etc/UTC`,
+`NTPSynchronized=yes`, company XM Global Limited and a real account (exact
+account identity and permissions are unverified). GOLD's tick remained
+unchanged; BTCUSD changed from bid/ask 46511.75/46551.75 to
+46513.35/46553.75 and the raw timestamp advanced by 12 s. Both BTCUSD ticks
+were approximately two hours ahead of the host clock. The Gold repository's
+`tools/mt5_quotes.py` describes server-time encoding and an empirically
+estimated, potentially DST-changing offset; this observation is consistent
+with +02:00 but does not independently establish historical/DST rules or
+latency. Do not hard-code a correction as permanent. No order calls or bots
+were started by these checks. This native-host setup is not a container sandbox,
 and outbound access is not restricted. Never remove the production `mt5`
 container, its image or writable state. Do not copy production credentials or `.env` into a
 lab or place them in chat. Any network-enabled candidate must be separately
