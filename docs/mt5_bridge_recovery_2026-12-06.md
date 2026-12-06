@@ -246,7 +246,9 @@ downloaded installer hash, created a private VNC password, reported VNC ready
 on host loopback port 15900 and attempted to launch the installer. The
 password, Wine prefix and GUI logs must remain private. VNC access requires an
 SSH tunnel. The user subsequently reported completing the MT5 installation
-via VNC; installed files, broker login, initialization and prices have not yet
+via VNC, and later confirmed that MT5 is connected and the GOLD and BTCUSD
+quotes are updating in Market Watch. This is a user-reported GUI observation;
+account identity, tick timestamps and programmatic initialization have not
 been independently verified. This native-host setup is not a container sandbox,
 and outbound access is not restricted. Never remove the production `mt5`
 container, its image or writable state. Do not copy production credentials or `.env` into a
@@ -254,10 +256,10 @@ lab or place them in chat. Any network-enabled candidate must be separately
 reviewed for outbound access and saved account data; a GUI terminal or RPyC
 bridge is order-capable, so lack of order calls and investor credentials (if
 supported by the broker) are safeguards, not proof of a security boundary.
-After a user-performed login, verify the real terminal connection and GOLD/BTC
-symbols and quote timestamps using only read-only calls before proposing any
-production cutover. No login, broker connection, price freshness or cutover has
-been demonstrated yet.
+Verify the terminal connection and GOLD/BTC quote timestamps using only
+read-only calls before proposing any production cutover. Broker connectivity
+and updating prices are user-reported GUI observations, not yet independently
+verified programmatically; no cutover has been performed.
 
 ## Staged recovery
 
