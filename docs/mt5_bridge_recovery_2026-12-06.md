@@ -245,9 +245,10 @@ that host. The user then ran a manual GUI setup with a separate unprivileged
 downloaded installer hash, created a private VNC password, reported VNC ready
 on host loopback port 15900 and attempted to launch the installer. The
 password, Wine prefix and GUI logs must remain private. VNC access requires an
-SSH tunnel; no GUI, successful installation, logged-in terminal or prices have
-yet been confirmed. This native-host setup is not a container sandbox, and
-outbound access is not restricted. Never remove the production `mt5`
+SSH tunnel. The user subsequently reported completing the MT5 installation
+via VNC; installed files, broker login, initialization and prices have not yet
+been independently verified. This native-host setup is not a container sandbox,
+and outbound access is not restricted. Never remove the production `mt5`
 container, its image or writable state. Do not copy production credentials or `.env` into a
 lab or place them in chat. Any network-enabled candidate must be separately
 reviewed for outbound access and saved account data; a GUI terminal or RPyC
