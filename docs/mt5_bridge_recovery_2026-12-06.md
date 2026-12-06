@@ -173,8 +173,13 @@ this is not a tested upgrade instruction.
    a PTY and 1 GiB/one CPU/128 PID limits. Its display process/socket check
    passed; `wineboot -u` returned 0, but the immediate check for a nonempty
    `system.reg` failed, so the harness did not run the installer and exited 1.
-   Docker reported no OOM kill. This could reflect asynchronous registry flushing
-   or incomplete initialization; it is not yet distinguished. The host saved
+   Docker reported no OOM kill. The user-supplied log contained only DRI3
+   acceleration warnings, no explicit Wine error; the screenshot showed an
+   empty X display. The immediate registry check was a harness flaw: other
+   Wine 11 users report `wineboot` returning before the background wineserver
+   flushes registry files, and use a bounded `wineserver -w` before checking
+   (https://github.com/panxuc/uur/pull/23). This is a plausible explanation,
+   not a verified result on this host. The host saved
    `/tmp/scalper-gnutls-offline.JQ3f9z/installer.log` and `screen.xwd` privately.
    This is an unverified lab image, not a production candidate. Production was
    checked stopped before the tests. Keep the initial test
