@@ -172,10 +172,12 @@ raising it nor authentication is a proven fix. Avoid repeatedly creating
 large lab containers without a distinct hypothesis; any later networked
 account test needs separate authorization and a controlled demo account,
 not the production credentials. Preserve `mt5`, both source labs, the other
-recorded lab state and private logs. On this checkout the
-full smoke gate initially reported a Gold-route failure; that suite passed
-individually and a full rerun passed all 38 checks, without changing tests.
-Plan validation passed. No production cutover has been authorized by the
+recorded lab state and private logs. On this checkout the full smoke gate has intermittently reported a Gold-route
+failure; in the latest run, an individual rerun also failed the real-clock
+forming-minute assertion near a minute boundary, then passed individually and
+in a full 38-check rerun, without changing tests. The failure remains a test
+stability concern; this does not establish a live-feed failure. Plan validation
+passed. No production cutover has been authorized by the
 existence of the helper.
 Upstream's current Docker launcher uses `--host` and `--port`
 (https://github.com/lucas-campagna/mt5linux/blob/main/docker/src/mt5.sh),
@@ -203,6 +205,37 @@ this is not a tested upgrade instruction.
 - Check broker positions again immediately before any disruptive action; the
   earlier no-position observation can become stale. Never ask for or record
   credentials. Avoid publicly exposed RPyC or noVNC ports.
+
+## Gold repository comparison and manual-login path
+
+At the user's direction, the separate public `shashidaren/gold-trading-bot`
+repository was inspected read-only at main commit
+`f01a084321eca9a96f550bf655cbad680602f591`; the `metatrade` host was not
+modified. Its archived `archive/wine_mt5_setup.md` describes a one-time GUI
+broker login over VNC, preferably using a broker investor password, followed by
+tests against the logged-in terminal. Its current `deploy/mt5feed.service` and
+`tools/mt5_feed.py` run Windows Python and MetaTrader5 inside the **same Wine
+prefix** as the logged-in terminal and write closed GOLD candles to a local
+file. The current `deploy/mt5quotes.service` and `tools/mt5_quotes.py` use the
+same model for quotes. They are not the `scalper` RPyC deployment; the existing
+scalper engine expects the `mt5_bridge.py` API, and BTC's viewer uses public
+feeds. Do not copy or deploy those units to either host unreviewed. The gold
+feed script logs an account identifier, so do not share its raw logs.
+
+The archived gold instructions claim login is always required for initialization;
+treat that as a setup note, not proof of the `-10005` cause. They also use an
+unauthenticated VNC listener on all interfaces; **do not repeat that exposure**.
+The user's requested direction is to prepare the fresh `scalping` terminal for
+manual login via a secured private GUI, keeping the original stopped container
+and both bots unchanged. Do not copy production credentials or `.env` into a
+lab or place them in chat. Any network-enabled candidate must be separately
+reviewed for outbound access and saved account data; a GUI terminal or RPyC
+bridge is order-capable, so lack of order calls and investor credentials (if
+supported by the broker) are safeguards, not proof of a security boundary.
+After a user-performed login, verify the real terminal connection and GOLD/BTC
+symbols and quote timestamps using only read-only calls before proposing any
+production cutover. No login, broker connection, price freshness or cutover has
+been demonstrated yet.
 
 ## Staged recovery
 
@@ -414,9 +447,13 @@ this is not a tested upgrade instruction.
 2. **Prove the candidate in isolation.** Require successful Wine and terminal
    startup without the dialog, a responsive bounded RPyC ping and classic
    handshake, and successful MT5 initialization. Initial no-network startup
-   proves neither broker login nor the bot data path. A separate, explicitly
-   isolated demo-account connectivity test is needed; it must not place orders
-   or share the production bridge/account credentials or ports.
+   proves neither broker login nor the bot data path; the initial 10-second
+   offline initialization timed out. The user identified their existing Gold
+   workflow as manual GUI login first, followed by a Wine Python feed. Prepare
+   a separately reviewed, secured GUI candidate and account-connected
+   read-only verification; do not treat offline initialization as a proven
+   prerequisite for manual GUI login. Keep bots stopped and call no order APIs.
+   Do not share the production bridge, container, ports or `.env` with it.
 3. **Only then prepare a reversible cutover.** Record the original container,
    image, state/backup method and rollback procedure privately on the host.
    Account for sensitive data in any snapshot. Verify current broker positions,
