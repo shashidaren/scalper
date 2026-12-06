@@ -1,0 +1,78 @@
+# Shared MT5 bridge incident and recovery plan — 2026-12-06
+
+## Evidence, not assumptions
+
+User-provided `scalping` output at 16:18–16:29 UTC showed both paper bots
+repeatedly failing `ExecStartPre`, configured for a 180-second MT5 wait but
+subject to an effective 90-second systemd startup timeout. TCP to 18812 works;
+`rpyc.classic.connect` hangs and a lower-level RPyC ping times out. A host boot
+at 16:24 and container startup did not restore the bots. Container logs showed
+accepted RPyC connections, not a working protocol response.
+
+The noVNC screen shows a recurring dialog reporting a detected debugger, with
+no identified application. The user reports no open broker positions, checked
+on the phone. `docker top` listed multiple terminal processes but no process
+with `debug` in its name; neither observation proves the cause. Host memory and
+disk were not exhausted. The `mt5` container reports Alpine 3.20, Wine 9.0,
+image `lprett-mt5linux-patched` (ID
+`sha256:8a951c9c1e39ac2ee537e495f4b5820fcc5d5cdd44e2eb6e298a5379a655f54e`),
+no mounted volumes and kernel `6.17.2-1-pve`. No successful post-incident MT5,
+bridge, or engine verification has been observed.
+
+The dialog is consistent with a *possible* Wine/MT5 compatibility issue, not
+proof. One [user report](https://www.mql5.com/en/blogs/post/782401) describes
+specific MT5 builds failing on Wine 9.22 through 10.2 and working on 11.6 in a
+different environment; other reports differ. [Alpine's edge package listing](https://pkgs.alpinelinux.org/package/edge/community/x86_64/wine)
+showed Wine 11.21-r0 on 2026-12-06, but edge packages and dependencies change;
+this is not a tested upgrade instruction.
+
+## Safety boundaries
+
+- Both books remain `FORWARD_TEST`, NO-GO for LIVE. No parameter, service-unit,
+  spread gate, account mode or trading-mode change is authorized by this plan.
+- The current `mt5` container is the shared bridge. Its writable layer may
+  contain saved accounts, terminal data and configuration, even with no mounted
+  volumes. Do not remove or recreate it or use `docker compose down`. A restart
+  retains the writable layer, but the host boot already failed to fix the issue.
+- The patched image has local fixes not in the upstream image; see
+  `docs/archive/HANDOFF_2026-10-07.md` §4. Preserve both current image and
+  container. Do not overwrite their tags, prune Docker, or upgrade Wine inside
+  the active container. Do not push a container snapshot: it may contain secrets.
+- Check broker positions again immediately before any disruptive action; the
+  earlier no-position observation can become stale. Never ask for or record
+  credentials. Avoid publicly exposed RPyC or noVNC ports.
+
+## Staged recovery
+
+1. **Design an isolated test, not yet executed.** Build a separate, versioned
+   candidate with a newer Wine and a clean, separate Wine prefix, no copied
+   account data, no bot services, and no production ports or volumes. Keep it
+   off broker networks for the initial terminal/bridge startup tests. Do not
+   install packages or run an unverified script in the existing container.
+   Alpine edge and a change in base OS can affect library and server binary
+   compatibility; pin sources and versions, record image identity, and test
+   dependencies, the two documented startup patches, and MT5 server/RPyC
+   compatibility. This checkout has no Docker runtime or `scalping` access,
+   so no candidate has been built or tested yet.
+2. **Prove the candidate in isolation.** Require successful Wine and terminal
+   startup without the dialog, a responsive bounded RPyC ping and classic
+   handshake, and successful MT5 initialization. Initial no-network startup
+   proves neither broker login nor the bot data path. A separate, explicitly
+   isolated demo-account connectivity test is needed; it must not place orders
+   or share the production bridge/account credentials or ports.
+3. **Only then prepare a reversible cutover.** Record the original container,
+   image, state/backup method and rollback procedure privately on the host.
+   Account for sensitive data in any snapshot. Verify current broker positions,
+   protect the shared account and keep bots in paper mode. A cutover or service
+   restart must not be represented as tested or safe until the actual candidate
+   and rollback have been verified on the host.
+4. **Verify recovery.** Check service state and journals, RPyC/MT5 connectivity,
+   both engines' fresh `live_status` and heartbeat timestamps, and the
+   `tools/check_data.py` integrity result. Service `active` or an open port alone
+   is insufficient. Confirm both configs are still `FORWARD_TEST`. Recheck the
+   readiness gate; successful recovery does not imply trading edge or LIVE
+   readiness.
+
+The timeout mismatch is separately confirmed but adjusting it cannot fix an
+unresponsive bridge. Service-unit edits require an explicit user decision per
+`AGENTS.md`; no unit changes are proposed as an incident workaround.
