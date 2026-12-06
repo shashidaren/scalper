@@ -111,6 +111,12 @@ SCRIPTS = [
     # "follow execution plan <book>". A rotted plan must fail the deploy gate,
     # not surprise the next session.
     ("execution plan", ["tests/test_execution_plan.py"], []),
+    # Fail-closed pre-live gate (tools/go_live_gate.py): hermetic fixtures pin
+    # that a NO-GO verdict / LIVE mode / broken chain / stale heartbeat /
+    # under-powered cohort / missing evidence each FAIL, and that the tool
+    # never crashes or passes on missing inputs. Stdlib-only, no clock reads
+    # (--now injected), no real logs/ access.
+    ("go-live gate", ["tests/test_go_live_gate.py"], []),
     ("btc preflight", ["btc/preflight_test.py"], ["pandas", "numpy"]),
     ("btc edge screen", ["btc/edge_screen_test.py"], ["pandas", "numpy"]),
     # The 2026-10-31 screen behind BTC-ORB-EU-H1 and the freeze tool that guards

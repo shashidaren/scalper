@@ -1,0 +1,19 @@
+{
+  "_comment": "TEMPLATE ONLY — tools/go_live_gate.py reads gold.json / btc.json in this directory, never this file. Copy to gold.json or btc.json and fill with REAL evidence (paths must exist in the repo). Every value below must be true/earned before the gate can pass cold_oos / demo_drill / separate_account. Leaving this as-is = fail-closed NO-GO. Gate numbers: docs/live_readiness_review_2026-10-23.md §6.",
+  "cold_oos": {
+    "n": 0,
+    "mean_r_ci_low": 0.0,
+    "walk_forward_positive": 0,
+    "walk_forward_total": 0,
+    "report": "docs/REPLACE_WITH_COLD_OOS_REPORT.md"
+  },
+  "demo_drill": {
+    "done": false,
+    "trades": 0,
+    "kill_switch_drilled": false,
+    "report": "docs/REPLACE_WITH_DEMO_DRILL_REPORT.md"
+  },
+  "account": {
+    "separate": false
+  }
+}
