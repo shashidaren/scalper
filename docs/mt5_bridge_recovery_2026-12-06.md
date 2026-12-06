@@ -73,9 +73,13 @@ harness itself a plausible cause of the lab bridge failure, not proof that the
 older image is broken. A subsequent PTY/no-file-redirection retry reused the
 stopped lab container; its display check failed (`Failed creating new xdo
 instance`), so it stopped before launching or checking the PTY bridge. The
-cause of the failed display is not established; inspect the saved Xvfb log
-rather than assuming stale display state. Nothing here establishes that
-production is recoverable or that a rollback is safe.
+user later supplied Xvfb's saved log: it reported `Server is already active
+for display 88` and referred to `/tmp/.X88-lock`. The retry reused a stopped
+lab container and did not test the bridge; this is a test-display failure,
+not proof of a production or broker problem. A future PTY comparison should
+use a fresh isolated container instead of deleting locks from the existing
+one. Nothing here establishes that production is recoverable or that a
+rollback is safe.
 
 The dialog is consistent with a *possible* Wine/MT5 compatibility issue, not
 proof. One [user report](https://www.mql5.com/en/blogs/post/782401) describes
