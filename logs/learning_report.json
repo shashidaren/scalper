@@ -1,0 +1,295 @@
+{
+  "alerts": [
+    {
+      "message": "gold: engine health is stale in the published heartbeat; verify on the MT5 host.",
+      "severity": "warning"
+    },
+    {
+      "message": "gold: plan verdict is NO-GO; this report cannot promote or approve it.",
+      "severity": "info"
+    },
+    {
+      "message": "btc: engine health is stale in the published heartbeat; verify on the MT5 host.",
+      "severity": "warning"
+    },
+    {
+      "message": "btc: plan verdict is NO-GO; this report cannot promote or approve it.",
+      "severity": "info"
+    }
+  ],
+  "automation_policy": {
+    "automatic_promotion": false,
+    "mode": "report-only",
+    "orders_placed": false,
+    "statement": "Descriptive paper-book monitoring only; no strategy is tuned, selected, approved, promoted, or deployed by this report.",
+    "strategy_parameters_changed": false
+  },
+  "books": {
+    "btc": {
+      "alerts": [
+        {
+          "message": "btc: engine health is stale in the published heartbeat; verify on the MT5 host.",
+          "severity": "warning"
+        },
+        {
+          "message": "btc: plan verdict is NO-GO; this report cannot promote or approve it.",
+          "severity": "info"
+        }
+      ],
+      "data_integrity": {
+        "issues": [],
+        "status": "ok"
+      },
+      "health": {
+        "as_of_utc": "2026-12-06T16:00:03Z",
+        "engine_connected": true,
+        "engine_status_age_min": 771.6,
+        "error": null,
+        "mode": "FORWARD_TEST",
+        "open_positions": 1,
+        "spread_gate_state": "ok",
+        "verdict": "stale"
+      },
+      "label": "Bitcoin (BTCUSD)",
+      "paper_account": {
+        "age_hours": 13.11,
+        "balance": 257.96,
+        "closed": 344,
+        "losses": 269,
+        "position_open": false,
+        "status": "ok",
+        "updated_at": "2026-12-06 03:08:40",
+        "wins": 75
+      },
+      "performance": {
+        "closed": 344,
+        "exit_reasons": {
+          "BE": 50,
+          "SL": 219,
+          "TP": 75
+        },
+        "flat": 50,
+        "gross_loss": 476.66,
+        "gross_profit": 434.62,
+        "last_exit_utc": "2026-12-06T03:08:40Z",
+        "losses": 219,
+        "max_drawdown": 79.22,
+        "mean_pnl": -0.12,
+        "net_pnl": -42.04,
+        "profit_factor": 0.9118,
+        "profit_factor_unbounded": false,
+        "win_rate_pct": 21.8,
+        "wins": 75
+      },
+      "plan": {
+        "error": null,
+        "mode_expected": "FORWARD_TEST",
+        "next_phase": "btc-recon",
+        "next_phase_status": "parallel",
+        "next_phase_title": "Broker recon: symbol spec, swap and the server offset",
+        "status": "ok",
+        "summary": "Phase 2 (btc-hypothesis-test) closed as FAIL on 2026-11-23: all 6 pre-registered ORB cells failed TRAIN eligibility (gross edge wiped out by XM spreads). Cold OOS uninspected. Next active focus is btc-recon.",
+        "verdict": "NO-GO"
+      },
+      "rolling": {
+        "last_20": {
+          "closed": 20,
+          "exit_reasons": {
+            "BE": 3,
+            "SL": 13,
+            "TP": 4
+          },
+          "flat": 3,
+          "gross_loss": 63.51,
+          "gross_profit": 36.11,
+          "losses": 13,
+          "max_drawdown": 35.24,
+          "mean_pnl": -1.37,
+          "net_pnl": -27.4,
+          "profit_factor": 0.5686,
+          "profit_factor_unbounded": false,
+          "win_rate_pct": 20.0,
+          "wins": 4
+        },
+        "last_50": {
+          "closed": 50,
+          "exit_reasons": {
+            "BE": 8,
+            "SL": 31,
+            "TP": 11
+          },
+          "flat": 8,
+          "gross_loss": 102.8,
+          "gross_profit": 83.26,
+          "losses": 31,
+          "max_drawdown": 35.24,
+          "mean_pnl": -0.39,
+          "net_pnl": -19.54,
+          "profit_factor": 0.8099,
+          "profit_factor_unbounded": false,
+          "win_rate_pct": 22.0,
+          "wins": 11
+        }
+      },
+      "utc_day": {
+        "closed": 2,
+        "exit_reasons": {
+          "SL": 2
+        },
+        "flat": 0,
+        "gross_loss": 8.94,
+        "gross_profit": 0.0,
+        "losses": 2,
+        "max_drawdown": 8.94,
+        "mean_pnl": -4.47,
+        "net_pnl": -8.94,
+        "profit_factor": 0.0,
+        "profit_factor_unbounded": false,
+        "win_rate_pct": 0.0,
+        "wins": 0
+      }
+    },
+    "gold": {
+      "alerts": [
+        {
+          "message": "gold: engine health is stale in the published heartbeat; verify on the MT5 host.",
+          "severity": "warning"
+        },
+        {
+          "message": "gold: plan verdict is NO-GO; this report cannot promote or approve it.",
+          "severity": "info"
+        }
+      ],
+      "data_integrity": {
+        "issues": [],
+        "status": "ok"
+      },
+      "health": {
+        "as_of_utc": "2026-12-06T16:00:03Z",
+        "engine_connected": true,
+        "engine_status_age_min": 27.6,
+        "error": null,
+        "mode": "FORWARD_TEST",
+        "open_positions": 0,
+        "spread_gate_state": "ok",
+        "verdict": "stale"
+      },
+      "label": "Gold (GOLD)",
+      "paper_account": {
+        "age_hours": 45.09,
+        "balance": 340.01,
+        "closed": 162,
+        "losses": 119,
+        "position_open": false,
+        "status": "ok",
+        "updated_at": "2026-12-04 19:09:46",
+        "wins": 43
+      },
+      "performance": {
+        "closed": 162,
+        "exit_reasons": {
+          "BE": 16,
+          "SL": 102,
+          "TP": 42,
+          "WEEKEND": 2
+        },
+        "flat": 16,
+        "gross_loss": 930.67,
+        "gross_profit": 970.68,
+        "last_exit_utc": "2026-12-04T19:09:46Z",
+        "losses": 103,
+        "max_drawdown": 149.51,
+        "mean_pnl": 0.25,
+        "net_pnl": 40.01,
+        "profit_factor": 1.043,
+        "profit_factor_unbounded": false,
+        "win_rate_pct": 26.54,
+        "wins": 43
+      },
+      "plan": {
+        "error": null,
+        "mode_expected": "FORWARD_TEST",
+        "next_phase": "breakout-b-protocol",
+        "next_phase_status": "blocked",
+        "next_phase_title": "Repair and freeze the BREAKOUT-B research protocol",
+        "status": "ok",
+        "summary": "BREAKOUT-B is the only active track. Nothing may be tuned on inspected history, and no milestone short of the full gate list enables LIVE.",
+        "verdict": "NO-GO"
+      },
+      "rolling": {
+        "last_20": {
+          "closed": 20,
+          "exit_reasons": {
+            "BE": 1,
+            "SL": 13,
+            "TP": 6
+          },
+          "flat": 1,
+          "gross_loss": 137.17,
+          "gross_profit": 186.99,
+          "losses": 13,
+          "max_drawdown": 62.93,
+          "mean_pnl": 2.49,
+          "net_pnl": 49.82,
+          "profit_factor": 1.3632,
+          "profit_factor_unbounded": false,
+          "win_rate_pct": 30.0,
+          "wins": 6
+        },
+        "last_50": {
+          "closed": 50,
+          "exit_reasons": {
+            "BE": 3,
+            "SL": 30,
+            "TP": 16,
+            "WEEKEND": 1
+          },
+          "flat": 3,
+          "gross_loss": 330.0,
+          "gross_profit": 472.8,
+          "losses": 30,
+          "max_drawdown": 91.6,
+          "mean_pnl": 2.86,
+          "net_pnl": 142.8,
+          "profit_factor": 1.4327,
+          "profit_factor_unbounded": false,
+          "win_rate_pct": 34.0,
+          "wins": 17
+        }
+      },
+      "utc_day": {
+        "closed": 0,
+        "exit_reasons": {},
+        "flat": 0,
+        "gross_loss": 0.0,
+        "gross_profit": 0.0,
+        "losses": 0,
+        "max_drawdown": null,
+        "mean_pnl": null,
+        "net_pnl": 0.0,
+        "profit_factor": null,
+        "profit_factor_unbounded": false,
+        "win_rate_pct": null,
+        "wins": 0
+      }
+    }
+  },
+  "heartbeat_as_of_utc": "2026-12-06T16:00:03Z",
+  "report_date_utc": "2026-12-06",
+  "schema": 1,
+  "sources": {
+    "heartbeat": "logs/heartbeat.json",
+    "ledgers": [
+      "logs/ledger.jsonl",
+      "btc/logs/ledger.jsonl"
+    ],
+    "paper_accounts": [
+      "logs/paper_account.json",
+      "btc/logs/paper_account.json"
+    ],
+    "plans": [
+      "plans/gold.json",
+      "plans/btc.json"
+    ]
+  }
+}
