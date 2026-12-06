@@ -150,10 +150,11 @@ this is not a tested upgrade instruction.
    `scalper-clean-retry-1796583421-21799` used the same offline/resource
    constraints and a new prefix; Xvfb's process and socket were observed,
    Wine reported 11.21, and the harness attempted to launch the installer.
-   It exited 1, without an OOM kill or a terminal at the expected path; the
-   reason is not yet known. Its private log is
-   `/tmp/scalper-clean-retry.7PKpiK/installer.log` on the host. Production was
-   checked stopped before the tests. Keep the initial test
+   It exited 1, without an OOM kill or a terminal at the expected path. The
+   user supplied the private log: after `INSTALLER_START` it showed only Mesa
+   EGL warnings about DRI3 acceleration, without an explicit installer error.
+   Neither an offline-download failure nor a Wine compatibility failure is
+   established. Production was checked stopped before the tests. Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
    install packages or run an unverified script in the existing container.
    Alpine edge and a change in base OS can affect library and server binary
