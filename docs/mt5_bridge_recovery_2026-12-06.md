@@ -133,8 +133,16 @@ this is not a tested upgrade instruction.
    initial lab stays offline and later connectivity must prohibit orders. The
    user asked to stop the Alpine investigation and build a fresh MetaTrader
    setup on `scalping`, not the separate `metatrade` host; preserve the existing
-   container and do not read or disclose `.env`. A Debian/Wine candidate will
-   be separate and unverified until tested. Subsequent user-supplied host checks showed production `mt5` exited, both bot services
+   container and do not read or disclose `.env`. A user-run separate Debian
+   package build pulled `debian:trixie-slim` at digest
+   `sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0`;
+   the resource-limited networked package container
+   `scalper-debian-build-1796586342-25240` reported Wine staging 11.21 packages
+   being set up, then exited 2 when the assistant's double-quoted `dpkg-query`
+   format expanded `${Package}` under `set -u`. Docker reported no OOM kill.
+   No resulting image was committed; inspect the stopped container's package
+   database before preserving or reusing it. The candidate remains unverified.
+   Subsequent user-supplied host checks showed production `mt5` exited, both bot services
    `failed` (not running), 17 GiB free on Docker storage, 5.8 GiB available
    memory and negligible swap use. A corrected user-run inspection confirms
    both the patched image (`sha256:8a951c9c1e39ac2ee537e495f4b5820fcc5d5cdd44e2eb6e298a5379a655f54e`)
