@@ -47,8 +47,12 @@ rules and DST, data freshness, data semantics, and the BTC consensus's
 assumptions must be established before switching those views. No bots, source
 configuration, services or order logic have been switched. `deploy.sh` and
 `tools/autosync.sh` classify the shared reader as a dashboard input but not an
-engine input. This BTC history change has not been deployed or tested on the
-host.
+engine input. PR #85 was merged and deployed. The user ran the separate
+history publisher on `scalping` and reported that `/api/xm/btc/candles?tf=5m`
+returned `available: true`, source `XM MT5`, 300 bars, and latest broker-clock
+label `2026-12-07 00:35`. That validates the 5m snapshot/API path, not candle
+freshness, other timeframes, historical UTC conversion or readiness for the
+existing consensus. The publishers remain manual and temporary.
 
 ## Manual trial on scalping (after this source is available on the host)
 
