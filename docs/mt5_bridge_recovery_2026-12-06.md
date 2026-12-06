@@ -232,7 +232,10 @@ this is not a tested upgrade instruction.
    The user saved `/tmp/scalper-install-wait.M73QzY/installer.log` and two
    screen captures privately. The user supplied the full log; apart from the
    status markers it contained only the same Mesa DRI3 warnings, no specific
-   installer error. The Wine-server shutdown result is a lead, not proof of a
+   installer error. A subsequent user-run filtered `docker diff` returned no
+   matching terminal, MetaQuotes, MetaTrader, WebInstall or MT5 paths. The
+   20-second screenshot has not yet been reported. The Wine-server shutdown
+   result is a lead, not proof of a
    particular kernel, Wine, networking or seccomp cause. Do not
    weaken Docker/LXC security settings to work around it without evidence and
    explicit review. This is an
