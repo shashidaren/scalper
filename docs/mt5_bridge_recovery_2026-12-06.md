@@ -172,12 +172,18 @@ this is not a tested upgrade instruction.
    `scalper-debian-offline-1796588228-35356`, copying the 342 MiB lab install
    into a fresh Wine prefix with no network or production mounts. Wineboot and
    the wineserver wait returned 0, the registry was present, and terminal
-   launch was attempted; after 50 seconds the terminal process count was 0.
-   The container shell exited 0 and reported no OOM kill, but its exit status
-   does not establish terminal health. The lab saved its private log, window
-   tree and screenshot in `/tmp/scalper-debian-offline.l1N3cF`; the reason for
-   the absent process is not yet known. The user requested inspecting the logs
-   and comparing the working separate `metatrade` setup; comparisons there must
+   launch was attempted; after 50 seconds a process count based on an exact
+   Linux `comm` match for `terminal64.exe` was 0. The container shell exited 0
+   and reported no OOM kill; neither check establishes terminal health. The
+   user supplied the window tree: it listed numerous `terminal64.exe`-class
+   windows, including a titled `MetaTrader 5 - Netting - EURUSD,H1` window.
+   This is evidence an MT5-class window existed at inspection time, and means
+   the process-name count cannot be treated as proof the terminal was absent.
+   The user-supplied terminal log contained no explicit error. The saved
+   screenshot at `/tmp/scalper-debian-offline.l1N3cF/screen.xwd` has not yet
+   been examined; visible content, terminal health, broker login and current
+   prices remain unverified. The user requested inspecting the logs and
+   comparing the working separate `metatrade` setup; comparisons there must
    remain read-only and must not disturb that host.
    Subsequent user-supplied host checks showed production `mt5` exited, both bot services
    `failed` (not running), 17 GiB free on Docker storage, 5.8 GiB available
