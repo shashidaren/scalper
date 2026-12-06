@@ -227,7 +227,12 @@ treat that as a setup note, not proof of the `-10005` cause. They also use an
 unauthenticated VNC listener on all interfaces; **do not repeat that exposure**.
 The user's requested direction is to prepare the fresh `scalping` terminal for
 manual login via a secured private GUI, keeping the original stopped container
-and both bots unchanged. Do not copy production credentials or `.env` into a
+and both bots unchanged. The user has now asked to delete all of the assistant's
+lab-test Docker containers and images to free space and to follow the Gold
+workflow directly. Cleanup has not yet been confirmed; removing those lab
+containers also removes their isolated MT5 installation, so a fresh terminal
+will need to be installed again. Never remove the production `mt5` container,
+its image or writable state. Do not copy production credentials or `.env` into a
 lab or place them in chat. Any network-enabled candidate must be separately
 reviewed for outbound access and saved account data; a GUI terminal or RPyC
 bridge is order-capable, so lack of order calls and investor credentials (if
