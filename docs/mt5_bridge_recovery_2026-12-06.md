@@ -37,7 +37,13 @@ BTC's earlier stale status (771.6 minutes at 16:00). The same filtered log
 reported account authorization at 04:39; that does not establish connectivity
 or account status later in the day. Do not replace the executable with the older
 `liveupdate` file: its integrity, compatibility and relationship to the
-installation are unverified.
+installation are unverified. In a disposable, offline, read-only container
+created from `lprett-mt5linux-patched`, the user found the image's own
+`MT5/terminal64.exe` has mtime `2026-09-15 10:40:40 UTC` and size 121,728,584
+bytes. It differs from the active file and is a possible baseline, but neither
+its functionality nor the cleanliness of its saved terminal/account state is
+verified. The image can contain account information and must not be published
+or tested with broker network access or production mounts.
 
 The dialog is consistent with a *possible* Wine/MT5 compatibility issue, not
 proof. One [user report](https://www.mql5.com/en/blogs/post/782401) describes
