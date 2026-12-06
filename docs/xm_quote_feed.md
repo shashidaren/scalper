@@ -1,4 +1,25 @@
-# XM bid/ask snapshot (read-only staging path)
+# XM market-data setup and safety
+
+The previous production `mt5` container and patched image must be preserved;
+they contain writable terminal state and have no mounted volumes. The two bot
+services and the container were last reported stopped/failed before the staged
+feed was deployed, but the services remain enabled, so recheck after a reboot.
+The old RPyC bridge failed to respond and a debugger dialog was seen; its root
+cause is unknown. The effective systemd startup timeout was 90 seconds versus
+the 180-second wait configured in the scripts; fixing that alone would not
+prove recovery. Do not restart or replace the production container or bots as
+part of this read-only feed. Verify open positions and protection before any
+future disruptive action; test a replacement and rollback before cutover.
+Both books remain `FORWARD_TEST` / NO-GO, and only the user decides go-live.
+
+The new native terminal runs as `scalper-mt5` in a separate Wine prefix on
+`scalping`. Its VNC listens on loopback port 15900 and must be accessed through
+an SSH tunnel; keep the VNC password, terminal state, account credentials and
+logs private. The terminal is connected to an XM real account; exact account
+identity and read-only permissions have not been independently verified. Do
+not enable automated trading or place orders. Do not disturb `metatrade`.
+The user removed the assistant-created lab containers and images; do not
+recreate them or run broad Docker cleanup.
 
 `tools/mt5_xm_quotes.py` runs **Windows Python in the logged-in MT5 Wine
 prefix** and periodically atomically writes a private JSON snapshot for GOLD
@@ -87,6 +108,20 @@ is not an independent authoritative broker timezone API. The local BTC check
 above observed roughly +02:00 in December. The two contexts must not be
 assumed identical without verification.
 
+`tools/xm_btc_clock.py` adds a **standalone, not yet wired** conversion
+primitive for a future BTC view. It requires the caller to provide bounded
+broker-clock offset intervals with provenance for the same server and a fresh,
+validated XM BTCUSD snapshot. It rejects missing coverage, ambiguous or
+overlapping intervals, candles spanning boundaries, stale publisher data and
+invalid bars; it preserves broker H4/D1 boundaries and labels tick count as
+tick volume. The provenance label is not proof: the caller must independently
+verify account/server identity and each historical interval before using it.
+There are no default offsets and no automatic inference from the Gold
+collector. A fresh publisher can still republish stale or forming candles; the
+primitive does not validate candle recency or closure and must not be used as
+a signal gate. It does not change `/btc`, Consensus, Telegram or the running
+feeds.
+
 ## Manual trial on scalping (after this source is available on the host)
 
 No service unit or deployment is included. Keep the original container and
@@ -158,4 +193,5 @@ quote publisher nor the history publisher is reboot-persistent. The API
 connection may initialize/launch a terminal but never supplies credentials.
 Do not start or reconfigure bot services to try this preview.
 
-For context see `docs/mt5_bridge_recovery_2026-12-06.md` and `STATUS.md`.
+See `STATUS.md` for current status. The removed detailed incident/lab history
+remains available in Git, e.g. `git show 0e78d8a:docs/mt5_bridge_recovery_2026-12-06.md`.
