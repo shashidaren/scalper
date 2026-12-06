@@ -44,7 +44,7 @@ this is not a tested upgrade instruction.
 
 ## Staged recovery
 
-1. **Design an isolated test, not yet executed.** Build a separate, versioned
+1. **Design an isolated full test, not yet executed.** Build a separate, versioned
    candidate with a newer Wine and a clean, separate Wine prefix, no copied
    account data, no bot services, and no production ports or volumes. Keep it
    off broker networks for the initial terminal/bridge startup tests. Do not
@@ -52,8 +52,16 @@ this is not a tested upgrade instruction.
    Alpine edge and a change in base OS can affect library and server binary
    compatibility; pin sources and versions, record image identity, and test
    dependencies, the two documented startup patches, and MT5 server/RPyC
-   compatibility. This checkout has no Docker runtime or `scalping` access,
-   so no candidate has been built or tested yet.
+   compatibility. This checkout has no Docker runtime or `scalping` access.
+   A user-run offline Wine 11.21 executable-only probe on `scalping` reached
+   Wine first-run, but a Wine Mono Installer dialog was open and the window
+   tree did not show MT5. The single copied executable and new prefix were
+   insufficient to establish terminal startup or MT5/RPyC compatibility;
+   this was not a complete candidate. Wine also logged that libgnutls was
+   unavailable. The probe made no production changes. Retry first-run with
+   optional Mono/Gecko prompts disabled only in the lab, noting that this
+   may affect applications that need them; a clean offline full-install and
+   independently verified bridge still remain necessary.
 2. **Prove the candidate in isolation.** Require successful Wine and terminal
    startup without the dialog, a responsive bounded RPyC ping and classic
    handshake, and successful MT5 initialization. Initial no-network startup
