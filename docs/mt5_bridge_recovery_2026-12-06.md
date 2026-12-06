@@ -154,7 +154,10 @@ this is not a tested upgrade instruction.
    user supplied the private log: after `INSTALLER_START` it showed only Mesa
    EGL warnings about DRI3 acceleration, without an explicit installer error.
    Neither an offline-download failure nor a Wine compatibility failure is
-   established. Production was checked stopped before the tests. Keep the initial test
+   established. A user-run filtered `docker diff` showed the copied installer
+   and Wine setup-related system files, but no MT5 installation or `system.reg`
+   entry in the matching output; this suggests incomplete prefix initialization
+   but is not conclusive. Production was checked stopped before the tests. Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
    install packages or run an unverified script in the existing container.
    Alpine edge and a change in base OS can affect library and server binary
