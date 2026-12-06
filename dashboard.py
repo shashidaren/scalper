@@ -782,6 +782,22 @@ async def api_xm_quotes():
     return xm_quotes.read_snapshot()
 
 
+@app.get("/api/xm/btc/candles")
+async def api_xm_btc_candles(tf: str = "5m"):
+    """Staged, labelled XM BTCUSD candles; no public or trading fallback."""
+    return xm_quotes.read_btc_history(tf)
+
+
+@app.get("/xm/btc", response_class=HTMLResponse)
+async def xm_btc_candles_page(request: Request):
+    return templates.TemplateResponse(
+        request=request, name="xm_btc_history.html", context={
+            "tab": "xm", "title": DASHBOARD_TITLE,
+            "config": config_snapshot(), "live": get_live_status(),
+        },
+    )
+
+
 @app.get("/xm", response_class=HTMLResponse)
 async def xm_quote_page(request: Request):
     return templates.TemplateResponse(

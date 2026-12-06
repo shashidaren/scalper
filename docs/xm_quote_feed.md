@@ -20,14 +20,35 @@ as UTC, and no fixed UTC+2/DST assumption is used. Market closures or illiquid
 symbols can legitimately remain stale. Restarting the publisher clears its
 observations.
 
-This is **quotes only**, not an OHLC history feed. Existing `/btc` and
-`/btc/consensus` still use their separate public-market candles (Yahoo first,
-then other sources) and `/gold` still uses its prior RPyC bridge. No bots,
-existing views, source configuration, services or order logic have been
-switched to this feed. Historical candles and correct historical server-time
-conversion require separate work and verification. `deploy.sh` and
-`tools/autosync.sh` classify the new reader as a dashboard input but not an
-engine input; no service unit was changed and no deployment was performed.
+At 2026-12-06 22:18:42 UTC the user ran the publisher on `scalping`; the
+snapshot reported XM connected, GOLD waiting for an update and BTCUSD recently
+changed. The local `/api/xm/quotes` returned the same status. This is a
+user-reported host trial; the publisher remains manual and temporary.
+
+## Staged BTC candle preview
+
+`tools/mt5_xm_btc_history.py` is a separate, optional Wine Python publisher
+for `BTCUSD` M5, M15, H1, H4 and D1 candles. Its private snapshot is read by
+`/api/xm/btc/candles?tf=5m` and displayed at `/xm/btc`. It has no public
+fallback, emits no account identifiers or positions, and makes no order calls.
+A missing, stale, disconnected, malformed, wrong-broker or wrong-symbol
+snapshot fails closed. The publisher writes the original numeric MT5 timestamps;
+the viewer decodes them as **broker-clock labels**, not UTC. It does not infer
+DST or historic offsets, certify candle freshness, compute UTC sessions or
+produce signals; the newest candle may be forming, and equal spacing on the
+chart does not represent gaps. Tick volume is broker tick count, not exchange
+volume. Read-only calls do not make the underlying real account a security
+boundary. No Gold candles are added by this preview.
+
+Existing `/btc` and `/btc/consensus` still use separate public-market candles
+(Yahoo first, then other sources), and `/gold` still uses its prior RPyC bridge.
+The preview is not a substitution or a completed cutover. Historical XM clock
+rules and DST, data freshness, data semantics, and the BTC consensus's
+assumptions must be established before switching those views. No bots, source
+configuration, services or order logic have been switched. `deploy.sh` and
+`tools/autosync.sh` classify the shared reader as a dashboard input but not an
+engine input. This BTC history change has not been deployed or tested on the
+host.
 
 ## Manual trial on scalping (after this source is available on the host)
 
@@ -68,5 +89,36 @@ merely starting the publisher does not update an older deployed dashboard.
 After a publisher stops, the reader reports the snapshot stale within 30 s.
 Terminal/VNC/publisher are manual and not reboot-persistent. Secure the host
 and dashboard access; the quote page adds no authentication.
+
+## Manual BTC history trial (after history code is deployed)
+
+Keep the quote publisher and MT5 terminal running. Start this **separate**
+process in a foreground shell; do not run multiple copies or overwrite an
+unrelated file. It reads data only and can be stopped with Ctrl-C:
+
+```bash
+(
+  set -e
+  home=/var/lib/scalper-mt5
+  cd "$home"
+  mapfile -d '' -t py < <(find "$home/wineprefix/drive_c" -type f \
+    -ipath '*/python312/python.exe' -print0)
+  [ "${#py[@]}" -eq 1 ] || { echo 'Python not uniquely found'; exit 1; }
+  install -o scalper-mt5 -g scalper-mt5 -m 0600 \
+    /root/scalper/tools/mt5_xm_btc_history.py "$home/mt5_xm_btc_history.py"
+  runuser -u scalper-mt5 -- env HOME="$home" DISPLAY=:88 \
+    XAUTHORITY="$home/Xauthority" WINEPREFIX="$home/wineprefix" WINEDEBUG=-all \
+    wine "${py[0]}" -u 'Z:/var/lib/scalper-mt5/mt5_xm_btc_history.py' \
+    --out 'Z:/var/lib/scalper-mt5/xm-btc-history.json'
+)
+```
+
+The root-owned dashboard reads the private snapshot at the default path;
+`XM_BTC_HISTORY_FILE` can override the path in a dashboard process. Open the
+`/xm/btc` preview after the dashboard code has also been deployed. When the
+history process stops, its snapshot ages out within 90 seconds. Neither the
+quote publisher nor the history publisher is reboot-persistent. The API
+connection may initialize/launch a terminal but never supplies credentials.
+Do not start or reconfigure bot services to try this preview.
 
 For context see `docs/mt5_bridge_recovery_2026-12-06.md` and `STATUS.md`.
