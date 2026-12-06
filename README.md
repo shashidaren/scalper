@@ -169,6 +169,33 @@ and `python3 tests/test_telegram_notify.py` (stdlib, fake Bot API).
 
 ## Changelog
 
+### 2026-12-06 – XM broker clock verified, native BTCUSD source gated
+
+XM's MT5 server clock is now evidenced rather than assumed, and `/btc`,
+`/btc/consensus` and the Bitcoin Telegram card can run on the broker's own
+BTCUSD candles — **off by default, with no fallback in either direction**.
+
+* **Clock.** 36,195 valid rows from the published Gold-repo quote logs
+  (2026-10-13 → 2026-12-04) all equal the London (EET/EEST) rule's offset; one
+  plate change is recorded (`+03:00` last valid `2026-10-23 20:59:30Z` → `+02:00`
+  first valid `2026-10-25 22:00:30Z`). The switch instant itself is **not
+  observed**, so candles inside that band are refused, not guessed. Nothing
+  before 2026-10-13 is covered; long 4h/D1 series are trimmed to the proven
+  window and the trim is shown.
+* **Freshness.** Checked on the candle tape per timeframe after the offset is
+  removed — future-dated, delayed, off-grid and disconnected candles refuse; a
+  forming newest candle is labelled.
+* **Switch.** `BTC_CLOCK_SOURCE=xm` in `/etc/scalper/xm-clock.env` (template
+  `services/scalper-xm-clock.env.example`; **no service unit is edited**) selects the
+  broker path. Pages then say XM BTCUSD CFD, broker tick count and broker day
+  boundary; the public BTC-USD path stays the default and the rollback.
+* **Unverified, and said so on the page:** this terminal's server/account
+  identity (a one-time `tools/xm_btc_probe.py --write-clock` claim is required
+  before anything converts) and the real XM BTCUSD spread.
+
+Evidence and reproduction: `docs/xm_clock_and_btc_source_2026-12-06.md`;
+operating rules and host steps: `docs/xm_quote_feed.md`, `RUNBOOK.md`.
+
 ### 2026-12-04 – Gold Consensus accuracy measured (no rule changed)
 
 - Added `research/gold_consensus_accuracy.py`: a read-only replay that calls the

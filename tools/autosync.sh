@@ -318,6 +318,8 @@ is_inert_for_engine() {
         # services/ holds repo-side unit templates; the running units are the
         # /etc/systemd/system copies applied by hand and autosync never installs
         # them, so a unit-file change is never an engine input (2026-12-01).
+        # services/*.env (+ *.env.example templates): hand-installed switches.
+        services/*.env|services/*.env.example) return 0 ;;
         docs/*|research/*|tests/*|plans/*|tools/*|services/*|*.md|deploy.sh) return 0 ;;
         dashboard.py|scalp_view.py|btc_view.py|gold_view.py|gold_consensus.py|btc_consensus.py|telegram_notify.py|xm_quotes.py|templates/*) return 0 ;;
         backtest.py|fetch_data.py|gold.py|balance.py|wait_for_mt5.py) return 0 ;;
@@ -342,6 +344,7 @@ is_inert_for_dashboard() {
 
 is_inert_for_btc_engine() {
     case "$1" in
+        services/*.env|services/*.env.example) return 0 ;;
         docs/*|research/*|tests/*|plans/*|tools/*|services/*|*.md|deploy.sh) return 0 ;;
         dashboard.py|scalp_view.py|btc_view.py|gold_view.py|gold_consensus.py|btc_consensus.py|telegram_notify.py|xm_quotes.py|templates/*) return 0 ;;
         backtest.py|fetch_data.py|gold.py|balance.py|wait_for_mt5.py) return 0 ;;

@@ -365,8 +365,11 @@ def main() -> int:
           and payload["config_key"] == "btc_view.SYMBOL"
           and "BTC-USD" in payload["no_fallback_note"] and "never invented" in payload["no_fallback_note"])
     wrong = bc.build({"symbol": "ETH-USD", "bars_by_tf": {"5m": tape("5m", ramp())}}, now=NOW)
+    # The contract is unchanged — one instrument, no substitution — but the
+    # accepted source is now stated explicitly, so a second valid instrument
+    # (the broker's BTCUSD) is refused when the source does not match it.
     check("a non-BTC-USD view is rejected fail-closed — no vote, nothing invented",
-          wrong["available"] is False and "BTC-USD candles only" in wrong["reason"]
+          wrong["available"] is False and "reads BTC-USD or XM BTCUSD" in wrong["reason"]
           and "ETH-USD" in wrong["reason"]
           and all(r["outcome"] == bc.OUTCOME_INSUFFICIENT and r["votes"]["bullish"] == 0
                   for r in wrong["results"])

@@ -74,7 +74,12 @@ PRIMARY_TF = "15m"
 FAST_TF = "5m"
 CONTEXT_TFS = ("15m", "1h", "4h")     # compared with each other; 5m is not counted
 HIGHER_TFS = ("1h", "4h")
-SYMBOL = _indicators.SYMBOL           # "BTC-USD" — the only symbol ever read
+PUBLIC_SYMBOL = _indicators.SYMBOL    # "BTC-USD" — the default, public path
+XM_SYMBOL = "BTCUSD"                  # XM Global's CFD ticker
+SOURCE_PUBLIC = "btc_view"
+SOURCE_XM = "xm_mt5"
+SYMBOL = PUBLIC_SYMBOL                # kept: existing callers/tests read this
+SUPPORTED_SYMBOLS = (PUBLIC_SYMBOL, XM_SYMBOL)
 
 # Stale after six candles of the timeframe's own size, like the Gold consensus's
 # higher timeframes (the Gold 1m keeps its own page-level limit; BTC's 5m is not
@@ -204,11 +209,27 @@ SETUP_DISCLAIMER = (
 DISCLAIMER = ("Descriptive read of closed candles only — not a trade signal, not a "
               "probability, not evidence of edge, and not an instruction to buy or sell. "
               "No order, strategy gate or engine input reads this page.")
-NO_FALLBACK_NOTE = ("BTC-USD candles only — the btc_view path (local data/btc_view/ "
-                    "fixtures or the public Yahoo Finance / Coinbase / Kraken / Binance "
-                    "feeds). No other symbol, no MT5 bridge and no engine state is "
-                    "consulted; missing or unverifiable data is reported as such, never "
-                    "invented.")
+NO_FALLBACK_NOTE = ("One candle source per build: either the public BTC-USD path "
+                    "(local data/btc_view/ fixtures or Yahoo Finance / Coinbase / Kraken / "
+                    "Binance) or the broker's own XM BTCUSD CFD snapshot, never both and "
+                    "never an automatic switch between them. No engine state is consulted; "
+                    "missing or unverifiable data is reported as such, never invented.")
+NO_FALLBACK_NOTE_XM = ("XM BTCUSD (CFD) only — the publisher's private MT5 snapshot, converted "
+                       "to UTC from recorded broker-clock evidence. There is NO public "
+                       "BTC-USD fallback and no MT5/RPyC connection here: if the snapshot or "
+                       "the clock evidence is missing, stale or does not cover the candles, "
+                       "the page says so and casts no vote.")
+XM_PRICE_BASIS_NOTE = ("Price basis: XM Global Limited's BTCUSD CFD — an over-the-counter "
+                       "contract priced by the broker's own book with its own spreads, "
+                       "financing and possible brief pauses (e.g. Sunday rollover), NOT spot "
+                       "BTC-USD and not any exchange's last trade.")
+XM_VOLUME_NOTE = ("Volume on this page is XM broker TICK COUNT — the number of quote updates, "
+                  "not base-BTC exchange volume, and not comparable with the public feed's "
+                  "per-venue volume.")
+XM_TIME_NOTE = ("UTC timestamps are broker-clock labels with a recorded offset removed "
+                "(winter +02:00, summer +03:00). The switch instant is bounded by "
+                "observations, not observed, and no coverage exists before the record. H4/D1 "
+                "bars keep the broker's day boundary, so they are not UTC-aligned days.")
 WEIGHTS_NOTE = ("Family weights are equal (trend 1, momentum 1, structure 1). A "
                 "directional outcome needs at least two distinct families to agree; their votes may be correlated because they use "
                 "the same price history. Volatility and data-quality labels never add a vote.")
@@ -1085,7 +1106,8 @@ def _build_side_plan(*, side: str, closed_15m: list[dict], ema20: float,
     }
 
 
-def unavailable_trade_setup(symbol: str, *, reason: str, now: datetime | None = None) -> dict:
+def unavailable_trade_setup(symbol: str, *, reason: str, now: datetime | None = None,
+                            source_mode: str = SOURCE_PUBLIC) -> dict:
     """Fail-closed setup card when closed 15m BTC-USD candles are unavailable or stale."""
     current = _utc_now(now)
     market = _market_gate(current)
@@ -1134,12 +1156,22 @@ def unavailable_trade_setup(symbol: str, *, reason: str, now: datetime | None = 
         "market": market,
         "volume_timing": None,
         "disclaimer": SETUP_DISCLAIMER,
+        **_source_stamp(symbol, source_mode),
     }
+
+
+def _source_stamp(symbol: str, source_mode: str) -> dict:
+    """Which instrument fed this card — read by the Telegram sender, never a vote."""
+    broker = source_mode == SOURCE_XM
+    return {"source_mode": source_mode,
+            "price_basis": "cfd" if broker else "spot-ish public reference",
+            "source_symbol": symbol}
 
 
 def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
                       symbol: str, now: datetime | None = None,
-                      volume_context: dict | None = None) -> dict:
+                      volume_context: dict | None = None,
+                      source_mode: str = SOURCE_PUBLIC) -> dict:
     """Build the top-of-page A+ setup card from closed BTC-USD candles."""
     current = _utc_now(now)
     row_primary = by_tf.get(PRIMARY_TF) or {}
@@ -1412,6 +1444,7 @@ def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
         "market": market,
         "volume_timing": _volume_timing(volume_context, side if primary is not None else None),
         "disclaimer": SETUP_DISCLAIMER,
+        **_source_stamp(symbol, source_mode),
     }
 
 
@@ -1463,18 +1496,24 @@ def from_bars(bars_by_tf: dict, *, symbol: str, source_mode: str,
     volume_context = build_volume_context(by_tf, closed_by_tf)
     trade_setup = build_trade_setup(
         by_tf, cross, closed_by_tf, symbol=symbol, now=current,
-        volume_context=volume_context,
+        volume_context=volume_context, source_mode=source_mode,
     )
     available = any(row["status"] == "ok" for row in results)
+    broker = source_mode == SOURCE_XM
     return {
         "available": available,
         "module": "btc_consensus",
         "symbol": symbol,
         "display_symbol": display_symbol or f"Bitcoin ({symbol})",
         "source_mode": source_mode,
-        "source_label": source_label or f"BTC-USD candles ({symbol})",
-        "data_description": data_description or f"BTC-USD candle series ({symbol})",
-        "config_key": "btc_view.SYMBOL",
+        "source_label": source_label or (f"XM MT5 {XM_SYMBOL} candles" if broker
+                                         else f"BTC-USD candles ({symbol})"),
+        "data_description": data_description or (f"XM broker {XM_SYMBOL} CFD candles" if broker
+                                                 else f"BTC-USD candle series ({symbol})"),
+        "config_key": "BTC_CLOCK_SOURCE" if broker else "btc_view.SYMBOL",
+        "price_basis_note": XM_PRICE_BASIS_NOTE if broker else None,
+        "volume_source_note": XM_VOLUME_NOTE if broker else VOLUME_SOURCE_NOTE,
+        "clock_note": XM_TIME_NOTE if broker else None,
         "time_basis": time_basis or "UTC (btc_view candle stamps)",
         "families": _families_payload(),
         "rules": list(RULES),
@@ -1493,7 +1532,7 @@ def from_bars(bars_by_tf: dict, *, symbol: str, source_mode: str,
         "fast_check": fast_check,
         "fast_check_note": FAST_CHECK_NOTE,
         "disclaimer": DISCLAIMER,
-        "no_fallback_note": NO_FALLBACK_NOTE,
+        "no_fallback_note": NO_FALLBACK_NOTE_XM if broker else NO_FALLBACK_NOTE,
         "failed": [item for item in (failed or [])
                    if isinstance(item, dict) and item.get("tf") in TF_ORDER],
         "generated_at": current.strftime("%Y-%m-%d %H:%M:%S UTC"),
@@ -1510,14 +1549,31 @@ def build(view: dict | None, *, now: datetime | None = None) -> dict:
     """
     view = view or {}
     symbol = str(view.get("symbol") or SYMBOL)
+    source_mode = str(view.get("source_mode") or SOURCE_PUBLIC)
     current = _utc_now(now)
-    if symbol != SYMBOL:
+    if symbol not in SUPPORTED_SYMBOLS:
         return unavailable(
             symbol,
-            reason=("Bitcoin Consensus reads BTC-USD candles only; "
+            reason=(f"Bitcoin Consensus reads BTC-USD or XM BTCUSD candles only; "
                     f"'{symbol}' is not accepted — no other symbol is substituted."),
             now=current, display_symbol=view.get("display_symbol"),
-            time_basis=view.get("time_basis"))
+            time_basis=view.get("time_basis"), source_mode=source_mode)
+    if source_mode not in (SOURCE_PUBLIC, SOURCE_XM):
+        return unavailable(
+            symbol,
+            reason=(f"unknown candle source '{source_mode}' — the consensus reads the public "
+                    "BTC-USD path or the XM MT5 snapshot, never anything else."),
+            now=current, display_symbol=view.get("display_symbol"),
+            time_basis=view.get("time_basis"), source_mode=source_mode)
+    expected = XM_SYMBOL if source_mode == SOURCE_XM else PUBLIC_SYMBOL
+    if symbol != expected:
+        return unavailable(
+            symbol,
+            reason=(f"the '{source_mode}' source carries {expected} candles, but this view "
+                    f"claims '{symbol}' — a mismatched source is refused rather than "
+                    "relabelled across instruments."),
+            now=current, display_symbol=view.get("display_symbol"),
+            time_basis=view.get("time_basis"), source_mode=source_mode)
     bars_by_tf = view.get("bars_by_tf")
     if not isinstance(bars_by_tf, dict):
         return unavailable(
@@ -1527,18 +1583,21 @@ def build(view: dict | None, *, now: datetime | None = None) -> dict:
             now=current, display_symbol=view.get("display_symbol"),
             source_label=view.get("source_label"),
             data_description=view.get("data_description"),
-            time_basis=view.get("time_basis"))
+            time_basis=view.get("time_basis"), source_mode=source_mode)
     rows = view.get("rows") or []
     known_sources = sorted({str(row.get("source")) for row in rows
                             if isinstance(row, dict) and row.get("source")})
+    broker = source_mode == SOURCE_XM
     source_label = view.get("source_label") or (
-        "BTC-USD candles (" + ", ".join(known_sources) + ")" if known_sources
-        else f"BTC-USD candles ({symbol})")
+        f"XM MT5 {symbol} candles" if broker else
+        ("BTC-USD candles (" + ", ".join(known_sources) + ")" if known_sources
+         else f"BTC-USD candles ({symbol})"))
     data_description = view.get("data_description") or (
-        "public BTC-USD exchange candles (btc_view: " + ", ".join(known_sources) + ")"
-        if known_sources else f"BTC-USD candle series ({symbol})")
+        f"XM broker {symbol} CFD candles" if broker else
+        ("public BTC-USD exchange candles (btc_view: " + ", ".join(known_sources) + ")"
+         if known_sources else f"BTC-USD candle series ({symbol})"))
     return from_bars(
-        bars_by_tf, symbol=symbol, source_mode="btc_view", now=current,
+        bars_by_tf, symbol=symbol, source_mode=source_mode, now=current,
         failed=view.get("failed") or [],
         source_descriptions={row.get("tf"): row.get("source")
                              for row in rows if row.get("tf")},
@@ -1549,9 +1608,11 @@ def build(view: dict | None, *, now: datetime | None = None) -> dict:
 
 def unavailable(symbol: str, *, reason: str, now: datetime | None = None,
                 display_symbol: str | None = None, source_label: str | None = None,
-                data_description: str | None = None, time_basis: str | None = None) -> dict:
+                data_description: str | None = None, time_basis: str | None = None,
+                source_mode: str = SOURCE_PUBLIC) -> dict:
     """A fail-closed payload: every timeframe INSUFFICIENT DATA, no votes."""
     current = _utc_now(now)
+    broker = source_mode == SOURCE_XM
     fast_check = {"ok": False, "reason": reason}
     results = [timeframe_result(tf, [], now=current, error=reason) for tf in TF_ORDER]
     by_tf = {row["tf"]: row for row in results}
@@ -1560,11 +1621,17 @@ def unavailable(symbol: str, *, reason: str, now: datetime | None = None,
         "module": "btc_consensus",
         "symbol": symbol,
         "display_symbol": display_symbol or f"Bitcoin ({symbol})",
-        "source_mode": "btc_view",
-        "source_label": source_label or f"BTC-USD candles ({symbol})",
-        "data_description": data_description or f"BTC-USD candle series ({symbol})",
-        "config_key": "btc_view.SYMBOL",
-        "time_basis": time_basis or "UTC (btc_view candle stamps)",
+        "source_mode": source_mode,
+        "source_label": source_label or (f"XM MT5 {symbol} candles" if broker
+                                         else f"BTC-USD candles ({symbol})"),
+        "data_description": data_description or (f"XM broker {symbol} CFD candles" if broker
+                                                 else f"BTC-USD candle series ({symbol})"),
+        "config_key": "BTC_CLOCK_SOURCE" if broker else "btc_view.SYMBOL",
+        "price_basis_note": XM_PRICE_BASIS_NOTE if broker else None,
+        "volume_source_note": XM_VOLUME_NOTE if broker else VOLUME_SOURCE_NOTE,
+        "clock_note": XM_TIME_NOTE if broker else None,
+        "time_basis": time_basis or ("UTC from recorded broker-clock evidence" if broker
+                                     else "UTC (btc_view candle stamps)"),
         "families": _families_payload(),
         "rules": list(RULES),
         "weights_note": WEIGHTS_NOTE,
@@ -1573,7 +1640,8 @@ def unavailable(symbol: str, *, reason: str, now: datetime | None = None,
         "results": results,
         "by_tf": by_tf,
         "cross": cross_timeframe(by_tf),
-        "trade_setup": unavailable_trade_setup(symbol, reason=reason, now=current),
+        "trade_setup": unavailable_trade_setup(symbol, reason=reason, now=current,
+                                               source_mode=source_mode),
         "volume_context": {
             "available": False,
             "timeframes": {},
@@ -1581,7 +1649,7 @@ def unavailable(symbol: str, *, reason: str, now: datetime | None = None,
             "labels": [],
             "rule": VOLUME_RULE,
             "note": VOLUME_CONTEXT_NOTE,
-            "source_note": VOLUME_SOURCE_NOTE,
+            "source_note": XM_VOLUME_NOTE if broker else VOLUME_SOURCE_NOTE,
             "reason": reason,
         },
         "headline": {"label": "Insufficient data for a cross-timeframe picture",
@@ -1593,7 +1661,7 @@ def unavailable(symbol: str, *, reason: str, now: datetime | None = None,
         "fast_check_note": FAST_CHECK_NOTE,
         "reason": reason,
         "disclaimer": DISCLAIMER,
-        "no_fallback_note": NO_FALLBACK_NOTE,
+        "no_fallback_note": NO_FALLBACK_NOTE_XM if broker else NO_FALLBACK_NOTE,
         "failed": [],
         "generated_at": current.strftime("%Y-%m-%d %H:%M:%S UTC"),
     }

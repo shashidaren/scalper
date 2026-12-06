@@ -128,6 +128,9 @@ is_inert_for() {
   # any unit. Without this entry the fail-safe default would bounce both books
   # when the Telegram timer units were added (2026-12-01).
   case "$path" in
+    # services/*.env (and their *.env.example templates) are hand-installed
+    # switches that no unit reads.
+    services/*.env|services/*.env.example) return 0 ;;
     docs/*|research/*|tests/*|plans/*|tools/*|services/*|*.md|deploy.sh) return 0 ;;
   esac
   case "$svc" in

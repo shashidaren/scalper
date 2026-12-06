@@ -69,6 +69,17 @@ SCRIPTS = [
     ("XM BTC history snapshot", ["tests/test_xm_btc_history.py"], []),
     ("XM BTC clock conversion", ["tests/test_xm_btc_clock.py"], []),
     ("XM BTC history route", ["tests/test_xm_btc_history_route.py"], ["fastapi", "httpx"]),
+    # Broker-clock evidence (`tools/xm_clock_evidence.py`): the in-repo record,
+    # bounded switch intervals, the unobserved band, freshness, explicit trim
+    # and the one-bar live edge. Stdlib-only, pinned clock, no files of its own.
+    ("XM clock evidence", ["tests/test_xm_clock_evidence.py"], []),
+    # `BTC_CLOCK_SOURCE=xm` end to end (reader → btc_view → btc_consensus →
+    # Telegram card) plus the dashboard switch. Stdlib-only and hermetic; the
+    # one route-level check inside it is skipped when fastapi is absent.
+    ("XM BTC source", ["tests/test_xm_btc_source.py"], []),
+    # The switch at route level: xm mode reads only the broker snapshot, public
+    # mode reads only the public feed, and neither ever falls back to the other.
+    ("XM BTC source route", ["tests/test_btc_source_route.py"], ["fastapi", "httpx"]),
     # /gold is the Gold Price reference tab. Its view suite is stdlib-only and
     # fakes urllib, so a wrong symbol (the 2026-11-30 XAUUSD=X HTTP 404), a
     # lost query2 host fallback or an unlabelled public price proxy fails the

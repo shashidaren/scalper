@@ -187,9 +187,33 @@ BTC_DISCLAIMER = ("Read-only reference from closed BTC-USD candles — not a sig
                   "before any manual execution.")
 
 
+# The Bitcoin card can be built from the broker's own BTCUSD CFD candles
+# (`BTC_CLOCK_SOURCE=xm`). The closing line and the title must then say so: a
+# CFD is not spot, and its tick count is not exchange volume.
+BTC_XM_DISCLAIMER = ("Read-only reference from closed XM BTCUSD CFD candles — not a "
+                     "signal and not an order. A broker CFD, not spot BTC-USD; volume is "
+                     "broker tick count. Verify the live quote, spread and funding before "
+                     "any manual execution.")
+BTC_XM_LABEL = "Bitcoin (XM CFD)"
+
+
 def disclaimer_for(profile=None) -> str:
     """The card's closing line: names the feed the card was actually built from."""
     return BTC_DISCLAIMER if profile_for(profile)["key"] == "btc" else DISCLAIMER
+
+
+def _disclaimer(setup: dict, prof: dict) -> str:
+    """Per-card disclaimers: the setup payload knows which source produced it."""
+    if prof["key"] == "btc" and setup.get("price_basis") == "cfd":
+        return BTC_XM_DISCLAIMER
+    return disclaimer_for(prof)
+
+
+def _instrument(setup: dict, prof: dict) -> str:
+    """`Bitcoin` normally; `Bitcoin (XM CFD)` when the card is broker-sourced."""
+    if prof["key"] == "btc" and setup.get("price_basis") == "cfd":
+        return BTC_XM_LABEL
+    return prof["instrument"]
 
 
 def by_hand_hint(exc) -> str | None:
@@ -493,7 +517,7 @@ def format_ready_message(setup: dict, cfg: dict | None = None, profile=None, *,
         identity = (f"🆔 {_esc(setup.get('setup_id') or '—')}"
                     f" · levels {_esc(setup.get('levels_id') or '—')}")
     lines = [
-        f"{icon} <b>{title}</b> — {prof['instrument']} ({_symbol(setup, prof)})",
+        f"{icon} <b>{title}</b> — {_instrument(setup, prof)} ({_symbol(setup, prof)})",
         ("🔁 <b>Revised card</b> — Entry / SL / TP changed materially from the "
          "previous alert; use this version, not the earlier levels.") if revised else None,
         identity,
@@ -518,7 +542,7 @@ def format_ready_message(setup: dict, cfg: dict | None = None, profile=None, *,
         f"🧱 {_esc(plan.get('stop_warning'))}" if plan.get("stop_warning") else None,
         (f"🧭 {_esc((plan.get('target_path') or {}).get('warning'))}"
          if (plan.get("target_path") or {}).get("warning") else None),
-        f"⚠️ {disclaimer_for(prof)}",
+        f"⚠️ {_disclaimer(setup, prof)}",
     ]
     return _clip("\n".join(line for line in lines if line))
 
@@ -536,12 +560,13 @@ def format_stalking_message(setup: dict, cfg: dict | None = None, profile=None) 
     session = (setup.get(prof["session_key"]) or {}).get("name")
     lines = [
         f"🟡 <b>{_esc(side)} CONSENSUS ALIGNED — WAIT FOR ENTRY ZONE</b> — "
-        f"{prof['instrument']} ({_symbol(setup, prof)})",
+        f"{_instrument(setup, prof)} ({_symbol(setup, prof)})",
         f"Entry zone {_money(plan.get('entry_zone_low'))}–{_money(plan.get('entry_zone_high'))} · "
         f"SL {_money(plan.get('stop_loss'))} · TP1 {_money(plan.get('tp1'))} / "
         f"TP2 {_money(plan.get('tp2'))} / TP3 {_money(plan.get('tp3'))}",
         f"Last {tf} close {_money(plan.get('reference_close'))} · {_esc(plan.get('order_type'))}",
         f"Missing: {missing_txt}",
+        f"⚠️ {_disclaimer(setup, prof)}",
         " · ".join(b for b in (
             f"{_num(setup.get('gates_passed'))}/{_num(setup.get('gates_total'))} gates",
             _esc(session) if session else None,
@@ -571,13 +596,15 @@ def format_stand_down_message(previous: dict, setup: dict, cfg: dict | None = No
         if summary.get("entry") is not None else
         "Earlier levels — <b>do not enter on them</b>: the card that went out is no longer active."
     )
+    earlier_cfd = (previous or {}).get("price_basis") == "cfd"
     lines = [
-        f"⚪ <b>{_esc(side)} SETUP NO LONGER ACTIVE</b> — {prof['instrument']} ({_symbol(setup, prof)})",
+        f"⚪ <b>{_esc(side)} SETUP NO LONGER ACTIVE</b> — "
+        f"{BTC_XM_LABEL if earlier_cfd else prof['instrument']} ({_symbol(setup, prof)})",
         f"Now: <b>{_esc(status)}</b> — {_esc(headline)}",
         f"Why: {_esc(reason)}" if reason else None,
         levels,
         "A new card is sent only when a fresh setup aligns on closed candles.",
-        f"⚠️ {disclaimer_for(prof)}",
+        f"⚠️ {BTC_XM_DISCLAIMER if earlier_cfd else disclaimer_for(prof)}",
     ]
     return _clip("\n".join(line for line in lines if line))
 

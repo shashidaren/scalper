@@ -1,0 +1,376 @@
+#!/usr/bin/env python3
+"""Hermetic tests for `BTC_CLOCK_SOURCE=xm`: native XM BTCUSD, no silent fallback.
+
+Covers the whole path, with no terminal, no network and no engine:
+
+  * `xm_quotes.read_btc_history_utc()` — UTC only from recorded evidence, a
+    stated server required, freshness judged on the candle tape, long series
+    trimmed and disclosed, forming bar converted;
+  * `btc_view.build_xm()` / `assemble()` — one indicator path for both sources,
+    broker labels for the CFD (`BTCUSD`, not `BTC-USD`; tick count, not
+    exchange volume), fail-closed when the snapshot or the clock is missing;
+  * `btc_consensus.build()` — accepts the broker source, refuses a source/
+    symbol mismatch, and swaps the price/volume/clock wording;
+  * the Telegram card — says "XM CFD" and uses the CFD disclaimer instead of
+    the spot one, including a stand-down quoting an earlier CFD card;
+  * the dashboard switch itself: `BTC_CLOCK_SOURCE` unset → public path only,
+    `=xm` → broker path only, never a fallback between them.
+
+Run:  python3 tests/test_xm_btc_source.py        # exit 0 = PASS
+"""
+from __future__ import annotations
+
+import ast
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import btc_consensus  # noqa: E402
+import btc_view  # noqa: E402
+import telegram_notify  # noqa: E402
+import xm_quotes  # noqa: E402
+
+NOW = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
+FRAMES = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
+
+
+def bars(tf: str, *, count: int = 300, price: float = 90000.0, offset: int = 7200,
+         shift: int = 0) -> list[dict]:
+    span = FRAMES[tf]
+    base = (int(NOW.timestamp()) + offset) // span * span + shift
+    out = []
+    for i in range(count, 0, -1):
+        close = price - i * 6.0
+        out.append({"server_time": base - span * i, "open": close - 40,
+                    "high": close + 90, "low": close - 90, "close": close,
+                    "tick_volume": 11})
+    return out
+
+
+class FakePublisher:
+    """The publisher's private snapshot, written exactly as `atomic_write` does."""
+
+    def __init__(self, directory: str, *, connected: bool = True, shift: int = 0,
+                 published_at: int | None = None):
+        self.frames = {tf: bars(tf, shift=shift) for tf in FRAMES}
+        self.data = {"version": 1, "source": "XM MT5", "symbol": "BTCUSD",
+                     "connected": connected,
+                     "published_at": int(NOW.timestamp()) if published_at is None else published_at,
+                     "frames": self.frames}
+        self.path = Path(directory) / "xm-btc-history.json"
+        self.path.write_text(json.dumps(self.data), encoding="utf-8")
+
+
+class ClockClaims:
+    def __init__(self, directory: str, **claims):
+        self.path = Path(directory) / "xm-btc-clock.json"
+        self.path.write_text(json.dumps(claims or {"server": "XMGlobal-MT5 17"}),
+                             encoding="utf-8")
+
+
+class ReaderTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.publisher = FakePublisher(self.tmp.name)
+        self.claims = ClockClaims(self.tmp.name)
+        self.now = NOW.timestamp()
+
+    def read(self, tf="5m", **kwargs):
+        return xm_quotes.read_btc_history_utc(
+            tf, self.publisher.path, self.now, claims_path=self.claims.path, **kwargs)
+
+    def test_utc_ready_removes_the_recorded_offset_and_keeps_tick_count(self):
+        result = self.read("5m")
+        self.assertTrue(result["utc_ready"], result["utc_error"])
+        self.assertEqual(result["clock"]["current_offset_label"], "+02:00")
+        # Broker label 00:55 → UTC 22:55: exactly one recorded offset apart.
+        broker = datetime.strptime(result["bars"][-1]["broker_time"], "%Y-%m-%d %H:%M")
+        utc = datetime.strptime(result["bars"][-1]["utc_time"], "%Y-%m-%d %H:%M")
+        self.assertEqual(int((broker - utc).total_seconds()), 7200)
+        self.assertIn("broker clock +02:00 removed", result["utc_time_basis"])
+        self.assertIn("not exchange volume", result["volume_basis"])
+        self.assertTrue(result["freshness"]["ok"])
+        self.assertEqual(result["clock_claims"]["server"], "XMGlobal-MT5 17")
+
+    def test_the_bar_that_contains_now_converts_mid_bar(self):
+        # Proven coverage is quantised to 15 minutes while a 5m bar ends on a
+        # Proven coverage is quantised to 15 minutes while a 5m bar ends on a
+        # 5m boundary: at 23:12 the forming 23:10 bar must still convert (an
+        # extension measured from the 23:00 edge stopped at 23:05 and refused).
+        later = FakePublisher(self.tmp.name, shift=900,
+                              published_at=int(self.now) + 720)
+        result = xm_quotes.read_btc_history_utc(
+            "5m", later.path, self.now + 720, claims_path=self.claims.path)
+        self.assertTrue(result["utc_ready"], result["utc_error"])
+        self.assertEqual(result["bars"][-1]["utc_time"], "2026-12-06 23:10")
+
+    def test_no_claims_file_is_a_refusal_not_a_default_offset(self):
+        missing = Path(self.tmp.name) / "absent.json"
+        result = xm_quotes.read_btc_history_utc("5m", self.publisher.path, self.now,
+                                                claims_path=missing)
+        self.assertFalse(result["utc_ready"])
+        self.assertIn("no clock claims", result["utc_error"])
+        self.assertIsNone(result["clock"])
+
+    def test_stale_forming_and_disconnected_candles_are_judged(self):
+        stale = FakePublisher(self.tmp.name, shift=-6 * 3600)
+        result = xm_quotes.read_btc_history_utc("5m", stale.path, self.now,
+                                                claims_path=self.claims.path)
+        self.assertFalse(result["utc_ready"])
+        self.assertIn("freshness", result["utc_error"])
+
+        off = FakePublisher(self.tmp.name, shift=120)
+        result = xm_quotes.read_btc_history_utc("5m", off.path, self.now,
+                                                claims_path=self.claims.path)
+        self.assertFalse(result["utc_ready"])
+
+        dark = FakePublisher(self.tmp.name, connected=False)
+        result = xm_quotes.read_btc_history_utc("5m", dark.path, self.now,
+                                                claims_path=self.claims.path)
+        self.assertFalse(result["utc_ready"])
+
+    def test_long_daily_series_is_trimmed_and_disclosed(self):
+        result = self.read("1d")
+        self.assertTrue(result["utc_ready"], result["utc_error"])
+        self.assertIn("trimmed", result)
+        self.assertGreater(result["trimmed"]["dropped"], 0)
+        self.assertEqual(result["trimmed"]["kept"], len(result["bars"]))
+        self.assertIn("not shown", result["trimmed"]["note"])
+        broker = datetime.strptime(result["bars"][-1]["broker_time"], "%Y-%m-%d %H:%M")
+        utc = datetime.strptime(result["bars"][-1]["utc_time"], "%Y-%m-%d %H:%M")
+        self.assertEqual(int((broker - utc).total_seconds()), 7200)
+
+    def test_labelled_preview_is_unchanged_and_has_no_utc_fields(self):
+        labelled = xm_quotes.read_btc_history("5m", self.publisher.path, now=self.now)
+        self.assertTrue(labelled["available"])
+        self.assertNotIn("utc_time", labelled["bars"][-1])
+        self.assertIn("not verified", labelled["time_basis"])
+
+    def test_higher_timeframes_keep_the_broker_day_boundary(self):
+        result = self.read("1d")
+        newest = result["bars"][-1]
+        epoch = newest["utc_epoch"]
+        # A broker D1 bar opens at server 00:00 → 22:00 UTC in winter, NOT 00:00 UTC.
+        self.assertEqual((epoch + 7200) % 86400, 0)
+        self.assertNotEqual(epoch % 86400, 0)
+
+
+class ViewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.publisher = FakePublisher(self.tmp.name)
+        self.claims = ClockClaims(self.tmp.name)
+
+    def build(self, **kwargs):
+        return btc_view.build_xm(
+            tf=kwargs.pop("tf", "1h"), now=NOW, claims_path=self.claims.path,
+            reader=lambda tf, path, stamp, claims_path=None, evidence_path=None:
+            xm_quotes.read_btc_history_utc(tf, self.publisher.path, stamp,
+                                           claims_path=claims_path,
+                                           evidence_path=evidence_path),
+            **kwargs)
+
+    def test_broker_view_is_labelled_as_a_cfd_and_runs_the_same_indicators(self):
+        view = self.build()
+        self.assertTrue(view["available"])
+        self.assertEqual(view["symbol"], "BTCUSD")
+        self.assertNotIn("BTC-USD", view["display_name"])
+        self.assertIn("CFD", view["price_basis"])
+        self.assertIn("tick count", view["volume_basis"])
+        self.assertEqual(view["source_mode"], btc_view.XM_SOURCE_MODE)
+        self.assertEqual([row["tf"] for row in view["rows"]], ["5m", "15m", "1h", "4h", "1d"])
+        for row in view["rows"]:
+            self.assertEqual(row["symbol"], "BTCUSD")
+            self.assertTrue(all(part.isdigit() or part in "- :" for part in row["last_bar_time"]),
+                            row["last_bar_time"])
+        self.assertTrue(view["windows"] and view["sessions"] and view["manual_5m"])
+
+    def test_a_missing_snapshot_fails_closed_without_a_public_fallback(self):
+        self.publisher.path.unlink()
+        view = self.build()
+        self.assertFalse(view["available"])
+        self.assertEqual(view["symbol"], "BTCUSD")
+        self.assertTrue(all("XM" in (item["error"] or "") or "clock" in (item["error"] or "")
+                            for item in view["failed"]), view["failed"])
+
+    def test_public_build_still_calls_the_shared_assembly(self):
+        source = (ROOT / "btc_view.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        names = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+        self.assertIn("assemble", names)
+        body = next(node for node in ast.walk(tree)
+                    if isinstance(node, ast.FunctionDef) and node.name == "build")
+        called = {node.func.id for node in ast.walk(body)
+                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+        self.assertIn("assemble", called)
+
+
+class ConsensusTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.publisher = FakePublisher(self.tmp.name)
+        self.claims = ClockClaims(self.tmp.name)
+
+    def view(self):
+        return btc_view.build_xm(
+            tf="15m", now=NOW, include_bars=True, claims_path=self.claims.path,
+            reader=lambda tf, path, stamp, claims_path=None, evidence_path=None:
+            xm_quotes.read_btc_history_utc(tf, self.publisher.path, stamp,
+                                           claims_path=claims_path,
+                                           evidence_path=evidence_path))
+
+    def test_broker_consensus_swaps_the_wording_and_keeps_the_rules(self):
+        consensus = btc_consensus.build(self.view(), now=NOW)
+        self.assertTrue(consensus["available"])
+        self.assertEqual(consensus["source_mode"], btc_consensus.SOURCE_XM)
+        self.assertEqual(consensus["symbol"], "BTCUSD")
+        self.assertEqual(consensus["config_key"], "BTC_CLOCK_SOURCE")
+        self.assertIn("CFD", consensus["price_basis_note"])
+        self.assertIn("TICK COUNT", consensus["volume_source_note"])
+        self.assertIn("broker's day boundary", consensus["clock_note"])
+        self.assertIn("NO public", consensus["no_fallback_note"])
+        self.assertEqual(consensus["trade_setup"]["price_basis"], "cfd")
+        self.assertEqual(consensus["trade_setup"]["source_symbol"], btc_view.XM_SOURCE_MODE
+                         .replace("xm_mt5", "BTCUSD"))
+        self.assertEqual({row["tf"] for row in consensus["results"]},
+                         {"5m", "15m", "1h", "4h"})
+
+    def test_a_source_symbol_mismatch_is_refused_both_ways(self):
+        view = self.view()
+        wrong = dict(view, source_mode=btc_consensus.SOURCE_PUBLIC)
+        refused = btc_consensus.build(wrong, now=NOW)
+        self.assertFalse(refused["available"])
+        self.assertIn("mismatched source", refused["reason"])
+        spoof = dict(view, symbol="ETH-USD")
+        refused = btc_consensus.build(spoof, now=NOW)
+        self.assertFalse(refused["available"])
+        self.assertIn("ETH-USD", refused["reason"])
+        unknown = dict(view, source_mode="yahoo")
+        self.assertFalse(btc_consensus.build(unknown, now=NOW)["available"])
+
+    def test_public_consensus_payload_is_unchanged(self):
+        payload = btc_consensus.from_bars(
+            {tf: [{"time": (NOW - timedelta(minutes=15 * i)).strftime("%Y-%m-%d %H:%M"),
+                   "open": 100, "high": 101, "low": 99, "close": 100, "volume": 1}
+                  for i in range(40, 0, -1)] for tf in ("5m", "15m", "1h", "4h")},
+            symbol=btc_consensus.PUBLIC_SYMBOL, source_mode=btc_consensus.SOURCE_PUBLIC,
+            now=NOW)
+        self.assertEqual(payload["config_key"], "btc_view.SYMBOL")
+        self.assertIsNone(payload["price_basis_note"])
+        self.assertIsNone(payload["clock_note"])
+        self.assertEqual(payload["no_fallback_note"], btc_consensus.NO_FALLBACK_NOTE)
+
+
+class TelegramTests(unittest.TestCase):
+    def setUp(self):
+        self.setup = {"available": True, "symbol": "BTCUSD", "price_basis": "cfd",
+                      "status_code": "actionable", "side": "BUY", "status": "A+ SETUP READY",
+                      "headline": "Aligned", "gates_passed": 6, "gates_total": 6,
+                      "consensus_direction": "BULLISH", "picture": "Bullish",
+                      "market": {"name": "24/7"},
+                      "primary": {"side": "BUY", "entry": 90000.0, "entry_zone_low": 89900.0,
+                                  "entry_zone_high": 90100.0, "order_type": "BUY LIMIT",
+                                  "stop_loss": 89500.0, "risk_distance": 500.0,
+                                  "sl_atr_mult": 2.0, "tp1": 90750.0, "tp1_r": 1.5,
+                                  "be_lock_price": 90000.0, "tp2": 91250.0, "tp2_r": 2.5,
+                                  "tp3": 91750.0, "tp3_r": 3.5, "reference_close": 90000.0,
+                                  "trigger": "wait for the retest",
+                                  "invalidation": "a closed 15m candle below the stop",
+                                  "stop_warning": None, "target_path": {}},
+                      "validity": {"anchor_closed_at": "2026-12-06 22:45", "expires_at": "2026-12-07 00:15",
+                                   "remaining_minutes": 75, "next_close_reeval_at": "2026-12-06 23:00"}}
+
+    def test_cfd_card_names_the_broker_and_the_cfd_disclaimer(self):
+        message = telegram_notify.format_ready_message(
+            self.setup, {}, profile=telegram_notify.BTC_PROFILE)
+        self.assertIn("Bitcoin (XM CFD) (BTCUSD)", message)
+        self.assertIn("XM BTCUSD CFD candles", message)
+        self.assertNotIn("closed BTC-USD candles", message)
+        stalking = telegram_notify.format_stalking_message(
+            {**self.setup, "missing_conditions": ["the 15m close"]}, {}, 
+            profile=telegram_notify.BTC_PROFILE)
+        self.assertIn("Bitcoin (XM CFD) (BTCUSD)", stalking)
+        self.assertIn("XM BTCUSD CFD candles", stalking)
+
+    def test_public_card_wording_is_untouched(self):
+        public = {k: v for k, v in self.setup.items() if k != "price_basis"}
+        public["symbol"] = "BTC-USD"
+        message = telegram_notify.format_ready_message(
+            public, {}, profile=telegram_notify.BTC_PROFILE)
+        self.assertIn("Bitcoin (BTC-USD)", message)
+        self.assertIn("closed BTC-USD candles", message)
+        self.assertNotIn("XM CFD", message)
+
+    def test_stand_down_quotes_the_earlier_cards_source(self):
+        previous = {"kind": "ready", "side": "BUY", "anchor": "2026-12-06 22:45",
+                    "expires_at": "2026-12-07 00:15", "price_basis": "cfd",
+                    "summary": {"side": "BUY", "entry": 90000.0, "stop_loss": 89500.0,
+                                "tp1": 90750.0, "tp2": 91250.0}}
+        message = telegram_notify.format_stand_down_message(
+            previous, {**self.setup, "status": "WAIT FOR GOOD CONDITIONS",
+                       "headline": "no consensus", "wait_reason": "15m lost consensus"},
+            {}, profile=telegram_notify.BTC_PROFILE)
+        self.assertIn("Bitcoin (XM CFD) (BTCUSD)", message)
+        self.assertIn("XM BTCUSD CFD candles", message)
+
+
+class DashboardSwitchTests(unittest.TestCase):
+    def test_switch_defaults_to_public_and_has_no_mixed_mode(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(btc_view.CLOCK_SOURCE_ENV, None)
+            self.assertEqual(btc_view.clock_source(), "public")
+        for value in ("xm", "XM", " xm "):
+            with patch.dict(os.environ, {btc_view.CLOCK_SOURCE_ENV: value}):
+                self.assertEqual(btc_view.clock_source(), "xm")
+        for value in ("public", "yahoo", "1", ""):
+            with patch.dict(os.environ, {btc_view.CLOCK_SOURCE_ENV: value}):
+                self.assertEqual(btc_view.clock_source(), "public")
+
+    def test_dashboard_contexts_pick_exactly_one_source(self):
+        try:
+            import dashboard  # noqa: PLC0415 — needs the web stack
+        except ImportError:
+            self.skipTest("dashboard needs fastapi (disclosed dependency skip)")
+        with patch.object(dashboard.btc_view, "build", side_effect=AssertionError("public"))\
+                as public, patch.object(dashboard.btc_view, "build_xm",
+                                        return_value={"available": True, "symbol": "BTCUSD",
+                                                      "rows": [], "failed": []}) as broker,\
+                patch.dict(os.environ, {btc_view.CLOCK_SOURCE_ENV: "xm"}):
+            context = dashboard.btc_price_context()
+            self.assertEqual(context["btc"]["clock_source"], "xm")
+            public.assert_not_called()
+            broker.assert_called_once()
+        with patch.object(dashboard.btc_view, "build_xm", side_effect=AssertionError("broker")),\
+                patch.object(dashboard.btc_view, "build",
+                             return_value={"available": False, "symbol": "BTC-USD",
+                                           "rows": [], "failed": []}) as public,\
+                patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(btc_view.CLOCK_SOURCE_ENV, None)
+            context = dashboard.btc_price_context()
+            self.assertEqual(context["btc"]["clock_source"], "public")
+            public.assert_called_once()
+
+    def test_neither_module_touches_trading_state(self):
+        for name in ("btc_view.py", "btc_consensus.py"):
+            source = (ROOT / name).read_text(encoding="utf-8")
+            attrs = {node.attr for node in ast.walk(ast.parse(source))
+                     if isinstance(node, ast.Attribute)}
+            self.assertFalse(attrs & {"order_send", "order_check", "positions_get",
+                                      "orders_get", "login", "shutdown", "initialize"},
+                             name)
+            self.assertNotIn("TRADING_MODE =", source)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -278,6 +278,9 @@ python3 research/gold_consensus_accuracy.py  # OPTIONAL, ~40 s: the full accurac
 python3 tests/test_gold_consensus_route.py  # /gold/consensus routes + mocked read-only MT5 bridge; no live requests
 python3 tests/test_telegram_notify.py        # Telegram setup notifier: .env parsing, cards, fake Bot API, dedup rules; stdlib, no network
 python3 tests/test_btc_consensus_telegram.py # Bitcoin setup notifier: 15m/90-min rules, own state file; stdlib, no network
+python3 tests/test_xm_clock_evidence.py      # broker-clock evidence: bounded runs, unobserved band, trim, live edge; stdlib
+python3 tests/test_xm_btc_source.py          # BTC_CLOCK_SOURCE=xm end to end (reader → view → consensus → card); stdlib
+python3 tests/test_btc_source_route.py       # xm vs public at route level, no cross-fallback; needs fastapi
 python3 tests/test_engine_health_telegram.py # Gold/BTC stale/recovery alerts, fake sender; stdlib, no network
 python3 tests/test_paper_guards.py
 python3 tests/test_repair_phantom_ledger.py
@@ -571,6 +574,60 @@ cat logs/telegram_btc_setup_state.json                  # the dedup memory (giti
   (`systemctl status scalper-btc-telegram`).
 * It restarts no service on deploy (`tools/` and `services/*` are inert);
   `telegram_notify.py` is a dashboard input, so both dashboards restart.
+
+### XM broker clock + native BTCUSD source (`BTC_CLOCK_SOURCE=xm`)
+
+Read-only. This section never starts a bot or edits a service unit, and the
+default is **off**: `/btc`, `/btc/consensus` and the Bitcoin Telegram card keep
+the public BTC-USD path. Design and evidence:
+`docs/xm_quote_feed.md`, `docs/xm_clock_and_btc_source_2026-12-06.md`.
+
+Order matters — 1 and 2 must be clean before 3 changes an input.
+
+```bash
+cd /root/scalper
+
+# 1. Probe the broker snapshot (publishers running in their own shells first).
+mt5env/bin/python tools/xm_btc_probe.py --now --convert   --server "XMGlobal-MT5 17" --json /tmp/xm-probe.json
+#    → one line per timeframe: newest broker label → UTC, age, forming?, and
+#      "converted <first>..<last>".  Exit 2 = snapshot/evidence unusable.
+
+# 2. Record which server this terminal is (one time; mode 0600, no credential).
+mt5env/bin/python tools/xm_btc_probe.py --write-clock   --server "XMGlobal-MT5 17" --observed-from 2026-12-06T16:00:00Z
+
+# 3. Switch on, then restart ONLY the dashboards.
+install -o root -g root -m 0600 services/scalper-xm-clock.env.example /etc/scalper/xm-clock.env
+sed -i 's/^# BTC_CLOCK_SOURCE=xm/BTC_CLOCK_SOURCE=xm/' /etc/scalper/xm-clock.env
+systemctl restart scalper-dashboard scalper-btc-dashboard
+curl -s localhost:8089/api/btc | head -c 400      # symbol BTCUSD, clock_source xm
+
+# Rollback = delete that line and restart the two dashboards.
+```
+
+What to expect, and what must not be claimed:
+
+* The page says **BTCUSD / XM CFD**, the volume is **broker tick count**, H4/D1
+  keep the **broker's day boundary**, and the timestamp basis names the recorded
+  offset (+02:00 winter / +03:00 summer).
+* A missing snapshot, a stale publisher, an off-grid candle, a rule switch the
+  evidence predates, or a missing claims file → visible reason and **no vote**.
+  There is no fallback to the public feed in this mode.
+* The Telegram card follows the same payload: title `Bitcoin (XM CFD)` and the
+  CFD disclaimer. A stand-down quotes the source of the card it retires.
+* The A+ geometry is unchanged. Do not read the card as evidence of edge; the
+  engine's `MAX_SPREAD_POINTS` and `TRADING_MODE` are untouched.
+
+Refresh `docs/xm_clock_evidence_2026-12-06.json` after each DST switch:
+
+```bash
+python3 tools/xm_clock_evidence.py record --csv-dir <fresh copies of quotes-*.csv> \
+  --out docs/xm_clock_evidence_YYYY-MM-DD.json
+python3 tools/xm_clock_evidence.py --self-test
+python3 tests/test_xm_clock_evidence.py
+```
+
+The builder refuses evidence older than 14 days or last seen before a rule
+switch, so a forgotten refresh fails closed instead of reusing an offset.
 
 ### Telegram engine-health alerts (Gold + Bitcoin)
 
