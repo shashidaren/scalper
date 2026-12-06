@@ -119,7 +119,14 @@ second user-run offline, read-only probe of `scalper-bridge-test:1796578651-2852
 imported `SlaveService`; image volumes and environment-name checks passed.
 This image is a client candidate only, not a replacement terminal. Neither
 probe says anything about Windows bridge or terminal compatibility, and the
-integration helper itself remains untested on Docker. On this checkout the
+integration helper itself has not reached container creation on Docker. A
+user-run attempt on `scalping` stopped safely in preflight: both bot units were
+reported failed and the production and two source containers passed the
+stopped checks; available RAM was 5,977 MiB, swap used 36 MiB, and Docker
+storage free 3,654 MiB, below the helper's 4 GiB minimum. It stopped before
+source hash verification or lab creation. Do not lower the storage guard or
+remove production or preserved lab state to force the test; investigate storage
+or increase it first. On this checkout the
 full smoke gate initially reported a Gold-route failure; that suite passed
 individually and a full rerun passed all 38 checks, without changing tests.
 Plan validation passed. No production cutover has been authorized by the
