@@ -161,8 +161,16 @@ this is not a tested upgrade instruction.
    `user.reg` absent or inaccessible. The test image's Alpine package database
    listed `wine 11.21-r0` and `xvfb 21.1.26-r0`, but no matching GnuTLS package.
    Missing TLS libraries are a candidate lab dependency issue, not a proven
-   cause of prefix or installer failure. Production was checked stopped before
-   the tests. Keep the initial test
+   cause of prefix or installer failure. The user subsequently installed GnuTLS
+   with a separate resource-limited package-only container (outbound network
+   allowed for package retrieval; no production mounts or credentials, no MT5
+   launch) and committed the stopped result as
+   `scalper-wine-gnutls-lab:1796583680-22347`, ID
+   `sha256:84d70f46de66b33f07ae2c1e5b89ccdaa39f502e5b28453c9b0075f77b33d157`.
+   Its database reports `gnutls 3.8.14-r0`, `wine 11.21-r0`. The package
+   container exited 0 without an OOM kill. This is an unverified lab image, not
+   a production candidate. Production was checked stopped before the tests.
+   Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
    install packages or run an unverified script in the existing container.
    Alpine edge and a change in base OS can affect library and server binary
