@@ -130,9 +130,11 @@ this is not a tested upgrade instruction.
    requires separate implementation and verification. Broker prices and public
    spot prices are not interchangeable. Keep bots stopped during recovery and
    do not treat a connected account or terminal as inherently read-only; the
-   initial lab stays offline and later connectivity must prohibit orders.
-   Subsequent
-   user-supplied host checks showed production `mt5` exited, both bot services
+   initial lab stays offline and later connectivity must prohibit orders. The
+   user asked to stop the Alpine investigation and build a fresh MetaTrader
+   setup on `scalping`, not the separate `metatrade` host; preserve the existing
+   container and do not read or disclose `.env`. A Debian/Wine candidate will
+   be separate and unverified until tested. Subsequent user-supplied host checks showed production `mt5` exited, both bot services
    `failed` (not running), 17 GiB free on Docker storage, 5.8 GiB available
    memory and negligible swap use. A corrected user-run inspection confirms
    both the patched image (`sha256:8a951c9c1e39ac2ee537e495f4b5820fcc5d5cdd44e2eb6e298a5379a655f54e`)
