@@ -121,8 +121,9 @@ this is not a tested upgrade instruction.
 
 ## Staged recovery
 
-1. **Design an isolated full test, not yet executed.** Build a separate, versioned
-   candidate with a newer Wine and a clean, separate Wine prefix, no copied
+1. **Design an isolated full test, not yet executed.** The user authorized a
+   new Wine installation while explicitly ruling out going live. Build a separate,
+   versioned candidate with a newer Wine and a clean, separate Wine prefix, no copied
    account data, no bot services, and no production ports or volumes. Keep it
    off broker networks for the initial terminal/bridge startup tests. Do not
    install packages or run an unverified script in the existing container.
