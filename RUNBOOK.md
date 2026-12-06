@@ -128,17 +128,29 @@ tools/autosync.sh --status                       # trigger, last run age, last d
 systemctl list-timers scalper-autosync.timer     # NEXT / LAST
 crontab -l | grep -E '(autosync|deploy)\.sh'     # must be empty while the timer runs
 tail -60 logs/autosync.log                       # digests, one block per run
-tail -20 logs/smoke.log                          # only when a deploy was rolled back
+cat logs/learning_report.md                       # last Git-published Gold + BTC review
+python3 tools/learning_report.py                  # rebuild/read current local inputs, stdout only
+python3 tools/learning_report.py --json           # machine-readable status
+python3 tools/learning_report.py --write          # refresh report artifacts locally
+tail -20 logs/smoke.log                           # only when a deploy was rolled back
 sudo -H /root/scalper/tools/autosync.sh          # force a run now
 AUTOSYNC_PUBLISH_DATA=0 tools/autosync.sh        # deploy only, publish nothing
 AUTO_DEPLOY=0 tools/autosync.sh                  # publish only, deploy nothing
 ```
 
-What it does each run: commit `logs/{ledger.jsonl,daily_stats.json,paper_account.json}`
-(+ `btc/logs/…`) as `data collection N` and push → merge `origin/main` if it
-advanced (data conflicts = server wins) → `tools/smoke_test.py` → roll back on
-failure → restart only the units that were active and whose runtime paths
-changed → integrity, freshness and docs advisories.
+What it does each run: export the compact ledgers and heartbeat, build the
+report-only `logs/learning_report.{json,md}`, commit these with both paper
+accounts as `data collection N` and push → merge `origin/main` if it advanced
+(data conflicts = server wins) → `tools/smoke_test.py` → roll back on failure →
+restart only the units that were active and whose runtime paths changed →
+integrity, freshness and docs advisories.
+
+The report is descriptive only: no candle research, parameter tuning, strategy
+selection, paper/live mode change, order, or approval. It updates when the
+source records change (or the UTC date rolls); unchanged inputs do not create
+report churn. It is published by the existing autosync timer after this code is
+merged to `main`, not by a new timer. To opt out on the host, use the service
+drop-in setting `AUTOSYNC_LEARNING_REPORT=0`; do not edit the tracked unit file.
 
 The deploy **time**, not the PR merge time, is the era cutover:
 
@@ -264,8 +276,9 @@ python3 tests/test_gold_consensus.py         # Gold Consensus votes/states; stdl
 python3 tests/test_gold_consensus_accuracy.py # accuracy replay's trade/TP1 arithmetic + no-look-ahead cut; stdlib, <1 s
 python3 research/gold_consensus_accuracy.py  # OPTIONAL, ~40 s: the full accuracy report (spent history, not a gate)
 python3 tests/test_gold_consensus_route.py  # /gold/consensus routes + mocked read-only MT5 bridge; no live requests
-python3 tests/test_telegram_notify.py        # Telegram notifier: .env parsing, cards, fake Bot API, dedup rules; stdlib, no network
-python3 tests/test_btc_consensus_telegram.py # Bitcoin Telegram notifier: 15m/90-min rules, own state file, runner; stdlib, no network
+python3 tests/test_telegram_notify.py        # Telegram setup notifier: .env parsing, cards, fake Bot API, dedup rules; stdlib, no network
+python3 tests/test_btc_consensus_telegram.py # Bitcoin setup notifier: 15m/90-min rules, own state file; stdlib, no network
+python3 tests/test_engine_health_telegram.py # Gold/BTC stale/recovery alerts, fake sender; stdlib, no network
 python3 tests/test_paper_guards.py
 python3 tests/test_repair_phantom_ledger.py
 python3 btc/preflight_test.py
@@ -558,6 +571,38 @@ cat logs/telegram_btc_setup_state.json                  # the dedup memory (giti
   (`systemctl status scalper-btc-telegram`).
 * It restarts no service on deploy (`tools/` and `services/*` are inert);
   `telegram_notify.py` is a dashboard input, so both dashboards restart.
+
+### Telegram engine-health alerts (Gold + Bitcoin)
+
+The existing `scalper-autosync.timer` (every 15 minutes) now checks for an
+engine heartbeat failure and sends a Telegram notification using the **same**
+`TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` pair as the Gold/BTC setup cards. It
+uses `tools/engine_health_telegram.py`; no new timer or service unit is needed.
+The check reads only the local `live_status.json` file mtimes—no candle, account,
+position, strategy or order data—and never starts, stops or restarts a service.
+
+The default boundary is the same as `tools/heartbeat.py`:
+`HEARTBEAT_STALE_MINUTES=10`. A missing status file is `unknown`; a status file
+older than the boundary is `stale`. Each book sends one alert on the first
+stale/unknown transition, then stays quiet until the state changes. When the
+file becomes fresh, one recovery notice is sent. Failed deliveries are retried
+on the next autosync tick. With the current 15-minute cadence, the first alert
+may arrive up to about 25 minutes after the last status write; this is not an
+instant process-exit alarm.
+
+```bash
+# Uses the bot/chat already configured in .env; no secrets are printed.
+python3 tools/engine_health_telegram.py --status   # masked config + current local health; no HTTP/state writes
+python3 tools/engine_health_telegram.py --dry-run  # preview state transitions; no HTTP/state writes
+python3 tools/engine_health_telegram.py --test      # explicitly send a delivery test
+journalctl -u scalper-autosync -n 80 --no-pager    # autosync run and alert-delivery results
+cat logs/engine_health_telegram_state.json          # gitignored dedup state
+```
+
+`TELEGRAM_ENGINE_ALERTS=0` in `.env` or the process environment silences only
+the engine-health messages; setup-card notifications are unaffected. Missing
+Telegram credentials also keep the health notifier quiet. The test message is
+sent only when you explicitly run `--test`.
 
 ### Historical Yahoo behavior (not the active `/gold` source)
 
