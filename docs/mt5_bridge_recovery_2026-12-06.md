@@ -157,7 +157,12 @@ this is not a tested upgrade instruction.
    established. A user-run filtered `docker diff` showed the copied installer
    and Wine setup-related system files, but no MT5 installation or `system.reg`
    entry in the matching output; this suggests incomplete prefix initialization
-   but is not conclusive. Production was checked stopped before the tests. Keep the initial test
+   but is not conclusive. User-run `docker cp` checks reported `system.reg` and
+   `user.reg` absent or inaccessible. The test image's Alpine package database
+   listed `wine 11.21-r0` and `xvfb 21.1.26-r0`, but no matching GnuTLS package.
+   Missing TLS libraries are a candidate lab dependency issue, not a proven
+   cause of prefix or installer failure. Production was checked stopped before
+   the tests. Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
    install packages or run an unverified script in the existing container.
    Alpine edge and a change in base OS can affect library and server binary
