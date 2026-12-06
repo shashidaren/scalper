@@ -178,9 +178,8 @@ this is not a tested upgrade instruction.
    empty X display. The immediate registry check was a harness flaw: other
    Wine 11 users report `wineboot` returning before the background wineserver
    flushes registry files, and use a bounded `wineserver -w` before checking
-   (https://github.com/panxuc/uur/pull/23). This is a plausible explanation,
-   subsequently confirmed as a timing issue in a fresh offline, resource-limited
-   user-run test `scalper-wine-wait-1796584170-23112`: `wineboot -u` and the
+   (https://github.com/panxuc/uur/pull/23). This is a plausible explanation
+   supported by a fresh offline, resource-limited user-run test `scalper-wine-wait-1796584170-23112`: `wineboot -u` and the
    bounded `wineserver -w` both returned 0, after which `system.reg` was present.
    The installer was then invoked but exited 1, with no terminal executable at
    the requested path and no OOM kill. The installer failure is not yet
