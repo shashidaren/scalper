@@ -140,8 +140,14 @@ this is not a tested upgrade instruction.
    `scalper-debian-build-1796586342-25240` reported Wine staging 11.21 packages
    being set up, then exited 2 when the assistant's double-quoted `dpkg-query`
    format expanded `${Package}` under `set -u`. Docker reported no OOM kill.
-   No resulting image was committed; inspect the stopped container's package
-   database before preserving or reusing it. The candidate remains unverified.
+   A subsequent user-run read-only package-database check confirmed WineHQ
+   staging, Wine staging and both amd64/i386 runtime packages are installed
+   at `11.21~trixie-1` with no incomplete package records. It confirmed the
+   WineHQ key and provisioning checkpoints and then committed the stopped
+   container as `scalper-debian-wine-lab:verified-1796586714-33907`, ID
+   `sha256:6e7e65b6231f1f9913c5efe216dffedea54104c466327a18873793b9719b37e1`,
+   with an inert default command. The package database is verified, but Wine,
+   terminal installation and the candidate itself have not yet been tested.
    Subsequent user-supplied host checks showed production `mt5` exited, both bot services
    `failed` (not running), 17 GiB free on Docker storage, 5.8 GiB available
    memory and negligible swap use. A corrected user-run inspection confirms
