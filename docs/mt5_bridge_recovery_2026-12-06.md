@@ -193,8 +193,18 @@ this is not a tested upgrade instruction.
    The installer was then invoked but exited 1, with no terminal executable at
    the requested path and no OOM kill. The installer failure is not yet
    diagnosed; the host saved `/tmp/scalper-wine-wait.yzpTAE/installer.log` and
-   `screen.xwd` privately. This is an unverified lab image, not a production
-   candidate. Production was
+   `screen.xwd` privately. User later reported the installer log had no
+   explicit installer error, and at 2026-12-06 19:26:16 UTC production `mt5`
+   was exited and both services were `failed`. MetaTrader's official installer
+   documentation calls `mt5setup.exe` a web installer and states that most
+   platform components download during installation
+   (https://www.metatrader5.com/en/terminal/help/start_advanced/installation).
+   Therefore a complete install should not be expected to succeed entirely
+   offline; this does not prove why the observed invocation exited 1. Any
+   network-enabled installation requires a separate clean test with explicit
+   egress and account safeguards; no production credentials, mounts, ports or
+   bots. The installer may launch a terminal automatically. This is an
+   unverified lab image, not a production candidate. Production was
    checked stopped before the tests. Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
    install packages or run an unverified script in the existing container.
