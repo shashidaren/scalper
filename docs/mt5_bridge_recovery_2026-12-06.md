@@ -215,7 +215,16 @@ this is not a tested upgrade instruction.
    The network-enabled failure means the earlier offline failure cannot be
    attributed solely to missing internet; the cause remains unknown. The host
    retained private `/tmp/scalper-web-install.QzSZwt/installer.log` and
-   `screen.xwd`. This is an
+   `screen.xwd`. The user provided the log: it contained only the previously
+   observed Mesa DRI3 warnings, with no specific installer error. `file`
+   identified the downloaded installer as PE32+ x86-64; a filtered `docker diff`
+   showed no matching installed MT5 files. The harness requested wineserver
+   shutdown immediately when the installer returned. A third-party MT5 project
+   reports that this installer can return 1 even on a successful installation
+   (https://github.com/elitekaycy/mt5-gateway/pull/112); immediate shutdown
+   could have terminated a child prematurely, although no such child was
+   observed here. Any retest should bound a post-exit observation period rather
+   than equating return code 1 with a complete failure. This is an
    unverified lab image, not a production candidate. Production was
    checked stopped before the tests. Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
