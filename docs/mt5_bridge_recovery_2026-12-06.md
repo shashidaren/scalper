@@ -247,9 +247,15 @@ on host loopback port 15900 and attempted to launch the installer. The
 password, Wine prefix and GUI logs must remain private. VNC access requires an
 SSH tunnel. The user subsequently reported completing the MT5 installation
 via VNC, and later confirmed that MT5 is connected and the GOLD and BTCUSD
-quotes are updating in Market Watch. This is a user-reported GUI observation;
-account identity, tick timestamps and programmatic initialization have not
-been independently verified. This native-host setup is not a container sandbox,
+quotes are updating in Market Watch. The user subsequently installed Windows
+Python 3.12.10 and reported successful installation of MetaTrader5 5.0.6231
+and numpy 2.5.5 in the same Wine prefix. At 2026-12-06 21:51:59 UTC a
+user-run Wine Python check initialized MT5 and reported `terminal.connected`
+true, but `symbol_info_tick` returned `(-4, 'Terminal: Not found')` for both
+`GOLD` and `BTCUSD`. The GUI observations do not resolve whether the API
+attached to the intended terminal/account or whether these symbols need
+selection or have other names; no fresh API ticks have been verified. This
+native-host setup is not a container sandbox,
 and outbound access is not restricted. Never remove the production `mt5`
 container, its image or writable state. Do not copy production credentials or `.env` into a
 lab or place them in chat. Any network-enabled candidate must be separately
@@ -257,9 +263,10 @@ reviewed for outbound access and saved account data; a GUI terminal or RPyC
 bridge is order-capable, so lack of order calls and investor credentials (if
 supported by the broker) are safeguards, not proof of a security boundary.
 Verify the terminal connection and GOLD/BTC quote timestamps using only
-read-only calls before proposing any production cutover. Broker connectivity
-and updating prices are user-reported GUI observations, not yet independently
-verified programmatically; no cutover has been performed.
+read-only calls before proposing any production cutover. A Wine Python API
+reported a connected terminal but could not find either requested symbol;
+GUI quote updates remain a user-reported observation, and no cutover has been
+performed.
 
 ## Staged recovery
 
