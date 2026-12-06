@@ -65,7 +65,13 @@ this is not a tested upgrade instruction.
    identifies the production failure or establishes that newer Wine is a fix;
    a clean, complete installation and independently verified bridge are still
    necessary. The retry's DLL overrides are a lab variable, not a production
-   recommendation.
+   recommendation. The user subsequently confirmed that the locally patched
+   image contains the terminal and bridge executables but not `/app/mt5.tar.gz`.
+   A third offline probe used a clean Wine 11.21 image with gnutls and an
+   isolated copy of `mt5server.exe`: `wineboot -u` failed or timed out, the
+   bridge produced no logged output and an RPyC client got connection refused.
+   The test did not reach a functioning bridge and cannot diagnose production;
+   inspect its saved Wine startup logs before considering another test.
 2. **Prove the candidate in isolation.** Require successful Wine and terminal
    startup without the dialog, a responsive bounded RPyC ping and classic
    handshake, and successful MT5 initialization. Initial no-network startup
