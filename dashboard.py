@@ -26,6 +26,7 @@ import gold_view
 import config
 import scalp_view
 import telegram_notify
+import xm_quotes
 from logger import (
     LOG_DIR, get_connection_status, get_live_status, get_today_stats,
 )
@@ -773,6 +774,23 @@ async def api_btc_consensus(refresh: bool = False):
                 "telegram": context.get("telegram")}
     except Exception as e:
         return {"error": str(e), "timestamp": datetime.now().isoformat()}
+
+
+@app.get("/api/xm/quotes")
+async def api_xm_quotes():
+    """Local XM bid/ask only; never falls back to another market feed."""
+    return xm_quotes.read_snapshot()
+
+
+@app.get("/xm", response_class=HTMLResponse)
+async def xm_quote_page(request: Request):
+    return templates.TemplateResponse(
+        request=request, name="xm_quotes.html", context={
+            "tab": "xm", "title": DASHBOARD_TITLE,
+            "config": config_snapshot(), "live": get_live_status(),
+            "feed": xm_quotes.read_snapshot(),
+        },
+    )
 
 
 @app.get("/btc", response_class=HTMLResponse)

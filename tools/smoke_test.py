@@ -64,6 +64,8 @@ SCRIPTS = [
     ("learning report", ["tests/test_learning_report.py"], []),
     ("scalp view", ["tests/test_scalp_view.py"], []),
     ("btc view", ["tests/test_btc_view.py"], []),
+    ("XM quote snapshot", ["tests/test_xm_quotes.py"], []),
+    ("XM quote route", ["tests/test_xm_quote_route.py"], ["fastapi", "httpx"]),
     # /gold is the Gold Price reference tab. Its view suite is stdlib-only and
     # fakes urllib, so a wrong symbol (the 2026-11-30 XAUUSD=X HTTP 404), a
     # lost query2 host fallback or an unlabelled public price proxy fails the
@@ -111,6 +113,13 @@ SCRIPTS = [
     # "follow execution plan <book>". A rotted plan must fail the deploy gate,
     # not surprise the next session.
     ("execution plan", ["tests/test_execution_plan.py"], []),
+    # Fail-closed pre-live gate (tools/go_live_gate.py): hermetic fixtures pin
+    # that a NO-GO verdict / LIVE mode / broken chain / stale heartbeat /
+    # under-powered cohort / missing evidence each FAIL, and that the tool
+    # never crashes or passes on missing inputs. Stdlib-only, no clock reads
+    # (--now injected), no real logs/ access.
+    ("go-live gate", ["tests/test_go_live_gate.py"], []),
+    ("offline bridge lab preflight", ["tests/test_mt5_offline_bridge_lab.py"], []),
     ("btc preflight", ["btc/preflight_test.py"], ["pandas", "numpy"]),
     ("btc edge screen", ["btc/edge_screen_test.py"], ["pandas", "numpy"]),
     # The 2026-10-31 screen behind BTC-ORB-EU-H1 and the freeze tool that guards
