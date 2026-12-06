@@ -55,6 +55,20 @@ def blackout_hit(blackouts, when):
     return None
 
 
+def weekend_entry_veto_hit(when, days=(5, 6)):
+    """True when `when` (UTC) falls on a vetoed weekday (Mon=0 .. Sun=6).
+
+    This is an entry-only filter. It does not flatten or otherwise alter open
+    positions; the existing SL/TP/BE management continues unchanged.
+    """
+    if when is None:
+        return False
+    try:
+        return when.weekday() in tuple(days)
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 class ScalpStrategy:
     def __init__(self):
         # Last closed-bar timestamp we already emitted a BUY/SELL for.
@@ -80,6 +94,14 @@ class ScalpStrategy:
             return val
         except Exception:
             return None
+
+    def _weekend_entry_vetoed(self, when=None):
+        """Opt-in UTC weekend entry filter; defaults off for every instance."""
+        if not getattr(config, "WEEKEND_ENTRY_VETO_ENABLED", False):
+            return False
+        when = when or datetime.now(timezone.utc)
+        days = getattr(config, "WEEKEND_ENTRY_VETO_DAYS", (5, 6))
+        return weekend_entry_veto_hit(when, days)
 
     def _in_session(self, when=None):
         """Return True if current (or given) UTC hour is inside the allowed session."""
@@ -120,6 +142,13 @@ class ScalpStrategy:
             if hit:
                 self.last_skip_reason = f"blackout:{hit}"
                 return None, 0, 0
+
+        # Weekend entry veto (opt-in per instance). Checked before session,
+        # matching the replay's blocked-mask/session ordering.
+        if self._weekend_entry_vetoed(when):
+            now = when or datetime.now(timezone.utc)
+            self.last_skip_reason = f"weekend_entry_veto:weekday={now.weekday()}"
+            return None, 0, 0
 
         # Session filter (live uses now; backtest can pass bar time)
         if not self._in_session(when):

@@ -71,6 +71,10 @@ class Params:
     # Empty for gold; a 24/7 instrument can block swap-rollover / maintenance
     # minutes here and the replay stays identical to the live path.
     blackouts: tuple = ()
+    # Preregistered BTC weekend-entry experiment. None disables the replay
+    # veto; (5, 6) blocks Saturday/Sunday UTC entries. Open-trade exits are
+    # unchanged. See docs/btc_weekend_entry_prereg_2026-12-06.md.
+    weekend_entry_veto_days: tuple | None = None
 
     # exits / risk
     sl_atr_mult: float = 2.0
@@ -121,6 +125,9 @@ def params_from_config(**overrides) -> Params:
         lot_size=float(getattr(config, "LOT_SIZE", 0.01)),
         spread_price=None,  # per-bar from the CSV, like backtest.py
         blackouts=config_blackouts(),
+        weekend_entry_veto_days=(
+            tuple(int(d) for d in getattr(config, "WEEKEND_ENTRY_VETO_DAYS", (5, 6)))
+            if getattr(config, "WEEKEND_ENTRY_VETO_ENABLED", False) else None),
     )
     return replace(base, **overrides)
 
@@ -336,7 +343,8 @@ def spread_gate_mask(df: pd.DataFrame, max_spread_points: float | None) -> np.nd
 
 
 def signal_at(p: Params, ind: dict, hours: np.ndarray, h1_up, i: int,
-              blocked: np.ndarray | None = None):
+              blocked: np.ndarray | None = None,
+              weekdays: np.ndarray | None = None):
     """Signal decision at loop bar `i` — a direct transcription of
     ScalpStrategy.check_signal's closed-bar branch.
 
@@ -349,6 +357,9 @@ def signal_at(p: Params, ind: dict, hours: np.ndarray, h1_up, i: int,
         return None
     close, ema, rsi, atr = ind["close"], ind["ema"], ind["rsi"], ind["atr"]
     if blocked is not None and blocked[i]:
+        return None
+    if (p.weekend_entry_veto_days is not None and weekdays is not None
+            and int(weekdays[i]) in p.weekend_entry_veto_days):
         return None
     in_session = (not p.session_enabled) or (p.session_start <= hours[i] < p.session_end)
     if not (in_session and close[si] > 0 and atr[si] >= p.atr_min and not np.isnan(ema[si])):
@@ -381,6 +392,7 @@ def run(csv_file: str, p: Params, df: pd.DataFrame | None = None) -> dict:
     close, high, low = ind["close"], ind["high"], ind["low"]
     ema, rsi, atr = ind["ema"], ind["rsi"], ind["atr"]
     hours = df["time"].dt.hour.to_numpy()
+    weekdays = df["time"].dt.day_of_week.to_numpy()
     times = df["time"].to_numpy()
     if p.spread_price is None and "spread" in df.columns:
         spread_col = df["spread"].to_numpy(float) * POINT
@@ -410,7 +422,8 @@ def run(csv_file: str, p: Params, df: pd.DataFrame | None = None) -> dict:
             if p.family == "donchian":
                 signal = signal_at_donchian(p, dind, hours, i, blocked)
             else:
-                signal = signal_at(p, ind, hours, h1_up, i, blocked)
+                signal = signal_at(p, ind, hours, h1_up, i, blocked,
+                                   weekdays=weekdays)
             if signal:
                 si = i - 1                  # signal bar
                 entry = close[si]

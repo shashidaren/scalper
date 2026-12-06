@@ -242,9 +242,12 @@ def main(argv=None) -> int:
     import research.strategy_sweep as sweep
     p = sweep.params_from_config()
     ind = sweep.compute_indicators(df, p)
-    hours = pd.to_datetime(df["time"]).dt.hour.to_numpy()
+    _times = pd.to_datetime(df["time"])
+    hours = _times.dt.hour.to_numpy()
+    weekdays = _times.dt.day_of_week.to_numpy()
     warm = int(p.warmup_bars)
-    firing = [i for i in range(warm, len(df)) if sweep.signal_at(p, ind, hours, None, i)]
+    firing = [i for i in range(warm, len(df))
+              if sweep.signal_at(p, ind, hours, None, i, weekdays=weekdays)]
     if not firing:
         print("[ERROR] no signal fires in this data - cannot test the round trip")
         return 2
