@@ -162,8 +162,17 @@ lab's cause or establish what account or network conditions are required.
 No credentials were supplied and no order API was called; the copied lab
 folder may contain locally created account data. The script saved its private
 server log at `/tmp/scalper-bridge-lab.jMoNPP/server.log` and attempted to
-stop both lab containers. Preserve `mt5`, both source labs, the other recorded
-lab state and private logs. On this checkout the
+stop both lab containers. A subsequent user-run inspection found both stopped
+and `OOMKilled=false`; a private-log summary found no `debugger` mention and
+zero `err:` lines. Those observations do not exclude a GUI dialog, an unlogged
+terminal/IPC problem or a slow startup. The lab's 10-second initialization
+timeout is shorter than the documented 60-second default
+(https://www.mql5.com/en/docs/python_metatrader5/mt5initialize_py), but neither
+raising it nor authentication is a proven fix. Avoid repeatedly creating
+large lab containers without a distinct hypothesis; any later networked
+account test needs separate authorization and a controlled demo account,
+not the production credentials. Preserve `mt5`, both source labs, the other
+recorded lab state and private logs. On this checkout the
 full smoke gate initially reported a Gold-route failure; that suite passed
 individually and a full rerun passed all 38 checks, without changing tests.
 Plan validation passed. No production cutover has been authorized by the
