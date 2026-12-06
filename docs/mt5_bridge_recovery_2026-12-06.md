@@ -163,7 +163,12 @@ this is not a tested upgrade instruction.
    use was 34 MiB. This demonstrates files were produced, not a complete or
    functional installation, safe shutdown, broker login, or bridge recovery.
    Do not prune or remove existing images or containers. Logs and screens are private under
-   `/tmp/scalper-debian-mt5.KXlvYC`; the stopped lab must be preserved.
+   `/tmp/scalper-debian-mt5.KXlvYC`; the stopped lab must be preserved. The
+   user reported that its 90-second screen capture was blank, which does not
+   establish whether the installed terminal can start. Any follow-on test must
+   use a separate no-network container, treat the installed folder as possibly
+   sensitive (the installer had outbound access), and not use `.env` or the
+   existing production container's state.
    Subsequent user-supplied host checks showed production `mt5` exited, both bot services
    `failed` (not running), 17 GiB free on Docker storage, 5.8 GiB available
    memory and negligible swap use. A corrected user-run inspection confirms
