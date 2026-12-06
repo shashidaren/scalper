@@ -27,9 +27,10 @@ available and 498 MiB swap used; `ps` listed at least 15 `terminal64.exe`
 processes and `docker stats` reported `mt5` using 2.334 GiB against a displayed
 3.023 GiB limit with 85 PIDs. This is evidence of accumulated terminal
 processes and memory pressure, not proof of the precise process-spawning cause
-or Docker's effective enforcement after the allocation change. After checking
-for open broker positions, the user stopped both `scalper-bot` and
-`scalper-btc-bot` and stopped (did not delete) `mt5`. The host then reported
+or Docker's effective enforcement after the allocation change. The user stopped
+both `scalper-bot` and `scalper-btc-bot` and stopped (did not delete) `mt5`.
+The stop was recommended conditional on no open positions, but a fresh position
+check immediately before it was not explicitly confirmed. The host then reported
 5.8 GiB available memory, roughly 836 KiB swap in use, and `mt5` status
 `exited`. This is consistent with the container accounting for much of the
 pressure, though it does not identify why the terminal processes accumulated.
@@ -76,10 +77,15 @@ instance`), so it stopped before launching or checking the PTY bridge. The
 user later supplied Xvfb's saved log: it reported `Server is already active
 for display 88` and referred to `/tmp/.X88-lock`. The retry reused a stopped
 lab container and did not test the bridge; this is a test-display failure,
-not proof of a production or broker problem. A future PTY comparison should
-use a fresh isolated container instead of deleting locks from the existing
-one. Nothing here establishes that production is recoverable or that a
-rollback is safe.
+not proof of a production or broker problem. A subsequent user-run fresh
+container `scalper-pty-test-1796581648-19627` used the original image offline,
+with 768 MiB, 0.75 CPU and 128 PIDs, no production mounts, and a PTY instead
+of bridge output redirection. Its display check succeeded, and its isolated
+RPyC client reported `Basic RPyC ping: OK` and `Classic RPyC connection: OK`.
+The test container was stopped. This supports the harness explanation for the
+previous bridge refusal but does not prove it; it does not demonstrate MT5
+initialization, login, terminal health, absence of a debugger dialog, or safe
+production recovery/rollback.
 
 The dialog is consistent with a *possible* Wine/MT5 compatibility issue, not
 proof. One [user report](https://www.mql5.com/en/blogs/post/782401) describes
