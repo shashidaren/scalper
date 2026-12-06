@@ -113,10 +113,17 @@ image's contents are clean. Only early fail-closed paths and embedded syntax
 have hermetic tests (`tests/test_mt5_offline_bridge_lab.py`); actual Docker,
 Wine, bridge CLI behavior and initialization are unverified. A user-run offline,
 read-only client probe of the Debian Wine lab image reported that `python3` was
-not present; that image cannot currently serve as the Python RPyC client. This
-says nothing about the Windows bridge executable or terminal compatibility.
-No host execution or production cutover has been authorized by the existence
-of the helper.
+not present; that image cannot currently serve as the Python RPyC client. A
+second user-run offline, read-only probe of `scalper-bridge-test:1796578651-28524`
+(image ID prefix `cdd709b09ec0`) found Python with RPyC 6.0.2 and successfully
+imported `SlaveService`; image volumes and environment-name checks passed.
+This image is a client candidate only, not a replacement terminal. Neither
+probe says anything about Windows bridge or terminal compatibility, and the
+integration helper itself remains untested on Docker. On this checkout the
+full smoke gate initially reported a Gold-route failure; that suite passed
+individually and a full rerun passed all 38 checks, without changing tests.
+Plan validation passed. No production cutover has been authorized by the
+existence of the helper.
 Upstream's current Docker launcher uses `--host` and `--port`
 (https://github.com/lucas-campagna/mt5linux/blob/main/docker/src/mt5.sh),
 but that does not establish the copied binary's exact version or compatibility.
