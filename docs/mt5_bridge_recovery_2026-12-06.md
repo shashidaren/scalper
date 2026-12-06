@@ -169,10 +169,11 @@ terminal/IPC problem or a slow startup. The lab's 10-second initialization
 timeout is shorter than the documented 60-second default
 (https://www.mql5.com/en/docs/python_metatrader5/mt5initialize_py), but neither
 raising it nor authentication is a proven fix. Avoid repeatedly creating
-large lab containers without a distinct hypothesis; any later networked
-account test needs separate authorization and a controlled demo account,
-not the production credentials. Preserve `mt5`, both source labs, the other
-recorded lab state and private logs. On this checkout the full smoke gate has intermittently reported a Gold-route
+large lab containers without a distinct hypothesis. The user has since chosen
+the Gold-style manual login direction; do not supply production credentials or
+start a broker-connected test automatically. The user subsequently directed deletion of
+the lab containers and images, as recorded below; preserve production `mt5`
+and any remaining private logs. On this checkout the full smoke gate has intermittently reported a Gold-route
 failure; in the latest run, an individual rerun also failed the real-clock
 forming-minute assertion near a minute boundary, then passed individually and
 in a full 38-check rerun, without changing tests. The failure remains a test
@@ -229,10 +230,14 @@ The user's requested direction is to prepare the fresh `scalping` terminal for
 manual login via a secured private GUI, keeping the original stopped container
 and both bots unchanged. The user has now asked to delete all of the assistant's
 lab-test Docker containers and images to free space and to follow the Gold
-workflow directly. Cleanup has not yet been confirmed; removing those lab
-containers also removes their isolated MT5 installation, so a fresh terminal
-will need to be installed again. Never remove the production `mt5` container,
-its image or writable state. Do not copy production credentials or `.env` into a
+workflow directly. The user ran the explicit cleanup and reported removal of
+all 19 named lab containers and the four named lab images, with 23G available
+afterward. The isolated MT5 installation was removed with the lab containers,
+so a fresh terminal must be installed again. The user reported `scalping` runs
+Debian 12 (bookworm) and `wine`, `Xvfb`, and `x11vnc` were not installed on the
+host. The cleanup checked the production container and image IDs before removal;
+it did not prune Docker or remove them. Never remove the production `mt5`
+container, its image or writable state. Do not copy production credentials or `.env` into a
 lab or place them in chat. Any network-enabled candidate must be separately
 reviewed for outbound access and saved account data; a GUI terminal or RPyC
 bridge is order-capable, so lack of order calls and investor credentials (if
