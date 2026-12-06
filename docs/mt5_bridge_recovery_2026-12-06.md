@@ -56,7 +56,15 @@ created from `lprett-mt5linux-patched`, the user found the image's own
 bytes. It differs from the active file and is a possible baseline, but neither
 its functionality nor the cleanliness of its saved terminal/account state is
 verified. The image can contain account information and must not be published
-or tested with broker network access or production mounts.
+or tested with broker network access or production mounts. A user-run offline
+probe of this original image was restricted to 768 MiB, 0.75 CPU and 128 PIDs;
+its peer RPyC client was also resource-limited and joined the loopback-only
+network. Docker reported the requested restrictions were set. After 40 seconds,
+`xdotool` counted two visible terminal-class windows, but an RPyC connection to
+port 18812 returned `ConnectionRefusedError`. The test does not establish what
+the windows displayed or whether Wine/the terminal was healthy; the test
+container was stopped, and production remained stopped. Inspect its saved
+`/tmp/bridge.log` and `/tmp/terminal.log` before drawing conclusions.
 
 The dialog is consistent with a *possible* Wine/MT5 compatibility issue, not
 proof. One [user report](https://www.mql5.com/en/blogs/post/782401) describes
