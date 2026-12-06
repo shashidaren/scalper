@@ -16,8 +16,13 @@ with `debug` in its name; neither observation proves the cause. Host memory and
 disk were not exhausted. The `mt5` container reports Alpine 3.20, Wine 9.0,
 image `lprett-mt5linux-patched` (ID
 `sha256:8a951c9c1e39ac2ee537e495f4b5820fcc5d5cdd44e2eb6e298a5379a655f54e`),
-no mounted volumes and kernel `6.17.2-1-pve`. No successful post-incident MT5,
-bridge, or engine verification has been observed.
+no mounted volumes and kernel `6.17.2-1-pve`. Later, the user reported a
+Proxmox resource view showing roughly 96% CPU, 99.5% memory and full swap;
+the cause was not established. Following a user-initiated reboot around
+17:42 UTC, available memory was 2.3 GiB with no swap in use, but both bots
+again logged `result expired` at 17:43:45 and timed out at 17:44:09. At
+17:44:29 both were retrying. No successful post-incident MT5, bridge, or
+engine verification has been observed.
 
 The dialog is consistent with a *possible* Wine/MT5 compatibility issue, not
 proof. One [user report](https://www.mql5.com/en/blogs/post/782401) describes
