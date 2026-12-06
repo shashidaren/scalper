@@ -144,8 +144,10 @@ this is not a tested upgrade instruction.
    identify the failure by itself. Its private log at
    `/tmp/scalper-clean-install.3zU1aq/installer.log` showed
    `/bin/sh: line 11: xdotool: not found`: the harness exited before launching
-   the installer. Xvfb's status remains to be checked. Production was checked
-   stopped before the test. Keep the initial test
+   the installer. The user then retrieved its Xvfb log, which contained xkb
+   warnings explicitly described as non-fatal; this alone does not establish
+   that Xvfb remained available. Production was checked stopped before the test.
+   Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
    install packages or run an unverified script in the existing container.
    Alpine edge and a change in base OS can affect library and server binary
