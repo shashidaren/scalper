@@ -63,8 +63,16 @@ network. Docker reported the requested restrictions were set. After 40 seconds,
 `xdotool` counted two visible terminal-class windows, but an RPyC connection to
 port 18812 returned `ConnectionRefusedError`. The test does not establish what
 the windows displayed or whether Wine/the terminal was healthy; the test
-container was stopped, and production remained stopped. Inspect its saved
-`/tmp/bridge.log` and `/tmp/terminal.log` before drawing conclusions.
+container was stopped, and production remained stopped. The user supplied its
+saved logs: Docker reported `OOMKilled=false`, and `bridge.log` showed the
+PyInstaller embedded Python failing `init_sys_streams` with `[WinError 6]
+Invalid handle`. The test launched the bridge with stdout/stderr redirected
+to a file; Wine/Python invalid-handle failures under redirection are reported
+upstream (https://forum.winehq.org/viewtopic.php?t=33992). This makes the
+harness itself a plausible cause of the lab bridge failure, not proof that the
+older image is broken. A PTY/no-file-redirection comparison could distinguish
+this, but has not yet been executed. Nothing here establishes that production
+is recoverable or that a rollback is safe.
 
 The dialog is consistent with a *possible* Wine/MT5 compatibility issue, not
 proof. One [user report](https://www.mql5.com/en/blogs/post/782401) describes
