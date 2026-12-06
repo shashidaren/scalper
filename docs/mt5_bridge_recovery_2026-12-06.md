@@ -203,7 +203,10 @@ this is not a tested upgrade instruction.
    offline; this does not prove why the observed invocation exited 1. Any
    network-enabled installation requires a separate clean test with explicit
    egress and account safeguards; no production credentials, mounts, ports or
-   bots. The installer may launch a terminal automatically. This is an
+   bots. The user approved such an isolated installation, informed that its
+   outbound network access is not restricted to MetaQuotes and the installer
+   may launch a terminal automatically. No networked installer has yet been
+   reported as run. This is an
    unverified lab image, not a production candidate. Production was
    checked stopped before the tests. Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
