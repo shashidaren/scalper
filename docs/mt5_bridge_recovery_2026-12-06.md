@@ -58,10 +58,14 @@ this is not a tested upgrade instruction.
    tree did not show MT5. The single copied executable and new prefix were
    insufficient to establish terminal startup or MT5/RPyC compatibility;
    this was not a complete candidate. Wine also logged that libgnutls was
-   unavailable. The probe made no production changes. Retry first-run with
-   optional Mono/Gecko prompts disabled only in the lab, noting that this
-   may affect applications that need them; a clean offline full-install and
-   independently verified bridge still remain necessary.
+   unavailable. The probe made no production changes. A second user-run
+   offline retry disabled optional Mono/Gecko prompts in a fresh test prefix;
+   it showed no windows and logged missing libgnutls and a Wine nested
+   exception. MT5 startup was not verified. Neither single-executable probe
+   identifies the production failure or establishes that newer Wine is a fix;
+   a clean, complete installation and independently verified bridge are still
+   necessary. The retry's DLL overrides are a lab variable, not a production
+   recommendation.
 2. **Prove the candidate in isolation.** Require successful Wine and terminal
    startup without the dialog, a responsive bounded RPyC ping and classic
    handshake, and successful MT5 initialization. Initial no-network startup
