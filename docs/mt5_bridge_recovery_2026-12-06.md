@@ -141,9 +141,11 @@ this is not a tested upgrade instruction.
    Wine test image and a new prefix, with 1 GiB memory/swap limit, one CPU,
    128 PIDs, a PTY, and no mounts. The container exited 127, `OOMKilled=false`,
    and no terminal executable was found at the requested path. This does not
-   identify the failure or establish that the installer actually started;
-   its private log is `/tmp/scalper-clean-install.3zU1aq/installer.log` on
-   the host. Production was checked stopped before the test. Keep the initial test
+   identify the failure by itself. Its private log at
+   `/tmp/scalper-clean-install.3zU1aq/installer.log` showed
+   `/bin/sh: line 11: xdotool: not found`: the harness exited before launching
+   the installer. Xvfb's status remains to be checked. Production was checked
+   stopped before the test. Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
    install packages or run an unverified script in the existing container.
    Alpine edge and a change in base OS can affect library and server binary
