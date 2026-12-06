@@ -218,6 +218,7 @@ def _compare_m1_vs_m5_resolution() -> int:
 
     # 3) M1 sub-bar replay (close-only 60s snapshots vs M1 OHLC wicks)
     hours = sub_m5["time"].dt.hour.to_numpy()
+    weekdays = sub_m5["time"].dt.day_of_week.to_numpy()
     times = sub_m5["time"].to_numpy()
     close, atr = ind["close"], ind["atr"]
     spread_col = sub_m5["spread"].to_numpy(float) * 0.01
@@ -232,7 +233,8 @@ def _compare_m1_vs_m5_resolution() -> int:
         trades = []
         for i in range(w - 1, len(sub_m5)):
             if trade is None:
-                sig = sweep.signal_at(p, ind, hours, None, i)
+                sig = sweep.signal_at(p, ind, hours, None, i,
+                                      weekdays=weekdays)
                 if sig:
                     si = i - 1
                     entry = close[si]

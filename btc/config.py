@@ -170,6 +170,15 @@ TP_ATR_MULT = 5.0            # PLACEHOLDER: same; 2.0/5.0 = 1:2.5 RR
 # is unmeasured; sweep before trusting it.
 BE_TRIGGER_R = 1.5           # PLACEHOLDER
 
+# --- preregistered BTC weekend-entry experiment (2026-12-06) ---
+# The weekend evidence in the paper ledger motivates a cold-OOS hypothesis,
+# not a proven edge. The engine and replay support this entry-only veto, but it
+# remains OFF until a fresh, untouched BTC window passes the protocol in
+# docs/btc_weekend_entry_prereg_2026-12-06.md. No config activation, paper-book
+# intervention or LIVE promotion is approved by this registration.
+WEEKEND_ENTRY_VETO_ENABLED = False
+WEEKEND_ENTRY_VETO_DAYS = (5, 6)   # frozen rule: Sat/Sun UTC
+
 # Time stop: 0 = off. Explicit here because paper.py is shared with gold; a
 # non-zero value would silently change the BTC book by closing open positions
 # on a wall-clock rule that no BTC document has pre-registered.

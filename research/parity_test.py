@@ -179,14 +179,17 @@ def _check_blackout_parity(df: pd.DataFrame, window: int, step: int = 541) -> in
             return 1
         ind = sweep.compute_indicators(df, p)
         hours = df["time"].dt.hour.to_numpy()
+        weekdays = df["time"].dt.day_of_week.to_numpy()
         blocked = sweep.blackout_mask(df["time"], p.blackouts)
         if blocked is None or not blocked.any():
             print("FAIL: synthetic blackout windows blocked no bars")
             return 1
 
-        replay = {i: sweep.signal_at(p, ind, hours, None, i, blocked)
+        replay = {i: sweep.signal_at(p, ind, hours, None, i, blocked,
+                                     weekdays=weekdays)
                   for i in range(window - 1, len(df))}
-        baseline = {i: sweep.signal_at(p, ind, hours, None, i, None)
+        baseline = {i: sweep.signal_at(p, ind, hours, None, i, None,
+                                       weekdays=weekdays)
                     for i in range(window - 1, len(df))}
         suppressed = [i for i in replay if baseline[i] and not replay[i]]
 
@@ -242,6 +245,7 @@ def main(csv_file: str | None = None, step: int = 137) -> int:
     p = sweep.params_from_config(label="parity")
     ind = sweep.compute_indicators(df, p)
     hours = df["time"].dt.hour.to_numpy()
+    weekdays = df["time"].dt.day_of_week.to_numpy()
 
     cols = ["time", "open", "high", "low", "close", "tick_volume", "spread"]
     cols = [c for c in cols if c in df.columns]
@@ -249,7 +253,8 @@ def main(csv_file: str | None = None, step: int = 137) -> int:
     # Replay every bar once (cheap) so we can sample *all* firing bars as well
     # as a periodic stride: signal bars are exactly where a mismatch would
     # change trades, and they are far too rare to hit by stride alone.
-    replay_all = {i: sweep.signal_at(p, ind, hours, None, i)
+    replay_all = {i: sweep.signal_at(p, ind, hours, None, i,
+                                     weekdays=weekdays)
                   for i in range(window - 1, len(df))}
     firing = [i for i, s in replay_all.items() if s]
     sampled = sorted(set(firing) | set(range(window - 1, len(df), step)))
