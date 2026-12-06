@@ -136,8 +136,14 @@ this is not a tested upgrade instruction.
    directory: 23,501,768 bytes, SHA-256
    `0c915da849b27ac09d7900a6a07239eae492b1b5e247ea37cf8a634aaa01e10e`;
    an MZ header was present. The hash identifies the file, but is not an
-   independently authenticated checksum, and the installer has not been run.
-   Keep the initial test
+   independently authenticated checksum. The user then ran it in a fresh,
+   no-network container `scalper-clean-install-1796583241-21509`, using the
+   Wine test image and a new prefix, with 1 GiB memory/swap limit, one CPU,
+   128 PIDs, a PTY, and no mounts. The container exited 127, `OOMKilled=false`,
+   and no terminal executable was found at the requested path. This does not
+   identify the failure or establish that the installer actually started;
+   its private log is `/tmp/scalper-clean-install.3zU1aq/installer.log` on
+   the host. Production was checked stopped before the test. Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
    install packages or run an unverified script in the existing container.
    Alpine edge and a change in base OS can affect library and server binary
