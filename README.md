@@ -20,6 +20,40 @@ roadmap is on `/readiness` (`:8088` gold, `:8089` bitcoin) and the machine-reada
 copy is `plans/gold.json` / `plans/btc.json`. "follow execution plan gold" means
 exactly that command and nothing outside the phase it names.
 
+## Automated paper review (report-only)
+
+After the change is merged to `main`, the existing autosync timer will publish
+`logs/learning_report.md` and `.json` with the latest Gold + Bitcoin paper
+metrics, heartbeat status, data-integrity checks and execution-plan phase. The
+report is descriptive; it does **not** tune or select strategy parameters,
+change trading mode, place orders or promote a book. See
+[`docs/automated_learning_reports_2026-12-06.md`](docs/automated_learning_reports_2026-12-06.md)
+and [`docs/AUTOSYNC.md`](docs/AUTOSYNC.md).
+
+```bash
+python3 tools/learning_report.py        # current local snapshot, Markdown to stdout
+python3 tools/learning_report.py --json # current local snapshot, JSON to stdout
+cat logs/learning_report.md             # last autosync-published review
+```
+
+## Telegram engine-health alerts
+
+The existing 15-minute autosync timer can send a Telegram message when either
+Gold or Bitcoin's local `live_status.json` becomes stale (default: 10 minutes)
+or missing, plus one recovery message when it becomes fresh again. It reuses
+the setup-card bot/chat in `.env`, adds no timer, and never reads trades,
+accounts, positions or strategies or changes a service. `TELEGRAM_ENGINE_ALERTS=0`
+silences only these health messages. Detection is bounded by the autosync
+cadence (up to about 25 minutes after the last status write at the defaults).
+
+```bash
+python3 tools/engine_health_telegram.py --status   # masked configuration + current local health
+python3 tools/engine_health_telegram.py --dry-run  # preview transitions; no HTTP or state write
+python3 tools/engine_health_telegram.py --test      # explicitly send a delivery test
+```
+
+Details and troubleshooting: [`RUNBOOK.md`](RUNBOOK.md) → *Telegram engine-health alerts*.
+
 ## Gold manual reference guide
 
 The active `/gold` dashboard and `/api/gold` read OHLC candles from the

@@ -54,8 +54,13 @@ tools/btc_consensus_telegram.py   the Bitcoin twin (scalper-btc-telegram.timer, 
                                logs/telegram_btc_setup_state.json (never Gold's);
                                `TELEGRAM_BTC_ENABLED=0` silences it. Inert for every
                                unit on deploy
+tools/engine_health_telegram.py  read-only local heartbeat monitor; autosync sends
+                               deduplicated stale/unknown and recovery messages via
+                               the shared Telegram Bot API; own ignored state file
 deploy.sh                      manual deploy: git pull --ff-only; restart only if a runtime path changed
-tools/autosync.sh              cron: publish paper state, merge origin/main behind a smoke gate
+tools/autosync.sh              timer: publish paper state/report, merge origin/main behind a smoke gate,
+                               and invoke the optional engine-health Telegram monitor
+tools/learning_report.py       read-only report-only review of both books (published by autosync)
 plans/gold.json                machine-readable execution plan (phases, exit gates,
 plans/btc.json                 blockers, hard rules) — read by tools/, inert for services
 tools/execution_plan.py        resolves "follow execution plan <book>" into a brief;
@@ -124,10 +129,11 @@ Adding a third symbol means another instance dir with its own `config.py` and la
 | `scalper-dashboard` | `dashboard.py` | 8088 (`/` overview, `/scalp` record) |
 | `scalper-gold-telegram.timer` → `.service` | `tools/gold_consensus_telegram.py` (oneshot, every minute) | — (outbound HTTPS to api.telegram.org only) |
 | `scalper-btc-telegram.timer` → `.service` | `tools/btc_consensus_telegram.py` (oneshot, every 5 min at :45s on the 5m grid) | — (public BTC-USD feeds in, outbound HTTPS to api.telegram.org out) |
+| `scalper-autosync.timer` → `.service` | `tools/autosync.sh` (every 15 min; invokes read-only engine-health Telegram alerts) | — (git publish + optional outbound HTTPS to api.telegram.org) |
 | `scalper-btc-bot` | `/root/scalper/btc/run.py` | — |
 | `scalper-btc-dashboard` | `btc/dashboard.py` | 8089 |
 
-`deploy.sh` defaults to the gold units. BTC is restarted only when `DEPLOY_SERVICES` names it. A failed pull does not restart anything. `tools/*` and `services/*` are inert for every unit (nothing installs unit files automatically — the `/etc/systemd/system` copies are applied by hand, RUNBOOK), so the two Telegram notifiers and their timers restart nothing on deploy; `telegram_notify.py` is a dashboard input like `gold_consensus.py` (both dashboards restart, neither book). `.env.example` is in **no** inert list: editing it fails safe and restarts both books, so the Telegram switches are documented in `RUNBOOK.md` rather than there.
+`deploy.sh` defaults to the gold units. BTC is restarted only when `DEPLOY_SERVICES` names it. A failed pull does not restart anything. `tools/*` and `services/*` are inert for every unit (nothing installs unit files automatically — the `/etc/systemd/system` copies are applied by hand, RUNBOOK), so the two setup notifiers and the engine-health monitor restart nothing on deploy. Engine-health alerts run inside the existing autosync timer; there is no extra unit. `telegram_notify.py` is a dashboard input like `gold_consensus.py` (both dashboards restart, neither book). `.env.example` is in **no** inert list: editing it fails safe and restarts both books, so the Telegram switches are documented in `RUNBOOK.md` rather than there.
 
 ## Image patches not in git
 

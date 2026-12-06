@@ -6,7 +6,8 @@
 # smoke gate. No real units, no MT5, no network.
 #
 # What it protects:
-#   1. durable paper state is committed and pushed as `data collection N`
+#   1. durable paper state and the report-only review are committed and pushed
+#      as `data collection N`
 #   2. a docs-only upstream change merges WITHOUT restarting the book
 #   3. a code change runs the smoke gate and restarts only the gold engine
 #   4. a failing smoke gate rolls the code back, restores the data the engine
@@ -120,9 +121,13 @@ SH
         mkdir -p tools logs btc/logs
         cp "$ROOT/tools/autosync.sh" "$ROOT/tools/smoke_test.py" \
            "$ROOT/tools/check_data.py" "$ROOT/tools/ledger_export.py" \
-           "$ROOT/tools/heartbeat.py" tools/
+           "$ROOT/tools/heartbeat.py" "$ROOT/tools/learning_report.py" \
+           "$ROOT/tools/engine_health_telegram.py" tools/
+        cp "$ROOT/telegram_notify.py" .
+        mkdir -p plans
+        cp "$ROOT/plans/gold.json" "$ROOT/plans/btc.json" plans/
         cp "$ROOT/STATUS.md" . 2>/dev/null || echo "# STATUS" > STATUS.md
-        echo '{"balance": 300.0, "position": null, "closed": 0, "wins": 0, "losses": 0}' \
+        echo '{"balance": 300.0, "position": null, "closed": 0, "wins": 0, "losses": 0, "updated_at": "2026-10-20 00:00:00"}' \
             > logs/paper_account.json
         echo '{"date": "2026-10-20", "pnl": 0.0, "trades": 0, "wins": 0, "losses": 0}' \
             > logs/daily_stats.json
@@ -135,6 +140,7 @@ SH
         # The box exports the ledger on the first autosync run; the seed ships
         # it already current so a quiet run stays quiet.
         "$PY_REAL" "$ROOT/tools/ledger_export.py" --root "$TMP/seed" --book gold --quiet
+        "$PY_REAL" "$ROOT/tools/learning_report.py" --repo "$TMP/seed" --write >/dev/null
         printf 'import config\n\nMAX_SPREAD_POINTS = 80\n' > config.py
         printf 'def check_signal():\n    return None\n' > strategy.py
         printf 'def index():\n    return "ok"\n' > dashboard.py
@@ -199,6 +205,7 @@ run_autosync() {   # extra env assignments get exported by the caller
         AUTOSYNC_PYTHON="$TMP/bin/python3" \
         AUTOSYNC_LOCK_FILE="$TMP/autosync.lock" \
         AUTOSYNC_HEARTBEAT="${AUTOSYNC_HEARTBEAT:-0}" \
+        TELEGRAM_ENGINE_ALERTS=0 TELEGRAM_BOT_TOKEN= TELEGRAM_CHAT_ID= \
         bash tools/autosync.sh >> "$TMP/run.log" 2>&1
         echo $? > "$TMP/rc"
     )
@@ -236,9 +243,9 @@ not_called "restart scalper-bot" "quiet run restarts nothing"
 # --------------------------------------------------------------------------- #
 echo "== 2. a closed trade publishes as data collection 1"
 setup
-printf '%s\n' '{"event":"SIM_EXIT","profit":10.0,"balance_after":310.0,"reason":"TP"}' \
+printf '%s\n' '{"event":"SIM_EXIT","time":"2026-10-20 00:01:00","profit":10.0,"balance_after":310.0,"reason":"TP"}' \
     >> "$TMP/server/logs/trades.jsonl"
-printf '%s\n' '{"balance": 310.0, "position": null, "closed": 1, "wins": 1, "losses": 0}' \
+printf '%s\n' '{"balance": 310.0, "position": null, "closed": 1, "wins": 1, "losses": 0, "updated_at": "2026-10-20 00:01:00"}' \
     > "$TMP/server/logs/paper_account.json"
 run_autosync
 log_has "committed 1 new trade event(s) -> 'data collection 1'" "trade event counted and numbered"
@@ -255,6 +262,14 @@ git -C "$TMP/server" show HEAD:logs/ledger.jsonl | grep -q "SIGNAL" \
     && fail "the ledger still carries SIGNAL noise" || pass "SIGNAL noise stayed local"
 git -C "$TMP/server" show HEAD:logs/ledger.jsonl | grep -q "SIM_ENTRY" \
     && pass "the ledger carries the entry" || fail "entry missing from the ledger"
+git -C "$TMP/server" ls-tree -r HEAD --name-only | grep -qx "logs/learning_report.json" \
+    && pass "the JSON learning report is tracked" || fail "JSON report missing from commit"
+git -C "$TMP/server" ls-tree -r HEAD --name-only | grep -qx "logs/learning_report.md" \
+    && pass "the Markdown learning report is tracked" || fail "Markdown report missing from commit"
+git -C "$TMP/server" show HEAD:logs/learning_report.json | "$PY_REAL" -c \
+    'import json,sys; p=json.load(sys.stdin)["books"]["gold"]["performance"]; sys.exit(0 if p and p["net_pnl"] == 10.0 else 1)' \
+    && pass "published report includes the new closed-trade metrics" \
+    || fail "learning report did not reflect the closed trade"
 not_called "restart scalper-bot" "a data-only commit restarts nothing"
 
 # --------------------------------------------------------------------------- #
@@ -348,6 +363,16 @@ not_called "stop scalper-bot" "the notifier/tooling merge never stops the gold b
 not_called "restart scalper-bot" "the notifier/tooling merge never restarts the gold book"
 not_called "stop scalper-btc-bot" "the notifier/tooling merge never stops the btc book"
 not_called "restart scalper-btc-bot" "the notifier/tooling merge never restarts the btc book"
+
+echo "== 4g. engine-health Telegram monitoring runs as read-only tooling"
+setup
+seed_change "tools/engine_health_telegram.py" "# upstream change"
+run_autosync
+log_lacks "engine-health Telegram alert failed" "disabled test credentials keep monitoring quiet"
+not_called "stop scalper-bot" "engine-health notifier code never stops Gold"
+not_called "restart scalper-bot" "engine-health notifier code never restarts Gold"
+not_called "stop scalper-btc-bot" "engine-health notifier code never stops BTC"
+not_called "restart scalper-btc-bot" "engine-health notifier code never restarts BTC"
 
 # --------------------------------------------------------------------------- #
 echo "== 5. a failing smoke gate rolls back and still restarts the engine"
@@ -507,10 +532,16 @@ git -C "$TMP/server" show HEAD:logs/heartbeat.json | grep -q '"verdict"' \
     && pass "heartbeat rides the ordinary data collection commit" || fail "bad commit subject"
 git -C "$TMP/server" show HEAD:logs/heartbeat.json | grep -q '"engine_status_age_min"' \
     && pass "it publishes the engine age, not just a timestamp" || fail "age missing"
+git -C "$TMP/server" ls-tree -r HEAD --name-only | grep -qx "logs/learning_report.json" \
+    && pass "the learning report rides the heartbeat data commit" || fail "report not committed"
+git -C "$TMP/server" show HEAD:logs/learning_report.json | "$PY_REAL" -c \
+    'import json,sys; d=json.load(sys.stdin); p=d["automation_policy"]; sys.exit(0 if p["mode"] == "report-only" and not p["automatic_promotion"] else 1)' \
+    && pass "the published report is explicitly report-only" || fail "report policy missing"
 
 before_hb="$(git -C "$TMP/server" rev-parse HEAD)"
 AUTOSYNC_HEARTBEAT=1 run_autosync
 log_has "not due" "a second run in the same bucket does not rewrite it"
+log_has "learning report: unchanged" "an unchanged report does not add a commit"
 [ "$(git -C "$TMP/server" rev-parse HEAD)" = "$before_hb" ] \
     && pass "no extra commit for an unchanged heartbeat" || fail "heartbeat spammed a commit"
 
@@ -521,10 +552,20 @@ grep -q "heartbeat: " "$TMP/run.log" \
 [ -f "$TMP/server/logs/heartbeat.json" ] \
     && fail "hb wrote while disabled" || pass "nothing written while disabled"
 [ "$(cat "$TMP/rc")" = "0" ] && pass "disabling it does not affect the run" || fail "run failed"
+
+echo "== 11b. the report has an opt-out and stays read-only when disabled"
+setup
+cp "$TMP/server/logs/learning_report.json" "$TMP/report.before"
+AUTOSYNC_LEARNING_REPORT=0 run_autosync
+log_lacks "learning report:" "AUTOSYNC_LEARNING_REPORT=0 skips the report tool"
+cmp -s "$TMP/report.before" "$TMP/server/logs/learning_report.json" \
+    && pass "disabling report generation leaves the published report unchanged" \
+    || fail "report changed while disabled"
+[ "$(cat "$TMP/rc")" = "0" ] && pass "report opt-out does not affect autosync" || fail "report opt-out failed"
 unset AUTOSYNC_HEARTBEAT_BUCKET_MINUTES
 
 # --------------------------------------------------------------------------- #
-echo "== 12. a skipped deploy makes the push non-fast-forward, not a credentials fault"
+echo "== 13. a skipped deploy makes the push non-fast-forward, not a credentials fault"
 # The 2026-10-24 incident: origin advanced (a merged PR), the box had one dirty
 # tracked file, so the deploy was skipped - which leaves HEAD an ancestor of
 # origin/main, so the Phase-3 push is rejected. The old message said "fix git
