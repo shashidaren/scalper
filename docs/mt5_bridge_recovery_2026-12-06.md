@@ -155,9 +155,14 @@ this is not a tested upgrade instruction.
    its reported SHA-256 was
    `b647454e42cdb56fb750738f2f1497577e71cf9dd9593ac37f500048b688e67f`.
    The bounded lab wineserver stop failed or timed out, Docker reported no OOM
-   kill, and the container is stopped. This demonstrates a file was produced,
-   not a complete or functional installation, safe shutdown, broker login, or
-   bridge recovery. Logs and screens are private under
+   kill, and the container is stopped. A user-run filtered `docker diff` found
+   all three `MT5/terminal64.exe`, `MT5/MetaEditor64.exe`, and
+   `MT5/metatester64.exe` paths. The full test log contained no specific
+   installer error beyond the recorded markers. Docker storage was down to
+   5.6 GiB free on a 30 GiB filesystem; memory was 5.8 GiB available and swap
+   use was 34 MiB. This demonstrates files were produced, not a complete or
+   functional installation, safe shutdown, broker login, or bridge recovery.
+   Do not prune or remove existing images or containers. Logs and screens are private under
    `/tmp/scalper-debian-mt5.KXlvYC`; the stopped lab must be preserved.
    Subsequent user-supplied host checks showed production `mt5` exited, both bot services
    `failed` (not running), 17 GiB free on Docker storage, 5.8 GiB available
