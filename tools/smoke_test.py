@@ -64,6 +64,8 @@ SCRIPTS = [
     ("learning report", ["tests/test_learning_report.py"], []),
     ("scalp view", ["tests/test_scalp_view.py"], []),
     ("btc view", ["tests/test_btc_view.py"], []),
+    ("XM quote snapshot", ["tests/test_xm_quotes.py"], []),
+    ("XM quote route", ["tests/test_xm_quote_route.py"], ["fastapi", "httpx"]),
     # /gold is the Gold Price reference tab. Its view suite is stdlib-only and
     # fakes urllib, so a wrong symbol (the 2026-11-30 XAUUSD=X HTTP 404), a
     # lost query2 host fallback or an unlabelled public price proxy fails the

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="5">
+  <title>XM Quotes</title>
+  {% include "_style.html" %}
+  <style>
+    .xm-wrap { max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
+    .xm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1rem; }
+    .xm-card { background: var(--card); border: 1px solid var(--border); border-radius: .75rem; padding: 1.2rem; }
+    .xm-price { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  {% include "_nav.html" %}
+  <main class="xm-wrap">
+    <h1>XM broker quotes</h1>
+    <p>GOLD and BTCUSD bid/ask from the local MT5 terminal. No public-price fallback.</p>
+    {% if feed.error %}
+      <p role="alert">{{ feed.error }}</p>
+    {% else %}
+      <div class="xm-grid">
+        {% for name in ("GOLD", "BTCUSD") %}
+          {% set q = feed.quotes.get(name, {}) %}
+          <section class="xm-card">
+            <h2>{{ name }}</h2>
+            {% if q.bid is defined %}
+              <p class="xm-price">Bid {{ '%.2f'|format(q.bid) }} · Ask {{ '%.2f'|format(q.ask) }}</p>
+            {% else %}<p>Quote unavailable</p>{% endif %}
+            <p>Status: {{ q.status|default('unavailable') }}{% if q.seconds_since_change is not none and q.seconds_since_change is defined %} ({{ '%.0f'|format(q.seconds_since_change) }}s since observed change){% endif %}</p>
+          </section>
+        {% endfor %}
+      </div>
+    {% endif %}
+    <p>Observed change is not proof of the broker tick's exact age. A quiet or closed market appears stale. This page is read-only; it does not provide historical candles.</p>
+    <p>The existing BTC Price and Consensus charts use their separate public-market feeds; this quote page does not replace those charts.</p>
+  </main>
+</body>
+</html>

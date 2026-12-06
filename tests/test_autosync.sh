@@ -333,6 +333,16 @@ not_called "restart scalper-bot" "gold_view.py never restarts the gold book"
 not_called "restart scalper-btc-bot" "gold_view.py never restarts the btc book"
 
 # --------------------------------------------------------------------------- #
+echo "== 4c-xm. xm_quotes.py is viewer-only"
+setup
+seed_change "xm_quotes.py" "# local quote reader"
+run_autosync
+called "restart scalper-dashboard" "xm_quotes.py restarts the dashboard"
+not_called "stop scalper-bot" "xm_quotes.py never stops the gold book"
+not_called "restart scalper-bot" "xm_quotes.py never restarts the gold book"
+not_called "restart scalper-btc-bot" "xm_quotes.py never restarts the btc book"
+
+# --------------------------------------------------------------------------- #
 echo "== 4d. gold_consensus.py (Gold Consensus tab) is viewer-only too"
 setup
 seed_change "gold_consensus.py" "TF_ORDER = (\"1m\", \"5m\", \"15m\", \"1h\")"
