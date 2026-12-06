@@ -223,8 +223,17 @@ this is not a tested upgrade instruction.
    reports that this installer can return 1 even on a successful installation
    (https://github.com/elitekaycy/mt5-gateway/pull/112); immediate shutdown
    could have terminated a child prematurely, although no such child was
-   observed here. Any retest should bound a post-exit observation period rather
-   than equating return code 1 with a complete failure. This is an
+   observed here. A subsequent user-run network-enabled fresh lab
+   `scalper-install-wait-1796585502-24400` used the same resource and account
+   boundaries: Wineboot and wineserver wait returned 0, registry existed, and
+   the installer returned 1. No terminal appeared at the requested path during
+   the subsequent 120-second observation. The lab's bounded `wineserver -k`
+   command failed or timed out; the stopped container reported no OOM kill.
+   The user saved `/tmp/scalper-install-wait.M73QzY/installer.log` and two
+   screen captures privately. The Wine-server shutdown result is a lead, not
+   proof of a particular kernel, Wine, networking or seccomp cause. Do not
+   weaken Docker/LXC security settings to work around it without evidence and
+   explicit review. This is an
    unverified lab image, not a production candidate. Production was
    checked stopped before the tests. Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
