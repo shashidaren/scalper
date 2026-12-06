@@ -85,7 +85,16 @@ RPyC client reported `Basic RPyC ping: OK` and `Classic RPyC connection: OK`.
 The test container was stopped. This supports the harness explanation for the
 previous bridge refusal but does not prove it; it does not demonstrate MT5
 initialization, login, terminal health, absence of a debugger dialog, or safe
-production recovery/rollback.
+production recovery/rollback. A screenshot from the earlier offline test
+(the one with redirected bridge output, not the later PTY test) shows the
+terminal UI and a login dialog with a masked password and save-password
+selected. The terminal journal explicitly warns that Wine 9.0 is unstable and
+unsupported and requests Wine 10.0 or later; it also shows an authorization
+failure attributed to `MQL5.community`, not necessarily the broker login. This
+is direct evidence of a compatibility warning in the older image, not proof
+of the production debugger-dialog cause, of a failed broker login, or that any
+particular newer Wine version works. The screenshot may contain account data;
+it is not stored in the repository.
 
 The dialog is consistent with a *possible* Wine/MT5 compatibility issue, not
 proof. One [user report](https://www.mql5.com/en/blogs/post/782401) describes
