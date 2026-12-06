@@ -41,9 +41,9 @@
         "status": "ok"
       },
       "health": {
-        "as_of_utc": "2026-12-06T19:00:16Z",
+        "as_of_utc": "2026-12-06T20:00:16Z",
         "engine_connected": true,
-        "engine_status_age_min": 951.8,
+        "engine_status_age_min": 1011.8,
         "error": null,
         "mode": "FORWARD_TEST",
         "open_positions": 1,
@@ -52,7 +52,7 @@
       },
       "label": "Bitcoin (BTCUSD)",
       "paper_account": {
-        "age_hours": 16.62,
+        "age_hours": 16.86,
         "balance": 257.96,
         "closed": 344,
         "losses": 269,
@@ -165,9 +165,9 @@
         "status": "ok"
       },
       "health": {
-        "as_of_utc": "2026-12-06T19:00:16Z",
+        "as_of_utc": "2026-12-06T20:00:16Z",
         "engine_connected": true,
-        "engine_status_age_min": 207.8,
+        "engine_status_age_min": 267.8,
         "error": null,
         "mode": "FORWARD_TEST",
         "open_positions": 0,
@@ -176,7 +176,7 @@
       },
       "label": "Gold (GOLD)",
       "paper_account": {
-        "age_hours": 48.6,
+        "age_hours": 48.84,
         "balance": 340.01,
         "closed": 162,
         "losses": 119,
@@ -274,7 +274,7 @@
       }
     }
   },
-  "heartbeat_as_of_utc": "2026-12-06T19:00:16Z",
+  "heartbeat_as_of_utc": "2026-12-06T20:00:16Z",
   "report_date_utc": "2026-12-06",
   "schema": 1,
   "sources": {
