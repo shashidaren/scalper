@@ -205,8 +205,17 @@ this is not a tested upgrade instruction.
    egress and account safeguards; no production credentials, mounts, ports or
    bots. The user approved such an isolated installation, informed that its
    outbound network access is not restricted to MetaQuotes and the installer
-   may launch a terminal automatically. No networked installer has yet been
-   reported as run. This is an
+   may launch a terminal automatically. The user ran the approved networked
+   test `scalper-web-install-1796585339-23799`: it used a fresh prefix, no
+   production mounts or supplied account credentials, no published ports and
+   1 GiB/one CPU/128 PID limits. Wineboot and bounded wineserver wait returned
+   zero and `system.reg` was present; the installer exited 1, no terminal was
+   found at the requested path, and Docker reported no OOM kill. Wine server
+   shutdown was requested in the lab, whose container is stopped and preserved.
+   The network-enabled failure means the earlier offline failure cannot be
+   attributed solely to missing internet; the cause remains unknown. The host
+   retained private `/tmp/scalper-web-install.QzSZwt/installer.log` and
+   `screen.xwd`. This is an
    unverified lab image, not a production candidate. Production was
    checked stopped before the tests. Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
