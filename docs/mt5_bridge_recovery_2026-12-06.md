@@ -240,8 +240,15 @@ it did not prune Docker or remove them. Following the user-requested Gold-style
 host setup, the user installed WineHQ stable and the Xvfb, x11vnc and xauth
 packages on `scalping`; output reported `wine-11.0` and executable paths for
 all three GUI tools. This added the WineHQ apt source and i386 architecture to
-that host; no logged-in terminal or prices were verified by the installation.
-Never remove the production `mt5` container, its image or writable state. Do not copy production credentials or `.env` into a
+that host. The user then ran a manual GUI setup with a separate unprivileged
+`scalper-mt5` user, Wine prefix and Xauthority; it verified the previously
+downloaded installer hash, created a private VNC password, reported VNC ready
+on host loopback port 15900 and attempted to launch the installer. The
+password, Wine prefix and GUI logs must remain private. VNC access requires an
+SSH tunnel; no GUI, successful installation, logged-in terminal or prices have
+yet been confirmed. This native-host setup is not a container sandbox, and
+outbound access is not restricted. Never remove the production `mt5`
+container, its image or writable state. Do not copy production credentials or `.env` into a
 lab or place them in chat. Any network-enabled candidate must be separately
 reviewed for outbound access and saved account data; a GUI terminal or RPyC
 bridge is order-capable, so lack of order calls and investor credentials (if
