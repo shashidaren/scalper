@@ -44,11 +44,48 @@ Existing `/btc` and `/btc/consensus` still use separate public-market candles
 (Yahoo first, then other sources), and `/gold` still uses its prior RPyC bridge.
 The preview is not a substitution or a completed cutover. Historical XM clock
 rules and DST, data freshness, data semantics, and the BTC consensus's
-assumptions must be established before switching those views. No bots, source
+assumptions must be established before switching those views. In particular,
+`BTCUSD` is an XM CFD, whereas the current consensus labels its input public
+`BTC-USD` spot candles and describes exchange volume; native XM H4/D1 bars
+also follow broker-day boundaries rather than UTC-aligned aggregations. Do not
+relabel the CFD as spot or treat its tick volume as exchange volume. No bots, source
 configuration, services or order logic have been switched. `deploy.sh` and
 `tools/autosync.sh` classify the shared reader as a dashboard input but not an
-engine input. This BTC history change has not been deployed or tested on the
-host.
+engine input. PR #85 was merged and deployed. The user ran the separate
+history publisher on `scalping` and reported that `/api/xm/btc/candles?tf=5m`
+returned `available: true`, source `XM MT5`, 300 bars, and latest broker-clock
+label `2026-12-07 00:35`. At 2026-12-06 22:41:25 UTC the user reported 300
+bars each for 5m, 15m, 1h, 4h and 1d, with no API errors, and BTCUSD quote
+status `recently changed`. This validates snapshot/API availability, not
+candle freshness, historical UTC conversion or readiness for the existing
+consensus. The publishers remain manual and temporary.
+
+### Gold-repository clock evidence (read-only comparison)
+
+The public `shashidaren/gold-trading-bot` repository, pinned at commit
+`f01a084321eca9a96f550bf655cbad680602f591`, includes the offset estimates
+published by its Gold quote collector in `xm_data/quotes-YYYY-MM-DD.csv`.
+Filtering rows with nonempty `srv_offset_s` and without `STALE`, `NOOFFSET`,
+`NOQUOTE` or `BADQUOTE` in `flags` yields:
+
+| UTC file date | Valid rows | Estimated offsets in seconds |
+|---|---:|---:|
+| 2026-10-23 | 2520 | 10800 |
+| 2026-10-26 | 2760 | 7200 |
+| 2026-10-30 | 2518 | 7200 |
+| 2026-11-02 | 2761 | 7200 |
+| 2026-12-04 | 2567 | 7200 |
+
+Each file and its `ts_utc`, `srv_offset_s` and `flags` columns is available via
+`gh api 'repos/shashidaren/gold-trading-bot/contents/xm_data/quotes-YYYY-MM-DD.csv?ref=f01a084321eca9a96f550bf655cbad680602f591'`
+(base64-decode `content`). This is evidence of the **other Gold collector's
+estimated offset** shifting between Friday 23 and Monday 26 October 2026,
+consistent with the European autumn schedule for that observation, not proof
+of the exact switch instant, earlier years or this BTC terminal's specific
+server/account. The quote collector estimates offsets from observed ticks; it
+is not an independent authoritative broker timezone API. The local BTC check
+above observed roughly +02:00 in December. The two contexts must not be
+assumed identical without verification.
 
 ## Manual trial on scalping (after this source is available on the host)
 
