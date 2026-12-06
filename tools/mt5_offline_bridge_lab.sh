@@ -189,28 +189,34 @@ sleep 20
 client_script=$(cat <<'PY'
 import rpyc, sys
 print('Client RPyC:', rpyc.__version__, flush=True)
+stage = 'basic_connect'
 try:
     basic = rpyc.connect('127.0.0.1', 18812, config={'sync_request_timeout': 5})
+    stage = 'basic_ping'
     basic.ping(timeout=5)
     print('BASIC_PING: OK', flush=True)
     basic.close()
-    # RPyC 6.0.2 classic.connect has no config argument; this uses the
-    # same SlaveService with an explicitly bounded synchronous timeout.
-    from rpyc.core.service import SlaveService
-    conn = rpyc.connect('127.0.0.1', 18812, service=SlaveService,
+    # RPyC 6.0.2's classic module aliases ClassicService as SlaveService;
+    # core.service.SlaveService alone does not install conn.modules.
+    from rpyc.core.service import ClassicService
+    stage = 'classic_connect'
+    conn = rpyc.connect('127.0.0.1', 18812, service=ClassicService,
                         config={'sync_request_timeout': 15})
     print('CLASSIC_SERVICE_CONNECT: OK', flush=True)
+    stage = 'mt5_module'
     mt5 = conn.modules.MetaTrader5
     print('MT5_MODULE: imported', flush=True)
+    stage = 'mt5_initialize'
     ok = bool(mt5.initialize(r'C:\MT5\terminal64.exe', timeout=10000, portable=True))
     print('MT5_INITIALIZE:', 'OK' if ok else 'FAILED', flush=True)
     if not ok:
         error = mt5.last_error()
         print('MT5_ERROR_CODE:', error[0] if error else 'unknown', flush=True)
         sys.exit(1)
+    stage = 'mt5_version'
     print('MT5_VERSION:', mt5.version(), flush=True)
 except Exception as exc:
-    print('BRIDGE_TEST_ERROR:', type(exc).__name__, flush=True)
+    print('BRIDGE_TEST_ERROR:', stage, type(exc).__name__, flush=True)
     sys.exit(1)
 PY
 )

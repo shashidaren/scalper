@@ -118,9 +118,8 @@ second user-run offline, read-only probe of `scalper-bridge-test:1796578651-2852
 (image ID prefix `cdd709b09ec0`) found Python with RPyC 6.0.2 and successfully
 imported `SlaveService`; image volumes and environment-name checks passed.
 This image is a client candidate only, not a replacement terminal. Neither
-probe says anything about Windows bridge or terminal compatibility, and the
-integration helper itself has not reached container creation on Docker. A
-user-run attempt on `scalping` stopped safely in preflight: both bot units were
+probe says anything about Windows bridge or terminal compatibility. The first
+integration attempt on `scalping` stopped safely in preflight: both bot units were
 reported failed and the production and two source containers passed the
 stopped checks; available RAM was 5,977 MiB, swap used 36 MiB, and Docker
 storage free 3,654 MiB, below the helper's 4 GiB minimum. It stopped before
@@ -134,9 +133,22 @@ layers (`docker ps -a --size`, Docker's displayed decimal units). The aggregate
 build cache was 1.184 GB but only 12.29 kB was reported reclaimable. The user
 confirmed Docker's root is on the container's ext4 root filesystem, then
 increased its Proxmox allocation. Their subsequent `df -h` displayed a 34G
-filesystem with 7.4G available. This is sufficient to retry preflight but is
-not a guarantee of test success or remaining headroom. Preserve `mt5`, both
-source labs, the other recorded lab state and private logs. On this checkout the
+filesystem with 7.4G available. A subsequent user-run helper checked the
+executable hashes and offline lab/client restrictions, launched the lab, and
+reported basic RPyC ping OK. The client printed `CLASSIC_SERVICE_CONNECT: OK`
+then `AttributeError` before importing MetaTrader5; it did not initialize MT5.
+Its saved server log and stopped containers `scalper-bridge-lab-iVL1Xz` and
+`scalper-bridge-client-iVL1Xz` remain private. This is a diagnostic harness
+error: the client selected `rpyc.core.service.SlaveService`, which does not
+install `conn.modules`; in RPyC 6.0.2 `rpyc.classic` aliases the distinct
+`ClassicService` under that name. The apparent classic connect marker did not
+prove the module handshake. The helper now uses `ClassicService`, labels the
+failing step without exposing exception text, and has a fake-client regression
+test. A local loopback RPyC 6.0.2 test with a fake MetaTrader5 module reached
+initialization; this tests the harness, not Wine, the copied Windows bridge or
+the real terminal. The corrected helper has not yet been tested on Docker.
+Preserve `mt5`, both source labs, the other recorded lab state and private
+logs. On this checkout the
 full smoke gate initially reported a Gold-route failure; that suite passed
 individually and a full rerun passed all 38 checks, without changing tests.
 Plan validation passed. No production cutover has been authorized by the

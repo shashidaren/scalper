@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -63,6 +64,49 @@ class OfflineLabTest(unittest.TestCase):
         self.assertEqual(len(snippets), 5)
         for snippet in snippets:
             ast.parse(snippet)
+
+    def test_client_reaches_initialize_with_classic_service(self):
+        """Execute the embedded client against a fake RPyC API, without sockets."""
+        package = Path(self.tmp.name) / "rpyc"
+        (package / "core").mkdir(parents=True)
+        (package / "core" / "__init__.py").write_text("")
+        (package / "core" / "service.py").write_text(
+            "class ClassicService: pass\nclass SlaveService: pass\n")
+        (package / "__init__.py").write_text(r'''
+from .core.service import ClassicService
+__version__ = "fake"
+class MT5:
+    def initialize(self, path, **kwargs):
+        assert path == r'C:\MT5\terminal64.exe'
+        assert kwargs == {'timeout': 10000, 'portable': True}
+        return True
+    def version(self):
+        return (1, 2, 3)
+class Modules:
+    MetaTrader5 = MT5()
+class Conn:
+    def __init__(self, service):
+        if service is ClassicService:
+            self.modules = Modules()
+    def ping(self, timeout):
+        assert timeout == 5
+    def close(self):
+        pass
+def connect(host, port, service=None, config=None):
+    assert (host, port) == ('127.0.0.1', 18812)
+    assert service is None or service is ClassicService
+    assert config == {'sync_request_timeout': 5 if service is None else 15}
+    return Conn(service)
+''')
+        snippets = re.findall(r"<<'PY'\n(.*?)\nPY", SCRIPT.read_text(), re.S)
+        client = snippets[-1]
+        result = subprocess.run([sys.executable, "-B", "-c", client], text=True,
+                                capture_output=True, timeout=10,
+                                env=dict(self.env, PYTHONPATH=self.tmp.name))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for marker in ("BASIC_PING: OK", "CLASSIC_SERVICE_CONNECT: OK",
+                       "MT5_MODULE: imported", "MT5_INITIALIZE: OK", "MT5_VERSION:"):
+            self.assertIn(marker, result.stdout)
 
     def test_usage_and_invalid_hash_do_not_call_docker(self):
         self.assertEqual(self.run_script().returncode, 2)
