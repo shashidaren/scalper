@@ -236,8 +236,12 @@ afterward. The isolated MT5 installation was removed with the lab containers,
 so a fresh terminal must be installed again. The user reported `scalping` runs
 Debian 12 (bookworm) and `wine`, `Xvfb`, and `x11vnc` were not installed on the
 host. The cleanup checked the production container and image IDs before removal;
-it did not prune Docker or remove them. Never remove the production `mt5`
-container, its image or writable state. Do not copy production credentials or `.env` into a
+it did not prune Docker or remove them. Following the user-requested Gold-style
+host setup, the user installed WineHQ stable and the Xvfb, x11vnc and xauth
+packages on `scalping`; output reported `wine-11.0` and executable paths for
+all three GUI tools. This added the WineHQ apt source and i386 architecture to
+that host; no logged-in terminal or prices were verified by the installation.
+Never remove the production `mt5` container, its image or writable state. Do not copy production credentials or `.env` into a
 lab or place them in chat. Any network-enabled candidate must be separately
 reviewed for outbound access and saved account data; a GUI terminal or RPyC
 bridge is order-capable, so lack of order calls and investor credentials (if
