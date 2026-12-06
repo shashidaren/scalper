@@ -180,11 +180,14 @@ this is not a tested upgrade instruction.
    This is evidence an MT5-class window existed at inspection time, and means
    the process-name count cannot be treated as proof the terminal was absent.
    The user-supplied terminal log contained no explicit error. The saved
-   screenshot at `/tmp/scalper-debian-offline.l1N3cF/screen.xwd` has not yet
-   been examined; visible content, terminal health, broker login and current
-   prices remain unverified. The user requested inspecting the logs and
-   comparing the working separate `metatrade` setup; comparisons there must
-   remain read-only and must not disturb that host.
+   screenshot at `/tmp/scalper-debian-offline.l1N3cF/screen.xwd` was then
+   supplied by the user: it visibly shows the MT5 terminal with an open-account
+   wizard, and no debugger dialog in that capture. This establishes that the
+   new installation rendered an MT5 UI offline, not continued stability, broker
+   login, current prices, bridge compatibility, or safe production recovery.
+   The screenshot chart values are not evidence of live prices. The user
+   requested inspecting the logs and comparing the working separate `metatrade`
+   setup; comparisons there must remain read-only and must not disturb that host.
    Subsequent user-supplied host checks showed production `mt5` exited, both bot services
    `failed` (not running), 17 GiB free on Docker storage, 5.8 GiB available
    memory and negligible swap use. A corrected user-run inspection confirms
