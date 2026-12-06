@@ -122,7 +122,16 @@ this is not a tested upgrade instruction.
 ## Staged recovery
 
 1. **Design an isolated full test, not yet executed.** The user authorized a
-   new Wine installation while explicitly ruling out going live. Subsequent
+   new Wine installation while explicitly ruling out live trading and wants
+   MT5 broker price updates for both Bitcoin and Gold rather than reliance on
+   Yahoo. The trading engines already use MT5, and the Gold dashboard route
+   uses its read-only MT5 adapter; the BTC reference view and consensus currently
+   use separate public BTC-USD feeds, so routing those views to broker candles
+   requires separate implementation and verification. Broker prices and public
+   spot prices are not interchangeable. Keep bots stopped during recovery and
+   do not treat a connected account or terminal as inherently read-only; the
+   initial lab stays offline and later connectivity must prohibit orders.
+   Subsequent
    user-supplied host checks showed production `mt5` exited, both bot services
    `failed` (not running), 17 GiB free on Docker storage, 5.8 GiB available
    memory and negligible swap use. A corrected user-run inspection confirms
