@@ -70,9 +70,12 @@ Invalid handle`. The test launched the bridge with stdout/stderr redirected
 to a file; Wine/Python invalid-handle failures under redirection are reported
 upstream (https://forum.winehq.org/viewtopic.php?t=33992). This makes the
 harness itself a plausible cause of the lab bridge failure, not proof that the
-older image is broken. A PTY/no-file-redirection comparison could distinguish
-this, but has not yet been executed. Nothing here establishes that production
-is recoverable or that a rollback is safe.
+older image is broken. A subsequent PTY/no-file-redirection retry reused the
+stopped lab container; its display check failed (`Failed creating new xdo
+instance`), so it stopped before launching or checking the PTY bridge. The
+cause of the failed display is not established; inspect the saved Xvfb log
+rather than assuming stale display state. Nothing here establishes that
+production is recoverable or that a rollback is safe.
 
 The dialog is consistent with a *possible* Wine/MT5 compatibility issue, not
 proof. One [user report](https://www.mql5.com/en/blogs/post/782401) describes
