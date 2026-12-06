@@ -22,7 +22,16 @@ the cause was not established. Following a user-initiated reboot around
 17:42 UTC, available memory was 2.3 GiB with no swap in use, but both bots
 again logged `result expired` at 17:43:45 and timed out at 17:44:09. At
 17:44:29 both were retrying. No successful post-incident MT5, bridge, or
-engine verification has been observed.
+engine verification has been observed. The user later reported that the active
+`/opt/wineprefix/drive_c/MT5/terminal64.exe` had mtime `2026-12-06 15:32:59
+UTC` and size 125,286,088 bytes; a distinct `liveupdate/terminal64.exe` had
+mtime `2026-10-05 05:36:35 UTC` and size 121,825,224 bytes. The published
+16:00:03 heartbeat recorded Gold's engine status age as 27.6 minutes (about
+15:32 UTC), so the active executable's mtime and Gold's last status fall in the
+same minute. File mtime alone does not establish an update, prove causation, or
+explain BTC's earlier stale status (771.6 minutes at 16:00). Do not replace the
+executable with the older `liveupdate` file: its integrity, compatibility and
+relationship to the installation are unverified.
 
 The dialog is consistent with a *possible* Wine/MT5 compatibility issue, not
 proof. One [user report](https://www.mql5.com/en/blogs/post/782401) describes
