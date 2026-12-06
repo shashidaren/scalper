@@ -179,9 +179,14 @@ this is not a tested upgrade instruction.
    Wine 11 users report `wineboot` returning before the background wineserver
    flushes registry files, and use a bounded `wineserver -w` before checking
    (https://github.com/panxuc/uur/pull/23). This is a plausible explanation,
-   not a verified result on this host. The host saved
-   `/tmp/scalper-gnutls-offline.JQ3f9z/installer.log` and `screen.xwd` privately.
-   This is an unverified lab image, not a production candidate. Production was
+   subsequently confirmed as a timing issue in a fresh offline, resource-limited
+   user-run test `scalper-wine-wait-1796584170-23112`: `wineboot -u` and the
+   bounded `wineserver -w` both returned 0, after which `system.reg` was present.
+   The installer was then invoked but exited 1, with no terminal executable at
+   the requested path and no OOM kill. The installer failure is not yet
+   diagnosed; the host saved `/tmp/scalper-wine-wait.yzpTAE/installer.log` and
+   `screen.xwd` privately. This is an unverified lab image, not a production
+   candidate. Production was
    checked stopped before the tests. Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
    install packages or run an unverified script in the existing container.
