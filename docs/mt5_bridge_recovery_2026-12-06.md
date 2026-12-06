@@ -254,8 +254,15 @@ user-run Wine Python check initialized MT5 and reported `terminal.connected`
 true, but `symbol_info_tick` returned `(-4, 'Terminal: Not found')` for both
 `GOLD` and `BTCUSD`. The GUI observations do not resolve whether the API
 attached to the intended terminal/account or whether these symbols need
-selection or have other names; no fresh API ticks have been verified. This
-native-host setup is not a container sandbox,
+selection or have other names. The user then added the symbols in the GUI,
+and a repeated Wine Python check at `2026-12-06T21:54:38.697110Z` returned
+connected=true and ticks for both: GOLD bid/ask 3794.33/3794.86, timestamp
+`2026-12-04T23:57:59Z`, age +165399.7 s; BTCUSD 46584.35/46624.35,
+timestamp `2026-12-06T23:54:36Z`, age -7197.3 s relative to the Wine Python
+clock. The BTC timestamp is almost two hours in the future and must not be
+assumed fresh or corrected by guesswork; investigate clock and time semantics.
+The old GOLD tick could reflect market closure but that has not been verified.
+Account identity remains unverified. This native-host setup is not a container sandbox,
 and outbound access is not restricted. Never remove the production `mt5`
 container, its image or writable state. Do not copy production credentials or `.env` into a
 lab or place them in chat. Any network-enabled candidate must be separately
@@ -263,10 +270,10 @@ reviewed for outbound access and saved account data; a GUI terminal or RPyC
 bridge is order-capable, so lack of order calls and investor credentials (if
 supported by the broker) are safeguards, not proof of a security boundary.
 Verify the terminal connection and GOLD/BTC quote timestamps using only
-read-only calls before proposing any production cutover. A Wine Python API
-reported a connected terminal but could not find either requested symbol;
-GUI quote updates remain a user-reported observation, and no cutover has been
-performed.
+read-only calls before proposing any production cutover. A later Wine Python
+API call found both symbols, but GOLD's timestamp was from Friday and BTCUSD's
+was almost two hours ahead of the reported clock. No freshness or cutover has
+been demonstrated.
 
 ## Staged recovery
 
