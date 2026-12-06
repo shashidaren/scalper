@@ -75,19 +75,12 @@ this is not a tested upgrade instruction.
    A third offline probe used a clean Wine 11.21 image with gnutls and an
    isolated copy of `mt5server.exe`: `wineboot -u` failed or timed out, the
    bridge produced no logged output and an RPyC client got connection refused.
-   The test did not reach a functioning bridge and cannot diagnose production;
-   inspect its saved Wine startup logs before considering another test. After
-   the 17:42 host reboot those stopped-container logs should still be available
-   unless the lab container was removed. On `scalping`, read them without
-   restarting or modifying the test or production container:
-
-   ```sh
-   docker cp scalper-bridge-test.4hF1Zb:/tmp/wineboot.log - | tar -xO | tail -n 80
-   docker cp scalper-bridge-test.4hF1Zb:/tmp/xvfb.log - | tar -xO | tail -n 30
-   ```
-
-   If unavailable, report that rather than recreate the lab blindly. A lab
-   startup failure is not proof of the cause of the production debugger dialog.
+   The test did not reach a functioning bridge and cannot diagnose production.
+   The user subsequently read the stopped container's `wineboot.log` and
+   `xvfb.log` after the host reboot: Wine reported a `loader_section` critical
+   section wait and `winebth` setup failures before termination; Xvfb reported
+   explicitly non-fatal xkb warnings. These are observations about the isolated
+   test only, not proof of the cause of the production debugger dialog.
 2. **Prove the candidate in isolation.** Require successful Wine and terminal
    startup without the dialog, a responsive bounded RPyC ping and classic
    handshake, and successful MT5 initialization. Initial no-network startup
