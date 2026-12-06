@@ -125,9 +125,11 @@ this is not a tested upgrade instruction.
    new Wine installation while explicitly ruling out going live. Subsequent
    user-supplied host checks showed production `mt5` exited, both bot services
    `failed` (not running), 17 GiB free on Docker storage, 5.8 GiB available
-   memory and negligible swap use. An image-inspection template failed because
-   the `Volumes` key was absent; its `Image not found` text did not establish
-   whether either image exists. Build a separate, versioned candidate with a
+   memory and negligible swap use. A corrected user-run inspection confirms
+   both the patched image (`sha256:8a951c9c1e39ac2ee537e495f4b5820fcc5d5cdd44e2eb6e298a5379a655f54e`)
+   and the earlier Wine test image (`sha256:3d097a6415682cc78089c7dc8802a6f7fc1feb3c50cb4820339d72f3d9569694`)
+   exist for linux/amd64 and declare no volumes; this corrects the preceding
+   inspection-template failure. Build a separate, versioned candidate with a
    newer Wine and a clean, separate Wine prefix, no copied
    account data, no bot services, and no production ports or volumes. Keep it
    off broker networks for the initial terminal/bridge startup tests. Do not
