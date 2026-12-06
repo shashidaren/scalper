@@ -131,7 +131,13 @@ this is not a tested upgrade instruction.
    exist for linux/amd64 and declare no volumes; this corrects the preceding
    inspection-template failure. Build a separate, versioned candidate with a
    newer Wine and a clean, separate Wine prefix, no copied
-   account data, no bot services, and no production ports or volumes. Keep it
+   account data, no bot services, and no production ports or volumes. The user
+   downloaded the upstream Dockerfile's MT5 installer URL over HTTPS to a private
+   directory: 23,501,768 bytes, SHA-256
+   `0c915da849b27ac09d7900a6a07239eae492b1b5e247ea37cf8a634aaa01e10e`;
+   an MZ header was present. The hash identifies the file, but is not an
+   independently authenticated checksum, and the installer has not been run.
+   Keep the initial test
    off broker networks for the initial terminal/bridge startup tests. Do not
    install packages or run an unverified script in the existing container.
    Alpine edge and a change in base OS can affect library and server binary
