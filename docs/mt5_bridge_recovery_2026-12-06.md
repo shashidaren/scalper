@@ -131,8 +131,11 @@ layers and described all of it as reclaimable; that is not evidence that its
 contents are disposable. The retained Debian offline source showed 2.12 GB,
 the Debian installer lab 2.42 GB and the Debian build lab 2.7 GB of writable
 layers (`docker ps -a --size`, Docker's displayed decimal units). The aggregate
-build cache was 1.184 GB but only 12.29 kB was reported reclaimable. Prefer
-increasing the filesystem backing Docker over pruning; preserve `mt5`, both
+build cache was 1.184 GB but only 12.29 kB was reported reclaimable. The user
+confirmed Docker's root is on the container's ext4 root filesystem, then
+increased its Proxmox allocation. Their subsequent `df -h` displayed a 34G
+filesystem with 7.4G available. This is sufficient to retry preflight but is
+not a guarantee of test success or remaining headroom. Preserve `mt5`, both
 source labs, the other recorded lab state and private logs. On this checkout the
 full smoke gate initially reported a Gold-route failure; that suite passed
 individually and a full rerun passed all 38 checks, without changing tests.
