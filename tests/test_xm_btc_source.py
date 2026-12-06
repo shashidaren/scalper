@@ -259,6 +259,25 @@ class ConsensusTests(unittest.TestCase):
         unknown = dict(view, source_mode="yahoo")
         self.assertFalse(btc_consensus.build(unknown, now=NOW)["available"])
 
+    def test_failed_closed_surface_names_the_cfd_not_the_spot_pair(self):
+        # A missing/stale snapshot must read as "waiting for XM BTCUSD", never as
+        # "waiting for BTC-USD candles": the XM page never reads spot candles.
+        view = {"symbol": "BTCUSD", "source_mode": btc_consensus.SOURCE_XM,
+                "display_symbol": "Bitcoin (XM CFD)", "available": False,
+                "bars_by_tf": None, "rows": [], "failed": []}
+        consensus = btc_consensus.build(view, now=NOW)
+        self.assertFalse(consensus["available"])
+        setup = consensus["trade_setup"]
+        for text in (setup["headline"], setup["patience_note"],
+                     setup["validity"]["summary"],
+                     setup["validity"]["invalidation_rules"][3]):
+            self.assertIn("XM BTCUSD (CFD)", text)
+            self.assertNotIn("BTC-USD", text)
+        public = btc_consensus.build(
+            {"symbol": btc_consensus.PUBLIC_SYMBOL, "source_mode": btc_consensus.SOURCE_PUBLIC,
+             "available": False, "bars_by_tf": None, "rows": [], "failed": []}, now=NOW)
+        self.assertIn("closed 15m BTC-USD", public["trade_setup"]["headline"])
+
     def test_public_consensus_payload_is_unchanged(self):
         payload = btc_consensus.from_bars(
             {tf: [{"time": (NOW - timedelta(minutes=15 * i)).strftime("%Y-%m-%d %H:%M"),

@@ -1108,9 +1108,14 @@ def _build_side_plan(*, side: str, closed_15m: list[dict], ema20: float,
 
 def unavailable_trade_setup(symbol: str, *, reason: str, now: datetime | None = None,
                             source_mode: str = SOURCE_PUBLIC) -> dict:
-    """Fail-closed setup card when closed 15m BTC-USD candles are unavailable or stale."""
+    """Fail-closed setup card when closed 15m candles of the chosen source are unavailable.
+
+    The wording names the instrument the caller asked for: an XM page must never
+    tell the trader it is waiting for BTC-USD (spot) candles it never reads.
+    """
     current = _utc_now(now)
     market = _market_gate(current)
+    feed = _feed_name(symbol, source_mode)
     return {
         "available": False,
         "symbol": symbol,
@@ -1120,10 +1125,10 @@ def unavailable_trade_setup(symbol: str, *, reason: str, now: datetime | None = 
         "actionable": False,
         "can_wait": True,
         "side": None,
-        "headline": "Stand aside — waiting for verified closed 15m BTC-USD candles",
+        "headline": f"Stand aside — waiting for verified closed 15m {feed} candles",
         "wait_reason": reason,
         "patience_note": (
-            "We wait until we get good conditions: verified closed BTC-USD candles, "
+            f"We wait until we get good conditions: verified closed {feed} candles, "
             "aligned 15m + 1h/4h consensus, and a clean 15m EMA(20) pullback entry. "
             "Bitcoin trades 24/7 — there is always another candle."
         ),
@@ -1144,13 +1149,13 @@ def unavailable_trade_setup(symbol: str, *, reason: str, now: datetime | None = 
             "next_close_reeval_at": None,
             "next_close_in_seconds": None,
             "expired": True,
-            "summary": "No active setup clock — waiting for fresh closed 15m BTC-USD candles.",
+            "summary": f"No active setup clock — waiting for fresh closed 15m {feed} candles.",
             "invalidation_rules": [
                 f"Setup expires automatically after {SETUP_VALID_BARS} closed 15m candles "
                 f"({SETUP_VALID_BARS * BAR_SECONDS[PRIMARY_TF] // 60} minutes) from the anchor 15m close.",
                 "Invalidated immediately if a closed 15m candle breaches Stop Loss or 1h/4h flips into CONFLICT.",
                 "No weekend cutoff: Bitcoin trades through the weekend; the thin-book label is caution only.",
-                "Invalidated if the BTC-USD feed goes stale or the 5m fast-timing check fails.",
+                f"Invalidated if the {feed} feed goes stale or the 5m fast-timing check fails.",
             ],
         },
         "market": market,
@@ -1158,6 +1163,15 @@ def unavailable_trade_setup(symbol: str, *, reason: str, now: datetime | None = 
         "disclaimer": SETUP_DISCLAIMER,
         **_source_stamp(symbol, source_mode),
     }
+
+
+def _feed_name(symbol: str, source_mode: str) -> str:
+    """The instrument named in setup prose: `BTC-USD` (public) or `XM BTCUSD (CFD)`.
+
+    The public wording must stay byte-identical to what the page has always
+    said; only the XM path swaps in the broker's own instrument.
+    """
+    return f"XM {symbol} (CFD)" if source_mode == SOURCE_XM else symbol
 
 
 def _source_stamp(symbol: str, source_mode: str) -> dict:
@@ -1180,7 +1194,8 @@ def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
         reason = (row_primary.get("reason")
                   or f"Needs ≥ {FAMILY_MIN_CLOSED_BARS['trend']} definitely closed 15m candles "
                      "to anchor EMA(20/50), ATR(14) and 10-bar swing structure.")
-        return unavailable_trade_setup(symbol, reason=reason, now=current)
+        return unavailable_trade_setup(symbol, reason=reason, now=current,
+                                       source_mode=source_mode)
 
     closes_15m = _closes(closed_15m)
     ema20_all = _indicators.ema_series(closes_15m, _core.EMA_FAST)
@@ -1195,7 +1210,7 @@ def build_trade_setup(by_tf: dict, cross: dict, closed_by_tf: dict, *,
         return unavailable_trade_setup(
             symbol,
             reason="15m EMA(20/50) or ATR(14) is zero/undefined on closed candles — cannot compute valid SL/TP.",
-            now=current,
+            now=current, source_mode=source_mode,
         )
 
     # Validity clock anchored to the newest definitely closed 15m candle.

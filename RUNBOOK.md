@@ -279,7 +279,7 @@ python3 tests/test_gold_consensus_route.py  # /gold/consensus routes + mocked re
 python3 tests/test_telegram_notify.py        # Telegram setup notifier: .env parsing, cards, fake Bot API, dedup rules; stdlib, no network
 python3 tests/test_btc_consensus_telegram.py # Bitcoin setup notifier: 15m/90-min rules, own state file; stdlib, no network
 python3 tests/test_xm_clock_evidence.py      # broker-clock evidence: bounded runs, unobserved band, trim, live edge; stdlib
-python3 tests/test_xm_btc_source.py          # BTC_CLOCK_SOURCE=xm end to end (reader → view → consensus → card); stdlib
+python3 tests/test_xm_btc_source.py          # BTC_CLOCK_SOURCE=xm end to end (reader → view → consensus → card, incl. mid-bar live edge); stdlib
 python3 tests/test_btc_source_route.py       # xm vs public at route level, no cross-fallback; needs fastapi
 python3 tests/test_engine_health_telegram.py # Gold/BTC stale/recovery alerts, fake sender; stdlib, no network
 python3 tests/test_paper_guards.py
@@ -590,7 +590,10 @@ cd /root/scalper
 # 1. Probe the broker snapshot (publishers running in their own shells first).
 mt5env/bin/python tools/xm_btc_probe.py --now --convert   --server "XMGlobal-MT5 17" --json /tmp/xm-probe.json
 #    → one line per timeframe: newest broker label → UTC, age, forming?, and
-#      "converted <first>..<last>".  Exit 2 = snapshot/evidence unusable.
+#      "converted <first>..<last>".
+#      Exit 0 = every timeframe current; exit 1 = a stale/missing timeframe (read
+#      the PROBLEMS lines first — that is the normal message when a publisher is
+#      not running); exit 2 = the clock evidence or claims were refused.
 
 # 2. Record which server this terminal is (one time; mode 0600, no credential).
 mt5env/bin/python tools/xm_btc_probe.py --write-clock   --server "XMGlobal-MT5 17" --observed-from 2026-12-06T16:00:00Z

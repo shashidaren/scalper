@@ -750,13 +750,30 @@ class ServerTimeOffsetTests(unittest.TestCase):
                 patch("rpyc.utils.factory.connect", return_value=_FakeRPCConnection(module)):
             with TestClient(dashboard.app) as client:
                 api = client.get("/api/gold?tf=5m&refresh=1").json()
+                after = datetime.now(timezone.utc)
                 page = client.get("/gold?tf=5m&refresh=1")
         self.assertTrue(api["available"], api.get("error"))
         minute = api["minute"]
         self.assertTrue(minute["available"], minute.get("error"))
         self.assertTrue(minute["feed_ok"], minute["feed_error"])
         self.assertFalse(minute["stale"])
-        self.assertTrue(minute["incomplete"]["1m"]["flag"])
+        # The route compares the tape with the real clock, so the forming flag
+        # flips once this minute's bucket is final (end - 5 s grace). Pin the
+        # rule around the request's own time window: a run in the last seconds
+        # of a minute must not go red. (Whether the taper itself is flagged then
+        # depends on the exact second the fetch lands in, not on this rule.)
+        final = (datetime.strptime(minute["last_bar_time"], "%Y-%m-%d %H:%M")
+                 .replace(tzinfo=timezone.utc) + timedelta(minutes=1))
+        closed_at = final - timedelta(seconds=gold_view.INCOMPLETE_GRACE_SECONDS)
+        flag = minute["incomplete"]["1m"]["flag"]
+        if after < closed_at:                 # still forming for the whole window
+            self.assertTrue(flag)
+        elif before >= closed_at:             # already final for the whole window
+            self.assertFalse(flag)
+        if flag:                              # a flagged bar is always the newest
+            self.assertEqual(minute["incomplete"]["1m"]["bucket_end"],
+                             final.strftime("%Y-%m-%d %H:%M"))
+        self.assertTrue(before <= final <= after + timedelta(minutes=1))
         last = datetime.strptime(minute["last_bar_time"], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
         self.assertTrue(before <= last <= datetime.now(timezone.utc), minute["last_bar_time"])
         self.assertEqual(api["server_offset_seconds"], 7200)

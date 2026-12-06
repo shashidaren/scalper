@@ -110,7 +110,7 @@ kept — the exact numbers depend on the snapshot time.
 
 | File | Change |
 |---|---|
-| `tools/xm_clock_evidence.py` | New: `record` / `explain` / `intervals`, bounded runs, rule-transition guard, explicit trim, one-bar live edge, 22-check self-test |
+| `tools/xm_clock_evidence.py` | New: `record` / `explain` / `intervals`, bounded runs, rule-transition guard, explicit trim, live-edge growth to the end of the bar containing *now*, 22-check self-test |
 | `docs/xm_clock_evidence_2026-12-06.json` | New: the reduced offset record above |
 | `xm_quotes.py` | New `read_btc_history_utc()` (UTC + freshness + trim), operator claims file, allow-listed dashboard switch file loader; `read_btc_history()` unchanged |
 | `btc_view.py` | `build()` split into fetch + `assemble()`; new `build_xm()` and `clock_source()`; broker payload labels (CFD, tick count, broker day boundary) |
@@ -118,6 +118,8 @@ kept — the exact numbers depend on the snapshot time.
 | `telegram_notify.py` | CFD card title and disclaimer; a stand-down quotes the earlier card's own source; STALKING card gains the disclaimer line |
 | `dashboard.py` | One-time source switch for `/btc` and `/btc/consensus`; `/api/xm/btc/candles?utc=1` |
 | `templates/btc_price.html`, `templates/btc_consensus.html` | Symbol/source labels driven by the payload, no hard-coded "public BTC-USD" |
+| `btc_consensus.py`, `templates/_btc_consensus_alerts.js.html`, `tools/check_btc_consensus_alerts.js` | The fail-closed setup card and the 3-beep alert JS name the instrument the payload actually carries (`XM BTCUSD (CFD)` under `xm`); the public wording is unchanged |
+| `tests/test_gold_route.py` | Fixed a wall-clock flake (not a regression): the 1m "forming" flag was asserted at one instant, which is false in the last seconds of a minute; reproduced on base `e736d78` and now pinned as a rule around the request window |
 | `services/scalper-xm-clock.env.example` | New: hand-installed dashboard switches (no unit edited) |
 | `tools/xm_btc_probe.py` | New: read-only host freshness/clock probe, `--write-clock` |
 | `deploy.sh`, `tools/autosync.sh`, `tests/test_deploy_services.sh`, `tools/smoke_test.py` | `services/*.env` pinned inert; three new suites in the gate |
@@ -125,13 +127,14 @@ kept — the exact numbers depend on the snapshot time.
 ## 5. Verification run here (sandbox, no box, no network to XM)
 
 * `tools/xm_clock_evidence.py --self-test` 22/22.
-* `tests/test_xm_clock_evidence.py` 17 tests OK.
-* `tests/test_xm_btc_source.py` 18 tests OK (1 skip without fastapi).
+* `tests/test_xm_clock_evidence.py` 18 tests OK.
+* `tests/test_xm_btc_source.py` 20 tests OK (1 skip without fastapi).
 * `tests/test_btc_source_route.py` 4 tests OK with fastapi/httpx.
 * `tests/test_btc_view.py` 67/67, `tests/test_btc_consensus.py` 75/75,
   `tests/test_telegram_notify.py` 192/192,
   `tests/test_btc_consensus_telegram.py` 176/176.
-* `tests/test_deploy_services.sh` 70/70, `tests/test_autosync.sh` 133/133.
+* `tests/test_deploy_services.sh` 70/70, `tests/test_autosync.sh` 133/133,
+* `node tools/check_btc_consensus_alerts.js` passes (with the new XM case).
 * `tools/smoke_test.py` **PASSED (46 checks), nothing skipped** with the full
   dependency set installed for the run.
 * `tools/execution_plan.py --validate` OK for both plans.
@@ -148,6 +151,13 @@ kept — the exact numbers depend on the snapshot time.
    `/etc/scalper/xm-clock.env`, then restart the two dashboards only.
 5. Rollback is deleting that line and restarting the dashboards: the public path
    is the default and was never changed.
+
+Two harness flakes were seen in this sandbox and are **not** caused by this
+change: `tests/test_autosync.sh` intermittently loses a `mkdir` in its own
+`$TMP` between cases (a `systemctl stop` or a "learning report unchanged" line
+then goes missing), and `tests/test_gold_route.py`'s 1m assertion was
+wall-clock-dependent. The autosync flake reproduces on base `e736d78` (1 in ~6
+runs) and was left alone rather than papered over; the gold one was fixed here.
 
 Decision still open (recorded here, not resolved): whether the XM-sourced view
 becomes the durable feed, which depends on the publishers becoming services and
