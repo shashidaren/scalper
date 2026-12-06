@@ -146,8 +146,19 @@ this is not a tested upgrade instruction.
    WineHQ key and provisioning checkpoints and then committed the stopped
    container as `scalper-debian-wine-lab:verified-1796586714-33907`, ID
    `sha256:6e7e65b6231f1f9913c5efe216dffedea54104c466327a18873793b9719b37e1`,
-   with an inert default command. The package database is verified, but Wine,
-   terminal installation and the candidate itself have not yet been tested.
+   with an inert default command. The user subsequently tested that image in
+   a fresh, networked, resource-limited lab
+   `scalper-debian-mt5-1796586941-34049`, with no production mounts, published
+   ports or supplied credentials. Wine 11.21 staging, wineboot and the bounded
+   wineserver wait succeeded and `system.reg` was present. The installer
+   returned 1, but `terminal64.exe` appeared during 120 seconds of observation;
+   its reported SHA-256 was
+   `b647454e42cdb56fb750738f2f1497577e71cf9dd9593ac37f500048b688e67f`.
+   The bounded lab wineserver stop failed or timed out, Docker reported no OOM
+   kill, and the container is stopped. This demonstrates a file was produced,
+   not a complete or functional installation, safe shutdown, broker login, or
+   bridge recovery. Logs and screens are private under
+   `/tmp/scalper-debian-mt5.KXlvYC`; the stopped lab must be preserved.
    Subsequent user-supplied host checks showed production `mt5` exited, both bot services
    `failed` (not running), 17 GiB free on Docker storage, 5.8 GiB available
    memory and negligible swap use. A corrected user-run inspection confirms
