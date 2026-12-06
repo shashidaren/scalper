@@ -146,9 +146,24 @@ prove the module handshake. The helper now uses `ClassicService`, labels the
 failing step without exposing exception text, and has a fake-client regression
 test. A local loopback RPyC 6.0.2 test with a fake MetaTrader5 module reached
 initialization; this tests the harness, not Wine, the copied Windows bridge or
-the real terminal. The corrected helper has not yet been tested on Docker.
-Preserve `mt5`, both source labs, the other recorded lab state and private
-logs. On this checkout the
+the real terminal. The user then ran the corrected helper in fresh offline
+lab `scalper-bridge-lab-jMoNPP` with client
+`scalper-bridge-client-jMoNPP`. Host and source-hash preflights and the lab
+and client restriction checks passed, basic RPyC ping and classic connection
+succeeded, and `MetaTrader5` imported. `initialize` returned false with error
+`-10005`; the official error table describes this as an internal timeout
+(https://www.mql5.com/en/docs/python_metatrader5/mt5lasterror_py). The
+helper used a 10-second initialization timeout and a 15-second RPyC request
+timeout. This is a failed offline MT5 initialization, not proof of a broken
+broker login or a diagnosed Wine/terminal issue. Account-free offline MT5
+initialization has also been reported to time out in another setup
+(https://www.mql5.com/en/forum/519788); that anecdote does not identify this
+lab's cause or establish what account or network conditions are required.
+No credentials were supplied and no order API was called; the copied lab
+folder may contain locally created account data. The script saved its private
+server log at `/tmp/scalper-bridge-lab.jMoNPP/server.log` and attempted to
+stop both lab containers. Preserve `mt5`, both source labs, the other recorded
+lab state and private logs. On this checkout the
 full smoke gate initially reported a Gold-route failure; that suite passed
 individually and a full rerun passed all 38 checks, without changing tests.
 Plan validation passed. No production cutover has been authorized by the
