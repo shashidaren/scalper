@@ -156,6 +156,10 @@ run_case scalp_view_restarts_both_dashboards 'scalper-dashboard scalper-btc-dash
 run_case btc_view_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
   DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
   GIT_DIFF='btc_view.py'
+# The local XM snapshot reader is imported by dashboards, never by the books.
+run_case xm_quotes_restarts_both_dashboards 'scalper-dashboard scalper-btc-dashboard' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF='xm_quotes.py'
 # gold_view.py backs the /gold tab and is imported by dashboard.py: a viewer
 # change restarts both dashboards and neither book (the 2026-11-30 GC=F feed
 # fix must not bounce a running engine).

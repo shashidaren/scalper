@@ -135,18 +135,18 @@ is_inert_for() {
       case "$path" in
         btc/config.py) return 1 ;;
         btc/*) return 0 ;;
-        backtest.py|fetch_data.py|gold.py|balance.py|dashboard.py|scalp_view.py|btc_view.py|gold_view.py|gold_consensus.py|btc_consensus.py|telegram_notify.py|templates/*) return 0 ;;
+        backtest.py|fetch_data.py|gold.py|balance.py|dashboard.py|scalp_view.py|btc_view.py|gold_view.py|gold_consensus.py|btc_consensus.py|telegram_notify.py|xm_quotes.py|templates/*) return 0 ;;
       esac
       ;;
     scalper-dashboard)
       case "$path" in
-        dashboard.py|config.py|logger.py|portfolio.py|scalp_view.py|btc_view.py|gold_view.py|gold_consensus.py|btc_consensus.py|telegram_notify.py|templates/*) return 1 ;;
+        dashboard.py|config.py|logger.py|portfolio.py|scalp_view.py|btc_view.py|gold_view.py|gold_consensus.py|btc_consensus.py|telegram_notify.py|xm_quotes.py|templates/*) return 1 ;;
         *) return 0 ;;
       esac
       ;;
     scalper-btc-bot)
       case "$path" in
-        btc/dashboard.py|dashboard.py|scalp_view.py|btc_view.py|gold_view.py|gold_consensus.py|btc_consensus.py|telegram_notify.py|templates/*) return 0 ;;
+        btc/dashboard.py|dashboard.py|scalp_view.py|btc_view.py|gold_view.py|gold_consensus.py|btc_consensus.py|telegram_notify.py|xm_quotes.py|templates/*) return 0 ;;
         backtest.py|fetch_data.py|gold.py|balance.py) return 0 ;;
         # Read-only research tooling, never imported by the engine. autosync.sh
         # already treats every btc/ path except config/run/strategy_btc/_instance
@@ -157,7 +157,7 @@ is_inert_for() {
       ;;
     scalper-btc-dashboard)
       case "$path" in
-        btc/dashboard.py|btc/config.py|dashboard.py|config.py|logger.py|portfolio.py|scalp_view.py|btc_view.py|gold_view.py|gold_consensus.py|btc_consensus.py|telegram_notify.py|templates/*) return 1 ;;
+        btc/dashboard.py|btc/config.py|dashboard.py|config.py|logger.py|portfolio.py|scalp_view.py|btc_view.py|gold_view.py|gold_consensus.py|btc_consensus.py|telegram_notify.py|xm_quotes.py|templates/*) return 1 ;;
         *) return 0 ;;
       esac
       ;;
@@ -189,7 +189,7 @@ dashboard_relevant_paths() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in
-      dashboard.py|config.py|logger.py|portfolio.py|scalp_view.py|btc_view.py|gold_view.py|gold_consensus.py|btc_consensus.py|telegram_notify.py|templates/*) out="${out}${f} " ;;
+      dashboard.py|config.py|logger.py|portfolio.py|scalp_view.py|btc_view.py|gold_view.py|gold_consensus.py|btc_consensus.py|telegram_notify.py|xm_quotes.py|templates/*) out="${out}${f} " ;;
     esac
   done <<< "$1"
   printf '%s' "$out"

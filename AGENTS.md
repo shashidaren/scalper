@@ -11,6 +11,7 @@ instruction ("follow execution plan gold") unambiguous.
 | **"follow execution plan bitcoin"** (or `btc`) | `python3 tools/execution_plan.py bitcoin --status`, same rule. |
 | "where are we on gold/bitcoin?" | `python3 tools/execution_plan.py <book> --list` and summarise. Do not start work. |
 | "update the plan" | Edit the phase entry in `plans/<book>.json`, then `python3 tools/execution_plan.py --validate`. |
+| "expert scalper mode" / "self-improve" / "act as expert scalper" | Read `docs/expert_scalper_charter_2026-12-06.md` + the latest `docs/expert_audit_*.md`. Run `python3 tools/go_live_gate.py`, `python3 tools/check_data.py`, `python3 tools/execution_plan.py <book> --status`. Work only plan-allowed improvements; keep `FORWARD_TEST`; the user's only decision is go-live when the gate says READY. |
 
 The plans live in `plans/gold.json` and `plans/btc.json`. They are the
 machine-readable form of the `/readiness` tab, `STATUS.md` and the dated docs in
