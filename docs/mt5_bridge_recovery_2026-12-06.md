@@ -21,8 +21,14 @@ Proxmox resource view showing roughly 96% CPU, 99.5% memory and full swap;
 the cause was not established. Following a user-initiated reboot around
 17:42 UTC, available memory was 2.3 GiB with no swap in use, but both bots
 again logged `result expired` at 17:43:45 and timed out at 17:44:09. At
-17:44:29 both were retrying. No successful post-incident MT5, bridge, or
-engine verification has been observed. The user later reported that the active
+17:44:29 both were retrying. The user subsequently increased the host container
+allocation to 6 GiB RAM and 6 GiB swap. Their `free -h` reported 3.5 GiB
+available and 498 MiB swap used; `ps` listed at least 15 `terminal64.exe`
+processes and `docker stats` reported `mt5` using 2.334 GiB against a displayed
+3.023 GiB limit with 85 PIDs. This is evidence of accumulated terminal
+processes and memory pressure, not proof of the precise process-spawning cause
+or Docker's effective enforcement after the allocation change. No successful
+post-incident MT5, bridge, or engine verification has been observed. The user later reported that the active
 `/opt/wineprefix/drive_c/MT5/terminal64.exe` had mtime `2026-12-06 15:32:59
 UTC` and size 125,286,088 bytes; a distinct `liveupdate/terminal64.exe` had
 mtime `2026-10-05 05:36:35 UTC` and size 121,825,224 bytes. The published
