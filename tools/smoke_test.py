@@ -61,6 +61,7 @@ SCRIPTS = [
     ("check_data", ["tests/test_check_data.py"], []),
     ("heartbeat", ["tests/test_heartbeat.py"], []),
     ("ledger export", ["tests/test_ledger_export.py"], []),
+    ("learning report", ["tests/test_learning_report.py"], []),
     ("scalp view", ["tests/test_scalp_view.py"], []),
     ("btc view", ["tests/test_btc_view.py"], []),
     # /gold is the Gold Price reference tab. Its view suite is stdlib-only and
@@ -95,6 +96,10 @@ SCRIPTS = [
     # TELEGRAM_BTC_ENABLED switch, the one-shot runner and the viewer-only AST
     # boundary. stdlib-only, no network, no feed.
     ("btc telegram notify", ["tests/test_btc_consensus_telegram.py"], []),
+    # Engine liveness alerts reuse the autosync cadence and shared Bot API
+    # transport; state-transition, retry, masking and viewer-only guarantees
+    # are all pinned with a fake sender and local file mtimes.
+    ("engine-health Telegram", ["tests/test_engine_health_telegram.py"], []),
     # Read-only /readiness, /gold and /btc routes: need the dashboard's own web
     # deps — the gate SKIPs (never fails) where fastapi/httpx are not installed.
     ("readiness", ["tests/test_readiness.py"], ["fastapi", "httpx"]),

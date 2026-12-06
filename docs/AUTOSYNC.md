@@ -3,11 +3,12 @@
 `tools/autosync.sh` is the scalper's port of `gold-trading-bot`'s script of the
 same name. It replaces the old "run `deploy.sh` every 15 minutes" cron with:
 
-1. **publish** the durable paper state to `origin/main`;
+1. **publish** durable paper state and a compact report-only review to `origin/main`;
 2. **deploy** when `origin/main` advanced (a merged PR), behind a smoke gate
    with automatic rollback;
 3. **verify** integrity and liveness;
-4. write one **digest** to `logs/autosync.log`.
+4. optionally send deduplicated Telegram **engine-stale / recovered** alerts;
+5. write one **digest** to `logs/autosync.log`.
 
 This repo's `deploy.sh` is not removed — it is the manual, deploy-only path, and
 its per-service restart rules are better than gold's. `autosync.sh` keeps them.
@@ -52,8 +53,10 @@ race logs a skip every tick — noise, not a bug. Two *different* schedulers are
 still wrong: `./tools/autosync.sh --status` prints `TWO TRIGGERS` when a timer
 and a cron line are both present.
 
-`.env` is **not** read by this script (there is no Telegram digest yet); it is
-never committed.
+The shell wrapper does not send a Telegram digest. Its optional
+`tools/engine_health_telegram.py` child reads the existing Telegram keys and
+`TELEGRAM_ENGINE_ALERTS` from `.env` (or process environment); it sends only
+engine failure/recovery transitions. `.env` is never committed.
 
 ---
 
@@ -61,8 +64,9 @@ never committed.
 
 **Data flows up `main`; code only comes down `main`.** Every run:
 
-1. `git add`s the six durable files, commits them as `data collection N`
-   (numbering continues from the last such commit), and pushes;
+1. `git add`s the paper-state files plus the derived heartbeat and report,
+   commits them as `data collection N` (numbering continues from the last such
+   commit), and pushes;
 2. `git fetch origin main`; if `origin/main` advanced and is not an ancestor,
    it stops the engines whose runtime code changed, merges
    (data-file conflicts = **server wins**, everything else = **remote wins**),
@@ -70,7 +74,9 @@ never committed.
    active, and checks the status file is fresh;
 3. runs `tools/check_data.py`, a `live_status.json` freshness backstop, and a
    `STATUS.md` age advisory;
-4. writes one digest.
+4. checks both engine status files and optionally alerts on a stale/unknown or
+   recovered transition;
+5. writes one digest.
 
 A commit on any other branch (`arena/*`, an open PR) never reaches the bot.
 **Merging to `main` is the deploy trigger; the next cron slot is the deploy
@@ -83,15 +89,22 @@ time.**
 | `logs/ledger.jsonl` | `logs/trades.jsonl` (the raw event log) |
 | `logs/daily_stats.json` | `logs/live_status.json` |
 | `logs/paper_account.json` | `logs/connection_status.json` |
-| `logs/heartbeat.json` (derived liveness) | `logs/system.jsonl`, logs, locks, `KILL_SWITCH`, `quarantine/` |
+| `logs/heartbeat.json` (derived liveness) | `logs/system.jsonl`, raw telemetry, locks, `KILL_SWITCH`, `quarantine/` |
+| `logs/learning_report.{json,md}` (report-only book review) | |
 | `btc/logs/{ledger.jsonl,daily_stats.json,paper_account.json}` | |
 
-The trade files move only when a trade does (~5–30 commits/day). The
-unpublished ones change every 15 seconds and would turn this into 96 commits a
-day for no analytical value. `.gitignore` enforces the split; `logs/*` (not
-`logs/`) so the negations work.
+The report reads only the compact ledgers, paper accounts, heartbeat and plans.
+It summarizes current-book, last-20/last-50 and UTC-day results plus data/engine
+health. It never reads market data or trading configs, tunes/selects a strategy,
+changes a book, or approves LIVE. It rewrites only when the account/ledger,
+heartbeat, plan or UTC date changes; identical inputs do not add commits.
 
-### `logs/heartbeat.json` — the one derived file
+The trade files move only when a trade does (~5–30 commits/day). The
+unpublished telemetry changes every 15 seconds and would turn this into 96
+commits a day for no analytical value. `.gitignore` enforces the split;
+`logs/*` (not `logs/`) so the negations work.
+
+### `logs/heartbeat.json` — derived liveness
 
 The tree above has a hole: on a weekend-flat Friday the gold book makes no
 trades until Monday 00:00 UTC, so **all** of the published trade files can sit
@@ -113,6 +126,71 @@ write carries `as_of_utc`, so between writes a stale file says so about itself.
 python3 tools/heartbeat.py --check      # print it, never write; exit 1 if stale
 python3 tools/heartbeat.py --force      # write now, ignoring the bucket
 AUTOSYNC_HEARTBEAT=0 tools/autosync.sh  # don't publish it at all
+```
+
+### Telegram engine-health alerts — no new timer or service
+
+The existing 15-minute `scalper-autosync.timer` now invokes
+`tools/engine_health_telegram.py` after its local freshness checks. It monitors
+`logs/live_status.json` (Gold) and `btc/logs/live_status.json` (Bitcoin) using
+the same mtime rule and `HEARTBEAT_STALE_MINUTES` boundary as
+`tools/heartbeat.py` (default 10 minutes). A missing file is `unknown`; an age
+above the threshold is `stale`. This is a heartbeat/liveness alert, not a
+strategy, trade, account, position or market-data check.
+
+It reuses `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` from the existing `.env`.
+When that pair is configured, alerts are enabled by default; set
+`TELEGRAM_ENGINE_ALERTS=0` in `.env` or the process environment to disable only
+these messages. It adds no timer, systemd unit or service action. Existing
+setup-card messages remain independent.
+
+```bash
+python3 tools/engine_health_telegram.py --status   # masked bot/chat + live local health; no HTTP/state writes
+python3 tools/engine_health_telegram.py --dry-run  # preview transitions; no HTTP/state writes
+python3 tools/engine_health_telegram.py --test      # explicitly send a Telegram delivery test
+cat logs/engine_health_telegram_state.json           # ignored dedup state, created after a healthy baseline/alert
+```
+
+Each book sends one alert when it first becomes stale/unknown, then stays quiet
+until the status changes; when its file becomes fresh again it sends one
+recovery notice. A failed Telegram send is retried by the next autosync tick.
+The state and lock live under `logs/` and are gitignored. Missing credentials
+or `TELEGRAM_ENGINE_ALERTS=0` are quiet. Because autosync runs every 15 minutes
+and the default stale age is 10 minutes, the first alert can arrive on the next
+tick (up to roughly 25 minutes after the last status write); it is not an
+instantaneous process-exit alarm. The message contains only the instrument,
+status age, and read-only `systemctl status` / `journalctl` commands to inspect.
+
+`HEARTBEAT_STALE_MINUTES` is the same process-environment setting already read
+by `tools/heartbeat.py`; systemd's autosync unit loads `.env` as an
+`EnvironmentFile`. Cron users who override the default should export the same
+variable for that invocation. No secrets or dedup state are published.
+
+### `logs/learning_report.{json,md}` — read-only paper-book review
+
+`tools/learning_report.py` builds one report for both books from the durable
+paper account, compact ledger, published heartbeat and execution-plan files.
+It reports lifetime/current-book and recent-window P&L, profit factor, drawdown,
+data consistency, engine status and each plan's next phase. The Markdown copy
+is the quick human status; the JSON copy is for downstream tooling.
+
+It is intentionally **not an optimizer**: it does not read candles, import a
+trading config, screen candidates, change thresholds, alter a paper/live mode,
+place orders, or promote a strategy. A good recent window is not a research
+pass. Existing pre-registration and cold-OOS gates still govern all strategy
+work; both execution plans remain the authority.
+
+Autosync runs it after ledger export and heartbeat generation, on the existing
+15-minute timer. It writes only when source content changes or the UTC date
+rolls, then stages the reports with the ordinary `data collection N` commit.
+A report-generation failure is a warning and never blocks a data publish or
+deploy. Use:
+
+```bash
+python3 tools/learning_report.py                 # fresh read-only Markdown to stdout
+python3 tools/learning_report.py --json          # fresh read-only JSON to stdout
+cat logs/learning_report.md                      # last Git-published snapshot
+AUTOSYNC_LEARNING_REPORT=0 tools/autosync.sh     # opt out of report refresh
 ```
 
 ### `ledger.jsonl` is not `trades.jsonl`
@@ -213,10 +291,11 @@ makes that false, so `always` is the honest default here.
 |---|---|---|
 | `AUTOSYNC_REPO_DIR` | script's parent | repo location |
 | `AUTOSYNC_REMOTE` / `AUTOSYNC_BRANCH` | `origin` / `main` | what to sync against |
-| `AUTOSYNC_PUBLISH_DATA` | `1` | `0` = never commit/push data (deploy-only, like `deploy.sh`) |
+| `AUTOSYNC_PUBLISH_DATA` | `1` | `0` = never commit/push paper state, heartbeat or report (deploy-only, like `deploy.sh`) |
 | `AUTOSYNC_PUBLISH_EVENT_LOG` | `0` | `1` = also publish the raw `trades.jsonl` (grows ~1.7 MB/day; see above) |
-| `AUTOSYNC_HEARTBEAT` | `1` | `0` = do not publish `logs/heartbeat.json` |
+| `AUTOSYNC_HEARTBEAT` | `1` | `0` = do not refresh `logs/heartbeat.json` |
 | `AUTOSYNC_HEARTBEAT_BUCKET_MINUTES` | `60` | how often the heartbeat may rewrite (`0` = every run) |
+| `AUTOSYNC_LEARNING_REPORT` | `1` | `0` = do not refresh `logs/learning_report.{json,md}` |
 | `HEARTBEAT_STALE_MINUTES` | `10` | age at which an engine counts as not running |
 | `AUTO_DEPLOY` | `1` | `0` = publish data only, never merge or restart |
 | `SMOKE_GATE` | `1` | `0` = deploy without the smoke test (**not advised**) |
@@ -248,8 +327,10 @@ changes merge and deploy without it.
 ## 7. Testing the script itself
 
 ```bash
-bash tests/test_autosync.sh          # 56 checks, ~5 s, no network
-python3 tools/smoke_test.py          # includes the above
+bash tests/test_autosync.sh              # 129 hermetic checks, no network
+python3 tests/test_learning_report.py     # report metrics, fail-closed checks, no writes
+python3 tests/test_engine_health_telegram.py # alert transitions, retries, masking; no network
+python3 tools/smoke_test.py               # includes these suites
 ```
 
 The test builds a real bare origin, a "seed" clone that plays the PR author and
@@ -271,7 +352,7 @@ harness replaces push with the equivalent fetch into the bare origin. With
 
 | Gold | Here | Why |
 |---|---|---|
-| `DATA_FILES` = CSV ledger + `status.json` + `xm_data/` | JSONL ledger + state + daily stats | different book format |
+| `DATA_FILES` = CSV ledger + `status.json` + `xm_data/` | JSONL ledger + state + heartbeat + report | different book format |
 | engine auto-detected by scanning units for `engine.py` | fixed unit names, same as `deploy.sh` | this repo has four known units, two of them the same engine |
 | restarts the engine whenever core changed | restarts only units that were **active** | `systemctl restart` on a stopped unit would start it |
 | one `CORE_CHANGED` flag | per-unit runtime-path allowlists | a BTC-only or dashboard-only commit must not touch the gold book |

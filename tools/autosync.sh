@@ -19,29 +19,36 @@
 #        -> restart the units that were active before and whose code changed;
 #     3. runs tools/check_data.py (integrity), a status-file freshness
 #        backstop, and a STATUS.md age advisory;
-#     4. writes one digest to logs/autosync.log (and stdout, for the cron log).
+#     4. sends a deduplicated Telegram alert for engine failure/recovery
+#        transitions when configured (read-only; no service actions);
+#     5. writes one digest to logs/autosync.log (and stdout, for the cron log).
 #
 # Safety model
 #   * flock on logs/autosync.lock AND the deploy.sh lock: never two deploys
-#   * data is committed BEFORE any merge, and a snapshot of the live files is
-#     restored after a rollback, so a bad deploy cannot lose data
+#   * paper data, heartbeat and report are committed BEFORE any merge, and a
+#     snapshot of the live files is restored after a rollback, so a bad deploy
+#     cannot lose data
 #   * refuses to deploy over hand-edited code files on the server
 #   * a stopped unit is never started (`systemctl restart` would enable it);
 #     only units that were ACTIVE when the run started are restarted
 #   * smoke gate + automatic rollback to the pre-merge SHA
-#   * .env is read for git identity only, never committed
+#   * .env is used only for local git identity and optional Telegram delivery;
+#     it is never committed
 #
 # Env (all optional; see docs/AUTOSYNC.md §5)
 #   AUTOSYNC_REPO_DIR, AUTOSYNC_BRANCH, AUTOSYNC_REMOTE, AUTOSYNC_LOCK_FILE
 #   AUTOSYNC_PUBLISH_DATA=1  0 = never commit/push data
 #   AUTOSYNC_HEARTBEAT=1     0 = do not publish logs/heartbeat.json
 #   AUTOSYNC_HEARTBEAT_BUCKET_MINUTES=60  how often the heartbeat is rewritten
+#   AUTOSYNC_LEARNING_REPORT=1 0 = do not refresh the report-only review
 #   AUTO_DEPLOY=1            0 = data-only mode
 #   SMOKE_GATE=1             0 = deploy without the smoke test (not advised)
 #   AUTOSYNC_PYTHON          interpreter for the checks (default: mt5env or python3)
 #   NOTIFY=always|quiet      quiet = no digest when nothing changed
 #   AUTOSYNC_GIT_TIMEOUT_SECONDS=120  fetch/push deadline (+10s kill grace)
 #   AUTOSYNC_STALE_MINUTES=45  --status: age at which the schedule is STALE
+#   TELEGRAM_ENGINE_ALERTS=1  0 = silence engine failure/recovery alerts
+#   HEARTBEAT_STALE_MINUTES=10 live_status.json age that triggers an alert
 # ==============================================================================
 # Bash parses the whole function before running it. A merge may replace this
 # file, but cannot replace the remaining instructions of this invocation.
@@ -54,6 +61,7 @@ BRANCH="${AUTOSYNC_BRANCH:-main}"
 LOCK_FILE="${AUTOSYNC_LOCK_FILE:-${REPO_DIR}/logs/autosync.lock}"
 PUBLISH_DATA="${AUTOSYNC_PUBLISH_DATA:-1}"
 HEARTBEAT="${AUTOSYNC_HEARTBEAT:-1}"
+LEARNING_REPORT="${AUTOSYNC_LEARNING_REPORT:-1}"
 AUTO_DEPLOY="${AUTO_DEPLOY:-1}"
 SMOKE_GATE="${SMOKE_GATE:-1}"
 NOTIFY="${NOTIFY:-always}"
@@ -84,6 +92,8 @@ DATA_FILES=(
     logs/daily_stats.json
     logs/paper_account.json
     logs/heartbeat.json
+    logs/learning_report.json
+    logs/learning_report.md
     btc/logs/ledger.jsonl
     btc/logs/daily_stats.json
     btc/logs/paper_account.json
@@ -407,6 +417,18 @@ if [ "$PUBLISH_DATA" = "1" ] && [ "$HEARTBEAT" = "1" ] && [ -f tools/heartbeat.p
         log "WARN: heartbeat.py failed - not published this run: ${HB_OUT}"
     fi
 fi
+# Report-only review: this reads the just-exported paper ledgers and heartbeat,
+# then updates two compact Git-published snapshots. A failure is advisory and
+# can never block a trade-data commit or deploy. The tool has no strategy,
+# config, market-data or MT5 imports.
+if [ "$PUBLISH_DATA" = "1" ] && [ "$LEARNING_REPORT" = "1" ] \
+   && [ -f tools/learning_report.py ]; then
+    if LR_OUT=$("$PYTHON" tools/learning_report.py --write 2>&1); then
+        log "${LR_OUT}"
+    else
+        log "WARN: learning_report.py failed - previous report retained: ${LR_OUT}"
+    fi
+fi
 if [ "$PUBLISH_DATA" = "1" ]; then
     for f in "${DATA_FILES[@]}"; do git add -- "$f" 2>/dev/null || true; done
     if ! git diff --cached --quiet 2>/dev/null; then
@@ -683,6 +705,22 @@ case "$FRESH_MSG" in
         EXTRA="${EXTRA}
 🛑 engine alive but not writing status: $FRESH_MSG - check journalctl" ;;
 esac
+
+# The autosync timer is already the unattended monitor. This notifier uses the
+# same local live_status.json age boundary as tools/heartbeat.py and its own
+# atomic, gitignored transition state; it sends once on stale/unknown and once
+# on recovery. It reuses the setup notifiers' .env credentials, adds no timer,
+# and never changes a service. Missing credentials / an opt-out are quiet.
+if [ -f tools/engine_health_telegram.py ]; then
+    if ENGINE_ALERT_OUT=$("$PYTHON" tools/engine_health_telegram.py \
+        --repo "$REPO_DIR" --quiet 2>&1); then
+        [ -z "$ENGINE_ALERT_OUT" ] || log "engine alert: $ENGINE_ALERT_OUT"
+    else
+        log "WARN: engine-health Telegram alert failed: $ENGINE_ALERT_OUT"
+        EXTRA="${EXTRA}
+⚠️ engine-health Telegram alert failed - inspect the autosync log"
+    fi
+fi
 
 DOC_MSG="n/a"
 if [ -f STATUS.md ]; then
