@@ -24,18 +24,25 @@ exec 9>"$LOCK"
 flock -n 9 || { log "another sync holds the lock — skipping"; exit 0; }
 
 # --- 1. talk to the server --------------------------------------------
-if ! git fetch origin "$BRANCH"; then
-  log "fetch failed (offline?) — skipping this cycle"
+git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1
+rc=$?
+if [ "$rc" -eq 2 ]; then
+  log "remote branch $BRANCH does not exist yet — first push will create it"
+elif [ "$rc" -ne 0 ]; then
+  log "cannot reach origin — skipping this cycle"
   exit 1
-fi
-
-BEHIND=$(git rev-list --count "HEAD..origin/$BRANCH")
-if [ "$BEHIND" -gt 0 ]; then
-  log "merging $BEHIND incoming commit(s) from origin/$BRANCH"
-  if ! git merge --no-edit "origin/$BRANCH"; then
-    log "CONFLICT merging origin/$BRANCH — merge aborted, resolve by hand"
-    git merge --abort >/dev/null 2>&1 || true
-    exit 1
+elif ! git fetch origin "$BRANCH"; then
+  log "fetch failed — skipping this cycle"
+  exit 1
+else
+  BEHIND=$(git rev-list --count "HEAD..origin/$BRANCH")
+  if [ "$BEHIND" -gt 0 ]; then
+    log "merging $BEHIND incoming commit(s) from origin/$BRANCH"
+    if ! git merge --no-edit "origin/$BRANCH"; then
+      log "CONFLICT merging origin/$BRANCH — merge aborted, resolve by hand"
+      git merge --abort >/dev/null 2>&1 || true
+      exit 1
+    fi
   fi
 fi
 
@@ -54,7 +61,7 @@ if [ "$AHEAD" -eq 0 ]; then
   exit 0
 fi
 
-if git push origin "$BRANCH"; then
+if git push -u origin "$BRANCH"; then
   log "pushed $AHEAD commit(s) to origin/$BRANCH"
   exit 0
 fi
@@ -63,7 +70,7 @@ fi
 log "push rejected — merging remote work and retrying"
 git fetch origin "$BRANCH" \
   && git merge --no-edit "origin/$BRANCH" \
-  && git push origin "$BRANCH" \
+  && git push -u origin "$BRANCH" \
   && { log "pushed after merge"; exit 0; }
 
 log "push still failing — will retry next cycle"
