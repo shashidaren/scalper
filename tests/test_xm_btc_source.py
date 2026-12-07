@@ -25,6 +25,7 @@ import json
 import os
 import sys
 import tempfile
+import subprocess
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -368,12 +369,22 @@ class ProbeIdentityTests(unittest.TestCase):
         self.assertIn("restart tools/mt5_xm_btc_history.py", done.stdout)
 
     def test_the_probe_reports_a_mismatch_as_a_problem(self):
-        wrong = ClockClaims(self.tmp.name, server="scalping")
-        done = self.run_probe("--now", "--history-file", str(self.publisher.path),
-                              "--claims-file", str(wrong.path))
+        # The probe judges age against the instant it is told (`--now`), so a
+        # fixture pinned to a fixed NOW rots as the wall clock advances. That is
+        # how the mismatch test above passed for months of wall-clock time for
+        # the wrong reason: every frame was stale, so the identity branch it
+        # claimed to test never ran. Pin the fixture to (about) the probe instant.
+        probe_now = datetime.now(timezone.utc).replace(microsecond=0)
+        fresh = FakePublisher(self.tmp.name, published_at=int(probe_now.timestamp()))
+        claims = ClockClaims(self.tmp.name, server="scalping")
+        done = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "xm_btc_probe.py"), "--now",
+             probe_now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+             "--history-file", str(fresh.path), "--claims-file", str(claims.path)],
+            capture_output=True, text=True, cwd=str(ROOT))
+        self.assertNotIn("publisher stale", done.stdout, done.stdout)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("identity: MISMATCH", done.stdout)
-        self.assertIn("identity:", done.stdout)
+        self.assertIn("identity: MISMATCH", done.stdout, done.stdout)
 
 
 class ConsensusTests(unittest.TestCase):
@@ -550,6 +561,71 @@ class DashboardSwitchTests(unittest.TestCase):
                                       "orders_get", "login", "shutdown", "initialize"},
                              name)
             self.assertNotIn("TRADING_MODE =", source)
+
+
+class PublisherDownTests(unittest.TestCase):
+    """A stopped publisher must not be reported as an identity finding.
+
+    On the box, restarting the publisher into a foreground shell and losing the
+    shell left a stale snapshot. The probe then said MISMATCH plus "the snapshot
+    carries no server location - restart the publishers", which points at the
+    publisher's CODE when the publisher is simply not running. Two of those
+    claims were false: no location had been read at all, so it could not
+    disagree, and the code was current.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_a_dead_publisher_reads_as_unknown_not_mismatch(self):
+        publisher = FakePublisher(self.tmp.name)
+        data = json.loads(publisher.path.read_text())
+        data["published_at"] = int(NOW.timestamp()) - 900        # 15 min old
+        publisher.path.write_text(json.dumps(data), encoding="utf-8")
+        claims = ClockClaims(self.tmp.name, server="XMGlobal-MT5 17")
+        done = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "xm_btc_probe.py"), "--now",
+             NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),
+             "--history-file", str(publisher.path), "--claims-file", str(claims.path)],
+            capture_output=True, text=True, cwd=str(ROOT))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("identity: UNKNOWN (publisher down)", done.stdout)
+        self.assertNotIn("identity: MISMATCH", done.stdout)
+        self.assertNotIn("predates the identity stamp", done.stdout)
+        # The reason must name the publisher and its age, not the host clock.
+        self.assertIn("XM candle publisher stale", done.stdout)
+
+    def test_staleness_is_reported_in_seconds_and_service_can_be_identified(self):
+        publisher = FakePublisher(self.tmp.name)
+        data = json.loads(publisher.path.read_text())
+        data["published_at"] = int(NOW.timestamp()) - 300
+        publisher.path.write_text(json.dumps(data), encoding="utf-8")
+        snapshot = xm_quotes.read_btc_history("5m", publisher.path, now=NOW.timestamp())
+        self.assertFalse(snapshot["available"])
+        self.assertIn("300s old", snapshot["error"])
+        self.assertIn("not running", snapshot["error"])
+        self.assertNotIn("host clock inconsistent", snapshot["error"])
+
+    def test_a_host_clock_that_runs_ahead_is_named_as_that(self):
+        publisher = FakePublisher(self.tmp.name)
+        data = json.loads(publisher.path.read_text())
+        data["published_at"] = int(NOW.timestamp()) + 600
+        publisher.path.write_text(json.dumps(data), encoding="utf-8")
+        snapshot = xm_quotes.read_btc_history("5m", publisher.path, now=NOW.timestamp())
+        self.assertFalse(snapshot["available"])
+        self.assertIn("BEHIND", snapshot["error"])
+
+    def test_a_missing_snapshot_is_not_an_identity_claim_either(self):
+        claims = ClockClaims(self.tmp.name, server="XMGlobal-MT5 17")
+        done = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "xm_btc_probe.py"), "--now",
+             NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),
+             "--history-file", str(ROOT / "tests" / "does-not-exist.json"),
+             "--claims-file", str(claims.path)],
+            capture_output=True, text=True, cwd=str(ROOT))
+        self.assertNotIn("MISMATCH", done.stdout)
+        self.assertIn("identity: UNKNOWN", done.stdout)
 
 
 class TrimGapTests(unittest.TestCase):
