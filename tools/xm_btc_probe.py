@@ -7,8 +7,14 @@ Run on `scalping` (the box that has the Wine MT5 terminal and its snapshots):
     mt5env/bin/python tools/xm_btc_probe.py --now --convert --server "XMGlobal-MT5 17"
     mt5env/bin/python tools/xm_btc_probe.py --now --server "XMGlobal-MT5 17" --json /tmp/xm-probe.json
     # one-time: record the claims this terminal must be judged against
-    mt5env/bin/python tools/xm_btc_probe.py --write-clock --from-snapshot \
-        --observed-from 2026-12-06T16:00:00Z
+    mt5env/bin/python tools/xm_btc_probe.py --write-clock --from-snapshot
+
+`--observed-from` narrows the convertible window to what this host can vouch
+for, and it is easy to set it to "today" — which strands the daily frame,
+because a 1D candle counts only once it falls entirely inside the window. So
+`--write-clock` now defaults it to the oldest candle in the snapshot, refuses a
+value in the future or one that leaves less than three days of history, and
+warns whenever the claim disagrees with the snapshot it just read.
 
 `--write-clock --from-snapshot` takes the server name from the publisher's own
 stamp (`location.server`, read from MT5's `account_info().server`), so the claim
@@ -74,6 +80,102 @@ def _history_reader(symbol):
 
 def _stamp(now: datetime) -> str:
     return now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# How much of the daily frame a claim may strand before it is worth refusing.
+# `observed_from` narrows the convertible window, and a daily bar only counts
+# once it is *entirely* inside it — so a value only a day or two old leaves
+# fewer than the two daily candles the frame needs, and the page silently
+# withholds 1D (it is exactly the 2026-12-07 box incident).
+MIN_OBSERVED_FROM_AGE = 3 * 86400
+
+
+def _oldest_candle_utc(symbol, frames, *, history_file, now_ts, evidence_path=None,
+                       rule=evidence_lib.STATED_RULE):
+    """`(oldest_utc, why_not)` — the earliest candle the snapshot really holds.
+
+    The bars carry the broker's clock, so removing the recorded offset gives
+    the UTC instant. Returns `(None, reason)` rather than guessing when the
+    snapshot, the clock evidence or the claim is unusable: the caller then has
+    to ask for an explicit date instead of inventing one.
+    """
+    try:
+        evidence = evidence_lib._load(str(evidence_path or DEFAULT_EVIDENCE))
+        plate = evidence_lib.current_plate(
+            evidence, datetime.fromtimestamp(float(now_ts), timezone.utc), rule=rule)
+        offset = int(plate["offset_seconds"])
+    except Exception as exc:                                 # noqa: BLE001
+        return None, f"the broker clock cannot be established ({exc})"
+    oldest = None
+    for tf in frames:
+        try:
+            snapshot = _history_reader(symbol)(tf, path=history_file, now=now_ts)
+        except Exception:                                    # noqa: BLE001
+            continue
+        bars = snapshot.get("bars") or []
+        if not bars:
+            continue
+        try:
+            stamp = datetime.fromtimestamp(int(bars[0]["server_time"]) - offset,
+                                           timezone.utc)
+        except (OSError, ValueError, OverflowError):
+            continue
+        # The OLDEST bar across every frame — not the first frame's. The 5m
+        # series only reaches back a day; taking it would silently narrow the
+        # window to 25 hours and strand the daily frame all over again.
+        if oldest is None or stamp < oldest:
+            oldest = stamp
+    if oldest is None:
+        return None, "the snapshot carries no candles for the frames this probe reads"
+    return oldest, None
+
+
+def _resolve_observed_from(requested, oldest, *, now):
+    """`(value, warnings, refusal)` for `--observed-from`.
+
+    The old code wrote whatever it was given, so the documented example
+    (`--observed-from 2026-12-06T16:00:00Z`, i.e. "today") became a claim that
+    the host had seen no candle before today. That is provably false — the
+    snapshot in hand holds older bars — and it strands the daily frame, because
+    a 1d bar counts only when it falls entirely inside the narrowed window.
+    """
+    warnings, refusal = [], None
+    value = oldest if requested is None else evidence_lib.utc_now(requested)
+    if requested is None:
+        if oldest is None:
+            return None, warnings, ("--write-clock cannot infer --observed-from: no "
+                                    "snapshot candle is readable. Pass an explicit UTC "
+                                    "date, or omit the key entirely.")
+        warnings.append(
+            f"observed_from defaulted to the oldest candle in the snapshot "
+            f"({_stamp(value)}) — the host has candles at least this old, so this is "
+            "the widest provable window. Pass --observed-from explicitly to narrow it.")
+    if value > now:
+        # Checked FIRST: a future date also fails the age test below, and
+        # reporting "less than 3 days of history" for a future claim would send
+        # the operator looking in the wrong place.
+        return value, warnings, (
+            f"REFUSED: --observed-from {_stamp(value)} is in the future "
+            f"(now is {_stamp(now)}); the claim would be false.")
+    if oldest is not None and value < oldest:
+        warnings.append(
+            f"observed_from {_stamp(value)} is OLDER than the oldest candle in the "
+            f"snapshot ({_stamp(oldest)}) — harmless, but it claims more than this "
+            "terminal has actually read.")
+    elif oldest is not None and value > oldest:
+        warnings.append(
+            f"observed_from {_stamp(value)} is NEWER than the oldest candle in the "
+            f"snapshot ({_stamp(oldest)}) — the claim is provably false and it "
+            "discards convertible history.")
+    if value is not None and (now - value).total_seconds() < MIN_OBSERVED_FROM_AGE:
+        refusal = (
+            f"REFUSED: --observed-from {_stamp(value)} leaves less than "
+            f"{MIN_OBSERVED_FROM_AGE // 86400} days of provable history. A daily candle "
+            "counts only once it falls entirely inside that window, so the 1D frame "
+            "needs at least two whole days and would be withheld (fail closed) on "
+            "/gold and /btc. Omit --observed-from to keep the widest window, or pass "
+            "an earlier UTC date.")
+    return value, warnings, refusal
 
 
 def _convert_frame(snapshot, bars, base_intervals, *, tf, now, offset,
@@ -338,7 +440,10 @@ def main(argv=None) -> int:
     parser.add_argument("--account-footprint", default=None,
                         help="sha256 of a non-secret host fingerprint (never the login)")
     parser.add_argument("--observed-from", default=None,
-                        help="earliest candle UTC this host actually saw")
+                        help="earliest candle UTC this host actually saw; with "
+                             "--write-clock it defaults to the oldest candle in the "
+                             "snapshot, and a value newer than 3 days is refused "
+                             "because it strands the 1D frame")
     parser.add_argument("--rule", default=evidence_lib.STATED_RULE)
     parser.add_argument("--convert", action="store_true",
                         help="also run the broker-clock → UTC conversion and print its edges")
@@ -396,9 +501,26 @@ def main(argv=None) -> int:
             claims["path"] = location["path"]
         if location.get("company"):
             claims["company"] = location["company"]
-        if args.observed_from:
-            claims["observed_from"] = evidence_lib.utc_now(args.observed_from).strftime(
-                "%Y-%m-%dT%H:%M:%SZ")
+        frames = GOLD_FRAMES if args.gold else FRAMES
+        oldest, why_not = (None, None)
+        if args.from_snapshot:
+            oldest, why_not = _oldest_candle_utc(
+                "GOLD" if args.gold else "BTCUSD", frames,
+                history_file=args.history_file, now_ts=now.timestamp(),
+                evidence_path=args.evidence, rule=args.rule)
+            if why_not:
+                print(f"note: {why_not}", file=sys.stderr)
+        observed, warnings, refusal = _resolve_observed_from(
+            args.observed_from, oldest, now=now)
+        for warning in warnings:
+            print(f"WARNING: {warning}", file=sys.stderr)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            print("Nothing was written; the previous claims file is unchanged.",
+                  file=sys.stderr)
+            return 2
+        if observed is not None:
+            claims["observed_from"] = _stamp(observed)
         if args.account_fingerprint:
             claims["account_footprint"] = hashlib.sha256(
                 args.account_fingerprint.strip().encode()).hexdigest()
