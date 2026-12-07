@@ -1092,6 +1092,32 @@ def analyze_timeframe(bars: list[dict], tf: str = DEFAULT_TF,
 # --------------------------------------------------------------------------- #
 # rolling lookback windows & UTC trading-session moves
 # --------------------------------------------------------------------------- #
+def _window_span_note(span_note: str, bars: list[dict]) -> str:
+    """Say when a "last N bars" window is not the period it looks like.
+
+    Bars are only continuous if they are evenly spaced, and they are not always:
+    the XM series has a hole where the broker clock changed (a DST switch), so
+    "Last 30 x 1D bars" can reach back 34 days. The bar length is the *median*
+    gap between consecutive bars, so one hole cannot disguise itself as 30
+    slightly-longer bars; if the oldest and newest bar are further apart than
+    N bars of that length, the real span is stated instead of implied.
+    """
+    stamps = sorted(m for m in (_parse_bar_dt(b.get("time")) for b in bars) if m is not None)
+    if len(stamps) < 3:
+        return span_note
+    deltas = [(b - a).total_seconds() for a, b in zip(stamps, stamps[1:])]
+    deltas.sort()
+    step = deltas[len(deltas) // 2]          # median: the normal bar length
+    if step <= 0:
+        return span_note
+    actual = (stamps[-1] - stamps[0]).total_seconds() + step
+    nominal = step * len(stamps)
+    if actual > nominal + step * 0.5:
+        return (f"{span_note} — actually spans {actual / 86400:.1f}d of a "
+                f"{nominal / 86400:.1f}d run (hole in the series)")
+    return span_note
+
+
 def _window_stats(label: str, span_note: str, bars: list[dict],
                   anchor_close: float) -> dict:
     end_price = bars[-1]["close"]
@@ -1104,7 +1130,7 @@ def _window_stats(label: str, span_note: str, bars: list[dict],
     pos_pct = max(0.0, min(100.0, pos_pct))
     return {
         "label": label,
-        "span_note": span_note,
+        "span_note": _window_span_note(span_note, bars),
         "start_price": _r(anchor_close, 2),
         "end_price": _r(end_price, 2),
         "chg_abs": _r(chg_abs, 2),

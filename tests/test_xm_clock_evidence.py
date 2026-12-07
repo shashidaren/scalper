@@ -188,8 +188,13 @@ class TrimAndEdgeTests(unittest.TestCase):
         trimmed = ev.trim_to_intervals(daily, self.built["intervals"], timeframe="1d")
         self.assertEqual(trimmed["kept"] + trimmed["dropped"], len(daily))
         self.assertEqual(trimmed["bars"][-1], daily[-1])
-        self.assertIn("not shown", trimmed["note"])
         self.assertTrue(trimmed["kept"] >= 2)
+        # Every dropped bar is accounted for exactly once: either older than the
+        # window or inside a hole between two kept bars. The note must say which
+        # — calling a mid-series hole "older" is a false statement about the data.
+        self.assertEqual(trimmed["dropped"], trimmed["older"] + trimmed["interior"])
+        self.assertIn(f'{trimmed["kept"]} of {len(daily)}', trimmed["note"])
+        self.assertIn(str(trimmed["kept"]), trimmed["note"])
 
     def test_trim_refuses_to_hide_a_newest_bar_outside_coverage(self):
         # 120 days back is before the first observed run, so even the newest

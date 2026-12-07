@@ -189,7 +189,17 @@ class ReaderTests(unittest.TestCase):
         self.assertIn("trimmed", result)
         self.assertGreater(result["trimmed"]["dropped"], 0)
         self.assertEqual(result["trimmed"]["kept"], len(result["bars"]))
-        self.assertIn("not shown", result["trimmed"]["note"])
+        # The note must account for every dropped bar, and must not claim the
+        # bars are all older when some of them are a hole in the middle.
+        note = result["trimmed"]["note"]
+        trimmed = result["trimmed"]
+        self.assertIn(f'{trimmed["kept"]} of {trimmed["kept"] + trimmed["dropped"]}', note)
+        self.assertEqual(result["trimmed"]["dropped"],
+                         result["trimmed"]["older"] + result["trimmed"]["interior"])
+        self.assertEqual(result["trimmed"]["gaps"], result["trimmed"]["gaps"])
+        for gap in result["trimmed"]["gaps"]:
+            self.assertGreater(gap["hours"], 0)
+            self.assertIn(gap["from_utc"], note)
         broker = datetime.strptime(result["bars"][-1]["broker_time"], "%Y-%m-%d %H:%M")
         utc = datetime.strptime(result["bars"][-1]["utc_time"], "%Y-%m-%d %H:%M")
         self.assertEqual(int((broker - utc).total_seconds()), 7200)
@@ -324,13 +334,17 @@ class ProbeIdentityTests(unittest.TestCase):
         self.assertIn("1d: OK", done.stdout)
         lines = {ln.split(":")[0].strip(): ln for ln in done.stdout.splitlines()}
         for tf in ("4h", "1d"):
-            # "… (50 kept, 250 dropped before the proven clock window)"
+            # "… (50 kept, 250 dropped: 246 older, 4 mid-series gap)"
             tail = lines[tf].rsplit("(", 1)[-1]
             self.assertIn("kept,", tail, lines[tf])
-            self.assertIn("dropped before the proven clock window", tail, lines[tf])
+            self.assertIn("dropped", tail, lines[tf])
             kept, dropped = tail.split()[0], tail.split()[2]
             self.assertTrue(kept.isdigit() and dropped.isdigit(), lines[tf])
             self.assertGreater(int(dropped), 0, lines[tf])
+            # A dropped bar is either older than the window or a hole between two
+            # shown bars, and a hole must be named as one with its UTC edges.
+            if "mid-series gap" in tail or "older" in tail:
+                self.assertIn("missing between", done.stdout, lines[tf])
         self.assertIn("converted ", lines["5m"])
         self.assertNotIn("dropped", lines["5m"])
 
@@ -536,6 +550,78 @@ class DashboardSwitchTests(unittest.TestCase):
                                       "orders_get", "login", "shutdown", "initialize"},
                              name)
             self.assertNotIn("TRADING_MODE =", source)
+
+
+class TrimGapTests(unittest.TestCase):
+    """A trim can remove a block from the MIDDLE, not just the front.
+
+    The recorded offsets are split by the October DST switch, so every series
+    that straddles it loses the bars inside the unproven band: on the box, 14
+    consecutive 4h bars (56 h) and 4 of the daily bars (96 h). The old note
+    called those "older" bars, which is false — they sit between two kept bars
+    and leave a hole that any window spanning it computes across.
+    """
+
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        import xm_clock_evidence
+        self.E = xm_clock_evidence
+        self.now = datetime(2026, 12, 7, 1, 36, tzinfo=timezone.utc)
+        evidence = self.E._load(str(ROOT / "docs" / "xm_clock_evidence_2026-12-06.json"))
+        self.built = self.E.build_intervals(evidence, now=self.now,
+                                            server="XMGlobal-MT5 17", require_server=False)
+
+    def _trim(self, tf, span, count=300):
+        intervals = self.E.extend_newest_interval(
+            self.built["intervals"], now=self.now, timeframe=tf,
+            offset_seconds=self.built["current_offset_seconds"])
+        newest = int(self.now.timestamp()) - int(self.now.timestamp()) % span
+        bars = [{"server_time": t} for t in range(newest - (count - 1) * span,
+                                                 newest + 1, span)]
+        return self.E.trim_to_intervals(bars, intervals, timeframe=tf)
+
+    def test_the_4h_hole_is_reported_as_mid_series_not_older(self):
+        result = self._trim("4h", 14400)
+        self.assertEqual(result["kept"], 286)
+        self.assertEqual(result["dropped"], 14)
+        self.assertEqual(result["older"], 0, "no 4h bar was dropped from the front")
+        self.assertEqual([g["bars"] for g in result["gaps"]], [14])
+        gap = result["gaps"][0]
+        self.assertEqual(gap["hours"], 56)
+        self.assertEqual(gap["from_utc"], "2026-10-23T17:00:00Z")
+        self.assertEqual(gap["to_utc"], "2026-10-26T01:00:00Z")
+        self.assertNotIn("older bar(s) are not convertible", result["note"])
+        self.assertIn("MID-SERIES", result["note"])
+        self.assertIn("56h", result["note"])
+
+    def test_the_daily_hole_and_the_genuinely_older_bars_are_counted_apart(self):
+        result = self._trim("1d", 86400)
+        self.assertEqual(result["kept"], 51)
+        self.assertEqual(result["dropped"], 249)
+        self.assertEqual(result["older"], 245)
+        self.assertEqual(result["interior"], 4)
+        self.assertEqual(result["gaps"][0]["hours"], 96)
+        self.assertIn("245 older", result["note"])
+        self.assertIn("4 bar(s) missing MID-SERIES", result["note"])
+
+    def test_a_continuous_series_gets_no_warning_at_all(self):
+        result = self._trim("1h", 3600, count=48)
+        self.assertEqual(result["gaps"], [])
+        self.assertIn("all 48 1h candles", result["note"])
+
+    def test_a_window_that_spans_a_hole_says_so(self):
+        import btc_view
+        base = datetime(2026, 11, 1, tzinfo=timezone.utc)
+        days = list(range(15)) + list(range(19, 34))
+        bars = [{"time": (base + timedelta(days=d)).strftime("%Y-%m-%d %H:%M:%S"),
+                 "open": 100, "high": 105, "low": 95, "close": 101} for d in days]
+        note = btc_view._window_span_note("Last 30 × 1D bars", bars)
+        self.assertIn("34.0d", note)
+        self.assertIn("hole in the series", note)
+        clean = [{"time": (base + timedelta(days=d)).strftime("%Y-%m-%d %H:%M:%S"),
+                  "open": 100, "high": 105, "low": 95, "close": 101} for d in range(30)]
+        self.assertEqual(btc_view._window_span_note("Last 30 × 1D bars", clean),
+                         "Last 30 × 1D bars")
 
 
 if __name__ == "__main__":

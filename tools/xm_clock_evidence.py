@@ -409,15 +409,32 @@ def extend_newest_interval(intervals, *, now: datetime, timeframe: str,
     return out
 
 
+def _offset_at(stamp: int, periods: list[dict]) -> int:
+    """The offset in force at `stamp`, so a gap is described in real UTC hours."""
+    for item in periods:
+        if int(item["server_start"]) <= stamp < int(item["server_end"]):
+            return int(item["offset_seconds"])
+    return int(periods[-1]["offset_seconds"])
+
+
 def trim_to_intervals(bars, intervals, *, timeframe: str, minimum: int = 2) -> dict:
     """Keep only the candles that fall entirely inside proven coverage.
 
     The converter refuses a snapshot that contains *any* uncovered candle, which
     is right for evidence but unusable for a long daily series that starts
-    before the first observation. This helper makes the trim explicit instead
-    of loosening the converter: every dropped bar is counted and the caller is
+    before the first observation. This helper makes the trim explicit instead of
+    loosening the converter: every dropped bar is counted and the caller is
     expected to say so on the page. It never trims the newest bar — a right edge
     outside coverage is a refusal, not a shorter chart.
+
+    Dropping is not always a *left* trim. Coverage is split by the October DST
+    switch, so a series that straddles it loses a block in the middle: on the
+    box that is 14 consecutive 4h bars (56 hours) and 4 of the 249 daily bars
+    (96 hours) sitting between two kept bars. Those are holes, not short
+    history, and calling them "older" is a false statement about the data —
+    every affected window is also computed across the hole, so a "30 × 1D"
+    move would silently span 34 days. Each contiguous run is therefore
+    returned separately as `gaps`, with its UTC edges and bar count.
     """
     span = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}.get(timeframe)
     if span is None:
@@ -425,7 +442,7 @@ def trim_to_intervals(bars, intervals, *, timeframe: str, minimum: int = 2) -> d
     periods = [dict(item) for item in intervals or [] if isinstance(item, dict)]
     if not periods:
         raise EvidenceError("no intervals to trim against")
-    kept, dropped = [], 0
+    kept, dropped = [], []
     for bar in bars or []:
         stamp = (bar or {}).get("server_time")
         if isinstance(stamp, bool) or not isinstance(stamp, int):
@@ -434,7 +451,7 @@ def trim_to_intervals(bars, intervals, *, timeframe: str, minimum: int = 2) -> d
                for p in periods):
             kept.append(bar)
         else:
-            dropped += 1
+            dropped.append(stamp)
     if not bars:
         raise EvidenceError("no candles to trim")
     newest = bars[-1].get("server_time")
@@ -443,15 +460,52 @@ def trim_to_intervals(bars, intervals, *, timeframe: str, minimum: int = 2) -> d
     if len(kept) < minimum:
         raise EvidenceError(f"only {len(kept)} candle(s) fall inside the proven clock coverage; "
                             f"{minimum} are needed to show {timeframe}")
-    first, last = kept[0]["server_time"], kept[-1]["server_time"]
-    return {"bars": kept, "kept": len(kept), "dropped": dropped,
+    first_kept = kept[0]["server_time"]
+    last_kept = kept[-1]["server_time"]
+    dropped.sort()
+    older = [s for s in dropped if s < first_kept]
+    # Contiguous runs strictly between two kept bars are holes in the series.
+    gaps, run = [], []
+    for stamp in [s for s in dropped if first_kept < s < last_kept]:
+        if run and stamp - run[-1] != span:
+            gaps.append(run)
+            run = []
+        run.append(stamp)
+    if run:
+        gaps.append(run)
+    described = []
+    for run in gaps:
+        start = run[0]
+        end = start + span * len(run)
+        offset = _offset_at(start, periods)
+        described.append({
+            "bars": len(run),
+            "hours": round(len(run) * span / 3600, 2),
+            "from_utc": _iso(datetime.fromtimestamp(start - offset, timezone.utc)),
+            "to_utc": _iso(datetime.fromtimestamp(end - offset, timezone.utc)),
+            "server_from": start, "server_to": end,
+        })
+    interior = sum(item["bars"] for item in described)
+    if described:
+        hole = max(described, key=lambda item: item["bars"])
+        note = (f"{len(kept)} of {len(bars)} {timeframe} candles fall inside the proven clock "
+                f"window; {len(older)} older bar(s) dropped, and {interior} bar(s) missing "
+                f"MID-SERIES ({hole['from_utc']} → {hole['to_utc']} UTC, "
+                f"{hole['hours']:g}h) where the broker clock changed — the series is not "
+                "continuous across that hole and any window spanning it does not cover the "
+                "time it appears to")
+    elif older:
+        note = (f"{len(kept)} of {len(bars)} {timeframe} candles fall inside the proven clock "
+                f"window; the {len(older)} older bar(s) are not convertible and are not shown")
+    else:
+        note = f"all {len(kept)} {timeframe} candles fall inside the proven clock window"
+    return {"bars": kept, "kept": len(kept), "dropped": len(dropped),
+            "older": len(older), "interior": interior, "gaps": described,
             "proven_from_utc": _iso(datetime.fromtimestamp(
-                first - int(periods[-1]["offset_seconds"]), timezone.utc)),
+                first_kept - int(periods[-1]["offset_seconds"]), timezone.utc)),
             "proven_to_utc": _iso(datetime.fromtimestamp(
-                last - int(periods[-1]["offset_seconds"]), timezone.utc)),
-            "note": (f"{len(kept)} of {len(bars)} {timeframe} candles fall inside the proven "
-                     f"clock window; the {dropped} older bar(s) are not convertible and are "
-                     "not shown")}
+                last_kept - int(periods[-1]["offset_seconds"]), timezone.utc)),
+            "note": note}
 
 
 def candle_freshness(bars, *, timeframe: str, now: datetime, offset_seconds: int,
