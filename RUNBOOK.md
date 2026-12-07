@@ -646,8 +646,15 @@ mt5env/bin/python tools/xm_btc_probe.py --now --convert --json /tmp/xm-probe.jso
 mt5env/bin/python tools/xm_btc_probe.py --write-clock --from-snapshot
 
 # 3. Switch on, then restart ONLY the dashboards.
-install -o root -g root -m 0600 services/scalper-xm-clock.env.example /etc/scalper/xm-clock.env
-sed -i 's/^# BTC_CLOCK_SOURCE=xm/BTC_CLOCK_SOURCE=xm/' /etc/scalper/xm-clock.env
+#    Install ONCE. `install` overwrites the file wholesale, so re-running it
+#    silently reverts the OTHER switch (GOLD_CLOCK_SOURCE) back to commented.
+[ -f /etc/scalper/xm-clock.env ] || \
+  install -o root -g root -m 0600 services/scalper-xm-clock.env.example /etc/scalper/xm-clock.env
+#    The `#\?` makes this work whether the line is commented or already set, and
+#    the grep proves it took: a sed that matches nothing still exits 0.
+sed -i -E 's/^#? *BTC_CLOCK_SOURCE=.*/BTC_CLOCK_SOURCE=xm/' /etc/scalper/xm-clock.env
+grep -qx 'BTC_CLOCK_SOURCE=xm' /etc/scalper/xm-clock.env \
+  || echo "FAILED: BTC_CLOCK_SOURCE was not set - check the file"
 systemctl restart scalper-dashboard scalper-btc-dashboard
 curl -s localhost:8089/api/btc | head -c 400      # symbol BTCUSD, clock_source xm
 
@@ -673,8 +680,11 @@ mt5env/bin/python tools/xm_btc_probe.py --gold --now --convert \
 # 2. the claims file is shared with the BTCUSD feed (xm-btc-clock.json); if
 #    step 2 of the BTCUSD section already ran, nothing to do here.
 
-# 3. Switch on, then restart ONLY the dashboards.
-sed -i 's/^# GOLD_CLOCK_SOURCE=xm/GOLD_CLOCK_SOURCE=xm/' /etc/scalper/xm-clock.env
+# 3. Switch on, then restart ONLY the dashboards. (No install here: the file is
+#    already in place from the BTCUSD section, and re-installing would wipe it.)
+sed -i -E 's/^#? *GOLD_CLOCK_SOURCE=.*/GOLD_CLOCK_SOURCE=xm/' /etc/scalper/xm-clock.env
+grep -qx 'GOLD_CLOCK_SOURCE=xm' /etc/scalper/xm-clock.env \
+  || echo "FAILED: GOLD_CLOCK_SOURCE was not set - check the file"
 systemctl restart scalper-dashboard scalper-btc-dashboard
 curl -s localhost:8089/api/gold | head -c 400      # clock_source xm, available true
 
