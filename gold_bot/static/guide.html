@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gold — Trade guide (manual)</title>
+<style>
+  :root{
+    --bg:#0c0b09; --panel:#151310; --panel2:#1a1713; --line:#2a2620;
+    --gold:#f0b429; --gold2:#ffd54f; --cyan:#4dd0e1;
+    --up:#3ddc84; --down:#ff5c7a; --text:#eae5da; --muted:#9a917f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;
+    background-image:radial-gradient(1000px 500px at 85% -10%, rgba(240,180,41,.07), transparent 60%)}
+  a{color:var(--gold2)}
+  .topbar{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:10px 16px;
+    border-bottom:1px solid var(--line);background:linear-gradient(180deg,rgba(240,180,41,.06),transparent)}
+  .brand{font-weight:700;letter-spacing:.08em;color:var(--gold)}
+  .brand .sub{color:var(--muted);font-weight:400;letter-spacing:0;margin-left:8px}
+  .ticker b{font-size:18px;margin:0 6px}
+  .muted{color:var(--muted)}
+  main{padding:14px 16px;display:grid;gap:14px;grid-template-columns:1.2fr 1fr;max-width:1500px;margin:0 auto}
+  @media (max-width:980px){main{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+  .card h2{margin:0 0 8px;font-size:12px;letter-spacing:.1em;color:var(--muted);text-transform:uppercase}
+  .mode{font-size:22px;font-weight:700;margin:2px 0 6px}
+  .mode.long,.pos{color:var(--up)} .mode.short,.neg{color:var(--down)}
+  .mode.wait{color:var(--gold2)}
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid var(--line);margin-right:6px}
+  .pill.bull{color:var(--up);border-color:var(--up)} .pill.bear{color:var(--down);border-color:var(--down)}
+  .pill.bal{color:var(--gold2);border-color:var(--gold)}
+  .nofly{background:rgba(255,92,122,.12);border:1px solid var(--down);border-radius:8px;padding:8px 10px;margin:8px 0}
+  ul{margin:6px 0 0 18px;padding:0} li{margin:3px 0}
+  table{width:100%;border-collapse:collapse} th,td{text-align:right;padding:5px 6px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+  th{color:var(--muted);font-weight:500;font-size:11px} td:first-child,th:first-child{text-align:left}
+  .zone{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;background:var(--panel2)}
+  .zone.long{border-left:4px solid var(--up)} .zone.short{border-left:4px solid var(--down)}
+  .zone.dim{opacity:.55}
+  .zone .head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .zone .head b{font-size:15px}
+  .range{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px 12px;margin:8px 0 4px}
+  .grid div{font-variant-numeric:tabular-nums} .grid span{display:block;color:var(--muted);font-size:11px}
+  .status{font-size:11px;padding:2px 8px;border-radius:999px;background:#221e18;border:1px solid var(--line)}
+  .status.go{color:var(--up);border-color:var(--up)}
+  .check li{list-style:none;margin:4px 0} .check .ok::before{content:"✓ ";color:var(--up)} .check .no::before{content:"✗ ";color:var(--down)}
+  .ladder{font-variant-numeric:tabular-nums}
+  .ladder .row{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px dashed var(--line)}
+  .ladder .px{color:var(--text)} .ladder .here{color:var(--gold2);font-weight:700}
+  footer{padding:8px 16px;font-size:11px;color:var(--muted);border-top:1px solid var(--line);display:flex;gap:14px;justify-content:flex-end}
+  .toast{position:fixed;bottom:16px;left:16px;background:#221e18;border:1px solid var(--line);padding:8px 12px;border-radius:8px;display:none}
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">◆ TRADE GUIDE <span class="sub">manual · prior-value playbook</span></div>
+    <div class="ticker"><span class="muted">XAU/USD</span><b id="px">—</b><span class="muted" id="clock">—</span></div>
+    <div class="muted" id="meta">—</div>
+    <a href="/" style="margin-left:auto">← bot dashboard</a>
+  </header>
+  <main>
+    <section>
+      <div class="card">
+        <h2>Right now</h2>
+        <div class="mode" id="mode">—</div>
+        <div id="pills"></div>
+        <div id="nofly"></div>
+        <ul id="reasons"></ul>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <h2>Buy / sell zones — nearest first</h2>
+        <div class="muted" style="margin-bottom:6px">Entry range · trigger · stop · targets · size for your account. A zone is a place to <i>look</i> for the trigger, not a resting order.</div>
+        <div id="zones"></div>
+      </div>
+    </section>
+    <section>
+      <div class="card">
+        <h2>Levels</h2>
+        <table id="levels"><thead><tr><th>level</th><th>price</th><th>vs now</th><th></th></tr></thead><tbody></tbody></table>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <h2>Low-volume nodes (prior RTH, 25 bins)</h2>
+        <table id="lvns"><thead><tr><th>zone</th><th>vol vs mean</th><th>where</th><th>tests today</th><th>valid</th></tr></thead><tbody></tbody></table>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <h2>Before you click — checklist</h2>
+        <ul class="check" id="check"></ul>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <h2>How to read this</h2>
+        <ul class="muted">
+          <li><b>Prev VAH / VAL / POC</b>: yesterday's RTH (09:30–16:00 ET) value — 70 % of volume around the POC. Price <i>inside</i> it = rotation; <i>outside and holding</i> = trend.</li>
+          <li><b>Open inside value</b> → only fade the edges (short VAH, long VAL) on a rejection candle; first target the POC.</li>
+          <li><b>Open outside value</b> → wait 30 min; if it holds, trade pullbacks with the gap. If it fails back in, the gap trade is over.</li>
+          <li><b>No-fly zone</b>: within 0.25 ATR of a POC — price chops there. Stand aside.</li>
+          <li><b>LVN</b>: thin price shelves — price moves through them fast. Buy the first dip into one on bullish days; three tests kill it.</li>
+          <li><b>Stops</b> sit beyond an HVN or the value edge, never closer than 1 ATR. <b>Size</b> = risk % × balance ÷ stop distance.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+  <footer><span id="build">build —</span><a href="/changelog" target="_blank" rel="noopener">what's new ↗</a></footer>
+  <div class="toast" id="toast"></div>
+  <script src="/guide.js"></script>
+</body>
+</html>

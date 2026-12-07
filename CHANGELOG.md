@@ -13,6 +13,55 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · PR #128 — Trade guide tab: where to buy / sell, for manual trading
+
+New page **`/guide`** (link "📐 Trade guide ↗" in the bot's top bar, opens
+in its own tab) and API **`/api/guide`**, backed by `gold_bot/guide.py`.
+It is a *guide*: concrete price ranges with trigger, stop, two targets, R
+multiple, size for the account and the reasons — the human clicks.
+
+**Phase 1 — features** (on top of `levels.py`, which already had POC /
+VAH / VAL / HVN / LVN per RTH and overnight session, so nothing is
+recomputed twice):
+- prev RTH (09:30–16:00 ET) `POC / VAH / VAL / high / low / HVNs`,
+  two-days-ago value, developing-session value, session VWAP, ATR, spread.
+- `va_regime`: bullish / bearish value migration, or **balance** when the
+  two value areas overlap > 50 % ("mixed" otherwise).
+
+**Phase 2 — gates, not blind orders:**
+- **No-fly zone**: within 0.25 ATR of prev POC or developing POC → no
+  breakout / trend entries; shown as a red banner and a failed checklist item.
+- **Open-location gate**: RTH open *inside* prior value → mode
+  *mean-reversion*, only fade zones at prev VAH (sell) / prev VAL (buy) on a
+  rejection candle, first target the POC. Open *outside* → *wait* through
+  the first 30 min; *held* → *trend-long/short* with acceptance-retest
+  zones; *failed* back inside → fade toward POC.
+- **`trend-failed`** (expert addition): a gap that held the first 30 min
+  but has since come back inside/through prior value is over — the guide
+  flips to rotation instead of telling you to short into a 55-point rally
+  (that exact case was in the Dec 4 data).
+- **Targets**: untouched prev POC first (tracked per session), else the
+  opposite value edge / prior high-low; a level counts only if it pays
+  ≥ 0.8R, otherwise 1.5R / 2.5R.
+- **Stops**: beyond the nearest HVN below/above the zone (within 1.5 ATR),
+  else beyond the zone, + 0.5 ATR buffer — and **never closer than 1 ATR to
+  the entry** (ATR is the floor). Size = risk % × balance ÷ stop, max 2 oz,
+  rounded down.
+
+**Phase 3 — LVNs:** prior RTH range cut into 25 equal bins; a *run* of
+bins under 30 % of the mean, flanked by heavier bins, is a zone (a wide
+thin shelf is one node, not nothing). Each zone carries today's
+`test_count`; bullish regime + LVN below price → "LVN dip-buy, first test
+— take it"; 3 tests = burned. Mirror for bearish.
+
+Page: mode headline, regime / open / POC pills, reasons, zones nearest
+first (invalid ones dimmed with the reason), level ladder with distance
+from price, LVN table, a pre-click checklist, and a "how to read this"
+box. Refreshes every 5 s off the bot's current bar.
+
+Tests: 47 (+9) — regime rules, LVN run detection, every open-location
+branch, trend-failed, no-fly, stop/size invariants, real-data sanity.
+
 ## 2026-12-08 · PR #127 — autosync verified end-to-end; three real bugs fixed
 
 Built a throwaway origin + server clone and ran the script through ten

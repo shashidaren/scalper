@@ -5,6 +5,8 @@
   GET  /api/state        full bot state (bars, position, W/L stats, trades…)
   GET  /api/export       closed trades as CSV (the win/lose record)
   GET  /api/changelog    CHANGELOG.md as text (what changed, when)
+  GET  /guide            manual-trading guide page (buy/sell zones)
+  GET  /api/guide        the guide payload (guide.compute at the current bar)
   POST /api/control      {action: step|play|pause|speed|reset|auto|risk|
                           threshold|backtest, value}
   POST /api/order        {side: buy|sell, stop, targets?, note?} or {action: close}
@@ -28,7 +30,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import entries, levels
+from . import entries, guide, levels
 from . import engine
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -180,6 +182,16 @@ class Desk:
             "build": self.info,
         }
 
+    def guide(self) -> dict:
+        with self.lock:
+            b = self.broker
+            g = guide.compute(self.bars, b.i, balance=b.balance0,
+                              risk_pct=b.risk_pct)
+            g["build"] = self.info
+            g["idx"] = b.i
+            g["total"] = len(self.bars)
+            return g
+
     def health(self) -> dict:
         b = self.broker
         return {"ok": True, "build": self.info, "bars": len(self.bars),
@@ -293,6 +305,11 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/health":
             self._json(self.desk.health())
             return
+        if path == "/api/guide":
+            self._json(self.desk.guide())
+            return
+        if path == "/guide":
+            self.path = "/guide.html"
         if path in ("/api/changelog", "/changelog"):
             self._text(changelog_text(), "text/markdown; charset=utf-8")
             return
