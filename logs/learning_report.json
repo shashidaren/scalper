@@ -60,7 +60,7 @@
       },
       "label": "Bitcoin (BTCUSD)",
       "paper_account": {
-        "age_hours": 33.11,
+        "age_hours": 33.36,
         "balance": 257.96,
         "closed": 344,
         "losses": 269,
@@ -182,7 +182,7 @@
       },
       "label": "Gold (GOLD)",
       "paper_account": {
-        "age_hours": 65.09,
+        "age_hours": 65.34,
         "balance": 340.01,
         "closed": 162,
         "losses": 119,
@@ -280,10 +280,19 @@
       }
     }
   },
+  "clock_evidence": {
+    "days_left": 11.4,
+    "expires_at": "2026-12-18T21:59:30Z",
+    "last_observation": "2026-12-04T21:59:30Z",
+    "path": "docs/xm_clock_evidence_2026-12-06.json",
+    "reason_after": "the newest observation is 14 days, 0:02:00 old; the plate cannot be assumed to still hold \u2014 re-record the evidence",
+    "status": "ok"
+  },
   "heartbeat_as_of_utc": "2026-12-07T12:00:11Z",
   "report_date_utc": "2026-12-07",
   "schema": 1,
   "sources": {
+    "clock_evidence": "docs/xm_clock_evidence_2026-12-06.json",
     "heartbeat": "logs/heartbeat.json",
     "ledgers": [
       "logs/ledger.jsonl",
