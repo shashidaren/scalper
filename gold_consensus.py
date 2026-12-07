@@ -1750,8 +1750,17 @@ def from_bars(bars_by_tf: dict, *, symbol: str, source_mode: str,
               failed: list | None = None, source_descriptions: dict | None = None,
               display_symbol: str | None = None, source_label: str | None = None,
               data_description: str | None = None, time_basis: str | None = None,
-              server_offset_seconds: int | None = None) -> dict:
-    """Build the consensus payload from already-fetched candles (no I/O)."""
+              server_offset_seconds: int | None = None,
+              reason: str | None = None) -> dict:
+    """Build the consensus payload from already-fetched candles (no I/O).
+
+    `reason` is the page-level fail-closed explanation and is always present in
+    the payload: the template prints `c.reason` inside its
+    ``{% if not c.available %}`` block, and a payload without the key rendered
+    an empty sentence (or raised under StrictUndefined). `unavailable()` sets a
+    specific reason; this builder derives one from the timeframe rows so an
+    empty/half-filled series always explains itself.
+    """
     current = _utc_now(now)
     errors = {str(item.get("tf")): item.get("error")
               for item in (failed or []) if isinstance(item, dict) and item.get("tf")}
@@ -1778,8 +1787,13 @@ def from_bars(bars_by_tf: dict, *, symbol: str, source_mode: str,
         volume_context=volume_context,
     )
     available = any(row["status"] == "ok" for row in results)
+    if reason is None and not available:
+        primary = by_tf.get(PRIMARY_TF) or {}
+        reason = (primary.get("reason")
+                  or "No timeframe has enough definitely closed, verified candle history.")
     return {
         "available": available,
+        "reason": reason,
         "module": "gold_consensus",
         "symbol": symbol,
         "display_symbol": display_symbol or f"Gold (MT5 broker {symbol})",
@@ -1852,7 +1866,7 @@ def build(view: dict | None, *, now: datetime | None = None) -> dict:
             data_description=view.get("data_description"), time_basis=view.get("time_basis"),
             server_offset_seconds=view.get("server_offset_seconds"))
     return from_bars(
-        bars_by_tf, symbol=symbol, source_mode=source_mode, now=current,
+        bars_by_tf, symbol=symbol, source_mode=source_mode, now=current, reason=view.get("reason"),
         minute_block=view.get("minute") or {}, failed=view.get("failed") or [],
         source_descriptions={row.get("tf"): row.get("source_description")
                              for row in (view.get("rows") or []) if row.get("tf")},

@@ -2499,7 +2499,19 @@ def build(*, tf: str | None = None,
     return assemble(
         fetched, tf=tf_key, now=now, include_bars=include_bars,
         symbol=SYMBOL, display_name="Bitcoin USD", instrument="BTC",
-        spot_currency="USD", extra=(),
+        # Public path labels. `assemble()` ends with `payload.update(extra or {})`,
+        # so this must be a MAPPING: a tuple raised TypeError and a falsy/empty
+        # value silently dropped the keys the template reads
+        # (`btc.source_mode` / `price_basis` / `volume_basis` / `day_boundary` /
+        # `time_basis`), which left the banner's source block blank.
+        spot_currency="USD",
+        extra={
+            "source_mode": PUBLIC_SOURCE_MODE,
+            "price_basis": "public BTC-USD spot reference (aggregated exchange candles)",
+            "volume_basis": "exchange base-BTC spot volume, per venue",
+            "day_boundary": "D1 bars are UTC-aligned; no broker day boundary is involved",
+            "time_basis": "UTC (exchange candle stamps as published)",
+        },
     )
 
 
@@ -2508,6 +2520,7 @@ def build(*, tf: str | None = None,
 # as today. `xm` asks for the broker's own BTCUSD candles, converted to UTC from
 # recorded evidence; every gate below fails closed to the public path's honest
 # "unavailable" rather than to a different instrument.
+PUBLIC_SOURCE_MODE = "btc_view"      # the label btc_consensus uses for this path
 CLOCK_SOURCE_ENV = "BTC_CLOCK_SOURCE"
 CLOCK_SOURCE_XM = "xm"
 XM_SOURCE_MODE = "xm_mt5"
