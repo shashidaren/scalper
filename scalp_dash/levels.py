@@ -5,12 +5,14 @@ The overnight session that comes before RTH day D is labelled with D.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 NY = ZoneInfo("America/New_York")
-# ASSUMPTION: MT5 export times are UTC. If the broker clock differs, change this.
-SOURCE_TZ = timezone.utc
+# ASSUMPTION (inferred from the data, confirm in MT5): the export clock is
+# Europe/Athens-style (UTC+2 winter, UTC+3 summer, EU DST). The 16:30 volume
+# peak in data/GOLD_M5.csv matches 09:30 New York in summer on that clock.
+SOURCE_TZ = ZoneInfo("Europe/Athens")
 
 BIN = 0.50          # USD per price bin
 VALUE_PCT = 0.70    # value area share of volume

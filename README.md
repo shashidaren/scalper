@@ -31,9 +31,10 @@ Tests (optional): `pip install -r requirements-dev.txt && python -m pytest -q`
 
 ## Assumptions to confirm on the box
 
-- **Timezone:** CSV timestamps are treated as **UTC** (`SOURCE_TZ` in `levels.py`).
-  If the MT5 server clock is different (often UTC+2/+3), session boundaries will be
-  shifted. Confirm before trusting the level times.
+- **Timezone:** CSV timestamps are treated as **Europe/Athens** clock time
+  (`SOURCE_TZ` in `levels.py`): UTC+2 in winter, UTC+3 in summer. This is inferred from
+  the data (the 16:30 volume peak = 09:30 New York in summer). Confirm the broker clock
+  in MT5 before trusting the level times.
 - **Volume:** tick volume is the proxy. Price bin is 0.50 USD.
 - **Bias** compares overnight value with prior RTH value (bull / bear / balance).
 

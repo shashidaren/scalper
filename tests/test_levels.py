@@ -4,13 +4,14 @@ from scalp_dash import feed, levels
 
 
 def test_session_labels():
-    # 10:00 New York (UTC source clock 14:00 in winter) -> RTH
-    assert levels.session_of(datetime(2026, 1, 6, 15, 0))[0] == "RTH"
-    # 19:00 NY on the 5th = overnight for the 6th
-    s = levels.session_of(datetime(2026, 1, 6, 0, 0))  # 19:00 NY on 5th (UTC clock)
-    assert s[0] == "ON"
-    # 16:30 NY -> gap
-    assert levels.session_of(datetime(2026, 1, 6, 21, 30)) is None
+    # Source clock is Europe/Athens (winter UTC+2). Jan: NY = Athens - 7h.
+    # 10:00 NY -> 17:00 Athens -> RTH
+    assert levels.session_of(datetime(2026, 1, 6, 17, 0))[0] == "RTH"
+    # 19:00 NY on the 5th -> 02:00 Athens on the 6th -> overnight for the 6th
+    s = levels.session_of(datetime(2026, 1, 6, 2, 0))
+    assert s == ("ON", datetime(2026, 1, 6).date())
+    # 16:30 NY -> 23:30 Athens -> gap
+    assert levels.session_of(datetime(2026, 1, 6, 23, 30)) is None
 
 
 def test_profile_poc_and_value_area():
