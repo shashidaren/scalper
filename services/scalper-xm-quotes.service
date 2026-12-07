@@ -1,0 +1,29 @@
+[Unit]
+Description=XM MT5 BTCUSD/GOLD quotes publisher (Wine, read-only)
+Documentation=file:/root/scalper/docs/xm_quote_feed.md
+# Same shape and the same env wrapper as the hand-started process:
+#   runuser -u scalper-mt5 -- env HOME=/var/lib/scalper-mt5 DISPLAY=:88 \
+#     XAUTHORITY=/var/lib/scalper-mt5/Xauthority WINEPREFIX=/var/lib/scalper-mt5/wineprefix \
+#     WINEDEBUG=-all wine <wineprefix>/.../python.exe -u /var/lib/scalper-mt5/mt5_xm_quotes.py \
+#     --out Z:/var/lib/scalper-mt5/xm-quotes.json
+# Ordering is not enough at boot: the terminal needs time to log in, so the
+# publishers WAIT for terminal64.exe instead of failing into a connected:false
+# snapshot. Both publishers must be stopped before a manual relaunch, or two
+# writers race on the same file.
+After=scalper-xm-xvfb.service scalper-xm-terminal.service
+Wants=scalper-xm-terminal.service
+
+[Service]
+Type=simple
+User=root
+ExecStartPre=/bin/sh -c 'i=0; while [ $i -lt 90 ]; do pgrep -f "[t]erminal64[.]exe" >/dev/null && exit 0; i=$((i+1)); sleep 2; done; echo "terminal64.exe did not appear within 180s" >&2; exit 1'
+ExecStart=/usr/sbin/runuser -u scalper-mt5 -- /usr/bin/wine /var/lib/scalper-mt5/wineprefix/drive_c/users/scalper-mt5/AppData/Local/Programs/Python/Python312/python.exe -u Z:/var/lib/scalper-mt5/mt5_xm_quotes.py --out Z:/var/lib/scalper-mt5/xm-quotes.json
+Restart=on-failure
+RestartSec=10
+StartLimitIntervalSec=300
+StartLimitBurst=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

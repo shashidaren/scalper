@@ -1,0 +1,33 @@
+[Unit]
+Description=XM MT5 terminal (Wine, read-only) on display :88
+Documentation=file:/root/scalper/docs/xm_quote_feed.md
+# Observed process on `scalping`: C:\Program Files\MetaTrader 5\terminal64.exe
+# (Wine, prefix /var/lib/scalper-mt5/wineprefix, logged in to an XM real
+# account). The launch line below is reconstructed from `ps` plus the env
+# wrapper used by the hand-started publishers; verify the journal identity
+# line shows XMGlobal-MT5 17 after enabling. Never put credentials here:
+# the terminal reuses its stored login state.
+After=scalper-xm-xvfb.service
+Wants=scalper-xm-xvfb.service
+
+[Service]
+Type=simple
+User=scalper-mt5
+Environment=HOME=/var/lib/scalper-mt5
+Environment=DISPLAY=:88
+Environment=XAUTHORITY=/var/lib/scalper-mt5/Xauthority
+Environment=WINEPREFIX=/var/lib/scalper-mt5/wineprefix
+Environment=WINEDEBUG=-all
+# Real readiness check, not a blind sleep: X11 creates the socket once Xvfb is
+# actually serving. Bounded to 30 s.
+ExecStartPre=/bin/sh -c 'i=0; while [ $i -lt 30 ]; do [ -e /tmp/.X11-unix/X88 ] && exit 0; i=$((i+1)); sleep 1; done; echo "X display :88 did not appear within 30s" >&2; exit 1'
+ExecStart=/usr/bin/wine 'C:\Program Files\MetaTrader 5\terminal64.exe'
+Restart=on-failure
+RestartSec=15
+StartLimitIntervalSec=300
+StartLimitBurst=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
