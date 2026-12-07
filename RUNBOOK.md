@@ -281,6 +281,7 @@ python3 tests/test_btc_consensus_telegram.py # Bitcoin setup notifier: 15m/90-mi
 python3 tests/test_xm_clock_evidence.py      # broker-clock evidence: bounded runs, unobserved band, trim, live edge; stdlib
 python3 tests/test_xm_btc_source.py          # BTC_CLOCK_SOURCE=xm end to end (reader → view → consensus → card, incl. mid-bar live edge); stdlib
 python3 tests/test_btc_source_route.py       # xm vs public at route level, no cross-fallback; needs fastapi
+python3 tests/test_gold_source_route.py      # GOLD_CLOCK_SOURCE=xm vs default at route level; needs fastapi
 python3 tests/test_engine_health_telegram.py # Gold/BTC stale/recovery alerts, fake sender; stdlib, no network
 python3 tests/test_paper_guards.py
 python3 tests/test_repair_phantom_ledger.py
@@ -616,6 +617,33 @@ install -o root -g root -m 0600 services/scalper-xm-clock.env.example /etc/scalp
 sed -i 's/^# BTC_CLOCK_SOURCE=xm/BTC_CLOCK_SOURCE=xm/' /etc/scalper/xm-clock.env
 systemctl restart scalper-dashboard scalper-btc-dashboard
 curl -s localhost:8089/api/btc | head -c 400      # symbol BTCUSD, clock_source xm
+
+# Rollback = delete that line and restart the two dashboards.
+```
+
+### XM broker clock + native GOLD source (`GOLD_CLOCK_SOURCE=xm`)
+
+Same terminal, same evidence, same claims file — GOLD only. Read-only; the
+default is **off** and `/gold`, `/gold/consensus` keep the read-only bridge
+(or `Unavailable`). The history publisher writes GOLD M1/M5/M15/H1/D1 into
+`/var/lib/scalper-mt5/xm-gold-history.json` on every loop.
+
+```bash
+cd /root/scalper
+
+# 1. after the publisher is re-installed and restarted (re-install both files,
+#    then `systemctl restart scalper-xm-btc-history`):
+cat /var/lib/scalper-mt5/xm-gold-history.json | head -c 400
+mt5env/bin/python tools/xm_btc_probe.py --gold --now --convert \
+  --json /tmp/xm-gold-probe.json
+
+# 2. the claims file is shared with the BTCUSD feed (xm-btc-clock.json); if
+#    step 2 of the BTCUSD section already ran, nothing to do here.
+
+# 3. Switch on, then restart ONLY the dashboards.
+sed -i 's/^# GOLD_CLOCK_SOURCE=xm/GOLD_CLOCK_SOURCE=xm/' /etc/scalper/xm-clock.env
+systemctl restart scalper-dashboard scalper-btc-dashboard
+curl -s localhost:8089/api/gold | head -c 400      # clock_source xm, available true
 
 # Rollback = delete that line and restart the two dashboards.
 ```

@@ -189,6 +189,11 @@ BTCUSD candles — **off by default, with no fallback in either direction**.
   `services/scalper-xm-clock.env.example`; **no service unit is edited**) selects the
   broker path. Pages then say XM BTCUSD CFD, broker tick count and broker day
   boundary; the public BTC-USD path stays the default and the rollback.
+* **Gold.** The same terminal and the same recorded clock now also publish the
+  broker's GOLD candles (`xm-gold-history.json`, M1/M5/M15/H1/D1);
+  `GOLD_CLOCK_SOURCE=xm` switches `/gold` and `/gold/consensus` to them. Same
+  fail-closed contract, same claims file, no RPyC bridge, no public feed; the
+  unset default keeps the pre-existing Gold behaviour.
 * **Unverified, and said so on the page:** this terminal's server/account
   identity (a one-time `tools/xm_btc_probe.py --write-clock` claim is required
   before anything converts) and the real XM BTCUSD spread.

@@ -380,7 +380,7 @@ def extend_newest_interval(intervals, *, now: datetime, timeframe: str,
     and a stale snapshot still fails the freshness check — this does not make
     an old candle look current.
     """
-    span = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}.get(timeframe)
+    span = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}.get(timeframe)
     if span is None:
         raise EvidenceError(f"unsupported timeframe {timeframe!r}")
     if not isinstance(intervals, (list, tuple)) or not intervals:
@@ -443,7 +443,7 @@ def trim_to_intervals(bars, intervals, *, timeframe: str, minimum: int = 2) -> d
     move would silently span 34 days. Each contiguous run is therefore
     returned separately as `gaps`, with its UTC edges and bar count.
     """
-    span = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}.get(timeframe)
+    span = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}.get(timeframe)
     if span is None:
         raise EvidenceError(f"unsupported timeframe {timeframe!r}")
     periods = [dict(item) for item in intervals or [] if isinstance(item, dict)]
@@ -538,7 +538,7 @@ def candle_freshness(bars, *, timeframe: str, now: datetime, offset_seconds: int
     Nothing is repaired: a bar off the broker-clock grid, in the future, or too
     old turns the whole answer into `ok: False` with the reasons.
     """
-    span = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}.get(timeframe)
+    span = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}.get(timeframe)
     if span is None:
         raise EvidenceError(f"unsupported timeframe {timeframe!r}")
     stamps, reasons = [], []

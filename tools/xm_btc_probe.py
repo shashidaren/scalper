@@ -64,6 +64,12 @@ from tools import xm_clock_evidence as evidence_lib  # noqa: E402
 
 DEFAULT_EVIDENCE = ROOT / "docs" / "xm_clock_evidence_2026-12-06.json"
 FRAMES = ("5m", "15m", "1h", "4h", "1d")
+GOLD_FRAMES = ("1m", "5m", "15m", "1h", "1d")
+ALL_FRAMES = tuple(dict.fromkeys(GOLD_FRAMES + FRAMES))
+
+
+def _history_reader(symbol):
+    return xm_quotes.read_gold_history if symbol == "GOLD" else xm_quotes.read_btc_history
 
 
 def _stamp(now: datetime) -> str:
@@ -113,10 +119,11 @@ def _convert_frame(snapshot, bars, base_intervals, *, tf, now, offset,
 def probe(frames=FRAMES, *, now, evidence_path=DEFAULT_EVIDENCE, server=None,
           account_footprint=None, observed_from=None, convert=False,
           history_path=None, quotes_path=None, claims_path=None,
-          rule=evidence_lib.STATED_RULE) -> dict:
+          rule=evidence_lib.STATED_RULE, symbol="BTCUSD") -> dict:
     """Build the report. Every failure is reported, never repaired."""
+    reader = _history_reader(symbol)
     report = {"generated_at_utc": _stamp(now), "source": "XM MT5",
-              "symbol": "BTCUSD", "frames": {},
+              "symbol": symbol, "frames": {},
               "problems": [], "note": ("read-only snapshot probe; not a signal, not a "
                                        "strategy input, and publisher freshness is not "
                                        "proof that candles are current")}
@@ -156,7 +163,7 @@ def probe(frames=FRAMES, *, now, evidence_path=DEFAULT_EVIDENCE, server=None,
     stated = (claims or {}).get("server") or (server if server and claims else None)
     reported, unavailable = {}, []
     for tf in frames:
-        snapshot = xm_quotes.read_btc_history(tf, path=history_path, now=now.timestamp())
+        snapshot = reader(tf, path=history_path, now=now.timestamp())
         if snapshot.get("location"):
             reported = snapshot["location"]
             break
@@ -197,7 +204,7 @@ def probe(frames=FRAMES, *, now, evidence_path=DEFAULT_EVIDENCE, server=None,
     for tf in frames:
         # Judge the publisher age against the SAME instant as the candles, so a
         # replayed report is honest instead of silently using the host clock.
-        snapshot = xm_quotes.read_btc_history(tf, path=history_path, now=now.timestamp())
+        snapshot = reader(tf, path=history_path, now=now.timestamp())
         row = {"available": bool(snapshot.get("available")),
                "error": snapshot.get("error"),
                "publisher_age_seconds": snapshot.get("publisher_age_seconds"),
@@ -247,7 +254,7 @@ def probe(frames=FRAMES, *, now, evidence_path=DEFAULT_EVIDENCE, server=None,
 
 
 def _summary(report: dict) -> str:
-    lines = [f"XM BTCUSD probe — {report['generated_at_utc']}"]
+    lines = [f"XM {report.get('symbol') or 'BTCUSD'} probe — {report['generated_at_utc']}"]
     clock = report.get("clock") or {}
     if clock.get("ok"):
         lines.append(f"clock: {clock['current_offset_label']} "
@@ -318,8 +325,10 @@ def _summary(report: dict) -> str:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--tf", action="append", choices=FRAMES, default=None,
-                        help="timeframe(s) to probe; default all five")
+    parser.add_argument("--gold", action="store_true",
+                        help="probe the GOLD candle snapshot (1m/5m/15m/1h/1d) instead of BTCUSD")
+    parser.add_argument("--tf", action="append", choices=ALL_FRAMES, default=None,
+                        help="timeframe(s) to probe; default all frames for the chosen symbol")
     parser.add_argument("--now", nargs="?", const="default", default=None,
                         help="judge freshness against the host clock now, or against this "
                              "UTC instant (e.g. 2026-12-06T23:00:00Z)")
@@ -334,7 +343,8 @@ def main(argv=None) -> int:
     parser.add_argument("--convert", action="store_true",
                         help="also run the broker-clock → UTC conversion and print its edges")
     parser.add_argument("--history-file", default=None,
-                        help="override the candle snapshot path (default: the reader's)")
+                        help="override the candle snapshot path (default: the reader's; "
+                             "XM_GOLD_HISTORY_FILE for --gold, XM_BTC_HISTORY_FILE otherwise)")
     parser.add_argument("--quotes-file", default=None,
                         help="override the quote snapshot path (default: the reader's)")
     parser.add_argument("--json", default=None, help="write the JSON report here (keep it out of the repo)")
@@ -358,8 +368,9 @@ def main(argv=None) -> int:
             # The claim is only worth something if it matches the terminal, so
             # read the server the publishers stamped instead of believing a
             # typed string (a Linux hostname is not a broker server name).
-            for tf in FRAMES:
-                snapshot = xm_quotes.read_btc_history(
+            symbol = "GOLD" if args.gold else "BTCUSD"
+            for tf in (GOLD_FRAMES if args.gold else FRAMES):
+                snapshot = _history_reader(symbol)(
                     tf, path=args.history_file, now=now.timestamp())
                 if snapshot.get("location"):
                     location = snapshot["location"]
@@ -402,7 +413,8 @@ def main(argv=None) -> int:
         return 0
 
     report = probe(
-        tuple(args.tf or FRAMES), now=now,
+        tuple(args.tf or (GOLD_FRAMES if args.gold else FRAMES)), now=now,
+        symbol="GOLD" if args.gold else "BTCUSD",
         evidence_path=Path(args.evidence),
         server=args.server, account_footprint=args.account_footprint,
         observed_from=evidence_lib.utc_now(args.observed_from) if args.observed_from else None,

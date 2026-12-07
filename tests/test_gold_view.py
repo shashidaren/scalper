@@ -791,7 +791,7 @@ def main() -> int:
           ", ".join(sorted(imported)))
     check("gold_view imports only stdlib + the shared btc_view indicators",
           imported <= {"__future__", "csv", "json", "math", "threading", "time",
-                       "urllib", "concurrent", "datetime", "pathlib", "btc_view"},
+                       "urllib", "concurrent", "datetime", "pathlib", "btc_view", "os"},
           ", ".join(sorted(imported)))
     check("gold_view never reads engine logs or research CSVs",
           "logs/" not in source and "GOLD_M5" not in source and "ledger" not in source)

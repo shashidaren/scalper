@@ -96,7 +96,7 @@ class ClockTests(unittest.TestCase):
         self.assertEqual(result["bars"][1]["utc_epoch"] - result["bars"][0]["utc_epoch"], 14400)
 
     def test_reject_wrong_source_bad_values_and_duplicate_times(self):
-        for field, value in (("available", False), ("source", "yahoo"), ("symbol", "BTC-USD"), ("tf", "1m")):
+        for field, value in (("available", False), ("source", "yahoo"), ("symbol", "BTC-USD"), ("tf", "2m")):
             s = {**self.snapshot, field: value}
             with self.subTest(field=field), self.assertRaises(ClockError):
                 self.convert(s, [self.period])

@@ -55,6 +55,7 @@ class InstallRecipeTests(unittest.TestCase):
 
 
 class FakeMT5:
+    TIMEFRAME_M1 = 1
     TIMEFRAME_M5 = 5
     TIMEFRAME_M15 = 15
     TIMEFRAME_H1 = 60
@@ -137,6 +138,28 @@ class HistoryTests(unittest.TestCase):
         self.path.write_text(json.dumps({"version": 1, "source": "XM MT5", "symbol": "BTCUSD",
                                          "connected": True, "published_at": now, "frames": []}))
         self.assertFalse(xm_quotes.read_btc_history("5m", self.path, now=now)["available"])
+
+    def test_gold_publisher_writes_gold_snapshot_and_reader_accepts_it(self):
+        data = producer.sample_gold(self.mt5, now=1796592000)
+        self.assertEqual([call[0] for call in self.mt5.calls],
+                         ["GOLD"] * 5)
+        self.assertEqual(set(data["frames"]), {"1m", "5m", "15m", "1h", "1d"})
+        self.assertEqual(data["symbol"], "GOLD")
+        self.write(data)
+        result = xm_quotes.read_gold_history("1m", self.path, now=1796592005)
+        self.assertTrue(result["available"])
+        self.assertEqual(result["symbol"], "GOLD")
+        self.assertEqual(result["bars"][0]["server_time"], 1796598000)
+        self.assertNotIn("123456", self.path.read_text())
+        # And the BTC reader refuses a GOLD snapshot (no cross-symbol reads).
+        self.assertFalse(xm_quotes.read_btc_history("5m", self.path, now=1796592005)["available"])
+
+    def test_gold_publisher_honours_the_same_connection_gate(self):
+        self.mt5.connected = False
+        self.assertFalse(producer.sample_gold(self.mt5, now=1000)["connected"])
+        self.assertEqual(self.mt5.calls, [])
+        self.mt5.connected, self.mt5.company = True, "Other broker"
+        self.assertFalse(producer.sample_gold(self.mt5, now=1000)["connected"])
 
     def test_no_trading_calls(self):
         tree = ast.parse((ROOT / "tools/mt5_xm_btc_history.py").read_text())

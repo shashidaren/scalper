@@ -1831,12 +1831,13 @@ def build(view: dict | None, *, now: datetime | None = None) -> dict:
     symbol = str(view.get("symbol") or "GOLD")
     source_mode = str(view.get("source_mode") or "").lower()
     current = _utc_now(now)
-    if source_mode != "mt5":
+    if source_mode not in ("mt5", "xm_mt5"):
         return unavailable(
             symbol, source_mode or "unknown",
-            reason=("Gold Consensus reads the configured-symbol MT5 candle path only; "
-                    f"a '{source_mode or 'unknown'}' source is not accepted — no Yahoo, "
-                    "public spot quote, local fixture or other symbol is substituted."),
+            reason=("Gold Consensus reads the configured-symbol MT5/XM candle path "
+                    f"only; a '{source_mode or 'unknown'}' source is not accepted — "
+                    "no Yahoo, public spot quote, local fixture or other symbol is "
+                    "substituted."),
             now=current, display_symbol=view.get("display_symbol"),
             time_basis=view.get("time_basis"),
             server_offset_seconds=view.get("server_offset_seconds"))

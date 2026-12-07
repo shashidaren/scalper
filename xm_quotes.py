@@ -99,26 +99,44 @@ def read_snapshot(path=None, now=None):
         return result
 
 BTC_HISTORY_PATH = "/var/lib/scalper-mt5/xm-btc-history.json"
+GOLD_HISTORY_PATH = "/var/lib/scalper-mt5/xm-gold-history.json"
 BTC_HISTORY_FRAMES = ("5m", "15m", "1h", "4h", "1d")
+GOLD_HISTORY_FRAMES = ("1m", "5m", "15m", "1h", "1d")
 BTC_HISTORY_MAX_AGE = 90.0
+HISTORY_SPECS = {
+    "BTCUSD": {"path": BTC_HISTORY_PATH, "env": "XM_BTC_HISTORY_FILE",
+               "frames": BTC_HISTORY_FRAMES},
+    "GOLD": {"path": GOLD_HISTORY_PATH, "env": "XM_GOLD_HISTORY_FILE",
+             "frames": GOLD_HISTORY_FRAMES},
+}
 
 
 def read_btc_history(tf, path=None, now=None):
     """Return labelled broker-clock bars; never infer UTC or use a fallback."""
-    result = {"source": "XM MT5", "symbol": "BTCUSD", "tf": tf,
+    return _read_history(tf, "BTCUSD", path=path, now=now)
+
+
+def read_gold_history(tf, path=None, now=None):
+    """Return labelled broker-clock GOLD bars; never infer UTC or fall back."""
+    return _read_history(tf, "GOLD", path=path, now=now)
+
+
+def _read_history(tf, symbol, path=None, now=None):
+    spec = HISTORY_SPECS[symbol]
+    result = {"source": "XM MT5", "symbol": symbol, "tf": tf,
               "available": False, "error": "XM candle snapshot unavailable", "bars": []}
-    if tf not in BTC_HISTORY_FRAMES:
+    if tf not in spec["frames"]:
         result["error"] = "Unsupported timeframe"
         return result
     now = time.time() if now is None else float(now)
     try:
-        with Path(path or os.environ.get("XM_BTC_HISTORY_FILE", BTC_HISTORY_PATH)).open(encoding="utf-8") as f:
+        with Path(path or os.environ.get(spec["env"], spec["path"])).open(encoding="utf-8") as f:
             raw = f.read(524289)
         if len(raw) > 524288:
             return result
         data = json.loads(raw)
         if (not isinstance(data, dict) or data.get("version") != 1
-                or data.get("source") != "XM MT5" or data.get("symbol") != "BTCUSD"):
+                or data.get("source") != "XM MT5" or data.get("symbol") != symbol):
             return result
         stamp = _number(data.get("published_at"))
         # A stale publisher and a disagreeing host clock are different faults
@@ -198,7 +216,8 @@ CLOCK_CLAIM_KEYS = ("server", "account_footprint", "observed_from")
 # variables keep the shipped behaviour (public feed, no XM source).
 DEFAULT_ENV_VARS_FILE = "/etc/scalper/xm-clock.env"
 ENV_VARS_FILE_KEYS = ("BTC_CLOCK_SOURCE", "XM_CLOCK_COMPANY", "XM_QUOTES_FILE",
-                      "XM_BTC_HISTORY_FILE", "XM_BTC_CLOCK_FILE")
+                      "XM_BTC_HISTORY_FILE", "XM_BTC_CLOCK_FILE",
+                      "GOLD_CLOCK_SOURCE", "XM_GOLD_HISTORY_FILE")
 
 
 def load_env_vars(path=None):
@@ -294,15 +313,46 @@ def read_btc_history_utc(tf, path=None, now=None, *, evidence_path=None,
     """
     now = time.time() if now is None else float(now)
     result = read_btc_history(tf, path=path, now=now)
-    result.update(time_basis_label=result.get("time_basis"), utc_ready=False,
-                  utc_error=None, freshness=None, utc_time_basis=None,
-                  clock=None, convert_error=None)
+    result.update(_utc_addendum(
+        tf, result, now, evidence_path=evidence_path, server=server,
+        account_footprint=account_footprint, observed_from=observed_from,
+        convert=convert, claims_path=claims_path))
+    return result
+
+
+def read_gold_history_utc(tf, path=None, now=None, *, evidence_path=None,
+                          server=None, account_footprint=None, observed_from=None,
+                          convert=True, claims_path=None):
+    """Staged GOLD candles with a proven UTC basis, or a fail-closed refusal.
+
+    Same snapshot, same evidence, same broker clock as the BTCUSD feed — the
+    clock belongs to the terminal, not to one symbol — so GOLD inherits the
+    exact same fail-closed contract: missing/stale/unproven evidence, a
+    claim/terminal mismatch, or a failed freshness check all refuse.
+    """
+    now = time.time() if now is None else float(now)
+    result = read_gold_history(tf, path=path, now=now)
+    result.update(_utc_addendum(
+        tf, result, now, evidence_path=evidence_path, server=server,
+        account_footprint=account_footprint, observed_from=observed_from,
+        convert=convert, claims_path=claims_path))
+    return result
+
+
+def _utc_addendum(tf, result, now, *, evidence_path=None, server=None,
+                  account_footprint=None, observed_from=None,
+                  convert=True, claims_path=None):
+    """Shared UTC-evidence half of the staged readers (BTC and GOLD alike)."""
+    result = dict(result)
+    addendum = {"time_basis_label": result.get("time_basis"), "utc_ready": False,
+                "utc_error": None, "freshness": None, "utc_time_basis": None,
+                "clock": None, "convert_error": None}
     if server is None:
         claims, claims_error = read_clock_claims(claims_path)
-        result["clock_claims"] = claims or None
+        addendum["clock_claims"] = claims or None
         if claims_error:
-            result["utc_error"] = claims_error
-            return result
+            addendum["utc_error"] = claims_error
+            return addendum
         server = claims.get("server")
         account_footprint = account_footprint or claims.get("account_footprint")
         if observed_from is None and claims.get("observed_from"):
@@ -310,13 +360,13 @@ def read_btc_history_utc(tf, path=None, now=None, *, evidence_path=None,
                 observed_from = datetime.strptime(
                     claims["observed_from"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
             except ValueError:
-                result["utc_error"] = ("clock claims have an unreadable observed_from; "
-                                       "rewrite them with tools/xm_btc_probe.py --write-clock")
-                return result
+                addendum["utc_error"] = ("clock claims have an unreadable observed_from; "
+                                         "rewrite them with tools/xm_btc_probe.py --write-clock")
+                return addendum
     module, why = _clock_evidence()
     if module is None:
-        result["utc_error"] = why
-        return result
+        addendum["utc_error"] = why
+        return addendum
     try:
         evidence = module._load(str(evidence_path or DEFAULT_CLOCK_EVIDENCE))
         built = module.build_intervals(
@@ -327,9 +377,9 @@ def read_btc_history_utc(tf, path=None, now=None, *, evidence_path=None,
                            if isinstance(observed_from, (int, float)) else observed_from),
             require_server=True)
     except Exception as exc:                                # noqa: BLE001 — fail closed
-        result["utc_error"] = f"broker-clock evidence refused: {exc}"
-        return result
-    result["clock"] = {
+        addendum["utc_error"] = f"broker-clock evidence refused: {exc}"
+        return addendum
+    addendum["clock"] = {
         "current_offset_seconds": built["current_offset_seconds"],
         "current_offset_label": built["current_offset_label"],
         "proven": built["proven"],
@@ -340,35 +390,35 @@ def read_btc_history_utc(tf, path=None, now=None, *, evidence_path=None,
         "provenance": evidence.get("provenance") or {},
     }
     if not result.get("available"):
-        result["utc_error"] = result.get("error") or "candles unavailable"
-        return result
+        addendum["utc_error"] = result.get("error") or "candles unavailable"
+        return addendum
     # The offsets are evidence from another repo's collector; the only thing
     # tying them to THIS terminal is the stated claim. Check it against what the
     # publisher stamped, and refuse on a mismatch instead of converting anyway.
-    claim = (result.get("clock_claims") or {}).get("server")
+    claim = (addendum.get("clock_claims") or {}).get("server")
     location = result.get("location") or {}
     reported = location.get("server")
     if claim and reported and claim.casefold() != reported.casefold():
-        result["utc_error"] = (
+        addendum["utc_error"] = (
             f"claim/terminal mismatch: the clock claims '{claim}' but this terminal "
             f"reports '{reported}' — re-run tools/xm_btc_probe.py --write-clock with "
             "the server MT5 actually shows")
-        result["clock_mismatch"] = {"claimed": claim, "reported": reported}
-        return result
+        addendum["clock_mismatch"] = {"claimed": claim, "reported": reported}
+        return addendum
     if claim and not reported:
-        result["clock_location_unstamped"] = True
+        addendum["clock_location_unstamped"] = True
     freshness = module.candle_freshness(
         result["bars"], timeframe=tf, now=datetime.fromtimestamp(now, timezone.utc),
         offset_seconds=built["current_offset_seconds"])
-    result["freshness"] = freshness
-    result["utc_time_basis"] = (
+    addendum["freshness"] = freshness
+    addendum["utc_time_basis"] = (
         f"UTC — broker clock {built['current_offset_label']} removed, from recorded "
         f"evidence {evidence.get('provenance', {}).get('ref') or 'in-repo'} "
         f"(switch instant bounded, not observed)")
     if not freshness["ok"]:
-        result["utc_error"] = "newest candle failed the UTC freshness check: " + \
+        addendum["utc_error"] = "newest candle failed the UTC freshness check: " + \
             "; ".join(freshness["reasons"])
-        return result
+        return addendum
     if convert:
         try:
             from tools.xm_btc_clock import ClockError, convert_history  # noqa: PLC0415
@@ -387,18 +437,20 @@ def read_btc_history_utc(tf, path=None, now=None, *, evidence_path=None,
                     result["bars"], intervals, timeframe=tf)
                 view = {**result, "bars": trimmed["bars"]}
                 converted = convert_history(view, intervals, now=now)
-                result["trimmed"] = {key: trimmed[key] for key in
-                                     ("kept", "dropped", "older", "interior", "gaps",
-                                      "proven_from_utc", "proven_to_utc", "note")}
+                addendum["trimmed"] = {key: trimmed[key] for key in
+                                   ("kept", "dropped", "older", "interior", "gaps",
+                                    "proven_from_utc", "proven_to_utc", "note")}
         except Exception as exc:                            # noqa: BLE001 — includes ClockError
-            result["convert_error"] = str(exc)
-            result["utc_error"] = f"UTC conversion refused: {exc}"
-            return result
-        if "trimmed" in result:
+            addendum["convert_error"] = str(exc)
+            addendum["utc_error"] = f"UTC conversion refused: {exc}"
+            return addendum
+        if "trimmed" in addendum:
             result["bars"] = list(view["bars"])
         for bar, utc_bar in zip(result["bars"], converted["bars"]):
             bar["utc_time"] = utc_bar["time"]
             bar["utc_epoch"] = utc_bar["utc_epoch"]
-        result["volume_basis"] = converted["volume_basis"]
-    result["utc_ready"] = True
-    return result
+        addendum["volume_basis"] = converted["volume_basis"]
+    # Hand the (possibly trimmed) converted series back to the caller.
+    addendum["bars"] = result["bars"]
+    addendum["utc_ready"] = True
+    return addendum
