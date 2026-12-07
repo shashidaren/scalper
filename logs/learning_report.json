@@ -60,7 +60,7 @@
       },
       "label": "Bitcoin (BTCUSD)",
       "paper_account": {
-        "age_hours": 36.12,
+        "age_hours": 36.36,
         "balance": 257.96,
         "closed": 344,
         "losses": 269,
@@ -182,7 +182,7 @@
       },
       "label": "Gold (GOLD)",
       "paper_account": {
-        "age_hours": 68.1,
+        "age_hours": 68.34,
         "balance": 340.01,
         "closed": 162,
         "losses": 119,
@@ -281,7 +281,7 @@
     }
   },
   "clock_evidence": {
-    "days_left": 11.28,
+    "days_left": 11.27,
     "expires_at": "2026-12-18T21:59:30Z",
     "last_observation": "2026-12-04T21:59:30Z",
     "path": "docs/xm_clock_evidence_2026-12-06.json",
