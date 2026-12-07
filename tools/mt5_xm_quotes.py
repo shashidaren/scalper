@@ -10,8 +10,12 @@ import argparse
 import json
 import math
 import os
+import sys
 import tempfile
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mt5_location  # noqa: E402  (sibling helper; no package needed)
 
 SYMBOLS = ("GOLD", "BTCUSD")
 MAX_QUIET_SECONDS = 30.0
@@ -39,7 +43,8 @@ class QuoteSampler:
             self.previous.clear()
             self.changed_at.clear()
             return {"version": 1, "source": "XM MT5", "published_at": now,
-                    "connected": False, "quotes": {}}
+                    "connected": False, "quotes": {},
+                    "location": mt5_location.read_location(mt5)}
         quotes = {}
         for name in SYMBOLS:
             tick = mt5.symbol_info_tick(name)
@@ -66,7 +71,10 @@ class QuoteSampler:
             changed = self.changed_at.get(name)
             quotes[name] = {"bid": bid, "ask": ask, "last_change_at": changed}
         return {"version": 1, "source": "XM MT5", "published_at": now,
-                "connected": True, "quotes": quotes}
+                "connected": True, "quotes": quotes,
+                # Which terminal produced this, so a stated claim can be checked
+                # instead of believed. Server/path only; never a login.
+                "location": mt5_location.read_location(mt5)}
 
 
 def atomic_write(path, data):
@@ -92,7 +100,7 @@ def main():
     sampler = QuoteSampler()
     # Fail closed immediately, including when initialization fails.
     atomic_write(args.out, {"version": 1, "source": "XM MT5", "published_at": time.time(),
-                            "connected": False, "quotes": {}})
+                            "connected": False, "quotes": {}, "location": {}})
     if not mt5.initialize(timeout=10000):
         print("MT5 initialization failed:", mt5.last_error(), flush=True)
         return 1

@@ -22,14 +22,17 @@ class FakeMT5:
     def __init__(self):
         self.connected = True
         self.company = "XM Global Limited"
+        self.server = "XMGlobal-MT5 17"
+        self.path = "C:/Program Files/MetaTrader 5"
         self.ticks = {"GOLD": SimpleNamespace(bid=2400, ask=2401, time_msc=1000),
                       "BTCUSD": SimpleNamespace(bid=50000, ask=50040, time_msc=2000)}
 
     def terminal_info(self):
-        return SimpleNamespace(connected=self.connected)
+        return SimpleNamespace(connected=self.connected, path=self.path)
 
     def account_info(self):
-        return SimpleNamespace(company=self.company, login=123456, password="secret")
+        return SimpleNamespace(company=self.company, login=123456, password="secret",
+                              server=self.server)
 
     def symbol_info_tick(self, name):
         return self.ticks.get(name)
@@ -99,6 +102,19 @@ class XMTests(unittest.TestCase):
         self.path.write_text(json.dumps({"version": 1, "source": "XM MT5", "published_at": 1000,
                                          "connected": True, "quotes": []}))
         self.assertFalse(xm_quotes.read_snapshot(self.path, now=1000)["connected"])
+
+    def test_publisher_stamps_terminal_identity_but_never_a_login(self):
+        # Without a stamp, a stated server claim cannot be checked at all.
+        data = self.sampler.sample(self.mt5, 1000)
+        self.assertEqual(data["location"]["server"], "XMGlobal-MT5 17")
+        self.assertEqual(data["location"]["path"], "C:/Program Files/MetaTrader 5")
+        producer.atomic_write(str(self.path), data)
+        raw = self.path.read_text()
+        self.assertNotIn("123456", raw)
+        self.assertNotIn("secret", raw)
+        # The reader surfaces it for the probe/aggregator to compare.
+        self.assertEqual(xm_quotes.read_snapshot(self.path, now=1000)["location"]["server"],
+                         "XMGlobal-MT5 17")
 
     def test_no_trading_api_calls_in_producer(self):
         tree = ast.parse((ROOT / "tools/mt5_xm_quotes.py").read_text())
