@@ -101,6 +101,26 @@ Two things to know:
   remote (`git remote set-url origin git@github.com:OWNER/REPO.git`) — plain
   HTTPS without a credential helper cannot push.
 
+## Trade guide (manual trading) — `/guide`
+
+A second tab for trading by hand: the prior-value playbook turned into
+concrete **buy / sell ranges**, each with trigger, stop, two targets, R
+multiple and size for the account. The headline is the day's *mode*:
+
+| situation | mode | what the guide shows |
+|---|---|---|
+| RTH open inside yesterday's value | **mean-reversion** | sell zone at prev VAH, buy zone at prev VAL, first target the POC |
+| open outside, first 30 min pending | **wait** | zones armed, nothing to do yet |
+| open outside and held 30 min | **trend-long / trend-short** | acceptance retest of the old value edge, LVN dip-buys / rip-sells in the regime direction |
+| held, but price now back inside value | **trend-failed** | gap trade is over — rotation zones only |
+| within 0.25 ATR of a POC | **no-fly banner** | no breakout / trend entries |
+
+Stops hide behind the nearest HVN or value edge with ≥ 0.5 ATR buffer and
+are never closer than 1 ATR; targets prefer an untouched prev POC. LVNs
+(25-bin, < 30 % of mean, flanked) come with today's test count — first
+test is the trade, third test burns the zone. `GET /api/guide` returns the
+same payload as JSON. Details and the reasoning in `CHANGELOG.md` (#128).
+
 ## The five entries (volume confirms, price decides)
 
 All signals are decided at the **close** of a bar, with structural stops and
@@ -140,8 +160,9 @@ message; the local CSV keeps working regardless.
 - `gold_bot/levels.py` — sessions (RTH 09:30–16:00 ET, overnight 18:00–09:30
   ET), volume profiles (POC/VAH/VAL/HVN/LVN), bias.
 - `gold_bot/sources.py` — Yahoo/Stooq fetchers + CSV normaliser.
-- `gold_bot/server.py` + `static/` — the one dashboard (`/health`,
-  `/changelog`, `/api/state`, `/api/export`).
+- `gold_bot/guide.py` — the manual trade guide (regime, gates, zones).
+- `gold_bot/server.py` + `static/` — the dashboard and the guide tab
+  (`/guide`, `/api/guide`, `/health`, `/changelog`, `/api/state`, `/api/export`).
 - `scripts/` — `install_autosync.sh` (cron), `autosync.sh`,
   `restart_engine.sh`.
 - `CHANGELOG.md` — every update, newest first.

@@ -160,6 +160,9 @@
     padding:9px 18px; border-radius:10px; opacity:0; transition:.3s;
     pointer-events:none; box-shadow:0 10px 30px rgba(0,0,0,.5); z-index:9}
   .toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
+  .navlink{color:var(--gold2);text-decoration:none;font-size:12px;padding:6px 10px;
+    border:1px solid var(--line);border-radius:8px;white-space:nowrap}
+  .navlink:hover{border-color:var(--gold)}
   .buildbar{display:flex;gap:14px;justify-content:flex-end;align-items:center;
     padding:4px 14px;font-size:11px;color:var(--muted);border-top:1px solid var(--line)}
   .buildbar a{color:var(--gold2,#e2b94a);text-decoration:none}
@@ -196,6 +199,8 @@
         <option value="2">2% risk</option>
       </select>
       <label class="auto"><input type="checkbox" id="auto" checked> auto-scalp</label>
+      <a class="navlink" href="/guide" target="_blank" rel="noopener"
+         title="buy / sell zones for manual trading, opens in a new tab">📐 Trade guide ↗</a>
     </div>
   </header>
 
