@@ -67,6 +67,11 @@
       ? s.bars[0].t + "  →  " + s.bars[s.bars.length - 1].t +
         "   ·   bar " + (s.idx + 1) + "/" + s.total
       : "no bars yet — press Play";
+    if (s.build) {
+      const d = s.build.commit_date ? " · " + s.build.commit_date.slice(0, 16).replace("T", " ") : "";
+      $("build").textContent = "build " + s.build.commit + d +
+        (s.cfg.autorun ? " · autorun" : "");
+    }
     renderStatus(); renderWL(); renderPos(); renderSignals();
     renderBlotter(); renderLog(); drawChart(); drawEquity();
     if (s.cfg.backtesting) startPoll(); else stopPoll();

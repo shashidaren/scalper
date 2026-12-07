@@ -323,4 +323,5 @@ def position_size(balance: float, risk_pct: float, stop_distance: float) -> floa
     if stop_distance <= 0 or balance <= 0:
         return 0.0
     qty = (balance * risk_pct / 100.0) / stop_distance
-    return max(0.1, round(qty, 1))
+    floored = int(qty * 10 + 1e-9) / 10.0      # round DOWN to 0.1 oz
+    return max(0.1, floored)

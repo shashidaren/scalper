@@ -1,4 +1,4 @@
-"""python -m gold_bot [--host 0.0.0.0] [--port 8080] [--csv data/GOLD_M5.csv]"""
+"""python -m gold_bot [--host 0.0.0.0] [--port 8080] [--csv data/GOLD_M5.csv] [--no-autorun]"""
 import argparse
 
 from . import engine
@@ -16,8 +16,11 @@ def main() -> None:
                     help="starting dummy balance (USD)")
     ap.add_argument("--risk", type=float, default=engine.DEFAULT_RISK,
                     help="risk per trade in %% of balance")
+    ap.add_argument("--no-autorun", action="store_true",
+                    help="do not run the full backtest on start-up "
+                         "(default: run it, so the dashboard is populated)")
     a = ap.parse_args()
-    serve(a.host, a.port, a.csv, a.balance, a.risk)
+    serve(a.host, a.port, a.csv, a.balance, a.risk, autorun=not a.no_autorun)
 
 
 if __name__ == "__main__":

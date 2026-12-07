@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# One-time, idempotent setup for a hands-off server:
+#
+#   bash scripts/install_autosync.sh            # install (or refresh) cron jobs
+#   bash scripts/install_autosync.sh --uninstall
+#   bash scripts/install_autosync.sh --status
+#
+# Installs two crontab lines for the current user, tagged so re-running
+# replaces rather than duplicates them:
+#
+#   */15 * * * *  scripts/autosync.sh      — fetch/merge/commit/push, restart
+#                                            the engine when bot files change
+#   @reboot       scripts/restart_engine.sh — bring the bot back after a reboot
+#
+# Knobs are read from the environment at install time and baked into the
+# cron lines: GOLD_BOT_PORT, GOLD_BOT_BALANCE, GOLD_BOT_AUTORUN,
+# RESTART_ON_SYNC, AUTOSYNC_MINUTES (default 15).
+set -u
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TAG="# scalper-autosync"
+EVERY="${AUTOSYNC_MINUTES:-15}"
+ENV_PREFIX=""
+for v in GOLD_BOT_PORT GOLD_BOT_BALANCE GOLD_BOT_AUTORUN RESTART_ON_SYNC GOLD_BOT_PYTHON; do
+  if [ -n "${!v:-}" ]; then ENV_PREFIX+="$v=${!v} "; fi
+done
+
+current() { crontab -l 2>/dev/null || true; }
+stripped() { current | grep -vF "$TAG" || true; }
+
+case "${1:-install}" in
+  --status|status)
+    echo "repo: $REPO"
+    if current | grep -qF "$TAG"; then
+      echo "installed:"; current | grep -F "$TAG"
+    else
+      echo "not installed"
+    fi
+    pgrep -af 'python[0-9.]* -m gold_bot' || echo "engine: not running"
+    [ -f "$REPO/out/autosync.log" ] && { echo "last autosync lines:"; tail -n 5 "$REPO/out/autosync.log"; }
+    exit 0 ;;
+  --uninstall|uninstall)
+    stripped | crontab -
+    echo "removed scalper cron jobs"
+    exit 0 ;;
+  install|--install) ;;
+  *) echo "usage: $0 [--status|--uninstall]"; exit 2 ;;
+esac
+
+command -v crontab >/dev/null 2>&1 || { echo "crontab not found — install cron first"; exit 1; }
+command -v flock   >/dev/null 2>&1 || echo "WARNING: flock not found; autosync.sh needs it (util-linux)"
+mkdir -p "$REPO/out"
+
+{
+  stripped
+  echo "*/$EVERY * * * * ${ENV_PREFIX}bash $REPO/scripts/autosync.sh >> $REPO/out/autosync.log 2>&1 $TAG"
+  echo "@reboot sleep 20; ${ENV_PREFIX}bash $REPO/scripts/restart_engine.sh >> $REPO/out/engine.log 2>&1 $TAG"
+} | crontab -
+
+echo "installed for $(whoami):"
+current | grep -F "$TAG"
+echo
+echo "logs: $REPO/out/autosync.log  $REPO/out/engine.log"
+echo "run now: bash $REPO/scripts/autosync.sh && bash $REPO/scripts/restart_engine.sh"

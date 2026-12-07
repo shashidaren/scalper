@@ -160,6 +160,10 @@
     padding:9px 18px; border-radius:10px; opacity:0; transition:.3s;
     pointer-events:none; box-shadow:0 10px 30px rgba(0,0,0,.5); z-index:9}
   .toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
+  .buildbar{display:flex;gap:14px;justify-content:flex-end;align-items:center;
+    padding:4px 14px;font-size:11px;color:var(--muted);border-top:1px solid var(--line)}
+  .buildbar a{color:var(--gold2,#e2b94a);text-decoration:none}
+  .buildbar a:hover{text-decoration:underline}
   @media (max-width:1080px){
     main{grid-template-columns:1fr; height:auto}
     #chart{min-height:300px}
@@ -239,6 +243,10 @@
     </aside>
   </main>
 
+  <footer class="buildbar">
+    <span id="build">build —</span>
+    <a href="/changelog" target="_blank" rel="noopener" title="every update, newest first">what's new ↗</a>
+  </footer>
   <div class="toast" id="toast"></div>
 <script src="app.js"></script>
 </body>

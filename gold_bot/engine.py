@@ -18,6 +18,11 @@ Expert rules baked in
 * Max 10 trades per day (overtrading guard).
 * Pessimistic fills: spread/2 + 0.05 slippage on entries, 0.10 on stops,
   gaps filled at the open.
+* Reopen guard: no entries for the first bars after a session gap (daily
+  break, weekend) — a reopen bar's "breakout" is gap noise, not acceptance.
+* Only closed bars count: a trailing partial bar (odd seconds, or arriving
+  sooner than the bar interval) is dropped on load, so the bot never decides
+  on an unfinished candle.
 
 Every *position* is recorded as one trade (partial fills are legs of the
 same trade), so the win/lose ratio is honest: a position that banks T1 and
@@ -50,6 +55,28 @@ AUTO_COOLDOWN = 2           # bars between a close and the next auto entry
 DAILY_LOSS_PCT = 3.0        # stop for the day after -3%
 MAX_TRADES_PER_DAY = 10
 WEEKEND_FLAT_HOUR = 20      # UTC Friday — flat from here to Sunday 22:00 UTC
+GAP_MINUTES = 30            # a hole longer than this is a session gap
+GAP_COOLDOWN = 3            # bars to wait after a gap before entering
+
+
+def is_closed_bar(t: datetime) -> bool:
+    """A finished candle has a whole-minute timestamp; a live snapshot
+    (e.g. 20:21:11) does not."""
+    return t.second == 0 and t.microsecond == 0
+
+
+def drop_partial_tail(bars: list[dict]) -> list[dict]:
+    """Drop a trailing bar that arrived sooner than the dataset's dominant
+    bar spacing — that is the candle still forming when the CSV was written.
+    Works for any interval (m1/m5/m15/h1): the spacing is inferred."""
+    if len(bars) < 3:
+        return bars
+    gaps = [(bars[k]["time"] - bars[k - 1]["time"]).total_seconds()
+            for k in range(1, len(bars))]
+    step = max(set(gaps), key=gaps.count)                  # modal spacing
+    if step > 0 and 0 < gaps[-1] < step:
+        return bars[:-1]
+    return bars
 
 
 def load_bars(path: str | Path = DEFAULT_CSV) -> list[dict]:
@@ -57,19 +84,24 @@ def load_bars(path: str | Path = DEFAULT_CSV) -> list[dict]:
     bars = []
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
+            t = datetime.strptime(r["time"], "%Y-%m-%d %H:%M:%S")
+            if not is_closed_bar(t):
+                continue          # partial / in-progress candle: not a bar
             spread_pts = float(r.get("spread") or 0)
             bars.append({
-                "time": datetime.strptime(r["time"], "%Y-%m-%d %H:%M:%S"),
+                "time": t,
                 "open": float(r["open"]), "high": float(r["high"]),
                 "low": float(r["low"]), "close": float(r["close"]),
                 "volume": float(r["tick_volume"]),
                 "spread": spread_pts / 100.0 or 0.30,   # point = 0.01
             })
     bars.sort(key=lambda b: b["time"])
-    return bars
+    return drop_partial_tail(bars)
 
 
 def size_ounces(balance: float, risk_pct: float, stop_distance: float) -> float:
+    """Ounces for the planned risk, floored to 0.1 oz so real risk never
+    exceeds the plan (0.67 -> 0.6, not 0.7); never below the 0.1 minimum."""
     qty = entries.position_size(balance, risk_pct, stop_distance)
     return min(MAX_QTY, qty)
 
@@ -86,6 +118,19 @@ def weekend_blocked(t: datetime) -> bool:
     return False
 
 
+def bars_since_gap(bars: list[dict], i: int, lookback: int = GAP_COOLDOWN) -> int | None:
+    """How many bars ago the last session gap closed (0 = this bar opened
+    after a gap). None when no gap sits inside `lookback` bars."""
+    for k in range(0, lookback + 1):
+        j = i - k
+        if j < 1:
+            return None
+        hole = (bars[j]["time"] - bars[j - 1]["time"]).total_seconds() / 60
+        if hole > GAP_MINUTES:
+            return k
+    return None
+
+
 @dataclass
 class Trade:
     """One closed position (legs = partial fills that made it up)."""
@@ -97,7 +142,7 @@ class Trade:
     r: float                  # total pnl / initial planned risk
     opened_at: str
     closed_at: str
-    how: str                  # stop | t1 | t2 | manual | weekend
+    how: str                  # stop | breakeven | t1 | t2 | manual | weekend
     kind: str                 # signal kind or "manual"
     stop0: float
     legs: int = 1
@@ -187,6 +232,9 @@ class Broker:
         t = self.bar["time"]
         if weekend_blocked(t):
             return "weekend flat (Fri 20:00 - Sun 22:00 UTC)"
+        since = bars_since_gap(self.bars, self.i)
+        if since is not None and since < GAP_COOLDOWN:
+            return f"market just reopened ({GAP_COOLDOWN - since} bar(s) to wait)"
         if self.day_pnl() <= -DAILY_LOSS_PCT / 100.0 * self.balance0:
             return f"daily loss limit hit ({self.day_pnl():+.2f})"
         if self.trades_today() >= MAX_TRADES_PER_DAY:
@@ -231,8 +279,6 @@ class Broker:
                                         kind=best["kind"],
                                         note=f"{best['confidence']}% · "
                                              f"{best['reasons'][0]}"))
-                    day = b["time"].date().isoformat()
-                    self._day_trades[day] = self._day_trades.get(day, 0) + 1
         return ev
 
     def _manage(self, b: dict, p: Position) -> list[dict]:
@@ -244,7 +290,7 @@ class Broker:
             fill = p.stop if (b["open"] >= p.stop if long else b["open"] <= p.stop) \
                 else b["open"]
             fill = fill - STOP_SLIP if long else fill + STOP_SLIP
-            ev += self._close(fill, "stop")
+            ev += self._close(fill, "breakeven" if p.took_t1 else "stop")
             return ev
         t1_hit = (b["high"] >= p.t1) if long else (b["low"] <= p.t1)
         if t1_hit and not p.took_t1:
@@ -301,6 +347,8 @@ class Broker:
                      kind=kind, note=note, qty0=qty,
                      risk_dollars=round(dist * qty, 2))
         self.position = p
+        day = self.bars[self.i]["time"].date().isoformat()
+        self._day_trades[day] = self._day_trades.get(day, 0) + 1
         self._say(f"OPEN {p.side.upper()} {qty} oz @ {entry:.2f} · "
                   f"SL {stop:.2f} ({dist:.2f} risk) · {kind}")
         return [{"kind": "open", "text": f"{p.side} {qty} oz @ {entry:.2f}"}]
