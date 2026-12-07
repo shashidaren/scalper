@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Gold Entry Playbook — volume-first entries for XAUUSD</title>
+<style>
+  :root{--bg:#0c0b09;--panel:#151310;--panel2:#1a1713;--line:#2a2620;
+    --gold:#f0b429;--gold2:#ffd54f;--cyan:#4dd0e1;--up:#3ddc84;
+    --down:#ff5c7a;--text:#eae5da;--muted:#9a917f}
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:16px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif;
+    background-image:
+      radial-gradient(1100px 600px at 80% -10%,rgba(240,180,41,.08),transparent 60%),
+      radial-gradient(900px 500px at -10% 40%,rgba(77,208,225,.05),transparent 60%);}
+  .wrap{max-width:1060px;margin:0 auto;padding:0 22px}
+  header.hero{padding:96px 0 64px;position:relative;overflow:hidden}
+  .kicker{letter-spacing:.3em;font-size:12px;color:var(--gold);
+    text-transform:uppercase;font-weight:700}
+  h1{font-size:clamp(40px,7vw,74px);line-height:1.04;margin:14px 0 18px;
+    font-weight:800;letter-spacing:-.02em;
+    background:linear-gradient(100deg,#fff 10%,var(--gold2) 45%,var(--gold) 70%,#b87a12);
+    -webkit-background-clip:text;background-clip:text;color:transparent;}
+  .lede{font-size:19px;color:var(--muted);max-width:640px}
+  .chips{display:flex;gap:10px;flex-wrap:wrap;margin-top:26px}
+  .chip{border:1px solid var(--line);border-radius:99px;padding:6px 14px;
+    font-size:13px;color:var(--muted);background:rgba(255,255,255,.02)}
+  .chip b{color:var(--gold2);font-weight:650}
+  section{padding:54px 0 10px}
+  h2{font-size:clamp(26px,3.6vw,38px);letter-spacing:-.01em;margin:0 0 8px;
+    display:flex;gap:14px;align-items:baseline}
+  h2 .no{color:var(--gold);font-size:.55em;font-weight:800;
+    letter-spacing:.18em;border:1px solid rgba(240,180,41,.4);
+    padding:4px 10px;border-radius:8px;background:rgba(240,180,41,.07)}
+  .sub{color:var(--muted);max-width:760px;margin:0 0 26px}
+  .card{background:linear-gradient(180deg,var(--panel2),var(--panel));
+    border:1px solid var(--line);border-radius:16px;padding:22px;
+    box-shadow:0 14px 40px rgba(0,0,0,.35)}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .grid5{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));
+    gap:16px}
+  .src h3{margin:0 0 6px;font-size:17px}
+  .src p{margin:0 0 12px;color:var(--muted);font-size:14px}
+  code,pre{font-family:ui-monospace,Menlo,Consolas,monospace}
+  code{background:rgba(240,180,41,.1);border:1px solid rgba(240,180,41,.25);
+    color:var(--gold2);padding:1px 7px;border-radius:6px;font-size:.86em}
+  pre{background:#100e0b;border:1px solid var(--line);border-radius:12px;
+    padding:14px 16px;overflow:auto;font-size:13.5px;color:#cfc8ba;
+    line-height:1.6;margin:14px 0 0}
+  pre .g{color:var(--up)} pre .c{color:var(--muted)}
+  .fig{margin:26px 0 8px}
+  .fig svg{width:100%;height:auto;display:block}
+  .cap{color:var(--muted);font-size:13.5px;text-align:center;margin-top:10px}
+  .setup{display:flex;flex-direction:column;gap:12px}
+  .setup .t{font-size:18px;font-weight:750;letter-spacing:.01em}
+  .setup .t span{color:var(--gold)}
+  .setup p{margin:0;color:var(--muted);font-size:14.5px}
+  .rule{font-size:13.5px;border-left:3px solid var(--gold);
+    padding:8px 12px;background:rgba(240,180,41,.06);border-radius:0 8px 8px 0}
+  .rule b{color:var(--gold2)}
+  .formula{font-size:20px;text-align:center;padding:18px;
+    background:rgba(240,180,41,.07);border:1px dashed rgba(240,180,41,.45);
+    border-radius:12px;margin:18px 0}
+  .formula b{color:var(--gold2)}
+  ol.check{counter-reset:c;list-style:none;padding:0;margin:18px 0 0}
+  ol.check li{counter-increment:c;position:relative;padding:14px 18px 14px 64px;
+    border:1px solid var(--line);border-radius:12px;margin-bottom:10px;
+    background:rgba(255,255,255,.015)}
+  ol.check li::before{content:counter(c);position:absolute;left:16px;top:50%;
+    transform:translateY(-50%);width:32px;height:32px;border-radius:50%;
+    display:grid;place-items:center;font-weight:800;color:#17130a;
+    background:linear-gradient(160deg,var(--gold2),var(--gold))}
+  ol.check b{color:var(--gold2)}
+  ol.check span{color:var(--muted);font-size:14.5px;display:block;margin-top:2px}
+  table.pts{width:100%;border-collapse:collapse;font-size:14.5px;margin-top:8px}
+  table.pts td,table.pts th{padding:10px 12px;border-bottom:1px solid var(--line);
+    text-align:left;vertical-align:top}
+  table.pts th{color:var(--gold2);font-size:12px;letter-spacing:.12em;
+    text-transform:uppercase}
+  table.pts td:last-child{color:var(--muted)}
+  .twocol{display:grid;grid-template-columns:1.05fr .95fr;gap:26px;
+    align-items:center}
+  ul.rules{margin:8px 0 0;padding-left:20px;color:var(--muted);font-size:15px}
+  ul.rules li{margin:7px 0}
+  ul.rules b{color:var(--text)}
+  footer{margin-top:70px;padding:44px 0 70px;border-top:1px solid var(--line);
+    color:var(--muted);font-size:14.5px}
+  footer .cta{font-size:19px;color:var(--text);margin-bottom:14px}
+  footer .cta b{color:var(--gold2)}
+  @media(max-width:860px){
+    .grid3,.grid2,.twocol{grid-template-columns:1fr}
+    header.hero{padding-top:64px}
+  }
+</style>
+</head>
+<body>
+
+<header class="hero"><div class="wrap">
+  <div class="kicker">XAU/USD · M5 · volume-first</div>
+  <h1>The Gold<br>Entry Playbook</h1>
+  <p class="lede">Five repeatable trade entries for gold, each confirmed by
+  volume — plus the exact risk model and routine that keeps them honest.
+  Built to be practised on the paper desk before a cent is real.</p>
+  <div class="chips">
+    <span class="chip"><b>5</b>&nbsp;setups</span>
+    <span class="chip"><b>volume</b>&nbsp;confirms · price decides</span>
+    <span class="chip"><b>1R</b>&nbsp;risk → <b>1.5R</b> / <b>2.5R</b> exits</span>
+    <span class="chip"><b>0</b>&nbsp;MT5 required</span>
+  </div>
+</div></header>
+
+<main class="wrap">
+
+<section id="connect">
+  <h2><span class="no">00</span> Connect to gold — without MT5</h2>
+  <p class="sub">The chart feed no longer depends on a terminal. Two free
+  no-key sources normalise into one canonical CSV; anything else that speaks
+  OHLCV drops straight in. The entry engine and the paper desk only ever
+  read that one format.</p>
+  <div class="fig"><svg viewBox="0 0 900 190" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="data flow"><rect x="8" y="8" width="196" height="42" rx="10" fill="rgba(240,180,41,.05)" stroke="#f0b429" stroke-width="1.4" /><text x="106.0" y="33.0" text-anchor="middle" fill="#eae5da" font-size="13" font-weight="650">Yahoo Finance</text><rect x="8" y="66" width="196" height="42" rx="10" fill="rgba(240,180,41,.05)" stroke="#f0b429" stroke-width="1.4" /><text x="106.0" y="91.0" text-anchor="middle" fill="#eae5da" font-size="13" font-weight="650">Stooq</text><rect x="8" y="124" width="196" height="42" rx="10" fill="rgba(240,180,41,.05)" stroke="rgba(154,145,127,.7)" stroke-width="1.4" /><text x="106.0" y="149.0" text-anchor="middle" fill="#eae5da" font-size="13" font-weight="650">any OHLCV CSV</text><text x="106" y="34" text-anchor="middle" fill="#9a917f" font-size="10.5">GC=F · XAUUSD=X · no key</text><text x="106" y="92" text-anchor="middle" fill="#9a917f" font-size="10.5">xauusd m5/m15/h1 · no key</text><text x="106" y="150" text-anchor="middle" fill="#9a917f" font-size="10.5">drop it in data/</text><line x1="206.0" y1="29.0" x2="262.0" y2="78.0" stroke="rgba(240,180,41,.75)" stroke-width="2.2" stroke-linecap="round"/><polygon points="262.0,78.0 253.4,75.4 258.2,69.8" fill="rgba(240,180,41,.75)"/><line x1="206.0" y1="87.0" x2="262.0" y2="87.0" stroke="rgba(240,180,41,.75)" stroke-width="2.2" stroke-linecap="round"/><polygon points="262.0,87.0 253.8,90.7 253.8,83.3" fill="rgba(240,180,41,.75)"/><line x1="206.0" y1="145.0" x2="262.0" y2="96.0" stroke="rgba(240,180,41,.75)" stroke-width="2.2" stroke-linecap="round"/><polygon points="262.0,96.0 258.2,104.2 253.4,98.6" fill="rgba(240,180,41,.75)"/><rect x="266" y="56" width="168" height="62" rx="10" fill="rgba(240,180,41,.05)" stroke="#f0b429" stroke-width="1.4" /><text x="350.0" y="82" text-anchor="middle" fill="#eae5da" font-size="13" font-weight="650">sources.sync()</text><text x="350.0" y="102" text-anchor="middle" fill="#9a917f" font-size="11">normalise → canonical CSV</text><line x1="436.0" y1="87.0" x2="486.0" y2="87.0" stroke="rgba(240,180,41,.75)" stroke-width="2.2" stroke-linecap="round"/><polygon points="486.0,87.0 477.8,90.7 477.8,83.3" fill="rgba(240,180,41,.75)"/><rect x="490" y="56" width="158" height="62" rx="10" fill="rgba(240,180,41,.05)" stroke="#f0b429" stroke-width="1.4" /><text x="569.0" y="82" text-anchor="middle" fill="#eae5da" font-size="13" font-weight="650">data/GOLD_M5.csv</text><text x="569.0" y="102" text-anchor="middle" fill="#9a917f" font-size="11">time · OHLC · volume</text><line x1="650.0" y1="78.0" x2="706.0" y2="44.0" stroke="rgba(240,180,41,.75)" stroke-width="2.2" stroke-linecap="round"/><polygon points="706.0,44.0 700.9,51.4 697.1,45.1" fill="rgba(240,180,41,.75)"/><line x1="650.0" y1="96.0" x2="706.0" y2="130.0" stroke="rgba(240,180,41,.75)" stroke-width="2.2" stroke-linecap="round"/><polygon points="706.0,130.0 697.1,128.9 700.9,122.6" fill="rgba(240,180,41,.75)"/><rect x="710" y="16" width="180" height="54" rx="10" fill="rgba(240,180,41,.05)" stroke="#f0b429" stroke-width="1.4" /><text x="800.0" y="42" text-anchor="middle" fill="#eae5da" font-size="13" font-weight="650">entry engine</text><text x="800.0" y="62" text-anchor="middle" fill="#9a917f" font-size="11">volume-first signals</text><rect x="710" y="106" width="180" height="54" rx="10" fill="rgba(240,180,41,.05)" stroke="#f0b429" stroke-width="1.4" /><text x="800.0" y="132" text-anchor="middle" fill="#eae5da" font-size="13" font-weight="650">paper desk</text><text x="800.0" y="152" text-anchor="middle" fill="#9a917f" font-size="11">dummy trading · replay</text><text x="800" y="176" text-anchor="middle" fill="#9a917f" font-size="10.5">every consumer reads the same format — swap the source, keep the system</text></svg>
+    <div class="cap">one normaliser in, one format out — sources are
+    interchangeable</div></div>
+  <div class="grid3" style="margin-top:22px">
+    <div class="card src">
+      <h3>Yahoo Finance</h3>
+      <p><code>GC=F</code> (COMEX futures) or <code>XAUUSD=X</code> (spot).
+      5-minute bars for the last 5 days, 15m/1h further back. No key, no
+      account.</p>
+      <pre><span class="c"># 5m bars → data/GOLD_M5.csv</span>
+python3 -m scalp_dash.sources   --source yahoo --interval 5m</pre>
+    </div>
+    <div class="card src">
+      <h3>Stooq</h3>
+      <p><code>xauusd</code> daily exports in m5/m15/h1/d1 resolution,
+      plain CSV, no key. Handy for longer history than Yahoo’s intraday
+      window.</p>
+      <pre><span class="c"># last 30 days of m5</span>
+python3 -m scalp_dash.sources   --source stooq --interval m5</pre>
+    </div>
+    <div class="card src">
+      <h3>Any OHLCV CSV</h3>
+      <p>Exported from a broker app, a spreadsheet, or a log you keep
+      yourself. Columns <code>time,open,high,low,close,tick_volume</code>
+      are all that’s required.</p>
+      <pre><span class="c"># replay anything</span>
+python3 -m paper_trading   --csv data/YOUR_FILE.csv</pre>
+    </div>
+  </div>
+  <p class="sub" style="margin-top:18px">When you later want keyed or
+  streaming feeds — OANDA practice (prices <i>and</i> fills, free), Twelve
+  Data, Alpha Vantage — they slot into <code>scalp_dash/sources.py</code>
+  behind the same normaliser. Nothing upstream of <code>data/</code>
+  changes.</p>
+</section>
+
+<section id="anatomy">
+  <h2><span class="no">01</span> Anatomy of volume</h2>
+  <p class="sub">Every setup in this playbook is read against the same map:
+  where volume actually traded. The profile turns “the price is high” into
+  “the price is <i>stretched from value on no volume</i>” — which is a
+  trade, not an opinion.</p>
+  <div class="fig"><svg viewBox="0 0 940 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="volume profile anatomy"><defs><filter id="glow" x="-40%" y="-90%" width="180%" height="280%"><feGaussianBlur stdDeviation="3.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><rect x="0" y="0" width="940" height="440" rx="14" fill="#14120e"/><text x="26" y="30" fill="#9a917f" font-size="11.5" letter-spacing="2">M5 CANDLES</text><text x="372" y="30" fill="#9a917f" font-size="11.5" letter-spacing="2">VOLUME PROFILE →</text><rect x="358" y="236.7" width="426" height="121.8" fill="rgba(240,180,41,.10)"/><rect x="372" y="385.7" width="30" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="368.3" width="55" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="350.9" width="90" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="333.5" width="150" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="316.1" width="240" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="298.7" width="330" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="281.3" width="400" height="15.2" rx="2" fill="#f0b429" filter="url(#glow)"/><rect x="372" y="263.9" width="350" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="246.5" width="300" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="229.1" width="210" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="211.7" width="130" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="194.3" width="60" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="176.9" width="45" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="159.5" width="80" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="142.1" width="140" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="124.7" width="200" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="107.3" width="260" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="89.9" width="180" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="72.5" width="110" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="55.1" width="60" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><rect x="372" y="37.7" width="35" height="15.2" rx="2" fill="rgba(240,180,41,.42)"/><line x1="92" y1="358.5" x2="92" y2="398.5" stroke="#3ddc84" stroke-width="1.6"/><rect x="86.0" y="370.7" width="12" height="13.9" fill="#3ddc84" rx="1"/><line x1="113" y1="349.8" x2="113" y2="384.6" stroke="#3ddc84" stroke-width="1.6"/><rect x="107.0" y="356.8" width="12" height="13.9" fill="#3ddc84" rx="1"/><line x1="134" y1="346.3" x2="134" y2="377.6" stroke="#ff5c7a" stroke-width="1.6"/><rect x="128.0" y="356.8" width="12" height="12.2" fill="#ff5c7a" rx="1"/><line x1="155" y1="332.4" x2="155" y2="375.9" stroke="#3ddc84" stroke-width="1.6"/><rect x="149.0" y="337.6" width="12" height="31.3" fill="#3ddc84" rx="1"/><line x1="176" y1="325.4" x2="176" y2="353.3" stroke="#ff5c7a" stroke-width="1.6"/><rect x="170.0" y="337.6" width="12" height="8.7" fill="#ff5c7a" rx="1"/><line x1="197" y1="283.7" x2="197" y2="349.8" stroke="#3ddc84" stroke-width="1.6"/><rect x="191.0" y="294.1" width="12" height="52.2" fill="#3ddc84" rx="1"/><line x1="218" y1="271.5" x2="218" y2="304.6" stroke="#3ddc84" stroke-width="1.6"/><rect x="212.0" y="278.5" width="12" height="15.7" fill="#3ddc84" rx="1"/><line x1="239" y1="266.3" x2="239" y2="299.3" stroke="#ff5c7a" stroke-width="1.6"/><rect x="233.0" y="278.5" width="12" height="13.9" fill="#ff5c7a" rx="1"/><line x1="260" y1="252.4" x2="260" y2="297.6" stroke="#3ddc84" stroke-width="1.6"/><rect x="254.0" y="259.3" width="12" height="33.1" fill="#3ddc84" rx="1"/><line x1="281" y1="247.1" x2="281" y2="283.7" stroke="#ff5c7a" stroke-width="1.6"/><rect x="275.0" y="259.3" width="12" height="17.4" fill="#ff5c7a" rx="1"/><line x1="302" y1="264.5" x2="302" y2="308.0" stroke="#ff5c7a" stroke-width="1.6"/><rect x="296.0" y="276.7" width="12" height="24.4" fill="#ff5c7a" rx="1"/><line x1="323" y1="290.6" x2="323" y2="322.0" stroke="#3ddc84" stroke-width="1.6"/><rect x="317.0" y="297.6" width="12" height="3.5" fill="#3ddc84" rx="1"/><line x1="26" y1="236.7" x2="782" y2="236.7" stroke="rgba(240,180,41,.85)" stroke-width="1.3" stroke-dasharray="6 5"/><text x="790" y="240.7" fill="rgba(240,180,41,.85)" font-size="12" font-weight="650">VAH 4009.50</text><line x1="26" y1="288.9" x2="782" y2="288.9" stroke="#f0b429" stroke-width="1.3" /><text x="790" y="292.9" fill="#f0b429" font-size="12" font-weight="650">POC 4006.50</text><line x1="26" y1="358.5" x2="782" y2="358.5" stroke="rgba(240,180,41,.85)" stroke-width="1.3" stroke-dasharray="6 5"/><text x="790" y="362.5" fill="rgba(240,180,41,.85)" font-size="12" font-weight="650">VAL 4002.50</text><path d="M884,183 h-7 V221 h7" fill="none" stroke="#4dd0e1" stroke-width="1.4"/><text x="890" y="206" fill="#4dd0e1" font-size="11.5" font-weight="650">LVN</text><path d="M884,110 h-7 V138 h7" fill="none" stroke="#c792ea" stroke-width="1.4"/><text x="890" y="128" fill="#c792ea" font-size="11.5" font-weight="650">HVN</text><text x="26" y="426" fill="#9a917f" font-size="11.5">POC = fairest price · VA/VAH/VAL = 70% of volume · HVN = acceptance (chop, targets) · LVN = rejection (fast travel)</text></svg>
+    <div class="cap">candles on the left, the same session’s volume
+    distributed by price on the right</div></div>
+  <div class="grid2" style="margin-top:20px">
+    <div class="card">
+      <h3 style="margin-top:0;color:var(--gold2)">What the map tells you</h3>
+      <ul class="rules">
+        <li><b>POC</b> — the fairest price of the session. Dips that tag it
+        and recover are acceptance, not damage.</li>
+        <li><b>VAH / VAL</b> — the edges of the 70% value area. Closes
+        beyond them on volume are <b>breakouts</b>; closes beyond them on
+        <i>fading</i> volume are <b>stretches</b>.</li>
+        <li><b>HVN</b> — a shelf. Price churns here; it is also where
+        targets like to sit.</li>
+        <li><b>LVN</b> — a vacuum. Price moves through it fast; stops are
+        safest on the <i>near</i> side of it.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0;color:var(--cyan)">How the desk computes it</h3>
+      <ul class="rules">
+        <li>Rolling <b>60-bar</b> window (5 h of M5) → POC, 70% value area,
+        HVN/LVN detection — the same maths as the read-only dashboard.</li>
+        <li><b>Session VWAP</b> reset per RTH/overnight session, volume
+        weighted: (H+L+C)/3 × volume.</li>
+        <li><b>Relative volume</b> = this bar ÷ mean of the previous 20 —
+        the “is anyone actually here?” meter.</li>
+        <li>Every signal needs <b>both</b> price location (structure) and
+        volume confirmation. Neither alone is a setup.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="setups">
+  <h2><span class="no">02</span> The five entries</h2>
+  <p class="sub">Same skeleton every time: <b>location</b> (where in
+  value/VWAP/structure) + <b>volume confirmation</b> + a stop placed where
+  the idea is <i>wrong</i> — then 1.5R off half, 2.5R off the rest. Signals
+  print on the close of the trigger bar; nothing is chased mid-bar.</p>
+  <div class="grid5"><div class="card setup"><div class="t">1 · <span>VWAP reclaim</span></div><div class="fig" style="margin:0"><svg viewBox="0 0 340 178" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="VWAP reclaim"><path d="M8,58 L40,66 L72,94 L104,106 L136,99 L168,88 L200,72 L232,66 L264,54 L296,46 L330,36" fill="none" stroke="#eae5da" stroke-width="2.2" stroke-linejoin="round"/><path d="M8,82 C60,76 100,88 150,82 S260,78 332,84" fill="none" stroke="#4dd0e1" stroke-width="2" stroke-dasharray="6 5"/><text x="300" y="97" fill="#4dd0e1" font-size="11.5" font-weight="650">VWAP</text><line x1="178.0" y1="104.0" x2="214.0" y2="66.0" stroke="#3ddc84" stroke-width="3.0" stroke-linecap="round"/><polygon points="214.0,66.0 211.0,74.5 205.7,69.4" fill="#3ddc84"/><circle cx="174" cy="88" r="7" fill="none" stroke="#ffd54f" stroke-width="1.8"/><text x="162" y="130" fill="#ffd54f" font-size="11.5" font-weight="650">reclaim · rvol ≥ 1.15</text><rect x="14" y="152" width="8" height="12" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="27" y="153" width="8" height="11" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="40" y="148" width="8" height="16" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="53" y="150" width="8" height="14" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="66" y="152" width="8" height="12" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="79" y="149" width="8" height="15" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="92" y="145" width="8" height="19" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="105" y="122" width="8" height="42" rx="1.5" fill="#3ddc84"/><rect x="118" y="147" width="8" height="17" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="131" y="149" width="8" height="15" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="144" y="151" width="8" height="13" rx="1.5" fill="rgba(154,145,127,.55)"/><text x="10" y="172" fill="#9a917f" font-size="10.5">M5 · entry at the close of the trigger bar</text></svg></div><p>The trend’s leash. Price dips under session VWAP, then closes back above it with volume.</p><div class="rule"><b>Rules —</b> stop: below the reclaim bar · rvol ≥ 1.15 · bonus if also above VAH</div></div><div class="card setup"><div class="t">2 · <span>POC pullback</span></div><div class="fig" style="margin:0"><svg viewBox="0 0 340 178" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="POC pullback"><line x1="8" y1="98" x2="332" y2="98" stroke="#f0b429" stroke-width="1.8" stroke-dasharray="7 5"/><text x="12" y="92" fill="#f0b429" font-size="11.5" font-weight="650">POC</text><path d="M8,146 L44,134 L80,124 L116,110 L152,98 L188,84 L224,76 L260,62 L296,54 L332,42" fill="none" stroke="#eae5da" stroke-width="2.2" stroke-linejoin="round"/><circle cx="152" cy="98" r="5.5" fill="#ffd54f"/><line x1="160.0" y1="96.0" x2="206.0" y2="66.0" stroke="#3ddc84" stroke-width="3.0" stroke-linecap="round"/><polygon points="206.0,66.0 201.1,73.6 197.1,67.4" fill="#3ddc84"/><line x1="8" y1="124" x2="332" y2="124" stroke="#ff5c7a" stroke-width="1.6" stroke-dasharray="5 4"/><text x="182" y="137" fill="#ff5c7a" font-size="11">SL below the sweep</text><text x="228" y="34" fill="#3ddc84" font-size="11.5" font-weight="650">T1 = 1.5R</text><rect x="14" y="152" width="8" height="12" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="27" y="151" width="8" height="13" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="40" y="152" width="8" height="12" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="53" y="150" width="8" height="14" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="66" y="151" width="8" height="13" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="79" y="152" width="8" height="12" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="92" y="149" width="8" height="15" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="105" y="130" width="8" height="34" rx="1.5" fill="#f0b429"/><rect x="118" y="144" width="8" height="20" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="131" y="148" width="8" height="16" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="144" y="150" width="8" height="14" rx="1.5" fill="rgba(154,145,127,.55)"/><text x="10" y="172" fill="#9a917f" font-size="10.5">M5 · entry at the close of the trigger bar</text></svg></div><p>Buy the dip exactly where the session did business: the bar tags the POC inside value and closes back up.</p><div class="rule"><b>Rules —</b> stop: below the sweep/VAL · rvol ≥ 1.0 · only with the trend</div></div><div class="card setup"><div class="t">3 · <span>Value breakout (LVN drive)</span></div><div class="fig" style="margin:0"><svg viewBox="0 0 340 178" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="value breakout"><rect x="8" y="88" width="324" height="40" fill="rgba(240,180,41,.10)"/><line x1="8" y1="88" x2="332" y2="88" stroke="rgba(240,180,41,.85)" stroke-width="1.5" stroke-dasharray="6 5"/><line x1="8" y1="128" x2="332" y2="128" stroke="rgba(240,180,41,.85)" stroke-width="1.5" stroke-dasharray="6 5"/><text x="12" y="84" fill="#ffd54f" font-size="11.5" font-weight="650">VAH</text><text x="12" y="141" fill="#ffd54f" font-size="11">VAL</text><text x="240" y="30" fill="#4dd0e1" font-size="11.5" font-weight="650">LVN — air</text><path d="M8,116 L44,106 L80,118 L116,102 L152,112 L188,104 L224,96 L260,86 L296,58 L332,40" fill="none" stroke="#eae5da" stroke-width="2.2" stroke-linejoin="round"/><line x1="276.0" y1="80.0" x2="320.0" y2="44.0" stroke="#3ddc84" stroke-width="3.0" stroke-linecap="round"/><polygon points="320.0,44.0 316.0,52.0 311.3,46.4" fill="#3ddc84"/><text x="14" y="150" fill="#ffd54f" font-size="11.5" font-weight="650">close beyond VAH · rvol ≥ 1.25</text><rect x="190" y="151" width="8" height="13" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="203" y="152" width="8" height="12" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="216" y="149" width="8" height="15" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="229" y="151" width="8" height="13" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="242" y="150" width="8" height="14" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="255" y="151" width="8" height="13" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="268" y="148" width="8" height="16" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="281" y="146" width="8" height="18" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="294" y="138" width="8" height="26" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="307" y="124" width="8" height="40" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="320" y="120" width="8" height="44" rx="1.5" fill="#3ddc84"/><text x="10" y="172" fill="#9a917f" font-size="10.5">M5 · entry at the close of the trigger bar</text></svg></div><p>Acceptance beyond the value area on volume — then there is nothing but a low-volume node overhead.</p><div class="rule"><b>Rules —</b> stop: back inside the break bar · rvol ≥ 1.25 · LVN = bonus</div></div><div class="card setup"><div class="t">4 · <span>Volume climax reversal</span></div><div class="fig" style="margin:0"><svg viewBox="0 0 340 178" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="volume climax reversal"><path d="M8,48 L46,60 L84,72 L122,86 L160,100 L198,118" fill="none" stroke="#eae5da" stroke-width="2.2" stroke-linejoin="round"/><path d="M236,112 L272,92 L306,76 L332,64" fill="none" stroke="#eae5da" stroke-width="2.2" stroke-linejoin="round"/><line x1="217" y1="106" x2="217" y2="152" stroke="#ff5c7a" stroke-width="1.8"/><rect x="211" y="106" width="12" height="18" fill="#ff5c7a" rx="1"/><line x1="228.0" y1="140.0" x2="268.0" y2="96.0" stroke="#3ddc84" stroke-width="3.0" stroke-linecap="round"/><polygon points="268.0,96.0 265.2,104.5 259.8,99.6" fill="#3ddc84"/><text x="200" y="160" fill="#ff5c7a" font-size="11.5" font-weight="650">2.4× volume climax</text><text x="16" y="40" fill="#9a917f" font-size="11">20-bar low · close in upper half</text><rect x="30" y="150" width="8" height="14" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="43" y="151" width="8" height="13" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="56" y="149" width="8" height="15" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="69" y="150" width="8" height="14" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="82" y="148" width="8" height="16" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="95" y="149" width="8" height="15" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="108" y="147" width="8" height="17" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="121" y="148" width="8" height="16" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="134" y="146" width="8" height="18" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="147" y="147" width="8" height="17" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="160" y="118" width="8" height="46" rx="1.5" fill="#ff5c7a"/><rect x="173" y="144" width="8" height="20" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="186" y="147" width="8" height="17" rx="1.5" fill="rgba(154,145,127,.55)"/><text x="10" y="172" fill="#9a917f" font-size="10.5">M5 · entry at the close of the trigger bar</text></svg></div><p>When everyone has finished buying/selling, the turn is near: 2× volume at a 20-bar extreme with an opposing close.</p><div class="rule"><b>Rules —</b> stop: beyond the extreme · rvol ≥ 2.0 · fade the crowd</div></div><div class="card setup"><div class="t">5 · <span>Value reversion</span></div><div class="fig" style="margin:0"><svg viewBox="0 0 340 178" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="value reversion"><rect x="8" y="72" width="324" height="44" fill="rgba(240,180,41,.10)"/><line x1="8" y1="72" x2="332" y2="72" stroke="rgba(240,180,41,.85)" stroke-width="1.5" stroke-dasharray="6 5"/><line x1="8" y1="116" x2="332" y2="116" stroke="rgba(240,180,41,.85)" stroke-width="1.5" stroke-dasharray="6 5"/><line x1="8" y1="94" x2="332" y2="94" stroke="#f0b429" stroke-width="1.4" stroke-dasharray="2 4"/><text x="12" y="68" fill="#ffd54f" font-size="11">VAH</text><text x="12" y="129" fill="#ffd54f" font-size="11">VAL</text><text x="140" y="90" fill="#f0b429" font-size="11">POC magnet</text><path d="M8,104 L46,99 L84,94 L122,86 L160,70 L198,44 L232,34 L266,54 L300,76 L332,96" fill="none" stroke="#eae5da" stroke-width="2.2" stroke-linejoin="round"/><line x1="238.0" y1="40.0" x2="238.0" y2="88.0" stroke="#ff5c7a" stroke-width="3.0" stroke-linecap="round"/><polygon points="238.0,88.0 234.3,79.8 241.7,79.8" fill="#ff5c7a"/><text x="176" y="26" fill="#ff5c7a" font-size="11.5" font-weight="650">stretch +1 ATR</text><text x="250" y="140" fill="#4dd0e1" font-size="11.5" font-weight="650">rvol 0.7× — no one</text><text x="250" y="154" fill="#4dd0e1" font-size="11.5" font-weight="650">is up here</text><rect x="14" y="151" width="8" height="13" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="27" y="150" width="8" height="14" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="40" y="152" width="8" height="12" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="53" y="151" width="8" height="13" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="66" y="152" width="8" height="12" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="79" y="150" width="8" height="14" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="92" y="151" width="8" height="13" rx="1.5" fill="#4dd0e1"/><rect x="105" y="152" width="8" height="12" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="118" y="153" width="8" height="11" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="131" y="152" width="8" height="12" rx="1.5" fill="rgba(154,145,127,.55)"/><rect x="144" y="151" width="8" height="13" rx="1.5" fill="rgba(154,145,127,.55)"/><text x="10" y="172" fill="#9a917f" font-size="10.5">M5 · entry at the close of the trigger bar</text></svg></div><p>Price stretched more than 1 ATR beyond value on fading volume — no conviction up there, fade it back to the POC.</p><div class="rule"><b>Rules —</b> stop: beyond the stretch · rvol < 0.9 · rejection close required</div></div></div>
+</section>
+
+<section id="volume">
+  <h2><span class="no">03</span> Volume techniques that earn their keep</h2>
+  <div class="twocol" style="margin-top:18px">
+    <div class="card">
+      <h3 style="margin-top:0;color:var(--gold2)">Relative volume first</h3>
+      <p style="color:var(--muted);margin:6px 0 0;font-size:15px">
+      Volume without context is noise. Divide this bar by the average of the
+      previous 20 and the question answers itself: below 1× nobody is
+      participating, 1.25×+ confirms a breakout, 2×+ at an extreme is a
+      climax — the crowd’s last stand.</p>
+      <div class="fig" style="max-width:300px;margin:10px auto 0">
+        <svg viewBox="0 0 260 150" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="relative volume gauge"><path d="M34.0,126.0 A96,96 0 0 0 82.0,42.9" fill="none" stroke="rgba(154,145,127,.5)" stroke-width="13" stroke-linecap="round"/><path d="M82.0,42.9 A96,96 0 0 0 178.0,42.9" fill="none" stroke="#f0b429" stroke-width="13" stroke-linecap="round"/><path d="M178.0,42.9 A96,96 0 0 0 226.0,126.0" fill="none" stroke="#ff5c7a" stroke-width="13" stroke-linecap="round"/><line x1="130" y1="126" x2="155.3" y2="48.0" stroke="#eae5da" stroke-width="2.6" stroke-linecap="round"/><circle cx="130" cy="126" r="6" fill="#ffd54f"/><text x="162.8" y="25.2" text-anchor="middle" fill="#ffd54f" font-size="14" font-weight="750">1.8×</text><text x="34" y="146" fill="#9a917f" font-size="11">0</text><text x="78" y="46" fill="#9a917f" font-size="11">1×</text><text x="172" y="46" fill="#9a917f" font-size="11">2×</text><text x="218" y="146" fill="#9a917f" font-size="11">3×</text><text x="130" y="102" text-anchor="middle" fill="#9a917f" font-size="10.5" letter-spacing="1.5">RELATIVE VOLUME</text></svg></div>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0;color:var(--gold2)">Acceptance vs rejection</h3>
+      <p style="color:var(--muted);margin:6px 0 4px;font-size:15px">
+      A wick through a level means nothing until the bar <i>closes</i> on
+      the far side with volume behind it.</p>
+      <div class="fig" style="margin:6px auto 0"><svg viewBox="0 0 320 160" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="acceptance vs rejection"><g transform="translate(0,0)"><rect x="0" y="0" width="150" height="118" rx="10" fill="rgba(255,255,255,.03)" stroke="rgba(255,255,255,.08)"/><line x1="12" y1="58" x2="138" y2="58" stroke="#f0b429" stroke-width="1.4" stroke-dasharray="5 4"/><text x="16" y="52" fill="#ffd54f" font-size="9.5">level</text><path d="M0,74 L26,66 L52,44 L78,30" transform="translate(20,8)" fill="none" stroke="#3ddc84" stroke-width="2.4" stroke-linejoin="round"/><line x1="112.0" y1="34.0" x2="132.0" y2="14.0" stroke="#3ddc84" stroke-width="2.4" stroke-linecap="round"/><polygon points="132.0,14.0 128.8,22.4 123.6,17.2" fill="#3ddc84"/><text x="12" y="134" fill="#3ddc84" font-size="12" font-weight="650">ACCEPTANCE</text><text x="12" y="150" fill="#9a917f" font-size="10.5">close beyond · volume in</text></g><g transform="translate(170,0)"><rect x="0" y="0" width="150" height="118" rx="10" fill="rgba(255,255,255,.03)" stroke="rgba(255,255,255,.08)"/><line x1="12" y1="58" x2="138" y2="58" stroke="#f0b429" stroke-width="1.4" stroke-dasharray="5 4"/><text x="16" y="52" fill="#ffd54f" font-size="9.5">level</text><path d="M0,30 L26,38 L52,58 L78,74" transform="translate(20,8)" fill="none" stroke="#ff5c7a" stroke-width="2.4" stroke-linejoin="round"/><line x1="96.0" y1="74.0" x2="132.0" y2="96.0" stroke="#ff5c7a" stroke-width="2.4" stroke-linecap="round"/><polygon points="132.0,96.0 123.1,94.8 126.9,88.6" fill="#ff5c7a"/><text x="12" y="134" fill="#ff5c7a" font-size="12" font-weight="650">REJECTION</text><text x="12" y="150" fill="#9a917f" font-size="10.5">wick through · close back</text></g></svg></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h3 style="margin-top:0;color:var(--gold2)">The three volume moves</h3>
+    <table class="pts">
+      <tr><th>Technique</th><th>Read</th><th>Used by</th></tr>
+      <tr><td><b>Stacking</b> — successive bars above 1.25× in one
+      direction</td><td>participation is building, not a one-bar spike</td>
+      <td>value breakout · VWAP reclaim</td></tr>
+      <tr><td><b>Climax</b> — ≥2× volume at a 20-bar extreme with an
+      opposing close</td><td>the last of the crowd is consumed</td>
+      <td>climax reversal</td></tr>
+      <tr><td><b>Fade</b> — price extending while volume shrinks below
+      0.9×</td><td>no conviction behind the move</td>
+      <td>value reversion</td></tr>
+    </table>
+  </div>
+</section>
+
+<section id="risk">
+  <h2><span class="no">04</span> Risk: the only thing you control</h2>
+  <p class="sub">Entries are interchangeable; survival is not. Size from
+  the stop — never the other way round — and let the R-multiple do the
+  talking.</p>
+  <div class="fig"><svg viewBox="0 0 660 128" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="risk reward model"><rect x="60" y="44" width="150" height="30" rx="6" fill="rgba(255,92,122,.35)" stroke="#ff5c7a" stroke-width="1.4"/><rect x="210" y="44" width="225" height="30" rx="6" fill="rgba(61,220,132,.30)" stroke="#3ddc84" stroke-width="1.4"/><rect x="435" y="44" width="150" height="30" rx="6" fill="rgba(61,220,132,.16)" stroke="#3ddc84" stroke-width="1.4"/><text x="135.0" y="64" text-anchor="middle" fill="#ff5c7a" font-size="13" font-weight="700">1R risk</text><text x="322.5" y="64" text-anchor="middle" fill="#3ddc84" font-size="13" font-weight="700">+1.5R · close half</text><text x="510.0" y="64" text-anchor="middle" fill="#3ddc84" font-size="13" font-weight="700">+1R more · runner</text><line x1="60" y1="74" x2="60" y2="82" stroke="#9a917f"/><text x="60" y="98" text-anchor="middle" fill="#ff5c7a" font-size="12.5" font-weight="650">stop</text><line x1="210" y1="74" x2="210" y2="82" stroke="#9a917f"/><text x="210" y="98" text-anchor="middle" fill="#ffd54f" font-size="12.5" font-weight="650">entry</text><line x1="435" y1="74" x2="435" y2="82" stroke="#9a917f"/><text x="435" y="98" text-anchor="middle" fill="#3ddc84" font-size="12.5" font-weight="650">T1</text><line x1="585" y1="74" x2="585" y2="82" stroke="#9a917f"/><text x="585" y="98" text-anchor="middle" fill="#3ddc84" font-size="12.5" font-weight="650">T2</text><text x="135.0" y="34" text-anchor="middle" fill="#9a917f" font-size="11.5">structure: sweep low / VWAP / value edge</text><text x="210" y="106" fill="#9a917f" font-size="11.5">breakeven stop after T1 — the runner can never lose</text></svg></div>
+  <div class="formula">
+    <b>ounces</b> = (balance × risk%) ÷ stop distance in $
+    &nbsp;&nbsp;→&nbsp;&nbsp; $10,000 × 1% ÷ $5.00 stop =
+    <b>20 oz</b>
+  </div>
+  <div class="grid3">
+    <div class="card"><b style="color:var(--gold2)">0.5–1% per idea</b>
+      <p style="color:var(--muted);font-size:14.5px;margin-bottom:0">Default
+      1%. Drop to 0.5% while learning a setup, or after two consecutive
+      losses.</p></div>
+    <div class="card"><b style="color:var(--gold2)">Stops are structural</b>
+      <p style="color:var(--muted);font-size:14.5px;margin-bottom:0">Beyond
+      the sweep, the VWAP, the value edge — never a dollar amount you
+      “feel”. If it is hit, the idea was wrong.</p></div>
+    <div class="card"><b style="color:var(--gold2)">Halve at 1.5R</b>
+      <p style="color:var(--muted);font-size:14.5px;margin-bottom:0">Take
+      half, move the stop to breakeven: the runner can then only break
+      even. Three losses in a row → stand down, review the tape.</p></div>
+  </div>
+</section>
+
+<section id="routine">
+  <h2><span class="no">05</span> The routine</h2>
+  <p class="sub">Same five questions on every bar you are considering.
+  If one answer is missing, there is no trade.</p>
+  <ol class="check">
+    <li><b>Locate.</b> Where is price relative to value and VWAP?
+      <span>Above VAH, below VAL, inside value, or stretched? This picks
+      which of the five setups is even eligible.</span></li>
+    <li><b>Confirm with volume.</b> Is rvol ≥ 1.25 for a breakout, ≥ 1.15
+      for a reclaim, ≥ 2.0 for a climax, &lt; 0.9 for a fade?
+      <span>No volume, no entry — the close alone is not evidence.</span></li>
+    <li><b>Check the road ahead.</b> What sits between here and the
+      target — an HVN (slow, take the partial early) or an LVN (fast, let
+      it run)? <span>The profile decides how greedy you are allowed to
+      be.</span></li>
+    <li><b>Pre-commit the exit.</b> Entry, stop, T1 and T2 typed in before
+      the order exists. Risk ≤ 1%. <span>If the numbers do not reach 1R
+      to T1, skip it — there will be another bar.</span></li>
+    <li><b>Journal on the paper desk.</b> Twenty takes of a setup before
+      it goes anywhere near real money. <span>Blotter, R, and how it
+      closed — the desk records all three.</span></li>
+  </ol>
+</section>
+
+</main>
+
+<footer><div class="wrap">
+  <div class="cta">Read it once. <b>Practise it on the paper desk.</b>
+  Nothing here touches a live order.</div>
+  <pre>python3 -m paper_trading --port 8080     <span class="c"># dummy trading desk</span>
+python3 -m scalp_dash   --port 8081      <span class="c"># read-only levels dashboard</span>
+python3 -m scalp_dash.sources --source yahoo --interval 5m   <span class="c"># refresh data</span></pre>
+  <p style="margin-top:18px;font-size:13px">The desk replays
+  <code>data/GOLD_M5.csv</code> bar by bar with spread and slippage,
+  scores every fill in R, and takes the same signals the engine prints —
+  so the numbers you get here are the numbers you would get there.</p>
+</div></footer>
+
+</body>
+</html>

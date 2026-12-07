@@ -1,5 +1,5 @@
-"""Price feed. Today: reads the exported MT5 CSV. Later: the Wine/MT5 bridge
-writes the same format, so nothing else changes.
+"""Price feed. Reads the canonical CSV that sources.py (Yahoo/Stooq) or any
+broker export writes, so nothing else cares where the bars came from.
 
 Each bar is a dict: time (naive datetime, MT5 export clock), open, high,
 low, close, volume (tick volume).

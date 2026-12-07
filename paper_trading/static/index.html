@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gold Paper Desk</title>
+<style>
+  :root{
+    --bg:#0c0b09; --panel:#151310; --panel2:#1a1713; --line:#2a2620;
+    --gold:#f0b429; --gold2:#ffd54f; --cyan:#4dd0e1;
+    --up:#3ddc84; --down:#ff5c7a; --text:#eae5da; --muted:#9a917f;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;
+    background-image:
+      radial-gradient(1000px 500px at 85% -10%, rgba(240,180,41,.07), transparent 60%),
+      radial-gradient(800px 400px at -10% 110%, rgba(77,208,225,.05), transparent 60%);
+  }
+  button,select{font:inherit; color:var(--text); background:#221e18;
+    border:1px solid var(--line); border-radius:8px; cursor:pointer}
+  button:hover{border-color:var(--gold); color:var(--gold2)}
+  button:disabled{opacity:.4; cursor:not-allowed}
+  .topbar{
+    display:flex; align-items:center; gap:18px; flex-wrap:wrap;
+    padding:10px 16px; border-bottom:1px solid var(--line);
+    background:linear-gradient(180deg,rgba(240,180,41,.06),transparent);
+  }
+  .brand{display:flex; align-items:center; gap:10px; font-weight:700;
+    letter-spacing:.14em; font-size:14px}
+  .brand .gem{color:var(--gold); font-size:17px;
+    text-shadow:0 0 14px rgba(240,180,41,.8)}
+  .brand .sub{font-weight:400; letter-spacing:.22em; font-size:10px;
+    color:var(--muted); border:1px solid var(--line); padding:2px 7px;
+    border-radius:99px; text-transform:uppercase}
+  .ticker{display:flex; align-items:baseline; gap:8px; font-variant-numeric:tabular-nums}
+  .ticker b{font-size:17px; letter-spacing:.03em}
+  .ticker .chg{font-size:12px; color:var(--muted)}
+  .controls{margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+  .controls button{padding:6px 12px; border-radius:9px}
+  .controls .primary{background:linear-gradient(180deg,#f5c04a,#e09b1e);
+    color:#17130a; border:none; font-weight:700}
+  .controls .primary:hover{filter:brightness(1.08); color:#17130a}
+  .controls select{padding:5px 8px}
+  .auto{display:flex; gap:6px; align-items:center; color:var(--muted);
+    font-size:12px; user-select:none}
+  main{
+    display:grid; grid-template-columns:minmax(0,1fr) 390px; gap:12px;
+    padding:12px; height:calc(100% - 54px);
+  }
+  .card{
+    background:linear-gradient(180deg,var(--panel2),var(--panel));
+    border:1px solid var(--line); border-radius:12px;
+    box-shadow:0 8px 30px rgba(0,0,0,.35);
+  }
+  .chart-card{display:flex; flex-direction:column; overflow:hidden; min-width:0}
+  .chart-head{display:flex; gap:14px; align-items:center; padding:8px 14px;
+    border-bottom:1px solid var(--line); color:var(--muted); font-size:12px}
+  .chart-head .tag{border:1px solid var(--line); border-radius:6px;
+    padding:1px 7px; letter-spacing:.08em}
+  .legend{margin-left:auto; display:flex; gap:12px; flex-wrap:wrap}
+  .legend i{display:inline-block; width:16px; height:3px; border-radius:2px;
+    margin-right:5px; vertical-align:middle}
+  #chart{flex:1; min-height:340px; width:100%; display:block; cursor:crosshair}
+  #equity{width:100%; height:110px; display:block; border-top:1px solid var(--line)}
+  .side{display:flex; flex-direction:column; gap:12px; overflow-y:auto; min-width:0}
+  .stats{display:grid; grid-template-columns:repeat(4,1fr); gap:8px}
+  .tile{background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    padding:8px 9px; min-width:0}
+  .tile .k{font-size:9.5px; letter-spacing:.12em; text-transform:uppercase;
+    color:var(--muted); white-space:nowrap}
+  .tile .v{font-size:15px; font-weight:650; font-variant-numeric:tabular-nums;
+    margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .pos{padding:12px 14px}
+  .pos h3, .card h3{margin:0 0 8px; font-size:11px; letter-spacing:.16em;
+    text-transform:uppercase; color:var(--muted); font-weight:600}
+  .side-badge{font-size:10px; font-weight:800; letter-spacing:.1em;
+    padding:2px 8px; border-radius:99px}
+  .side-badge.long{background:rgba(61,220,132,.15); color:var(--up);
+    border:1px solid rgba(61,220,132,.4)}
+  .side-badge.short{background:rgba(255,92,122,.15); color:var(--down);
+    border:1px solid rgba(255,92,122,.4)}
+  .pnl-big{font-size:26px; font-weight:750; font-variant-numeric:tabular-nums;
+    letter-spacing:.02em}
+  .pos-rows{display:grid; grid-template-columns:1fr 1fr; gap:4px 14px;
+    font-variant-numeric:tabular-nums; font-size:12px; color:var(--muted)}
+  .pos-rows b{color:var(--text); font-weight:600; float:right}
+  .rbar{height:8px; border-radius:99px; background:#241f18; overflow:hidden;
+    position:relative; margin-top:8px; border:1px solid var(--line)}
+  .rbar i{position:absolute; inset:0 auto 0 0;
+    background:linear-gradient(90deg,#e09b1e,var(--gold2)); border-radius:99px}
+  .rbar u{position:absolute; top:-3px; bottom:-3px; width:2px;
+    background:var(--down); text-decoration:none}
+  .actions{display:flex; gap:8px; margin-top:10px}
+  .actions button{flex:1; padding:9px; font-weight:700; letter-spacing:.06em;
+    border-radius:9px}
+  .btn-long{background:rgba(61,220,132,.12)!important;
+    border-color:rgba(61,220,132,.45)!important; color:var(--up)!important}
+  .btn-short{background:rgba(255,92,122,.12)!important;
+    border-color:rgba(255,92,122,.45)!important; color:var(--down)!important}
+  .signals{padding:12px 14px}
+  .sig{border:1px solid var(--line); border-radius:10px; padding:9px 10px;
+    margin-bottom:8px; background:rgba(255,255,255,.015);
+    animation:slide .25s ease}
+  @keyframes slide{from{opacity:0; transform:translateY(-6px)}to{opacity:1}}
+  .sig .row1{display:flex; align-items:center; gap:8px}
+  .sig .kind{font-weight:700; font-size:12px; letter-spacing:.04em}
+  .sig .conf{margin-left:auto; font-size:11px; color:var(--gold2);
+    font-variant-numeric:tabular-nums}
+  .sig .confbar{height:4px; background:#241f18; border-radius:99px;
+    overflow:hidden; margin:6px 0}
+  .sig .confbar i{display:block; height:100%; border-radius:99px;
+    background:linear-gradient(90deg,#e09b1e,var(--gold2))}
+  .sig .why{font-size:11px; color:var(--muted); line-height:1.5}
+  .sig .lv{display:flex; gap:10px; font-size:11px; font-variant-numeric:tabular-nums;
+    color:var(--muted); margin-top:6px}
+  .sig .lv b{color:var(--text)}
+  .sig .add{width:100%; margin-top:8px; padding:6px; border-radius:7px;
+    font-size:12px; font-weight:650; background:rgba(240,180,41,.1);
+    border-color:rgba(240,180,41,.4); color:var(--gold2)}
+  .empty{color:var(--muted); font-size:12px; padding:6px 2px; display:flex;
+    gap:8px; align-items:center}
+  .pulse{width:8px; height:8px; border-radius:50%; background:var(--gold);
+    animation:pulse 1.2s infinite}
+  @keyframes pulse{0%,100%{opacity:.25; transform:scale(.8)}50%{opacity:1; transform:scale(1.15)}}
+  .blotter{padding:12px 14px}
+  table{width:100%; border-collapse:collapse; font-size:11.5px;
+    font-variant-numeric:tabular-nums}
+  th{color:var(--muted); font-weight:600; text-align:right; padding:3px 4px;
+    border-bottom:1px solid var(--line); font-size:10px; letter-spacing:.06em}
+  th:first-child,td:first-child{text-align:left}
+  td{padding:4px; text-align:right; border-bottom:1px dashed rgba(255,255,255,.05)}
+  .pos-num{color:var(--up)} .neg-num{color:var(--down)}
+  .how{font-size:9.5px; letter-spacing:.08em; text-transform:uppercase;
+    color:var(--muted); border:1px solid var(--line); padding:1px 5px; border-radius:5px}
+  .log{padding:10px 14px; max-height:150px; overflow-y:auto}
+  .log div{font:11px/1.7 ui-monospace,Menlo,Consolas,monospace; color:var(--muted)}
+  .log div b{color:var(--gold2); font-weight:600}
+  .toast{position:fixed; bottom:18px; left:50%; transform:translateX(-50%) translateY(80px);
+    background:#241f18; border:1px solid var(--gold); color:var(--text);
+    padding:9px 18px; border-radius:10px; opacity:0; transition:.3s;
+    pointer-events:none; box-shadow:0 10px 30px rgba(0,0,0,.5); z-index:9}
+  .toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
+  @media (max-width:1080px){
+    main{grid-template-columns:1fr; height:auto}
+    #chart{min-height:300px}
+    body{overflow-y:auto}
+  }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="gem">◆</span> GOLD
+      <span class="sub">paper desk</span></div>
+    <div class="ticker"><span style="color:var(--muted)">XAU/USD</span>
+      <b id="px">—</b><span class="chg" id="clock">replay idle</span></div>
+    <div class="controls">
+      <button id="reset" title="restart replay">⟲ Reset</button>
+      <button id="play" class="primary">▶ Play</button>
+      <button id="step" title="advance one bar">⏭ Step</button>
+      <select id="speed" title="bars per second">
+        <option value="1">1×</option>
+        <option value="4" selected>4×</option>
+        <option value="12">12×</option>
+        <option value="30">30×</option>
+        <option value="60">MAX</option>
+      </select>
+      <select id="risk" title="risk per trade, % of balance">
+        <option value="0.5">0.5% risk</option>
+        <option value="1" selected>1% risk</option>
+        <option value="2">2% risk</option>
+      </select>
+      <label class="auto"><input type="checkbox" id="auto"> auto-entry</label>
+    </div>
+  </header>
+
+  <main>
+    <section class="card chart-card">
+      <div class="chart-head">
+        <span class="tag">M5</span>
+        <span id="dateLabel">—</span>
+        <div class="legend">
+          <span><i style="background:#4dd0e1"></i>VWAP</span>
+          <span><i style="background:#f0b429"></i>POC</span>
+          <span><i style="background:rgba(240,180,41,.45)"></i>value area</span>
+          <span><i style="background:#3ddc84"></i>signal</span>
+        </div>
+      </div>
+      <canvas id="chart"></canvas>
+      <canvas id="equity"></canvas>
+    </section>
+
+    <aside class="side">
+      <div class="stats" id="stats"></div>
+
+      <div class="card pos" id="posCard">
+        <h3>Open position</h3>
+        <div id="posBody"></div>
+      </div>
+
+      <div class="card signals">
+        <h3>Entry assistant · volume setups</h3>
+        <div id="signals"></div>
+      </div>
+
+      <div class="card blotter">
+        <h3>Blotter</h3>
+        <table id="blotter">
+          <thead><tr><th>Closed</th><th>Side</th><th>Oz</th>
+            <th>In→Out</th><th>P&amp;L</th><th>R</th><th>How</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div class="card log"><h3 style="padding:10px 14px 0">Tape</h3>
+        <div id="log"></div></div>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
