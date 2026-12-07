@@ -142,6 +142,22 @@ class ReaderTests(unittest.TestCase):
         self.assertTrue(result["utc_ready"], result["utc_error"])
         self.assertEqual(result["bars"][-1]["utc_time"], "2026-12-06 23:10")
 
+    def test_a_snapshot_without_the_location_key_is_flagged_as_old_code(self):
+        # A new publisher ALWAYS writes the key (maybe empty strings). A file
+        # with no key at all comes from a process started before the stamp
+        # existed, and the probe must say so rather than show a bare None.
+        old = FakePublisher(self.tmp.name)
+        data = json.loads(old.path.read_text())
+        data.pop("location")
+        old.path.write_text(json.dumps(data), encoding="utf-8")
+        result = xm_quotes.read_btc_history("5m", old.path, now=self.now)
+        self.assertTrue(result["available"])
+        self.assertTrue(result["stale_publisher_code"])
+        self.assertNotIn("location", result)
+        fresh = FakePublisher(self.tmp.name)
+        self.assertNotIn("stale_publisher_code",
+                         xm_quotes.read_btc_history("5m", fresh.path, now=self.now))
+
     def test_no_claims_file_is_a_refusal_not_a_default_offset(self):
         missing = Path(self.tmp.name) / "absent.json"
         result = xm_quotes.read_btc_history_utc("5m", self.publisher.path, self.now,
@@ -327,6 +343,15 @@ class ProbeIdentityTests(unittest.TestCase):
                               "--claims-file", str(pathless.path))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("identity: MATCH", done.stdout)
+
+    def test_the_probe_names_an_unstamped_snapshot_as_old_publisher_code(self):
+        old = FakePublisher(self.tmp.name)
+        data = json.loads(old.path.read_text())
+        data.pop("location")
+        old.path.write_text(json.dumps(data), encoding="utf-8")
+        done = self.run_probe("--history-file", str(old.path))
+        self.assertIn("predates the identity stamp", done.stdout)
+        self.assertIn("restart tools/mt5_xm_btc_history.py", done.stdout)
 
     def test_the_probe_reports_a_mismatch_as_a_problem(self):
         wrong = ClockClaims(self.tmp.name, server="scalping")

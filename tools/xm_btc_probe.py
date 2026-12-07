@@ -144,7 +144,9 @@ def probe(frames=FRAMES, *, now, evidence_path=DEFAULT_EVIDENCE, server=None,
         snapshot = xm_quotes.read_btc_history(tf, path=history_path, now=now.timestamp())
         row = {"available": bool(snapshot.get("available")),
                "error": snapshot.get("error"),
-               "publisher_age_seconds": snapshot.get("publisher_age_seconds")}
+               "publisher_age_seconds": snapshot.get("publisher_age_seconds"),
+               # True when the file has no stamp key at all (pre-stamp publisher).
+               "stale_publisher_code": snapshot.get("stale_publisher_code")}
         if not snapshot.get("available"):
             row["ok"] = False
             row["reasons"] = [snapshot.get("error") or "candles unavailable"]
@@ -260,6 +262,9 @@ def _summary(report: dict) -> str:
                          + (f", path {identity['path']}" if identity.get("path") else ""))
     else:
         lines.append("identity: NOT CHECKED — no claim and no stamped location")
+    if any(row.get("stale_publisher_code") for row in report["frames"].values()):
+        lines.append("  the publisher writing this file predates the identity stamp "
+                     "— restart tools/mt5_xm_btc_history.py from /root/scalper")
     quote = report.get("quote_feed") or {}
     lines.append(f"quote feed: connected={quote.get('connected')} "
                  f"BTCUSD={quote.get('btcusd')}")
