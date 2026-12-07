@@ -309,7 +309,10 @@ def _book_report(root: Path, name: str, spec: dict[str, Any],
             issues.append("paper_account.updated_at is missing or invalid")
         age_hours = None
         if updated_dt is not None:
-            age_hours = round((now - updated_dt).total_seconds() / 3600.0, 2)
+            # Whole hours, floored: precise enough to spot a stuck book, and
+            # stable for 60 minutes instead of churning every tick.
+            age_hours = _quantise((now - updated_dt).total_seconds() / 3600.0,
+                                  1.0, floor_to=True)
             if age_hours < -0.01:
                 issues.append("paper_account.updated_at is in the future")
         account_summary = {
@@ -450,6 +453,20 @@ CLOCK_WARN_DAYS = 7
 CLOCK_EVIDENCE_REL = Path("docs") / "xm_clock_evidence_2026-12-06.json"
 
 
+def _quantise(value: float | None, step: float, *, floor_to: bool) -> float | None:
+    """Snap an age to its own reporting granularity.
+
+    These two numbers are derived from the wall clock, so before 2026-12-07 the
+    published report changed on every 15-minute tick purely because time had
+    passed (`age_hours: 34.61 -> 35.11`, `days_left: 11.34 -> 11.32`), which made
+    autosync commit on every run. That is both churn and a lie: the file exists
+    to record *changes in the books*, not the passage of time.
+    """
+    if value is None:
+        return None
+    return (math.floor(value / step) if floor_to else round(value / step)) * step
+
+
 def _clock_evidence_snapshot(root: Path, now: datetime) -> dict[str, Any]:
     """The deadline as the real builder computes it, or why it could not be read.
 
@@ -484,7 +501,10 @@ def _clock_evidence_snapshot(root: Path, now: datetime) -> dict[str, Any]:
                 "expires_at": None, "days_left": None,
                 "problem": "missing" if missing else "unreadable"}
     expires = info["expires_at"]
-    days_left = (expires - now).total_seconds() / 86400.0
+    # Whole days, floored: the warning is a day band (7/3/1/0 bands), so a
+    # fraction of a day carries no information and only churns the file.
+    days_left = _quantise((expires - now).total_seconds() / 86400.0,
+                          1.0, floor_to=True)
     return {
         "status": "expiring" if days_left <= CLOCK_WARN_DAYS else "ok",
         "path": CLOCK_EVIDENCE_REL.as_posix(),

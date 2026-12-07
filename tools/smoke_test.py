@@ -70,6 +70,11 @@ SCRIPTS = [
     # no bot token that warning was silent. It is mirrored in the published report.
     ("learning report clock evidence",
      ["tests/test_learning_report_clock_evidence.py"], []),
+    # The published report must not change because time passed: two wall-clock
+    # ages used to churn it every tick, which made autosync commit every run and
+    # made its "unchanged report" case flake ~1 run in 3.
+    ("learning report determinism",
+     ["tests/test_learning_report_determinism.py"], []),
     # A hard-coded --observed-from date in an operator recipe ages into the
     # refusal within days and silently withholds the 1D frame (2026-12-07).
     ("no observed-from example", ["tests/test_no_observed_from_example.py"], []),
