@@ -2436,6 +2436,14 @@
       <div style="color:var(--muted);font-size:0.74rem">
         Range {{ w.range_abs|usd }} ({{ "%.2f"|format(w.range_pct) }}%) &bull; {{ "%.0f"|format(w.pos_pct) }}% pos
       </div>
+      {# A "last N bars" window is only that period if the bars are continuous.
+         The XM series has a hole where the broker clock changed, so 30D can
+         reach back 34 days; say so where the number is read, not only in JSON. #}
+      {% if w.span_note and 'hole in the series' in w.span_note %}
+      <div style="color:var(--yellow);font-size:0.72rem;margin-top:0.2rem">
+        &#9888; {{ w.span_note }}
+      </div>
+      {% endif %}
       <div class="range-track" title="{{ '%.0f'|format(w.pos_pct) }}% of {{ w.label }} range">
         <div class="range-fill" style="width:{{ '%.0f'|format(w.pos_pct) }}%"></div>
       </div>
