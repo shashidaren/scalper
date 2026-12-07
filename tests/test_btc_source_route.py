@@ -95,6 +95,46 @@ class SourceRouteTests(unittest.TestCase):
         self.assertIn("XM CFD, not spot", consensus_page.text)
         self.assertIn("NO public", consensus["no_fallback_note"])
 
+    def test_a_window_that_does_not_span_the_hole_carries_no_warning(self):
+        # The XM daily series loses 4 bars where the broker clock changed, which
+        # makes the SERIES discontinuous — but the hole sits on 22-25 Oct while
+        # the 7D/30D windows start in November. A "hole in the series" warning on
+        # a window that never reaches the hole would be noise, and the earlier
+        # claim that 30D spans 34 days was wrong for exactly that reason.
+        with patch.dict(os.environ, self.env):
+            with TestClient(dashboard.app) as client:
+                body = client.get("/api/btc").json()
+                page = client.get("/btc")
+        self.assertTrue(body["available"])
+        daily = [w for w in body["windows"] if w["label"] in ("7D", "30D")]
+        self.assertTrue(daily, "expected the daily windows")
+        for window in daily:
+            self.assertNotIn("hole in the series", window["span_note"], window["label"])
+        self.assertNotIn("hole in the series", page.text)
+
+    def test_a_window_that_does_span_the_hole_says_so_on_the_page(self):
+        # Same shape as the real series, but long enough that the 30D window
+        # reaches back past the hole: now the label must be disclosed in the
+        # rendered page, not only in the payload.
+        with patch.dict(os.environ, self.env):
+            view = dashboard.btc_view.build_xm(tf="1h", include_bars=True)
+        daily = list((view.get("bars_by_tf") or {}).get("1d") or [])
+        self.assertGreater(len(daily), 31)
+        from datetime import timedelta
+        first = datetime.strptime(daily[0]["time"], "%Y-%m-%d %H:%M")
+        rebuilt, cursor = [], first
+        for i in range(70):
+            rebuilt.append({"time": cursor.strftime("%Y-%m-%d %H:%M"), "open": 100.0,
+                            "high": 105.0, "low": 95.0, "close": 101.0, "volume": 1})
+            cursor += timedelta(days=1)
+            if i == 55:                     # one contiguous 4-day hole, inside
+                cursor += timedelta(days=4)  # the last 30 bars
+        note = dashboard.btc_view._window_span_note("Last 30 × 1D bars", rebuilt[-31:])
+        self.assertIn("hole in the series", note)
+        template = (ROOT / "templates" / "btc_price.html").read_text()
+        self.assertIn("{{ w.span_note }}", template)
+        self.assertIn("hole in the series", template)
+
     def test_public_mode_never_touches_the_broker_snapshot(self):
         env = {k: v for k, v in self.env.items() if k != "BTC_CLOCK_SOURCE"}
         with patch.dict(os.environ, env, clear=False), \
