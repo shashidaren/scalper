@@ -216,7 +216,21 @@ def _is_mt5_family(source_mode: str) -> bool:
     return source_mode in ("mt5", XM_SOURCE_MODE)
 
 
-def _source_profile(source_mode: str, symbol: str) -> dict:
+def _instance_display_symbol(fetcher, symbol: str) -> str | None:
+    """The page's instrument label when the *instance* knows better than `symbol`.
+
+    `config.SYMBOL` is what the feed reads; on the BTC board it is `BTCUSD`,
+    so labelling from the symbol alone printed "Gold (MT5 broker BTCUSD)" on
+    that instance's Gold tab. A fetcher may expose `display_symbol` (the
+    dashboard does) and that label wins for this page only.
+    """
+    label = getattr(fetcher, "display_symbol", None)
+    if isinstance(label, str) and label.strip():
+        return label.strip()
+    return None
+
+
+def _source_profile(source_mode: str, symbol: str, display_symbol: str | None = None) -> dict:
     """Public-facing labels for the active chart source, never inferred by price."""
     if source_mode == XM_SOURCE_MODE:
         xm = _xm_company() or "XM"
@@ -235,7 +249,7 @@ def _source_profile(source_mode: str, symbol: str) -> dict:
             "mode": XM_SOURCE_MODE,
             "source_label": f"XM MT5 {symbol} CFD (UTC)",
             "data_description": f"XM broker {symbol} CFD candles with UTC timestamps",
-            "display_symbol": f"Gold ({xm} CFD)",
+            "display_symbol": display_symbol or f"Gold ({xm} CFD)",
             "retired_symbols": [],
             "proxy_label": f"XM MT5 {symbol} CFD candles",
             "warnings_note": (
@@ -338,7 +352,7 @@ def _source_profile(source_mode: str, symbol: str) -> dict:
         "mode": "mt5",
         "source_label": f"MT5 broker OHLC ({symbol})",
         "data_description": f"MT5 broker OHLC candles for {symbol}",
-        "display_symbol": f"Gold (MT5 broker {symbol})",
+        "display_symbol": display_symbol or f"Gold (MT5 broker {symbol})",
         "retired_symbols": [],
         "proxy_label": f"MT5 broker candle feed ({symbol})",
         "proxy_note": (
@@ -1179,7 +1193,8 @@ def build(*, tf: str | None = None, refresh: bool = False,
     tf_key = normalize_tf(tf)
     source_mode = str(getattr(fetcher, "source_mode", "yahoo") or "yahoo").lower()
     source_symbol = str(getattr(fetcher, "symbol", SYMBOL) or SYMBOL)
-    profile = _source_profile(source_mode, source_symbol)
+    profile = _source_profile(source_mode, source_symbol,
+                              _instance_display_symbol(fetcher, source_symbol))
     source_descriptions = profile["source_descriptions"]
     market_fallback = (f"{'XM CFD' if source_mode == XM_SOURCE_MODE else 'MT5 broker'} "
                        f"candle feed ({source_symbol})"
@@ -1410,6 +1425,12 @@ def build(*, tf: str | None = None, refresh: bool = False,
         "instrument_note": profile["instrument_note"],
         "execution_note": profile["execution_note"],
         "warnings_note": profile["warnings_note"],
+        # `templates/gold_price.html` prints this in the volatility-notice
+        # footnote ("Notices describe the <X> tape"). Every source profile sets
+        # it, but it was never copied into the payload, so with the default
+        # (non-strict) Jinja the sentence rendered blank — the very label the
+        # "never claim a source you did not read" rule depends on.
+        "notice_source": profile["notice_source"],
         "timeframe_note": profile["timeframe_note"],
         "minute_note": profile["minute_note"],
         "minute_intro": profile["minute_intro"],

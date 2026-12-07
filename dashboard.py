@@ -288,8 +288,12 @@ class _ReadOnlyMT5GoldFeed:
         "1d": "TIMEFRAME_D1",
     }
 
-    def __init__(self, symbol: str | None = None, now: datetime | None = None):
+    display_symbol = None                          # set per instance below
+
+    def __init__(self, symbol: str | None = None, now: datetime | None = None,
+                 display_symbol: str | None = None):
         self.symbol = str(symbol or getattr(config, "SYMBOL", "GOLD")).strip()
+        self.display_symbol = display_symbol or gold_page_label(self.symbol)
         self._now = now                           # test injection only
         self._lock = threading.RLock()
         self._conn = None
@@ -479,7 +483,17 @@ class _XMGoldFeed:
     """
 
     source_mode = gold_view.XM_SOURCE_MODE
+    # The snapshot and the feed are the broker's GOLD candles, whatever this
+    # instance's own book trades. Keep `symbol` honest for the page labels.
     symbol = "GOLD"
+
+    def __init__(self, display_symbol: str | None = None):
+        # `/api/gold` on the BTC board used to answer
+        # `display_symbol: "Gold (MT5 broker BTCUSD)"` — a mislabel, because
+        # gold_view names the instrument from the feed's symbol. The symbol
+        # above stays GOLD (that is what the feed reads); only the human label
+        # follows the instance.
+        self.display_symbol = display_symbol or None
 
     def __call__(self, tf: str) -> dict:
         try:
@@ -504,7 +518,8 @@ class _XMGoldFeed:
                 "time_basis": snapshot.get("utc_time_basis")
                 or snapshot.get("time_basis"),
                 "server_offset_seconds": (snapshot.get("clock") or {}).get("current_offset_seconds"),
-                "meta": {"name": "Gold (XM CFD)", "symbol": "GOLD",
+                "meta": {"name": self.display_symbol or "Gold (XM CFD)",
+                         "symbol": "GOLD",
                          "volume_basis": "broker tick count"}}
 
     def close(self):
@@ -521,7 +536,7 @@ def gold_price_context(tf: str = gold_view.DEFAULT_TF,
     """Gold charts: XM CFD candles if GOLD_CLOCK_SOURCE=xm, else the read-only
     MT5 bridge feed; never submits trades. No fallback between the two."""
     if gold_view.clock_source() == gold_view.CLOCK_SOURCE_XM:
-        feed = _XMGoldFeed()
+        feed = _XMGoldFeed(display_symbol=gold_page_label())
         try:
             view = gold_view.build(
                 tf=tf,
@@ -577,7 +592,7 @@ def gold_consensus_context(refresh: bool = False) -> dict:
             reason=(f"Gold Consensus is a Gold-only view; this instance's configured "
                     f"symbol is {symbol}. No candle history is read and no vote is taken."))
     elif gold_view.clock_source() == gold_view.CLOCK_SOURCE_XM:
-        feed = _XMGoldFeed()
+        feed = _XMGoldFeed(display_symbol=gold_page_label())
         try:
             view = gold_view.build(
                 tf=gold_consensus.PRIMARY_TF,
@@ -694,6 +709,19 @@ def error_page(e: Exception) -> HTMLResponse:
 # launch number would imply an approval path that does not exist.
 GOLD_REFERENCE_TRADES = 300
 BTC_REFERENCE_TRADES = None
+
+
+def gold_page_label(symbol: str | None = None) -> str:
+    """Human instrument label for the Gold tab on *this* instance.
+
+    `/gold` is a generic view over `config.SYMBOL`, so on the BTC board it
+    reads `BTCUSD` and the label must say so instead of printing a Gold
+    instrument over Bitcoin candles. Gold keeps its existing wording.
+    """
+    symbol = str(symbol or getattr(config, "SYMBOL", "GOLD") or "GOLD")
+    if book_kind() == "gold":
+        return f"Gold (MT5 broker {symbol})"
+    return f"Gold tab on the {DASHBOARD_TITLE} (configured symbol {symbol})"
 
 
 def book_kind() -> str:
