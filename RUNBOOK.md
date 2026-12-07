@@ -596,6 +596,10 @@ mt5env/bin/python tools/xm_btc_probe.py --now --convert --json /tmp/xm-probe.jso
 #      trim, not a failure.
 #      If it says "the publisher writing this file predates the identity stamp",
 #      the publisher process is older than the code — restart it.
+#      If it says "identity: UNKNOWN (publisher down)", the publisher is simply
+#      NOT RUNNING (the message gives the snapshot's age in seconds). Start it.
+#      A publisher started in a foreground shell dies with that shell, so run it
+#      under nohup/screen/tmux; then `pgrep -af mt5_xm_btc_history.py` shows one.
 #      Exit 0 = every timeframe current; exit 1 = a stale/missing timeframe (read
 #      the PROBLEMS lines first — that is the normal message when a publisher is
 #      not running); exit 2 = the clock evidence or claims were refused.

@@ -114,13 +114,29 @@ def probe(frames=FRAMES, *, now, evidence_path=DEFAULT_EVIDENCE, server=None,
     # stamped. A name that disagrees is reported as a problem — a green
     # freshness row must never be read as "this is the server I claimed".
     stated = (claims or {}).get("server") or (server if server and claims else None)
-    reported = {}
+    reported, unavailable = {}, []
     for tf in frames:
         snapshot = xm_quotes.read_btc_history(tf, path=history_path, now=now.timestamp())
         if snapshot.get("location"):
             reported = snapshot["location"]
             break
-    if stated and reported:
+        if not snapshot.get("available"):
+            unavailable.append(snapshot.get("error") or "XM candle snapshot unavailable")
+    # A dead publisher is not an identity finding. If nothing could be read, the
+    # snapshot is stale/missing and "no location" says nothing about which
+    # server is connected — reporting that as MISMATCH sent the operator to
+    # restart a process that had simply been stopped.
+    if unavailable and not reported and stated:
+        report["identity"] = {
+            "ok": False, "status": "UNKNOWN", "stated": stated,
+            "reported": None, "path": None,
+            "reason": (f"cannot be checked — {unavailable[0]}. The snapshot cannot be read, "
+                       "so the connected server is unknown; this is NOT a mismatch and not "
+                       "a claim about the publisher's code. Start tools/mt5_xm_btc_history.py "
+                       "and re-run."),
+            "publisher_down": True}
+        report["problems"].append(f"identity: UNKNOWN — {unavailable[0]}")
+    elif stated and reported:
         ok, why = _location_lib.compare({"server": stated}, reported)
         report["identity"] = {"ok": ok, "stated": stated,
                               "reported": reported.get("server") or None,
@@ -271,7 +287,9 @@ def _summary(report: dict) -> str:
             lines.append(f"        - {reason}")
     identity = report.get("identity") or {}
     if identity:
-        mark = "MATCH" if identity.get("ok") else "MISMATCH"
+        mark = "MATCH" if identity.get("ok") else identity.get("status") or "MISMATCH"
+        if identity.get("publisher_down"):
+            mark = "UNKNOWN (publisher down)"
         lines.append(f"identity: {mark} — {identity.get('reason')}")
         if identity.get("reported"):
             lines.append(f"  terminal reports server '{identity['reported']}'"
