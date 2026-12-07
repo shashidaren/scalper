@@ -57,9 +57,12 @@ market feed, no MT5. Use it for a probe instead of `/`, which renders the whole
 overview and so cannot be polled cheaply or frequently.
 
 ```bash
-curl -s localhost:8000/health | python3 -m json.tool
-curl -sf localhost:8001/health >/dev/null && echo "btc dashboard ok"
+curl -s localhost:8088/health | python3 -m json.tool      # gold  (scalper-dashboard)
+curl -s localhost:8089/health | python3 -m json.tool      # btc   (scalper-btc-dashboard)
 ```
+
+Use `-sS` if you are scripting it: bare `-s` swallows the connection error and
+a closed port then looks like an empty response rather than a failure.
 
 It reports **liveness**, not readiness, and that distinction is deliberate:
 
