@@ -30,7 +30,7 @@ stripped() { current | grep -vF "$TAG" || true; }
 
 case "${1:-install}" in
   --status|status)
-    echo "repo: $REPO"
+    echo "repo: $REPO  (scripts resolve this from their own location)"
     if current | grep -qF "$TAG"; then
       echo "installed:"; current | grep -F "$TAG"
     else
@@ -48,6 +48,15 @@ case "${1:-install}" in
 esac
 
 command -v crontab >/dev/null 2>&1 || { echo "crontab not found — install cron first"; exit 1; }
+
+# a checkout that moved/renamed (scalper -> scalper-app): warn about stale
+# lines that point somewhere else and were not installed by this script
+STALE="$(stripped | grep -E 'autosync\.sh|restart_engine\.sh' | grep -vF "$REPO" || true)"
+if [ -n "$STALE" ]; then
+  echo "WARNING: other cron lines run autosync/restart from a different path —"
+  echo "         they are NOT managed by this script; remove them with 'crontab -e':"
+  printf '         %s\n' "$STALE"
+fi
 command -v flock   >/dev/null 2>&1 || echo "WARNING: flock not found; autosync.sh needs it (util-linux)"
 mkdir -p "$REPO/out"
 
