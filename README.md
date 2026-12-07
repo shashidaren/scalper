@@ -36,6 +36,34 @@ Press **⚡ Full backtest** to run the bot through the whole dataset at once,
 or **▶ Play** to watch it scalp bar by bar. Keyboard: `space` = play/pause,
 `→` = step.
 
+## Autosync (server, every 15 minutes)
+
+`scripts/autosync.sh` runs one cycle: **fetch → merge incoming → commit local
+work → push (only if ahead) → restart the engine (only if the merge pulled
+bot-relevant files)**. Everything is skipped when the tree is clean and in
+sync, a lock keeps two cycles from overlapping, and merge conflicts abort
+loudly instead of forcing anything.
+
+```bash
+bash scripts/autosync.sh   # run one cycle by hand any time
+tail -f out/autosync.log   # or watch what it's doing (see out/)
+```
+
+The engine restart (`scripts/restart_engine.sh`) fires only when a merge
+pulls `gold_bot/`, `data/*.csv`, or the restart helper itself; docs-only or
+config-only syncs leave the running bot alone. Disable it with
+`RESTART_ON_SYNC=0 bash scripts/autosync.sh`. Run the helper by hand any
+time to bounce the bot; knobs are `GOLD_BOT_PORT` (default 8080) and
+`GOLD_BOT_BALANCE` (default 200), logs in `out/engine.log`.
+
+Two things to know:
+- A restart flattens any open position and resets the in-memory ledger to
+  $200 / 0W-0L. `data/trades.json` (gitignored) keeps appending, so the
+  on-disk record survives; the dashboard restarts from scratch.
+- Autosync pushes through whatever remote `origin` points at; use the SSH
+  remote (`git remote set-url origin git@github.com:OWNER/REPO.git`) — plain
+  HTTPS without a credential helper cannot push.
+
 ## The five entries (volume confirms, price decides)
 
 All signals are decided at the **close** of a bar, with structural stops and
