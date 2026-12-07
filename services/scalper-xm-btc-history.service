@@ -1,9 +1,13 @@
 [Unit]
 Description=XM MT5 BTCUSD candle publisher (Wine, read-only)
 Documentation=file:/root/scalper/docs/xm_quote_feed.md
-# The terminal must be up first: this publisher logs in to it read-only and does
-# not start it. Ordering only — no Requires=, so a terminal restart does not
-# bounce the publisher's process identity.
+# THE TERMINAL AND ITS DISPLAY ARE NOT UNITS. This publisher calls
+# mt5.initialize() against an ALREADY RUNNING Wine terminal on $DISPLAY; if that
+# terminal is absent it prints "MT5 initialization failed" and exits 1. There is
+# no unit in this repo that starts Xvfb or the terminal (docs/xm_quote_feed.md:
+# "Terminal, VNC and publishers are manual"), so after a REBOOT this unit will
+# fail until someone starts them by hand. It is not a reboot fix; it is a
+# supervisor for a terminal that is already up.
 After=network.target
 
 [Service]
@@ -24,9 +28,17 @@ WorkingDirectory=/var/lib/scalper-mt5
 #     /root/scalper/tools/mt5_location.py \
 #     /root/scalper/tools/mt5_xm_btc_history.py /var/lib/scalper-mt5/
 ExecStart=/usr/sbin/runuser -u scalper-mt5 -- /usr/bin/wine /var/lib/scalper-mt5/wineprefix/drive_c/users/scalper-mt5/AppData/Local/Programs/Python/Python312/python.exe -u Z:/var/lib/scalper-mt5/mt5_xm_btc_history.py --out Z:/var/lib/scalper-mt5/xm-btc-history.json
-# It writes a snapshot every ~30 s; a crash should come back on its own.
-Restart=always
+# It writes a snapshot every ~30 s, so a crash should come back on its own —
+# but only a few times. With no terminal at boot, `Restart=always` retries
+# forever: the publisher writes a connected:false snapshot on each attempt and
+# the journal fills with the same line. Give up after 5 attempts in 5 minutes so
+# the unit lands in a visible `failed` state; the snapshot then ages past its
+# 90 s limit and the reader says "publisher stale - it is not running", which is
+# the accurate answer.
+Restart=on-failure
 RestartSec=10
+StartLimitIntervalSec=300
+StartLimitBurst=5
 StandardOutput=journal
 StandardError=journal
 

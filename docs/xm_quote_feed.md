@@ -297,11 +297,16 @@ builder which instant it will refuse on, and sends one Telegram message per band
 (7/3/1 days, then once on expiry). It adds no timer and changes no service; it
 reads only the evidence JSON.
 
-The quote snapshot ages out in 30 seconds, the history snapshot in 90. Neither
-publisher is reboot-persistent. Restarting a publisher clears its observations.
-After a publisher stops, the reader reports the snapshot stale. Terminal, VNC
-and publishers are manual; the quote page adds no authentication, so secure
-dashboard access separately.
+The quote snapshot ages out in 30 seconds, the history snapshot in 90.
+
+`services/scalper-xm-btc-history.service` supervises the HISTORY publisher and is
+the only one with a unit. It is **not** a reboot fix: the publisher talks to an
+already-running Wine terminal on `DISPLAY=:88`, and neither the display nor the
+terminal has a unit here, so after a reboot it fails (bounded to a few retries,
+so it lands in `failed` rather than looping). The quote publisher stays manual.
+Restarting a publisher clears its observations; after a publisher stops, the
+reader reports the snapshot stale. The quote page adds no authentication, so
+secure dashboard access separately.
 
 ## Open items
 
