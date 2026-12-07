@@ -398,14 +398,27 @@ def _book_report(root: Path, name: str, spec: dict[str, Any],
             "severity": "warning",
             "message": f"{name}: execution plan could not be resolved ({plan.get('error') or 'unknown plan state'}).",
         })
-    if (health["verdict"] == "ok" and health.get("open_positions") is not None
+    # Gated on "ok" until 2026-12-07, which is exactly backwards: `stale` means
+    # the heartbeat is a frozen snapshot, so that is the one case where its
+    # position count cannot be trusted against a live paper account. The
+    # disagreement below (btc `open_positions: 1` from a 32-hour-old snapshot vs
+    # `position: null`) was suppressed by the very staleness that caused it, and
+    # an engine that is up but wedged never reached this check at all. Report it
+    # regardless of verdict and say which snapshot the count came from.
+    if (health.get("open_positions") is not None
             and account_summary.get("position_open") is not None
             and health["open_positions"] != int(account_summary["position_open"])):
+        as_of = health.get("as_of_utc") or "unknown"
+        age = health.get("engine_status_age_min")
+        severity = "warning" if health["verdict"] == "ok" else "attention"
         alerts.append({
-            "severity": "warning",
+            "severity": severity,
             "message": f"{name}: published engine position count ({health['open_positions']}) "
                        f"differs from the paper account position flag "
-                       f"({account_summary['position_open']}); verify on the host.",
+                       f"({account_summary['position_open']}); the heartbeat is "
+                       f"{health['verdict']} as of {as_of}"
+                       f"{f' (engine status {age} min old)' if age is not None else ''}, "
+                       f"so reconcile on the host before trusting either.",
         })
     if plan.get("verdict") == "NO-GO":
         alerts.append({
