@@ -122,6 +122,9 @@ SCRIPTS = [
     # do both: status 200 + the checkout path in the body, so a broken page
     # looked healthy to any uptime check). Hermetic: a fake builder raises.
     ("dashboard error page", ["tests/test_dashboard_error_page.py"], ["fastapi", "httpx"]),
+    # A liveness probe must answer without rendering a page, must not fail on a
+    # quiet market, and must not quote a broken source. Hermetic: sources patch.
+    ("dashboard health", ["tests/test_dashboard_health.py"], ["fastapi", "httpx"]),
     ("readiness", ["tests/test_readiness.py"], ["fastapi", "httpx"]),
     ("gold route", ["tests/test_gold_route.py"], ["fastapi", "httpx"]),
     ("gold consensus route", ["tests/test_gold_consensus_route.py"], ["fastapi", "httpx", "rpyc"]),

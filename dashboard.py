@@ -17,7 +17,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 import btc_view
@@ -710,6 +710,74 @@ def error_page(e: Exception) -> HTMLResponse:
         status_code=500,
         headers={"X-Error-Ref": ref, "Cache-Control": "no-store"},
     )
+
+
+# --- liveness --------------------------------------------------------------
+HEALTH_STALE_AFTER_S = 120
+
+
+def _iso_to_epoch(value) -> float | None:
+    """Epoch seconds from an ISO-8601 timestamp written by this repo.
+
+    The bot writes naive local timestamps in some files and UTC ones in others,
+    so a timestamp that carries no offset is read as naive local time — the same
+    assumption the rest of the dashboard makes. Anything unparseable is None.
+    """
+    if not value:
+        return None
+    text = str(value).strip().replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.timestamp()
+    return parsed.timestamp()
+
+
+@app.get("/health")
+def health_endpoint():
+    """Does this dashboard answer, and is the file it renders fresh?
+
+    Deliberately the cheapest thing in the app: no template, no market call, no
+    MT5, no candle read. `/` renders the whole overview, so the only way to ask
+    "is the dashboard alive" used to be to make it do all its work and hope.
+
+    **Liveness only.** A stale file still means 200, with `status: "stale"` in
+    the body: an idle weekend looks identical to a dead engine in these files,
+    and a health check that fails on a quiet market pages somebody for nothing.
+    Readiness is a different question and stays on `/readiness`.
+    """
+    now = datetime.now().timestamp()
+    payload = {
+        "status": "ok",
+        "book": book_kind(),
+        "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "liveness": {"http": "ok"},
+        "sources": {},
+    }
+    try:
+        live = get_live_status()
+        age = None
+        epoch = _iso_to_epoch(live.get("updated_at"))
+        if epoch is not None:
+            age = round(max(0.0, now - epoch) / 60.0, 1)
+        if age is None:
+            state = "unknown"
+        elif age > HEALTH_STALE_AFTER_S / 60.0:
+            state = "stale"
+        else:
+            state = "fresh"
+        # Never a traceback, a path or an exception string here: this route is
+        # meant to be polled by anything, including things that log the body.
+        payload["sources"]["live_status"] = {"state": state, "age_minutes": age}
+    except Exception as e:
+        payload["sources"]["live_status"] = {
+            "state": "unreadable", "error": type(e).__name__}
+    if any(v.get("state") in ("stale", "unknown", "unreadable")
+           for v in payload["sources"].values()):
+        payload["status"] = "stale"
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
 # --- readiness tab ---------------------------------------------------------
