@@ -21,7 +21,7 @@
 
 - **Plan:** NO-GO; next phase `breakout-b-protocol` — Repair and freeze the BREAKOUT-B research protocol (blocked).
 - **Engine health:** stale (heartbeat as of 2026-12-07T09:00:11Z; age 1047.7 min; last status said connected=True; reported open positions 0).
-- **Paper state:** balance $340.01; 162 closed; position flat; updated 2026-12-04 19:09:46 UTC (62.09 h ago).
+- **Paper state:** balance $340.01; 162 closed; position flat; updated 2026-12-04 19:09:46 UTC (62.34 h ago).
 - **Current-book performance:** n=162; net $40.01; PF 1.04; wins/losses/flat 43/103/16; max drawdown $149.51.
 - **Last 20 exits:** n=20; net $49.82; PF 1.36; wins/losses/flat 6/13/1; max drawdown $62.93.
 - **Last 50 exits:** n=50; net $142.80; PF 1.43; wins/losses/flat 17/30/3; max drawdown $91.60.
@@ -32,7 +32,7 @@
 
 - **Plan:** NO-GO; next phase `btc-recon` — Broker recon: symbol spec, swap and the server offset (parallel).
 - **Engine health:** stale (heartbeat as of 2026-12-07T09:00:11Z; age 1791.7 min; last status said connected=True; reported open positions 1).
-- **Paper state:** balance $257.96; 344 closed; position flat; updated 2026-12-06 03:08:40 UTC (30.11 h ago).
+- **Paper state:** balance $257.96; 344 closed; position flat; updated 2026-12-06 03:08:40 UTC (30.36 h ago).
 - **Current-book performance:** n=344; net -$42.04; PF 0.91; wins/losses/flat 75/219/50; max drawdown $79.22.
 - **Last 20 exits:** n=20; net -$27.40; PF 0.57; wins/losses/flat 4/13/3; max drawdown $35.24.
 - **Last 50 exits:** n=50; net -$19.54; PF 0.81; wins/losses/flat 11/31/8; max drawdown $35.24.
