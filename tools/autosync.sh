@@ -731,6 +731,12 @@ fi
 # well before a person could be expected to remember a date. Same shape as the
 # engine-health notifier above: no timer, no service change, quiet when there is
 # nothing to say or no credentials.
+# A `not_configured` result (no bot token) used to be a SUCCESS: the tool exits
+# 0, prints the reason, and --quiet discards everything but a skip - so on a box
+# with no Telegram the deadline passed in silence. Ask the tool for the deadline
+# as well, and put it in the digest: the warning must not depend on a channel
+# that may not exist.
+XM_CLOCK_MSG="n/a"
 if [ -f tools/xm_clock_deadline_telegram.py ]; then
     if XM_CLOCK_ALERT_OUT=$("$PYTHON" tools/xm_clock_deadline_telegram.py \
         --repo "$REPO_DIR" --quiet 2>&1); then
@@ -740,6 +746,28 @@ if [ -f tools/xm_clock_deadline_telegram.py ]; then
         EXTRA="${EXTRA}
 ⚠️ xm clock-deadline alert failed - inspect the autosync log"
     fi
+    XM_CLOCK_MSG=$(XM_CLOCK_STATUS=$("$PYTHON" tools/xm_clock_deadline_telegram.py \
+        --repo "$REPO_DIR" --status 2>/dev/null) "$PYTHON" -c '
+import json, os
+try:
+    d = json.loads(os.environ.get("XM_CLOCK_STATUS") or "")
+except Exception:
+    print("n/a")
+    raise SystemExit(0)
+days = d.get("days_left")
+if not d.get("configured"):
+    note = "Telegram not configured - THIS DIGEST is the only warning"
+elif d.get("alerts_enabled") is False:
+    note = "alerts disabled"
+else:
+    note = "Telegram"
+if days is None:
+    print("evidence unusable (" + note + ")")
+elif days <= 7:
+    print("expires " + str(d.get("expires_at")) + " - " + str(days) + " day(s) left (" + note + ")")
+else:
+    print("ok (expires " + str(d.get("expires_at")) + ", " + str(days) + " day(s))")
+' 2>/dev/null) || XM_CLOCK_MSG="n/a"
 fi
 
 DOC_MSG="n/a"
@@ -770,14 +798,19 @@ PYEOF
 )
 [ -n "$STATS_MSG" ] || STATS_MSG="no paper state yet"
 
-log "done. data=[$DATA_MSG] deploy=[$DEPLOY_MSG] check=[$CHECK_MSG] fresh=[$FRESH_MSG] docs=[$DOC_MSG]"
+log "done. data=[$DATA_MSG] deploy=[$DEPLOY_MSG] check=[$CHECK_MSG] fresh=[$FRESH_MSG] clock=[$XM_CLOCK_MSG] docs=[$DOC_MSG]"
 
 # --------------------------------------------------------------------------- #
 # Digest
 # --------------------------------------------------------------------------- #
 QUIET_SKIP=0
+case "$XM_CLOCK_MSG" in
+    ok*|"n/a") XM_CLOCK_QUIET=1 ;;
+    *)         XM_CLOCK_QUIET=0 ;;
+esac
 if [ "$NOTIFY" = "quiet" ] && [ "$DATA_MSG" = "no new data" ] \
-   && [ "$DEPLOY_MSG" = "none" ] && [ "$PUSH_MSG" = "ok" ] && [ -z "$EXTRA" ]; then
+   && [ "$DEPLOY_MSG" = "none" ] && [ "$PUSH_MSG" = "ok" ] && [ -z "$EXTRA" ] \
+   && [ "$XM_CLOCK_QUIET" = "1" ]; then
     QUIET_SKIP=1
 fi
 if [ "$QUIET_SKIP" = "0" ]; then
@@ -786,6 +819,7 @@ if [ "$QUIET_SKIP" = "0" ]; then
     log "  deploy:    $DEPLOY_MSG"
     log "  integrity: $CHECK_MSG"
     log "  freshness: $FRESH_MSG"
+    log "  clock:     $XM_CLOCK_MSG"
     log "  docs:      $DOC_MSG"
     log "  books:     $STATS_MSG"
     [ -n "$EXTRA" ] && log "$EXTRA"
