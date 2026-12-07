@@ -282,8 +282,12 @@ mt5env/bin/python tools/xm_btc_probe.py --now --convert --json /tmp/xm-probe.jso
 # 3. one-time claims (optional but recommended; enables the dashboards).
 #    --from-snapshot copies the server from the publisher's MT5 stamp, so the
 #    claim cannot disagree with the terminal (a typed name that does is refused).
-mt5env/bin/python tools/xm_btc_probe.py --write-clock --from-snapshot \
-  --observed-from <YYYY-MM-DDTHH:MM:SSZ>
+mt5env/bin/python tools/xm_btc_probe.py --write-clock --from-snapshot
+#    Omit --observed-from: the probe defaults it to the oldest candle in the
+#    snapshot (the widest provable window), refuses a value newer than that
+#    candle, and refuses one less than 3 days old because a daily candle only
+#    counts once it is wholly inside the window — a 1–2 day value makes the
+#    pages withhold the 1D frame (the 2026-12-07 box incident).
 
 # 4. only after 2 and 3 are clean: install the switches file, set
 #    BTC_CLOCK_SOURCE=xm, and restart ONLY the two dashboards

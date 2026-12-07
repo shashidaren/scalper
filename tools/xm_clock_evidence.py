@@ -790,7 +790,10 @@ def main(argv=None) -> int:
     itv.add_argument("--account-footprint", default=None,
                      help="sha256 of a non-secret host fingerprint (account/server name never logged)")
     itv.add_argument("--observed-from", default=None,
-                     help="earliest candle UTC this host actually saw, e.g. 2026-12-06T16:00:00Z")
+                     help="earliest candle UTC this host actually saw. Omit it unless "
+                          "you want a deliberately narrow window: a value only a day or "
+                          "two old leaves fewer than the two daily candles the 1D frame "
+                          "needs, and the page withholds it (fail closed).")
     itv.add_argument("--rule", default=STATED_RULE)
     itv.add_argument("--allow-unstated-server", action="store_true",
                      help="local reproduction only; never for a cutover")
