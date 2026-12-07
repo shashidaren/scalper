@@ -291,6 +291,43 @@ class ProbeIdentityTests(unittest.TestCase):
         self.assertIn("no server location", done.stderr)
         self.assertFalse(self.claims.exists())
 
+    def test_probe_convert_covers_the_forming_bar_and_reports_the_trim(self):
+        # Regression: the probe converted with the RAW intervals, so the
+        # forming/right-edge bar fell outside coverage and every timeframe
+        # reported "convert REFUSED" while freshness was fine. It must use the
+        # same extend-edge + explicit-trim path as the dashboard.
+        claim = ClockClaims(self.tmp.name, server="XMGlobal-MT5 17")
+        done = self.run_probe("--convert", "--history-file", str(self.publisher.path),
+                              "--claims-file", str(claim.path))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("convert REFUSED", done.stdout)
+        self.assertIn("converted ", done.stdout)
+        # 300-bar series: intraday fits the proven window, 4h/1d must disclose
+        # what was dropped BEFORE it rather than trim silently. (Counts depend
+        # on the pinned clock and the recorded observation window.)
+        self.assertIn("1d: OK", done.stdout)
+        lines = {ln.split(":")[0].strip(): ln for ln in done.stdout.splitlines()}
+        for tf in ("4h", "1d"):
+            # "… (50 kept, 250 dropped before the proven clock window)"
+            tail = lines[tf].rsplit("(", 1)[-1]
+            self.assertIn("kept,", tail, lines[tf])
+            self.assertIn("dropped before the proven clock window", tail, lines[tf])
+            kept, dropped = tail.split()[0], tail.split()[2]
+            self.assertTrue(kept.isdigit() and dropped.isdigit(), lines[tf])
+            self.assertGreater(int(dropped), 0, lines[tf])
+        self.assertIn("converted ", lines["5m"])
+        self.assertNotIn("dropped", lines["5m"])
+
+    def test_a_claim_without_a_path_still_matches_a_stamped_snapshot(self):
+        # Regression: a missing path rendered as the string "None" and failed
+        # the comparison, disabling a perfectly good server claim.
+        stamped = FakePublisher(self.tmp.name)
+        pathless = ClockClaims(self.tmp.name, server="XMGlobal-MT5 17")
+        done = self.run_probe("--history-file", str(stamped.path),
+                              "--claims-file", str(pathless.path))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("identity: MATCH", done.stdout)
+
     def test_the_probe_reports_a_mismatch_as_a_problem(self):
         wrong = ClockClaims(self.tmp.name, server="scalping")
         done = self.run_probe("--now", "--history-file", str(self.publisher.path),

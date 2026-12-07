@@ -15,11 +15,14 @@ LOCATION_FIELDS = ("server", "path", "company")
 
 
 def _text(value):
+    """Trimmed text; `None` is empty, never the string "None"."""
+    if value is None:
+        return ""
     try:
         value = str(value).strip()
     except (TypeError, ValueError):
         return ""
-    return value
+    return "" if value.lower() in ("none", "null") else value
 
 
 def read_location(mt5):
