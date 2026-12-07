@@ -16,6 +16,18 @@ live order.
 Needs Python 3.11+ only — standard library, nothing to install to run any of
 it. Tests: `pip install -r requirements-dev.txt && python -m pytest -q`.
 
+## Autosync (every 15 minutes)
+
+`scripts/autosync.sh` performs one cycle: **fetch → merge incoming → commit
+local work → push**, acting only when something actually changed (it skips
+clean trees, stays quiet when up to date, aborts loudly on conflicts, and
+locks so cycles never overlap). A background loop runs it every 15 minutes
+and appends to `out/autosync.log`; run a cycle by hand any time:
+
+```bash
+bash scripts/autosync.sh
+```
+
 ## Connect to gold without MT5
 
 ```bash
