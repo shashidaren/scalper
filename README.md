@@ -1,12 +1,43 @@
-# Gold (XAUUSD) scalper — fresh start
+# Gold (XAUUSD) scalping dashboard
 
-Blank slate. The previous code is in git history (commit `e194aca` and earlier).
+Fresh start. Previous code is in git history only (commit `e194aca` and earlier).
 
-Data kept:
-- `data/GOLD_M5.csv` — MT5 export, M5 bars (2026-07-15 to 2026-10-23)
-- `data/GOLD_M1.csv` — MT5 export, M1 bars (2026-08-24 to 2026-09-11)
+Step 1 (this): a read-only dashboard that shows gold M5 candles with volume
+profile levels for recent sessions (POC, VAH, VAL, HVN, LVN) and a simple
+bias line. No orders are placed anywhere.
 
-Columns: time, open, high, low, close, tick_volume, spread. Timestamps are
-assumed to be UTC until confirmed.
+Step 2 (later): MT5 prices from Wine on the box. Step 3 (much later): trading.
 
-Next: describe what the new version should do.
+## Run
+
+Needs Python 3.11+ only (standard library, nothing to install for the dashboard).
+
+```bash
+python3 -m scalp_dash --host 0.0.0.0 --port 8080 --csv data/GOLD_M5.csv
+```
+
+Open `http://<box>:8080/`. The page refreshes every 15 s; `/api/bars?n=200`
+returns the JSON it uses.
+
+Tests (optional): `pip install -r requirements-dev.txt && python -m pytest -q`
+
+## Layout
+
+- `scalp_dash/feed.py` — reads the price CSV. The MT5/Wine feed will write the same format.
+- `scalp_dash/levels.py` — sessions (RTH 09:30–16:00 ET, overnight 18:00–09:30 ET), profiles, bias.
+- `scalp_dash/server.py` — HTTP server and `/api/bars`.
+- `scalp_dash/static/` — the page (plain HTML, canvas chart, no CDN).
+- `data/GOLD_M5.csv`, `data/GOLD_M1.csv` — MT5 exports (tick volume).
+
+## Assumptions to confirm on the box
+
+- **Timezone:** CSV timestamps are treated as **UTC** (`SOURCE_TZ` in `levels.py`).
+  If the MT5 server clock is different (often UTC+2/+3), session boundaries will be
+  shifted. Confirm before trusting the level times.
+- **Volume:** tick volume is the proxy. Price bin is 0.50 USD.
+- **Bias** compares overnight value with prior RTH value (bull / bear / balance).
+
+## Not yet
+
+- MT5 under Wine as a live feed (next step).
+- Any order placement. Live trading is later, by explicit decision.

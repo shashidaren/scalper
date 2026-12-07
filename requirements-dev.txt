@@ -1,0 +1,2 @@
+# Runtime needs only Python 3.11+ (standard library). Tests only:
+pytest>=7.0
