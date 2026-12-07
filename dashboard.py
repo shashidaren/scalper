@@ -10,6 +10,7 @@ down MT5, reads positions/account state, or submits orders.
 
 import json
 import math
+import secrets
 import threading
 import traceback
 from pathlib import Path
@@ -683,18 +684,31 @@ def btc_consensus_context(refresh: bool = False) -> dict:
 
 
 def error_page(e: Exception) -> HTMLResponse:
-    tb = traceback.format_exc()
-    print("DASHBOARD ERROR:", tb)
+    """A failed page: 500 to the caller, the traceback to the journal only.
+
+    Two things were wrong with the old body. It echoed the traceback — and the
+    exception text — into the HTML, which hands every visitor the checkout path
+    and internal module names; and it answered **200**, so a page that failed
+    to render looked healthy to a browser refresh, to `curl -f` and to any
+    uptime check. The traceback now goes to the service journal tagged with a
+    short reference the operator can grep for, and appears nowhere in the body.
+    """
+    ref = f"RR-{secrets.token_hex(4)}"
+    print(f"DASHBOARD ERROR [{ref}]:", traceback.format_exc())
     return HTMLResponse(
         content=f"""
         <html><body style="background:#0f172a;color:#e2e8f0;font-family:sans-serif;padding:2rem">
-        <h1>Dashboard error</h1>
-        <p style="color:#94a3b8">{e}</p>
-        <pre style="background:#1e293b;padding:1rem;border-radius:8px;font-size:0.8rem">{tb}</pre>
+        <h1>This page could not be rendered</h1>
+        <p style="color:#94a3b8">Nothing was changed and no trading state was touched.
+        The dashboard is read-only; retry, and if it keeps failing check the service
+        journal.</p>
+        <p style="color:#94a3b8">Reference <code>{ref}</code> &mdash; on the host:
+        <code>journalctl -u scalper-dashboard | grep {ref}</code></p>
         <p><a href="/" style="color:#3b82f6">Retry</a></p>
         </body></html>
         """,
-        status_code=200,
+        status_code=500,
+        headers={"X-Error-Ref": ref, "Cache-Control": "no-store"},
     )
 
 

@@ -118,6 +118,10 @@ SCRIPTS = [
     ("engine-health Telegram", ["tests/test_engine_health_telegram.py"], []),
     # Read-only /readiness, /gold and /btc routes: need the dashboard's own web
     # deps — the gate SKIPs (never fails) where fastapi/httpx are not installed.
+    # A failed page must answer 500 and must not echo the traceback (it used to
+    # do both: status 200 + the checkout path in the body, so a broken page
+    # looked healthy to any uptime check). Hermetic: a fake builder raises.
+    ("dashboard error page", ["tests/test_dashboard_error_page.py"], ["fastapi", "httpx"]),
     ("readiness", ["tests/test_readiness.py"], ["fastapi", "httpx"]),
     ("gold route", ["tests/test_gold_route.py"], ["fastapi", "httpx"]),
     ("gold consensus route", ["tests/test_gold_consensus_route.py"], ["fastapi", "httpx", "rpyc"]),
