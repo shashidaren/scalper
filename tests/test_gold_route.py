@@ -172,6 +172,21 @@ class _FakeMT5Module:
         return (0, "ok")
 
 
+def _no_quote(timeout=None):
+    """Explicitly refuse the public quote.
+
+    The builder must never be allowed to decide to fetch one itself: this suite
+    runs on a machine WITH internet, and an un-supplied fetcher turns a mocked
+    test into a live request to api.gold-api.com. It passed for months only
+    because the CI sandbox has no egress (2026-12-07: the box has egress, the
+    box's GOLD_CLOCK_SOURCE=xm takes the XM branch, the fixture is not
+    MT5-family, and the real quote came back as $3,756.20).
+    """
+    raise AssertionError(
+        "the builder attempted a live public spot fetch; the test must supply "
+        "a spot_fetcher (_quote or _no_quote)")
+
+
 def _quote(timeout=None):
     return {"price": 3697.4, "provider": "api.gold-api.com",
             "updated_at": "2026-11-30T03:14:29Z",
@@ -190,8 +205,9 @@ def _patched_gold_build(data_dir, *, quote=None, fetcher=_fake_fetch,
                        "fetcher": fetcher,
                        "include_spot_proxy": True,
                        "now": now or _TAPE_NOW})
-        if quote is not None:
-            kwargs["spot_fetcher"] = quote
+        # Never leave this unset. `include_spot_proxy=True` plus no fetcher is a
+        # live HTTP call on any host with egress.
+        kwargs["spot_fetcher"] = quote if quote is not None else _no_quote
         return real(**kwargs)
 
     return builder
@@ -203,10 +219,17 @@ class GoldRouteTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.patcher = patch.object(dashboard, "LOG_DIR", self.root)
         self.patcher.start()
+        # No test in this file may touch the network. This suite is about mocked
+        # broker responses; an outbound call here is a bug in the test, and on a
+        # host with egress it is invisible unless it is refused.
+        self.network = patch("socket.socket.connect",
+                             side_effect=OSError("network access in a hermetic test"))
+        self.network.start()
         dashboard._GOLD_MT5_CACHE.clear()
         dashboard._forget_server_offset()
 
     def tearDown(self):
+        self.network.stop()
         self.patcher.stop()
         self.tmp.cleanup()
 
