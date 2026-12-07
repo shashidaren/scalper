@@ -1,0 +1,134 @@
+{
+ "schema": 1,
+ "kind": "xm-broker-clock-evidence",
+ "provenance": {
+  "repository": "shashidaren/gold-trading-bot",
+  "ref": "f01a084321eca9a96f550bf655cbad680602f591",
+  "usage": "read-only; the CSVs are not committed"
+ },
+ "capture": {
+  "generated_at_utc": "2026-12-06T23:12:18Z",
+  "files": [
+   {
+    "name": "quotes-2026-10-13.csv",
+    "rows_total": 983,
+    "rows_used": 864
+   },
+   {
+    "name": "quotes-2026-10-20.csv",
+    "rows_total": 2880,
+    "rows_used": 2761
+   },
+   {
+    "name": "quotes-2026-10-22.csv",
+    "rows_total": 2880,
+    "rows_used": 2761
+   },
+   {
+    "name": "quotes-2026-10-23.csv",
+    "rows_total": 2880,
+    "rows_used": 2520
+   },
+   {
+    "name": "quotes-2026-10-24.csv",
+    "rows_total": 1870,
+    "rows_used": 0
+   },
+   {
+    "name": "quotes-2026-10-25.csv",
+    "rows_total": 2479,
+    "rows_used": 238
+   },
+   {
+    "name": "quotes-2026-10-26.csv",
+    "rows_total": 2879,
+    "rows_used": 2760
+   },
+   {
+    "name": "quotes-2026-10-27.csv",
+    "rows_total": 2880,
+    "rows_used": 2761
+   },
+   {
+    "name": "quotes-2026-10-29.csv",
+    "rows_total": 2880,
+    "rows_used": 2761
+   },
+   {
+    "name": "quotes-2026-10-30.csv",
+    "rows_total": 2880,
+    "rows_used": 2518
+   },
+   {
+    "name": "quotes-2026-11-02.csv",
+    "rows_total": 2880,
+    "rows_used": 2761
+   },
+   {
+    "name": "quotes-2026-11-10.csv",
+    "rows_total": 2880,
+    "rows_used": 2761
+   },
+   {
+    "name": "quotes-2026-11-20.csv",
+    "rows_total": 2880,
+    "rows_used": 2640
+   },
+   {
+    "name": "quotes-2026-11-30.csv",
+    "rows_total": 2880,
+    "rows_used": 2761
+   },
+   {
+    "name": "quotes-2026-12-01.csv",
+    "rows_total": 2880,
+    "rows_used": 2761
+   },
+   {
+    "name": "quotes-2026-12-04.csv",
+    "rows_total": 2880,
+    "rows_used": 2567
+   },
+   {
+    "name": "quotes-2026-12-05.csv",
+    "rows_total": 2880,
+    "rows_used": 0
+   },
+   {
+    "name": "quotes-2026-12-06.csv",
+    "rows_total": 2520,
+    "rows_used": 0
+   }
+  ],
+  "first_observation_utc": "2026-10-13T15:48:30Z",
+  "last_observation_utc": "2026-12-04T21:59:30Z",
+  "observations": 36195
+ },
+ "runs": [
+  {
+   "offset_seconds": 10800,
+   "first_observation_utc": "2026-10-13T15:48:30Z",
+   "last_observation_utc": "2026-10-23T20:59:30Z",
+   "observed_last_utc": "2026-10-13T15:48:30Z",
+   "observations": 8906
+  },
+  {
+   "offset_seconds": 7200,
+   "first_observation_utc": "2026-10-25T22:00:30Z",
+   "last_observation_utc": "2026-12-04T21:59:30Z",
+   "observed_last_utc": "2026-10-25T22:00:30Z",
+   "observations": 27289
+  }
+ ],
+ "changes": [
+  {
+   "from_offset_seconds": 10800,
+   "to_offset_seconds": 7200,
+   "last_observation_utc": "2026-10-23T20:59:30Z",
+   "first_observation_utc": "2026-10-25T22:00:30Z",
+   "gap_seconds": 176460,
+   "gap_is_weekend": true
+  }
+ ],
+ "note": "Observed offsets and the runs they were observed in. A change is bounded by the last observation before it and the first after it; the instant inside that band is NOT observed. Server/account identity is not established by this file \u2014 verify it on the host before converting anything."
+}

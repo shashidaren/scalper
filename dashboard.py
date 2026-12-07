@@ -132,9 +132,20 @@ def scalp_context(result: str = "all", limit: int = scalp_view.DEFAULT_LIMIT) ->
 
 def btc_price_context(tf: str = btc_view.DEFAULT_TF,
                       refresh: bool = False) -> dict:
-    """Read-only Bitcoin-only price movements view for manual reference."""
+    """Read-only Bitcoin price movements view for manual reference.
+
+    Source is chosen once per request by `btc_view.clock_source()`: the public
+    BTC-USD path (default) or, with `BTC_CLOCK_SOURCE=xm`, the broker's own
+    BTCUSD candles converted to UTC. There is no fallback between them — the
+    XM mode fails closed with its own reason.
+    """
     live = get_live_status()
-    view = btc_view.build(tf=tf, refresh=bool(refresh))
+    if btc_view.clock_source() == btc_view.CLOCK_SOURCE_XM:
+        view = btc_view.build_xm(tf=tf, now=datetime.now(timezone.utc))
+        view["clock_source"] = "xm"
+    else:
+        view = btc_view.build(tf=tf, refresh=bool(refresh))
+        view["clock_source"] = "public"
     return {
         "tab": "btc",
         "btc": view,
@@ -546,11 +557,19 @@ def btc_consensus_context(refresh: bool = False) -> dict:
     there is nothing to fail closed on. Never writes state, never touches
     orders, account, positions or `TRADING_MODE`.
     """
-    view = btc_view.build(
-        tf=btc_consensus.PRIMARY_TF,
-        refresh=bool(refresh),
-        include_bars=True,
-    )
+    if btc_view.clock_source() == btc_view.CLOCK_SOURCE_XM:
+        view = btc_view.build_xm(tf=btc_consensus.PRIMARY_TF,
+                                 now=datetime.now(timezone.utc), include_bars=True)
+        view["clock_source"] = "xm"
+    else:
+        view = btc_view.build(
+            tf=btc_consensus.PRIMARY_TF,
+            refresh=bool(refresh),
+            include_bars=True,
+        )
+        view["clock_source"] = "public"
+    view.setdefault("source_mode", btc_view.XM_SOURCE_MODE if view["clock_source"] == "xm"
+                    else btc_consensus.SOURCE_PUBLIC)
     consensus = btc_consensus.build(view)
     # Read-only status of the Bitcoin Telegram notifier (masked config + the
     # last card it sent), exactly like the Gold tab's line. The page never
@@ -783,8 +802,15 @@ async def api_xm_quotes():
 
 
 @app.get("/api/xm/btc/candles")
-async def api_xm_btc_candles(tf: str = "5m"):
-    """Staged, labelled XM BTCUSD candles; no public or trading fallback."""
+async def api_xm_btc_candles(tf: str = "5m", utc: bool = False):
+    """Staged XM BTCUSD candles; no public or trading fallback.
+
+    Broker-clock labels only unless `utc=1`, which adds the recorded-evidence
+    conversion and the cache freshness verdict (`utc_ready`). Neither mode ever
+    falls back to a public feed or a trading path.
+    """
+    if utc:
+        return xm_quotes.read_btc_history_utc(tf)
     return xm_quotes.read_btc_history(tf)
 
 

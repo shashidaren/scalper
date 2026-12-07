@@ -338,6 +338,19 @@ const click = id => els[id].onclick();
   assert.equal(tones, 0, 'Unavailable BTC-USD feed never fires beeps');
   assert.match(els['consensus-alert-status'].textContent, /paused waiting for verified closed BTC-USD candles/);
 
+  // 10b. The same failure under the XM source names the CFD, not the spot pair.
+  // The label comes from the polled payload, so no page reload is needed.
+  apiSetup = {available: false, symbol: 'BTCUSD', status: 'UNAVAILABLE', status_code: 'unavailable'};
+  els['consensus-setup-checklist'].innerHTML = '';
+  tones = 0;
+  click('consensus-check-now');
+  await flush();
+  assert.equal(tones, 0, 'Unavailable XM feed never fires beeps');
+  assert.match(els['consensus-alert-status'].textContent, /paused waiting for verified closed BTCUSD candles/);
+  assert.ok(!/BTC-USD/.test(els['consensus-alert-status'].textContent),
+    'An XM CFD page never says BTC-USD');
+  assert.match(els['consensus-setup-checklist'].innerHTML, /15m BTCUSD candles/);
+
   // 11. Turning Alerts OFF resumes standard 60s full-page refresh and stops polling.
   click('consensus-alert-toggle');
   const prevFetches = fetches;
