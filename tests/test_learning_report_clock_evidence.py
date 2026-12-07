@@ -104,7 +104,10 @@ def main() -> int:
         check("it names the expiry", clock.get("expires_at") == "2026-12-18T21:59:30Z", str(clock.get("expires_at")))
         check("it names the last observation",
               clock.get("last_observation") == "2026-12-04T21:59:30Z", str(clock.get("last_observation")))
-        check("it counts the days left", abs((clock.get("days_left") or 0) - 11.42) < 0.05,
+        # Whole days, floored: the number is quantised so the published report
+        # does not change on every tick (2026-12-07 item 8). Eleven whole days
+        # remain at this clock; the deadline itself is pinned in the check above.
+        check("it counts the days left", clock.get("days_left") == 11,
               str(clock.get("days_left")))
         check("the evidence file is declared as a source",
               report["sources"].get("clock_evidence") == "docs/xm_clock_evidence_2026-12-06.json",
