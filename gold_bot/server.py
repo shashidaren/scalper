@@ -1,15 +1,19 @@
-"""HTTP server for the paper desk (standard library only).
+"""Single-dashboard server for the gold scalping bot (standard library only).
 
-  GET  /                 the desk page
-  GET  /api/state        full replay state (bars window, signals, equity…)
-  POST /api/control      {action: step|play|pause|speed|reset|auto, value}
+  GET  /                 the bot dashboard
+  GET  /api/state        full bot state (bars, position, W/L stats, trades…)
+  GET  /api/export       closed trades as CSV (the win/lose record)
+  POST /api/control      {action: step|play|pause|speed|reset|auto|risk|
+                          threshold|backtest, value}
   POST /api/order        {side: buy|sell, stop, targets?, note?} or {action: close}
 
-The server never advances bars on its own: the browser drives `step` at
-whichever speed is selected, so replay and rendering stay in lock-step.
+The bot scalps on its own (auto-entry is on by default). The browser drives
+replay speed; "backtest" runs the whole dataset server-side in a thread.
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 import threading
 from functools import partial
@@ -17,8 +21,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from scalp_dash import entries, levels
-
+from . import entries, levels
 from . import engine
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -27,7 +30,7 @@ EQUITY_MAX = 600      # downsampled equity points
 
 
 class Desk:
-    """Shared replay state behind one lock."""
+    """Shared bot state behind one lock."""
 
     def __init__(self, csv_path: str, balance: float, risk_pct: float):
         self.csv_path = csv_path
@@ -35,16 +38,12 @@ class Desk:
         self.lock = threading.Lock()
         self.speed = 4
         self.playing = False
+        self.backtesting = False
         self.build(balance, risk_pct)
 
     def build(self, balance: float, risk_pct: float) -> None:
         self.broker = engine.Broker(self.bars, balance=balance,
                                     risk_pct=risk_pct)
-        # seed signal markers for the visible window once
-        lo = max(entries.WARMUP, 0)
-        for i in range(lo, min(WINDOW, len(self.bars))):
-            self.broker.signals.setdefault(
-                i, entries.signals_at(self.bars, i))
         self.broker.step(1)          # show the first bar immediately
 
     # ---------------------------------------------------------- payload
@@ -79,13 +78,14 @@ class Desk:
         pos = None
         if b.position:
             p = b.position
-            risk = abs(p.entry - p.stop0)
-            pos = {"side": p.side, "qty": p.qty, "entry": p.entry,
-                   "stop": p.stop, "stop0": p.stop0, "t1": p.t1, "t2": p.t2,
-                   "opened_at": p.opened_at, "kind": p.kind, "note": p.note,
-                   "took_t1": p.took_t1,
-                   "pnl": round(b.unrealized(), 2),
-                   "r": round((b.unrealized() / (risk * p.qty)) if risk else 0, 2)}
+            live = p.realized_pnl + b.unrealized()
+            pos = {"side": p.side, "qty": p.qty, "qty0": p.qty0,
+                   "entry": p.entry, "stop": p.stop, "stop0": p.stop0,
+                   "t1": p.t1, "t2": p.t2, "opened_at": p.opened_at,
+                   "kind": p.kind, "note": p.note, "took_t1": p.took_t1,
+                   "pnl": round(live, 2),
+                   "r": round(live / p.risk_dollars, 2)
+                   if p.risk_dollars else 0.0}
 
         prof = None
         if i >= 0:
@@ -126,17 +126,43 @@ class Desk:
             "stats": b.stats(),
             "trades": [{k: getattr(t, k) for k in
                         ("side", "qty", "entry", "exit", "pnl", "r",
-                         "closed_at", "how", "kind")}
-                       for t in b.trades[-40:]][::-1],
+                         "closed_at", "how", "kind", "legs")}
+                       for t in b.trades[-60:]][::-1],
             "log": b.log[-30:][::-1],
             "profile": prof,
+            "bot": {"blocked": b.blocked_reason(),
+                    "day_pnl": round(b.day_pnl(), 2),
+                    "trades_today": b.trades_today()},
             "cfg": {"auto": b.auto, "threshold": b.threshold,
                     "risk_pct": b.risk_pct, "balance0": b.balance0,
                     "speed": self.speed, "playing": self.playing,
+                    "backtesting": self.backtesting,
                     "csv": self.csv_path},
         }
 
+    def export_csv(self) -> str:
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["side", "qty_oz", "entry", "exit", "pnl_usd", "r",
+                    "opened_at", "closed_at", "how", "setup", "legs"])
+        for t in self.broker.trades:
+            w.writerow([t.side, t.qty, t.entry, t.exit, t.pnl, t.r,
+                        t.opened_at, t.closed_at, t.how, t.kind, t.legs])
+        return buf.getvalue()
+
     # ---------------------------------------------------------- actions
+
+    def _run_backtest(self) -> None:
+        try:
+            while True:
+                with self.lock:
+                    if self.broker.i + 1 >= len(self.bars):
+                        break
+                    self.broker.step(200)
+        finally:
+            with self.lock:
+                self.backtesting = False
+                self.playing = False
 
     def control(self, body: dict) -> dict:
         with self.lock:
@@ -156,6 +182,12 @@ class Desk:
                 self.broker.risk_pct = max(0.1, min(5.0, float(value or 1.0)))
             elif action == "threshold":
                 self.broker.threshold = max(40, min(92, int(value or 70)))
+            elif action == "backtest":
+                if not self.backtesting:
+                    self.backtesting = True
+                    self.playing = False
+                    threading.Thread(target=self._run_backtest,
+                                     daemon=True).start()
             elif action == "reset":
                 bal = self.broker.balance0
                 risk = self.broker.risk_pct
@@ -202,6 +234,16 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/state":
             self._json(self.desk.state())
             return
+        if path == "/api/export":
+            body = self.desk.export_csv().encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv")
+            self.send_header("Content-Disposition",
+                             "attachment; filename=gold_trades.csv")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/":
             self.path = "/index.html"
         return super().do_GET()
@@ -232,6 +274,7 @@ def serve(host: str, port: int, csv_path: str, balance: float,
     Handler.desk = Desk(csv_path, balance, risk_pct)
     handler = partial(Handler, directory=str(STATIC))
     httpd = ThreadingHTTPServer((host, port), handler)
-    print(f"Paper desk on http://{host}:{port}  "
-          f"(replaying {csv_path}, {len(Handler.desk.bars)} bars)", flush=True)
+    print(f"Gold scalper bot on http://{host}:{port}  "
+          f"(replaying {csv_path}, {len(Handler.desk.bars)} bars, "
+          f"${balance:.0f} dummy)", flush=True)
     httpd.serve_forever()

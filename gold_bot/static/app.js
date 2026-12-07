@@ -1,5 +1,4 @@
 (function () {
-  // roundRect polyfill for older browsers
   if (typeof CanvasRenderingContext2D !== "undefined" &&
       !CanvasRenderingContext2D.prototype.roundRect) {
     CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
@@ -25,9 +24,7 @@
     muted: CSS.getPropertyValue("--muted").trim() || "#9a917f",
     line: CSS.getPropertyValue("--line").trim() || "#2a2620",
   };
-  let st = null, mouse = null, timer = null;
-
-  // ------------------------------------------------------------ helpers
+  let st = null, mouse = null, timer = null, poll = null;
 
   const fmt = (x, d = 2) => x == null ? "—" : Number(x).toFixed(d);
   const usd = x => (x >= 0 ? "+" : "") + Number(x).toFixed(2);
@@ -60,6 +57,8 @@
     $("risk").value = String(s.cfg.risk_pct);
     $("auto").checked = s.cfg.auto;
     $("play").textContent = s.cfg.playing ? "⏸ Pause" : "▶ Play";
+    $("backtest").disabled = s.cfg.backtesting;
+    $("backtest").textContent = s.cfg.backtesting ? "⚡ Running…" : "⚡ Full backtest";
     $("px").textContent = fmt(s.price);
     $("px").style.color = s.position ? C.gold2 : C.text;
     $("clock").textContent = (s.clock ? s.clock.replace("T", " ") : "—") +
@@ -68,49 +67,80 @@
       ? s.bars[0].t + "  →  " + s.bars[s.bars.length - 1].t +
         "   ·   bar " + (s.idx + 1) + "/" + s.total
       : "no bars yet — press Play";
-    renderStats(); renderPos(); renderSignals(); renderBlotter(); renderLog();
-    drawChart(); drawEquity();
+    renderStatus(); renderWL(); renderPos(); renderSignals();
+    renderBlotter(); renderLog(); drawChart(); drawEquity();
+    if (s.cfg.backtesting) startPoll(); else stopPoll();
   }
 
-  // ------------------------------------------------------------ sidebar
+  // ------------------------------------------------------------ status
 
-  function renderStats() {
+  function renderStatus() {
+    const pill = $("statusPill"), txt = $("statusTxt");
+    pill.className = "status-pill";
+    if (st.cfg.backtesting) {
+      pill.classList.add("live");
+      txt.textContent = "BACKTESTING " + Math.round(100 * st.idx / st.total) + "%";
+    } else if (st.position) {
+      pill.classList.add("live");
+      txt.textContent = "IN POSITION · " + st.position.side.toUpperCase();
+    } else if (st.bot.blocked) {
+      pill.classList.add("blocked");
+      txt.textContent = st.bot.blocked;
+    } else if (st.cfg.playing) {
+      pill.classList.add("live");
+      txt.textContent = "SCALPING";
+    } else {
+      txt.textContent = "PAUSED";
+    }
+  }
+
+  // ------------------------------------------------------------ W/L panel
+
+  function renderWL() {
     const s = st.stats;
     const tiles = [
       ["Balance", fmt(s.balance), ""],
       ["Equity", fmt(s.equity), ""],
       ["Open P&L", usd(s.open_pnl), cls(s.open_pnl)],
+      ["Total P&L", usd(s.total_pnl), cls(s.total_pnl)],
       ["Return", (s.return_pct >= 0 ? "+" : "") + s.return_pct + "%",
         cls(s.return_pct)],
-      ["Trades", s.trades + (s.trades ? ` (${s.wins}W/${s.losses}L)` : ""), ""],
-      ["Win rate", s.win_rate == null ? "—" : s.win_rate + "%", ""],
       ["Profit factor", s.profit_factor == null ? "—" : s.profit_factor,
         s.profit_factor >= 1 ? "pos-num" : (s.profit_factor ? "neg-num" : "")],
       ["Expectancy", s.expectancy_r == null ? "—" : s.expectancy_r + "R",
         cls(s.expectancy_r ?? 1)],
       ["Max DD", s.max_dd_pct + "%", "neg-num"],
-      ["Total P&L", usd(s.total_pnl), cls(s.total_pnl)],
-      ["Best", usd(s.best), "pos-num"],
-      ["Worst", usd(s.worst), "neg-num"],
+      ["Best trade", usd(s.best), "pos-num"],
+      ["Worst trade", usd(s.worst), "neg-num"],
     ];
-    $("stats").innerHTML = tiles.map(([k, v, c]) =>
-      `<div class="tile"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`
-    ).join("");
+    $("wlPanel").innerHTML =
+      `<div class="tile wl-hero">
+         <div class="k">Win / Lose record</div>
+         <div class="score"><span class="w">${s.wins}W</span> · <span class="l">${s.losses}L</span></div>
+         <div class="rate">win rate <b>${s.win_rate == null ? "—" : s.win_rate + "%"}</b>
+           · ${s.trades} trades${s.scratches ? " · " + s.scratches + " scratch" : ""}</div>
+       </div>` +
+      tiles.map(([k, v, c]) =>
+        `<div class="tile"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`
+      ).join("");
   }
+
+  // ------------------------------------------------------------ position
 
   function renderPos() {
     const p = st.position, body = $("posBody");
     if (!p) {
       const sug = st.suggest;
       body.innerHTML =
-        `<div class="empty" style="margin-bottom:4px">Flat — add an entry
-          manually or arm <b style="color:var(--gold2)">&nbsp;auto-entry</b>.</div>
+        `<div class="empty" style="margin-bottom:4px">Flat — the bot is watching
+          for ≥ 70% setups${st.bot.blocked ? " · <b style='color:var(--gold2)'>" +
+            st.bot.blocked + "</b>" : ""}.</div>
          <div class="actions">
            <button class="btn-long" id="buyBtn">BUY @ market</button>
            <button class="btn-short" id="sellBtn">SELL @ market</button>
          </div>
-         <div class="why" style="color:var(--muted);font-size:11px;margin-top:7px">
-           ${sug ? `suggested stop ±${fmt(sug.atr * 1.5)} (1.5×ATR) · targets 1.5R / 2.5R`
+         <div style="color:var(--muted);font-size:11px;margin-top:7px">
+           ${sug ? `manual stop ±${fmt(sug.atr * 1.5)} (1.5×ATR) · targets 1.5R / 2.5R`
                  : "step the replay to get a suggested stop"}
          </div>`;
       const send = side => {
@@ -133,7 +163,7 @@
         <span style="color:var(--muted);font-size:11px">${p.kind}</span>
         <span class="pnl-big ${cls(p.pnl)}" style="margin-left:auto">${usd(p.pnl)}</span>
       </div>
-      <div class="why" style="color:var(--muted);font-size:11px;margin-bottom:8px">${p.note || ""}</div>
+      <div style="color:var(--muted);font-size:11px;margin-bottom:8px">${p.note || ""}</div>
       <div class="pos-rows">
         <div>Entry <b>${fmt(p.entry)}</b></div>
         <div>Stop <b style="color:var(--down)">${fmt(p.stop)}${p.took_t1 ? " ·BE" : ""}</b></div>
@@ -167,14 +197,15 @@
         watching volume… setups print on the close of each bar</div>`;
       return;
     }
-    box.innerHTML = st.signals.map((s, i) => {
+    box.innerHTML = st.signals.map(s => {
       const long = s.direction === "long";
       const risk = Math.abs(s.entry - s.stop);
+      const taken = s.confidence >= st.cfg.threshold;
       return `<div class="sig">
         <div class="row1">
           <span class="side-badge ${s.direction}">${long ? "LONG" : "SHORT"}</span>
           <span class="kind">${KIND_LABEL[s.kind] || s.kind}</span>
-          <span class="conf">${s.confidence}%</span>
+          <span class="conf">${s.confidence}%${taken ? " · TAKEN" : ""}</span>
         </div>
         <div class="confbar"><i style="width:${s.confidence}%"></i></div>
         <div class="why">${s.reasons.join(" · ")}</div>
@@ -184,36 +215,32 @@
           <span>TP <b style="color:var(--up)">${fmt(s.targets[0])}</b></span>
           <span>1:${s.rr}</span><span>risk <b>${fmt(risk)}</b></span>
         </div>
-        <button class="add" data-i="${i}">＋ Add ${long ? "long" : "short"} entry</button>
       </div>`;
     }).join("");
-    box.querySelectorAll(".add").forEach(btn => {
-      btn.onclick = () => {
-        const s = st.signals[+btn.dataset.i];
-        api("/api/order", {
-          side: s.direction, stop: s.stop, targets: s.targets,
-          kind: s.kind, note: s.confidence + "% · " + s.reasons[0],
-        }).then(apply).catch(e => toast(e.message));
-      };
-    });
   }
 
   function renderBlotter() {
     const tb = $("blotter").querySelector("tbody");
     if (!st.trades.length) {
-      tb.innerHTML = `<tr><td colspan="7" style="color:var(--muted);
-        text-align:center;padding:10px 0">no closed trades yet</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="8" style="color:var(--muted);
+        text-align:center;padding:10px 0">no closed trades yet — press Play or ⚡ Full backtest</td></tr>`;
       return;
     }
-    tb.innerHTML = st.trades.map(t => `<tr>
+    tb.innerHTML = st.trades.map(t => {
+      const badge = t.pnl > 0 ? `<span class="wl-badge w">WIN</span>`
+        : t.pnl < 0 ? `<span class="wl-badge l">LOSS</span>`
+        : `<span class="wl-badge s">SCRATCH</span>`;
+      return `<tr>
       <td>${t.closed_at.slice(5, 16).replace("T", " ")}</td>
+      <td>${badge}</td>
       <td class="${t.side === "long" ? "pos-num" : "neg-num"}">
         ${t.side === "long" ? "L" : "S"}</td>
       <td>${t.qty}</td>
       <td>${fmt(t.entry)}→${fmt(t.exit)}</td>
       <td class="${cls(t.pnl)}">${usd(t.pnl)}</td>
       <td class="${cls(t.r)}">${t.r >= 0 ? "+" : ""}${fmt(t.r, 1)}</td>
-      <td><span class="how">${t.how}</span></td></tr>`).join("");
+      <td><span class="how">${t.how}</span></td></tr>`;
+    }).join("");
   }
 
   function renderLog() {
@@ -262,7 +289,7 @@
     if (!st || !st.bars.length) {
       ctx.fillStyle = C.muted;
       ctx.font = "13px system-ui";
-      ctx.fillText("press ▶ Play to start the replay", 18, 30);
+      ctx.fillText("press ▶ Play — the bot scalps on its own", 18, 30);
       return;
     }
     const bars = st.bars;
@@ -289,7 +316,6 @@
     const bw = Math.max(1.5, Math.min(14, step * 0.66));
     const xAt = i => padL + i * step + step / 2;
 
-    // grid + price axis
     const gstep = niceStep(hi - lo, 6);
     ctx.font = "10.5px system-ui, sans-serif";
     ctx.textBaseline = "middle";
@@ -302,7 +328,6 @@
     }
     ctx.textBaseline = "alphabetic";
 
-    // value area band
     if (st.profile) {
       const { vah, val, poc } = st.profile;
       const yh = y(vah), yl = y(val);
@@ -321,7 +346,6 @@
       ctx.setLineDash([]);
     }
 
-    // VWAP
     if (st.profile && st.profile.vwap != null) {
       const yy = y(st.profile.vwap);
       ctx.strokeStyle = C.cyan;
@@ -333,7 +357,6 @@
       ctx.fillText("VWAP " + fmt(st.profile.vwap), padL + 6, yy + 11);
     }
 
-    // volume pane
     ctx.fillStyle = "rgba(255,255,255,.02)";
     ctx.fillRect(padL, volTop, plotW, volH);
     bars.forEach((b, i) => {
@@ -342,7 +365,6 @@
       ctx.fillRect(xAt(i) - bw / 2, volTop + volH - bh, bw, bh);
     });
 
-    // candles
     bars.forEach((b, i) => {
       const up = b.c >= b.o;
       const col = up ? C.up : C.down;
@@ -355,7 +377,6 @@
       ctx.fillRect(x - bw / 2, top, bw, Math.max(1.2, bot - top));
     });
 
-    // signal markers
     bars.forEach((b, i) => {
       if (!b.s) return;
       b.s.forEach(s => {
@@ -377,7 +398,6 @@
       });
     });
 
-    // position overlay
     if (st.position) {
       const p = st.position;
       const drawLvl = (price, col, label, dash) => {
@@ -389,7 +409,6 @@
         chip(ctx, w - padR - 4, yy, label, col, "right");
       };
       const long = p.side === "long";
-      // risk / reward shading
       const ye = y(p.entry), ys = y(p.stop), y1 = y(p.t1);
       ctx.fillStyle = "rgba(255,92,122,.07)";
       ctx.fillRect(padL, Math.min(ye, ys), plotW, Math.abs(ys - ye));
@@ -402,7 +421,6 @@
       drawLvl(p.t2, C.up, `TP2 ${fmt(p.t2)}`, [3, 3]);
     }
 
-    // time axis
     ctx.fillStyle = C.muted;
     ctx.font = "10.5px system-ui, sans-serif";
     const every = Math.max(1, Math.ceil(bars.length / 7));
@@ -410,13 +428,10 @@
       ctx.fillText(bars[i].t, xAt(i) - 22, h - 6);
     }
 
-    // last price tag
     const last = bars[bars.length - 1];
-    const yLast = y(last.c);
-    chip(ctx, w - padR + 4, yLast, fmt(last.c),
+    chip(ctx, w - padR + 4, y(last.c), fmt(last.c),
       last.c >= last.o ? C.up : C.down, "left");
 
-    // crosshair
     if (mouse && mouse.x > padL && mouse.x < w - padR && mouse.y < h - axisH) {
       const i = Math.max(0, Math.min(bars.length - 1,
         Math.floor((mouse.x - padL) / step)));
@@ -431,7 +446,6 @@
       ctx.setLineDash([]);
       const priceAt = hi - ((mouse.y - padT) / priceH) * (hi - lo);
       chip(ctx, w - padR + 4, mouse.y, priceAt.toFixed(2), C.gold2, "left");
-      // OHLC box
       const txt = `${b.t}   O ${fmt(b.o)}  H ${fmt(b.h)}  L ${fmt(b.l)}  ` +
                   `C ${fmt(b.c)}  V ${Math.round(b.v)}`;
       ctx.font = "11px ui-monospace, Menlo, monospace";
@@ -446,8 +460,6 @@
     }
   }
 
-  // ------------------------------------------------------------- equity
-
   function drawEquity() {
     const { ctx, w, h } = fit($("equity"));
     ctx.clearRect(0, 0, w, h);
@@ -455,7 +467,7 @@
     if (curve.length < 2) {
       ctx.fillStyle = C.muted;
       ctx.font = "11.5px system-ui";
-      ctx.fillText("equity curve builds as the replay advances", 14, h / 2 + 4);
+      ctx.fillText("equity curve builds as the bot trades", 14, h / 2 + 4);
       return;
     }
     const padL = 8, padR = 66, padT = 10, padB = 16;
@@ -468,7 +480,6 @@
     const x = i => padL + (i / (curve.length - 1)) * plotW;
     const y = v => padT + (hi - v) / (hi - lo) * plotH;
 
-    // start-balance reference
     ctx.setLineDash([4, 4]);
     ctx.strokeStyle = "rgba(255,255,255,.18)";
     ctx.beginPath(); ctx.moveTo(padL, y(start)); ctx.lineTo(w - padR, y(start));
@@ -481,7 +492,6 @@
     ctx.fillText(vals[vals.length - 1].toFixed(2), w - padR + 7,
       y(vals[vals.length - 1]) - 8);
 
-    // area
     const grad = ctx.createLinearGradient(0, padT, 0, h - padB);
     const col = vals[vals.length - 1] >= start ? "61,220,132" : "255,92,122";
     grad.addColorStop(0, `rgba(${col},.32)`);
@@ -495,14 +505,12 @@
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // line
     ctx.beginPath();
     vals.forEach((v, i) => i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v)));
     ctx.strokeStyle = `rgb(${col})`;
     ctx.lineWidth = 1.8;
     ctx.stroke();
 
-    // last dot
     const lx = x(vals.length - 1), ly = y(vals[vals.length - 1]);
     ctx.beginPath(); ctx.arc(lx, ly, 3.5, 0, Math.PI * 2);
     ctx.fillStyle = `rgb(${col})`; ctx.fill();
@@ -518,12 +526,12 @@
 
   function loop() {
     if (!st || !st.cfg.playing) return;
-    const per = Math.max(1, Math.round(st.cfg.speed / 4));   // 250 ms tick
+    const per = Math.max(1, Math.round(st.cfg.speed / 4));
     control("step", per).then(s => {
       if (s.idx >= s.total - 1) {
         s.cfg.playing = false;
         apply(s);
-        toast("End of data — reset to replay again");
+        toast("End of data — reset to run again");
         return;
       }
       if (s.cfg.playing) timer = setTimeout(loop, 250);
@@ -534,6 +542,22 @@
     });
   }
 
+  function startPoll() {
+    if (poll) return;
+    poll = setInterval(() => {
+      api("/api/state").then(s => {
+        apply(s);
+        if (!s.cfg.backtesting) {
+          stopPoll();
+          toast(`Backtest done: ${s.stats.win_loss} · win rate ` +
+            (s.stats.win_rate == null ? "—" : s.stats.win_rate + "%") +
+            ` · P&L ${usd(s.stats.total_pnl)}`);
+        }
+      }).catch(() => {});
+    }, 800);
+  }
+  function stopPoll() { clearInterval(poll); poll = null; }
+
   $("play").onclick = () => {
     if (!st) return;
     control(st.cfg.playing ? "pause" : "play").then(s => {
@@ -542,17 +566,21 @@
     });
   };
   $("step").onclick = () => { clearTimeout(timer); control("step", 1); };
+  $("backtest").onclick = () => {
+    clearTimeout(timer);
+    control("backtest").then(() => toast("backtest running — bot scalping the full dataset…"));
+  };
   $("reset").onclick = () => {
     clearTimeout(timer);
     control("reset").then(apply);
-    toast("replay reset");
+    toast("bot reset — $200 dummy, fresh record");
   };
   $("speed").onchange = e => control("speed", +e.target.value);
   $("risk").onchange = e => control("risk", +e.target.value);
   $("auto").onchange = e => {
     control("auto", e.target.checked).then(() =>
-      toast(e.target.checked ? "auto-entry armed — takes setups ≥ 70%"
-                             : "auto-entry off"));
+      toast(e.target.checked ? "auto-scalp ON — bot takes ≥ 70% setups"
+                             : "auto-scalp off — manual only"));
   };
   document.addEventListener("keydown", e => {
     if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
@@ -569,7 +597,5 @@
   cv.addEventListener("mouseleave", () => { mouse = null; drawChart(); });
   window.addEventListener("resize", () => { drawChart(); drawEquity(); });
 
-  // -------------------------------------------------------------- boot
-
-  api("/api/state").then(apply).catch(e => toast("cannot reach desk: " + e.message));
+  api("/api/state").then(apply).catch(e => toast("cannot reach bot: " + e.message));
 })();
