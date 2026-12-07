@@ -297,14 +297,36 @@ is installed by deploy. The observed manual processes map one-to-one:
 | `scalper-xm-quotes.service` | `mt5_xm_quotes.py --out .../xm-quotes.json` | Terminal (real readiness: waits for `terminal64.exe`, max 180 s) |
 | `scalper-xm-btc-history.service` | `mt5_xm_btc_history.py --out .../xm-btc-history.json` | Terminal (same wait) |
 
-The chain is `xvfb → terminal → publishers`. Deliberately NOT included:
+The chain is `xvfb → terminal → publishers`. The publisher readiness checks
+(`pgrep terminal64.exe`) prove a process exists, not that it is logged in or
+serving IPC — a publisher that connects too early exits and is restarted by
+systemd until it sticks; watch the identity lines. Deliberately NOT included:
 `x11vnc` (your eyes via SSH tunnel, not required by the feed; if you want it as
 a unit too, say so), and any bot/trading state (untouched). The terminal reuses
 its stored login — no credential ever goes into a unit.
 
 Install block (on `scalping`, as root). It stops the hand-started copies
 first — **two writers on the same JSON file race and corrupt it** — then starts
-the units in dependency order:
+the units in dependency order. **Verify the parse before enabling anything —
+this would have caught the 2026-12-07 failure outright:**
+
+```bash
+sudo systemd-analyze verify /etc/systemd/system/scalper-xm-terminal.service \
+  /etc/systemd/system/scalper-xm-quotes.service \
+  /etc/systemd/system/scalper-xm-btc-history.service \
+  /etc/systemd/system/scalper-xm-xvfb.service && echo PARSE-OK
+# expect silence or only unrelated warnings; NO "Unknown key" / "Ignoring escape"
+```
+
+Hard-won unit-file rules (all three were violated on 2026-12-07, and the boards
+went dark): `StartLimitIntervalSec`/`StartLimitBurst` belong in **[Unit]**, not
+[Service] ("Unknown key … ignoring"); systemd parses backslashes as escape
+sequences, so Windows paths in ExecStart must use **forward slashes** —
+`C:/Program Files/MetaTrader 5/terminal64.exe` — never `C:\...\terminal64.exe`
+(`\t` ate the t and wine reported exit 53); the five `Environment=` lines in
+the publishers are mandatory because `runuser -u` injects nothing (missing them
+→ wine: no display driver → `-10003 x64 not found`). If a unit fails anyway,
+the journal is the truth: `journalctl -u <unit> --no-pager | tail -30`.
 
 ```bash
 cd /root/scalper && git pull -q

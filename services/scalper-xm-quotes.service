@@ -10,18 +10,29 @@ Documentation=file:/root/scalper/docs/xm_quote_feed.md
 # publishers WAIT for terminal64.exe instead of failing into a connected:false
 # snapshot. Both publishers must be stopped before a manual relaunch, or two
 # writers race on the same file.
+# StartLimit* are [Unit] keys; in [Service] systemd warns "Unknown key" and ignores them.
+StartLimitIntervalSec=300
+StartLimitBurst=5
 After=scalper-xm-xvfb.service scalper-xm-terminal.service
 Wants=scalper-xm-terminal.service
 
 [Service]
 Type=simple
 User=root
+# These five are what make wine able to see the display and the prefix. The
+# hand-started command passes them via `env HOME=... DISPLAY=:88 ...`;
+# runuser -u does NOT inject environment, so systemd must supply them here.
+# (Omitting them produced CreateWindow/-10003 failures: no DISPLAY, no prefix.)
+Environment=HOME=/var/lib/scalper-mt5
+Environment=DISPLAY=:88
+Environment=XAUTHORITY=/var/lib/scalper-mt5/Xauthority
+Environment=WINEPREFIX=/var/lib/scalper-mt5/wineprefix
+Environment=WINEDEBUG=-all
+WorkingDirectory=/var/lib/scalper-mt5
 ExecStartPre=/bin/sh -c 'i=0; while [ $i -lt 90 ]; do pgrep -f "[t]erminal64[.]exe" >/dev/null && exit 0; i=$((i+1)); sleep 2; done; echo "terminal64.exe did not appear within 180s" >&2; exit 1'
 ExecStart=/usr/sbin/runuser -u scalper-mt5 -- /usr/bin/wine /var/lib/scalper-mt5/wineprefix/drive_c/users/scalper-mt5/AppData/Local/Programs/Python/Python312/python.exe -u Z:/var/lib/scalper-mt5/mt5_xm_quotes.py --out Z:/var/lib/scalper-mt5/xm-quotes.json
 Restart=on-failure
 RestartSec=10
-StartLimitIntervalSec=300
-StartLimitBurst=5
 StandardOutput=journal
 StandardError=journal
 
