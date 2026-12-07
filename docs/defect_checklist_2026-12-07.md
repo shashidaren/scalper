@@ -1,0 +1,46 @@
+# Defect checklist — scalper
+
+Working record of the defects found in the 2026-12-07 review, what has been
+merged, and what has been verified **on the box** (`scalping`). A row is only
+`DONE` when it is merged *and* verified on the server — merged alone is `MERGED`.
+
+Status: `DONE` = merged + verified on the box · `MERGED` = on main, box
+verification pending · `IN PROGRESS` = branch open · `PENDING` = not started
+
+| # | Defect | Fix (PR) | Merged | Verified on box | Status |
+|---|---|---|---|---|---|
+| 1 | `error_page` returned **200** with the traceback and the checkout path in the body — a crashed page looked healthy | #109 | `fcff016` | `dfe84a3` · `deployed dfe84a3 (code files: 3, smoke: ok)` · restarted both dashboards · 7/7 routes → 500 with `X-Error-Ref`, no leak | **DONE** |
+| 2 | No `/health`; liveness could only be asked by rendering a whole page | #110 | `44c2318` | `68f71ab` · live `200` on `:8088` (gold) and `:8089` (btc), correct `book`, honest `stale` with a real age | **DONE** |
+| — | Doc: the `/health` recipe shipped with #110 named ports `8000/8001`; the units use `8088/8089` | #111 | `177ec4d` | docs only, no tick needed | **DONE** |
+| 3 | `heartbeat.json` btc `open_positions: 1` vs `paper_account.json` `position: null` — the reconciling alert was gated on the engine being **fresh**, so it was silent exactly when the data was stale | this PR | pending | pending | **IN PROGRESS** |
+| 4 | Clock evidence expires **2026-12-18T21:59:30Z** (11.5 days from 2026-12-07); `MAX_EVIDENCE_AGE` is 14 d; last observation 2026-12-04T21:59:30Z; **Telegram unconfigured → the deadline warning will be silent** | — | — | — | PENDING |
+| 5 | `tools/xm_clock_evidence.py:793` still teaches `--observed-from … 2026-12-06T16:00:00Z` — the same trap #108 removed | — | — | — | PENDING |
+| 6 | `RUNBOOK.md:644` `sed` switch command matches nothing → silent no-op | — | — | — | PENDING |
+| 7 | `/api/*` routes answer **200** with `{"error": …}`, so a failed API looks healthy to `curl -f` | — | — | — | PENDING |
+| 8 | The `autosync` deploy gate is **intermittently red on unmodified `main`**: the learning report embeds a wall-clock `age_hours` float, so "an unchanged report does not add a commit" is timing-dependent. A flaky gate rolls back good merges | — | — | — | PENDING |
+| 9 | `/xm` and `/xm/btc` are the only HTML routes with **no `error_page`** — a failure there returns a bare 500 with no reference and no journal tag | — | — | — | PENDING |
+
+## Evidence behind each row
+
+**#1** — old body: `HTTP 200` + `Traceback (most recent call last)` + `/home/user/scalper/`.
+Now: 500, `RR-<8 hex>` in `X-Error-Ref` and the body, traceback only in the journal.
+
+**#2** — `curl -sS localhost:8088/health` → `{"status":"stale","book":"gold","age_minutes":1202.6}`;
+`:8089` → `{"status":"stale","book":"btc","age_minutes":1946.6}`. Stale is the
+designed answer: the dashboards are serving while their `live_status.json` is old.
+
+**#3** — the alert exists but is gated on `health["verdict"] == "ok"`. Both books
+have been `stale` since 2026-12-06 (btc 03:08Z, gold 15:32Z), so the one signal
+that would flag the disagreement is suppressed by the very staleness that makes
+the numbers disagree. The frozen btc `open_positions: 1` is a 32-hour-old snapshot.
+
+**#8** — reproduced on a clean `origin/main` worktree (run 7 of a loop). The
+learning report carries `age_hours: 1162.67 → 1162.68` between two runs, so it is
+never byte-identical and commits again.
+
+## Rules these fixes obey
+
+No `TRADING_MODE`, service-unit or `MAX_SPREAD_POINTS` change; no strategy-parameter
+edge; no existing test edited to pass (new files are added); `btc/golden.py` not
+re-pinned; `tools/smoke_test.py` not weakened; `data/*.csv` and `logs/*.jsonl`
+untouched; no readiness claim without a signed `STATUS.md` row.
