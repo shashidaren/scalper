@@ -13,6 +13,10 @@
       "severity": "warning"
     },
     {
+      "message": "btc: published engine position count (1) differs from the paper account position flag (False); the heartbeat is stale as of 2026-12-07T12:00:11Z (engine status 1971.7 min old), so reconcile on the host before trusting either.",
+      "severity": "attention"
+    },
+    {
       "message": "btc: plan verdict is NO-GO; this report cannot promote or approve it.",
       "severity": "info"
     }
@@ -30,6 +34,10 @@
         {
           "message": "btc: engine health is stale in the published heartbeat; verify on the MT5 host.",
           "severity": "warning"
+        },
+        {
+          "message": "btc: published engine position count (1) differs from the paper account position flag (False); the heartbeat is stale as of 2026-12-07T12:00:11Z (engine status 1971.7 min old), so reconcile on the host before trusting either.",
+          "severity": "attention"
         },
         {
           "message": "btc: plan verdict is NO-GO; this report cannot promote or approve it.",
@@ -52,7 +60,7 @@
       },
       "label": "Bitcoin (BTCUSD)",
       "paper_account": {
-        "age_hours": 32.86,
+        "age_hours": 33.11,
         "balance": 257.96,
         "closed": 344,
         "losses": 269,
@@ -174,7 +182,7 @@
       },
       "label": "Gold (GOLD)",
       "paper_account": {
-        "age_hours": 64.84,
+        "age_hours": 65.09,
         "balance": 340.01,
         "closed": 162,
         "losses": 119,
