@@ -588,9 +588,12 @@ Order matters — 1 and 2 must be clean before 3 changes an input.
 cd /root/scalper
 
 # 1. Probe the broker snapshot (publishers running in their own shells first).
-mt5env/bin/python tools/xm_btc_probe.py --now --convert   --server "XMGlobal-MT5 17" --json /tmp/xm-probe.json
+mt5env/bin/python tools/xm_btc_probe.py --now --convert --json /tmp/xm-probe.json
 #    → one line per timeframe: newest broker label → UTC, age, forming?, and
-#      "converted <first>..<last>".
+#      "converted <first>..<last>", plus an `identity:` line.
+#      A 4h/1d series older than the proven clock window says
+#      "(N kept, M dropped before the proven clock window)" — the documented
+#      trim, not a failure.
 #      Exit 0 = every timeframe current; exit 1 = a stale/missing timeframe (read
 #      the PROBLEMS lines first — that is the normal message when a publisher is
 #      not running); exit 2 = the clock evidence or claims were refused.

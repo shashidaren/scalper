@@ -167,9 +167,28 @@ def probe(frames=FRAMES, *, now, evidence_path=DEFAULT_EVIDENCE, server=None,
                         "age_seconds": check["age_seconds"],
                         "newest_looks_forming": check["newest_looks_forming"]})
             if convert:
+                # Same two steps the dashboard path uses, so the probe cannot
+                # report a refusal the view would not make: (1) cover the bar
+                # that is forming right now, (2) trim long 4h/1d series to the
+                # proven window and count what was dropped. Converting with the
+                # raw intervals refused EVERY timeframe at the right edge.
                 try:
-                    converted = xm_btc_clock.convert_history(
-                        snapshot, built["intervals"], now=now.timestamp())
+                    intervals = evidence_lib.extend_newest_interval(
+                        built["intervals"], now=now, timeframe=tf,
+                        offset_seconds=offset)
+                    view = snapshot
+                    trimmed = None
+                    try:
+                        converted = xm_btc_clock.convert_history(
+                            view, intervals, now=now.timestamp())
+                    except xm_btc_clock.ClockError as exc:
+                        if "coverage" not in str(exc) and "boundary" not in str(exc):
+                            raise
+                        trimmed = evidence_lib.trim_to_intervals(
+                            bars, intervals, timeframe=tf)
+                        view = {**snapshot, "bars": trimmed["bars"]}
+                        converted = xm_btc_clock.convert_history(
+                            view, intervals, now=now.timestamp())
                 except xm_btc_clock.ClockError as exc:
                     row["convert"] = {"ok": False, "error": str(exc)}
                     row["ok"] = False
@@ -179,6 +198,11 @@ def probe(frames=FRAMES, *, now, evidence_path=DEFAULT_EVIDENCE, server=None,
                                       "last_utc": last["time"],
                                       "oldest_age_hours": round(
                                           (now.timestamp() - first["utc_epoch"]) / 3600, 1)}
+                    if trimmed is not None:
+                        row["convert"].update(
+                            kept=trimmed["kept"], dropped=trimmed["dropped"],
+                            proven_from_utc=trimmed["proven_from_utc"],
+                            proven_to_utc=trimmed["proven_to_utc"])
                     if not row["ok"]:
                         row["convert"]["note"] = ("converted, but the newest candle failed "
                                                   "the freshness check above")
@@ -217,8 +241,13 @@ def _summary(report: dict) -> str:
             detail += " [still forming]"
         if "convert" in row:
             conv = row["convert"]
-            detail += (f" · converted {conv.get('first_utc')}..{conv.get('last_utc')}"
-                       if conv.get("ok") else f" · convert REFUSED: {conv.get('error')}")
+            if conv.get("ok"):
+                detail += f" · converted {conv.get('first_utc')}..{conv.get('last_utc')}"
+                if conv.get("dropped"):
+                    detail += (f" ({conv['kept']} kept, {conv['dropped']} dropped "
+                               f"before the proven clock window)")
+            else:
+                detail += f" · convert REFUSED: {conv.get('error')}"
         lines.append(f"  {tf:>3}: {verdict} {detail}")
         for reason in row.get("reasons") or []:
             lines.append(f"        - {reason}")
