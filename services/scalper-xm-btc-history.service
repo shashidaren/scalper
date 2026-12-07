@@ -6,6 +6,9 @@ Documentation=file:/root/scalper/docs/xm_quote_feed.md
 # and services/scalper-xm-terminal.service (Wine terminal). They are templates
 # too -- the operator installs and enables all four; once installed, this unit
 # is the last link of a reboot-safe chain.
+# StartLimit* are [Unit] keys; in [Service] systemd warns "Unknown key" and ignores them.
+StartLimitIntervalSec=300
+StartLimitBurst=5
 After=scalper-xm-xvfb.service scalper-xm-terminal.service network.target
 Wants=scalper-xm-terminal.service
 
@@ -41,8 +44,6 @@ ExecStart=/usr/sbin/runuser -u scalper-mt5 -- /usr/bin/wine /var/lib/scalper-mt5
 # the accurate answer.
 Restart=on-failure
 RestartSec=10
-StartLimitIntervalSec=300
-StartLimitBurst=5
 StandardOutput=journal
 StandardError=journal
 
