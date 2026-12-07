@@ -48,6 +48,9 @@ LVN_MAX_TESTS = 3         # third test invalidates the zone
 CONFIRM_BARS = 6          # 30 min of M5 after the RTH open
 OVERLAP_BALANCE = 0.50    # > 50 % value-area overlap = balance / chop
 T1_R, T2_R = entries.T1_R, entries.T2_R
+T3_R = 4.0                # third target when no level is beyond t2
+EMA_N = 20                # pullback reference (5m EMA-20)
+STRETCH_ATR = 1.0         # close further than this from EMA-20 = do not chase
 
 
 # ------------------------------------------------------------------ features
@@ -142,8 +145,9 @@ def _stop_short(zone_hi: float, hvn: list[float], atr: float) -> float:
 
 def _zone(side: str, kind: str, lo: float, hi: float, stop: float,
           targets: list[float], atr: float, balance: float, risk_pct: float,
-          why: list[str], status: str = "armed") -> dict:
+          why: list[str], status: str = "armed", level: float | None = None) -> dict:
     entry = (lo + hi) / 2
+    level = entry if level is None else level
     sgn = 1.0 if side == "long" else -1.0
     risk = sgn * (entry - stop)
     if risk < MIN_RISK_ATR * atr:            # ATR is the floor, not a suggestion
@@ -158,15 +162,20 @@ def _zone(side: str, kind: str, lo: float, hi: float, stop: float,
     t2 = next((t for t in lv if sgn * (t - entry) > sgn * (t1 - entry)
                and sgn * (t - entry) / risk >= T2_R * 0.8), None)
     t2 = t2 if t2 is not None else round(entry + sgn * T2_R * risk, 2)
+    t3 = next((t for t in lv if sgn * (t - entry) > sgn * (t2 - entry)
+               and sgn * (t - entry) / risk >= T3_R * 0.8), None)
+    t3 = t3 if t3 is not None else round(entry + sgn * T3_R * risk, 2)
     size = entries.position_size(balance, risk_pct, risk)
     size = min(size, 2.0)
     return {
-        "side": side, "kind": kind, "status": status,
+        "side": side, "kind": kind, "status": status, "level": round(level, 2),
         "lo": round(lo, 2), "hi": round(hi, 2), "entry": round(entry, 2),
         "stop": round(stop, 2), "t1": round(t1, 2), "t2": round(t2, 2),
+        "t3": round(t3, 2),
         "risk": round(risk, 2),
         "rr1": round(sgn * (t1 - entry) / risk, 2),
         "rr2": round(sgn * (t2 - entry) / risk, 2),
+        "rr3": round(sgn * (t3 - entry) / risk, 2),
         "size_oz": size, "risk_usd": round(size * risk, 2),
         "why": why,
     }
@@ -182,6 +191,8 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
     b = bars[i]
     price = b["close"]
     atr = entries._atr(bars[max(0, i - entries.ATR_N): i + 1]) or 1.0
+    ema20 = entries._ema([x["close"] for x in bars[max(0, i - 120): i + 1]], EMA_N)
+    stretch = (price - ema20) / atr            # +: above EMA, in ATRs
     groups = _sessions(bars, i)
     cur_key = levels.session_of(b["time"])
     today = cur_key[1] if cur_key else b["time"].date()
@@ -261,7 +272,12 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
 
     # -- mode ------------------------------------------------------------
     reasons: list[str] = []
-    if open_loc == "inside":
+    if not rth_today:
+        mode = "pre-market"
+        reasons.append(f"before the RTH open (09:30 ET), price {open_loc} prior "
+                       f"value: fade the edges only on clear rejections; the "
+                       f"day's mode is set by the open")
+    elif open_loc == "inside":
         mode = "mean-reversion"
         reasons.append("opened / trading inside prior value: fade the value "
                        "edges, no breakouts")
@@ -286,10 +302,9 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
         mode = "wait"
         reasons.append(f"opened {open_loc} prior value — wait for the "
                        f"{CONFIRM_BARS * 5}-min confirmation window")
-    else:   # pre-RTH, price outside value
-        mode = "pre-market"
-        reasons.append(f"before the RTH open, trading {open_loc} prior value: "
-                       f"plan for an open-{open_loc} day, confirm after 09:30 ET")
+    else:
+        mode = "wait"
+        reasons.append("waiting for the first bars of RTH")
     if regime == "balance":
         reasons.append(f"value areas overlap {overlap:.0%}: balance day — "
                        f"expect rotation, take profits at the POC")
@@ -317,6 +332,8 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
             t.insert(0, prev["poc"])
         return t
 
+    near = [x for x in ([dev["poc"], dev["vah"], dev["val"]] if dev else []) + [vwap]
+            if x is not None]
     allow_fade = mode in ("mean-reversion", "failed-breakout", "trend-failed",
                           "pre-market", "wait")
     allow_trend = mode in ("trend-long", "trend-short") and not nofly
@@ -325,7 +342,8 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
         # long at prev VAL (support) — fade or trend-pullback
         zones.append(_zone(
             "long", "prev VAL", prev["val"] - buf, prev["val"] + buf,
-            _stop_long(prev["val"] - buf, hvn, atr), [prev["poc"], prev["vah"], prev_hi],
+            _stop_long(prev["val"] - buf, hvn, atr),
+            near + [prev["poc"], prev["vah"], prev_hi], level=prev["val"],
             why=["prev VAL = lower edge of yesterday's value",
                  "trigger: rejection candle closing back above VAL "
                  "(wick below, close above)",
@@ -335,7 +353,8 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
     if allow_fade or mode == "trend-short":
         zones.append(_zone(
             "short", "prev VAH", prev["vah"] - buf, prev["vah"] + buf,
-            _stop_short(prev["vah"] + buf, hvn, atr), [prev["poc"], prev["val"], prev_lo],
+            _stop_short(prev["vah"] + buf, hvn, atr),
+            near + [prev["poc"], prev["val"], prev_lo], level=prev["vah"],
             why=["prev VAH = upper edge of yesterday's value",
                  "trigger: rejection candle closing back below VAH "
                  "(wick above, close below)",
@@ -347,7 +366,7 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
         zones.append(_zone(
             "long", "VAH retest (acceptance)", prev["vah"] - buf, prev["vah"] + buf,
             _stop_long(prev["vah"] - buf, hvn, atr),
-            [prev_hi, prev_hi + 1.5 * atr], why=[
+            [prev_hi, prev_hi + 1.5 * atr], level=prev["vah"], why=[
                 "price accepted above yesterday's value; old VAH = new support",
                 "trigger: pullback holds VAH and closes back up",
                 "invalid if a 5-min close back inside value"], **k))
@@ -355,7 +374,7 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
         zones.append(_zone(
             "short", "VAL retest (acceptance)", prev["val"] - buf, prev["val"] + buf,
             _stop_short(prev["val"] + buf, hvn, atr),
-            [prev_lo, prev_lo - 1.5 * atr], why=[
+            [prev_lo, prev_lo - 1.5 * atr], level=prev["val"], why=[
                 "price accepted below yesterday's value; old VAL = new resistance",
                 "trigger: pullback holds VAL and closes back down",
                 "invalid if a 5-min close back inside value"], **k))
@@ -367,7 +386,7 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
             zones.append(_zone(
                 "long", f"LVN dip-buy ({z['tests']} test)",
                 z["lo"], z["hi"], round(z["lo"] - STOP_BUFFER_ATR * atr, 2),
-                tgt_long(), why=[
+                tgt_long(), level=(z["lo"] + z["hi"]) / 2, why=[
                     f"low-volume node {z['lo']:.2f}–{z['hi']:.2f} "
                     f"({z['share']:.0%} of mean bin volume): price should bounce fast",
                     "bullish value migration: buy the first dip into it",
@@ -378,7 +397,7 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
             zones.append(_zone(
                 "short", f"LVN rip-sell ({z['tests']} test)",
                 z["lo"], z["hi"], round(z["hi"] + STOP_BUFFER_ATR * atr, 2),
-                tgt_short(), why=[
+                tgt_short(), level=(z["lo"] + z["hi"]) / 2, why=[
                     f"low-volume node {z['lo']:.2f}–{z['hi']:.2f} "
                     f"({z['share']:.0%} of mean bin volume): price should reject fast",
                     "bearish value migration: sell the first rally into it",
@@ -388,6 +407,33 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
 
     # nearest zones first
     zones.sort(key=lambda z: abs(z["entry"] - price))
+
+    # what is still missing for each zone to be a valid entry right now
+    for z in zones:
+        long = z["side"] == "long"
+        miss: list[str] = []
+        inside = z["lo"] <= price <= z["hi"]
+        if long and price > z["hi"]:
+            miss.append(f"price {price - z['hi']:+.2f} above the zone — do not "
+                        f"chase; stalk the pullback into {z['lo']:.2f}–{z['hi']:.2f}")
+        elif not long and price < z["lo"]:
+            miss.append(f"price {price - z['lo']:+.2f} below the zone — do not "
+                        f"chase; stalk the rally into {z['lo']:.2f}–{z['hi']:.2f}")
+        if (long and stretch > STRETCH_ATR) or (not long and stretch < -STRETCH_ATR):
+            miss.append(f"5m close {price:.2f} is {stretch:+.2f}×ATR from "
+                        f"EMA(20) {ema20:.2f} — stretched, wait for it to come back")
+        if nofly:
+            miss.append("inside the no-fly zone (POC chop)")
+        if inside:
+            miss.append("trigger: a 5m close back " + ("above" if long else "below")
+                        + f" {(z['lo'] if long else z['hi']):.2f} with a rejection wick")
+        if "invalid" in z["status"] or "burned" in z["status"]:
+            miss.append("zone invalid: " + z["status"])
+        z["missing"] = miss
+        z["ready"] = inside and not nofly and not any(
+            "invalid" in m or "stretched" in m for m in miss)
+        z["order"] = (("Buy" if long else "Sell") + " Limit on pullback"
+                      if not inside else ("Buy" if long else "Sell") + " on trigger")
 
     checklist = [
         {"ok": not nofly, "text": "Price is NOT within 0.25 ATR of a POC (no-fly zone)"},
@@ -408,6 +454,7 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
         "time": b["time"].isoformat(),
         "price": price, "atr": round(atr, 2), "spread": round(b["spread"], 2),
         "vwap": round(vwap, 2) if vwap else None,
+        "ema20": round(ema20, 2), "stretch_atr": round(stretch, 2),
         "session": {"kind": cur_key[0] if cur_key else "break",
                     "date": today.isoformat()},
         "prev": {"date": prev_key[1].isoformat(), "poc": prev["poc"],

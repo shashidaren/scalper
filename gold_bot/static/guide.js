@@ -24,7 +24,7 @@
       $("reasons").innerHTML = `<li>${esc(g.reason || "")}</li>`;
       return;
     }
-    $("meta").textContent = `bar ${g.idx + 1}/${g.total} · ATR ${f(g.atr)} · spread ${f(g.spread)} · session ${g.session.kind} ${g.session.date} · VWAP ${f(g.vwap)}`;
+    $("meta").textContent = `bar ${g.idx + 1}/${g.total} · ATR ${f(g.atr)} · spread ${f(g.spread)} · session ${g.session.kind} ${g.session.date} · VWAP ${f(g.vwap)} · EMA20 ${f(g.ema20)} (${g.stretch_atr >= 0 ? "+" : ""}${f(g.stretch_atr, 2)}×ATR)`;
     const [label, cls] = MODE[g.mode] || [g.mode, "wait"];
     $("mode").textContent = label;
     $("mode").className = "mode " + cls;
@@ -56,10 +56,14 @@
           <div><span>risk / oz</span>${f(z.risk)}</div>
           <div><span>target 1</span>${f(z.t1)} <small class="muted">(${f(z.rr1, 1)}R)</small></div>
           <div><span>target 2</span>${f(z.t2)} <small class="muted">(${f(z.rr2, 1)}R)</small></div>
+          <div><span>target 3</span>${f(z.t3)} <small class="muted">(${f(z.rr3, 1)}R)</small></div>
           <div><span>size</span>${f(z.size_oz, 1)} oz</div>
           <div><span>$ at risk</span>${f(z.risk_usd)}</div>
         </div>
+        <div class="muted" style="margin-top:4px"><b style="color:var(--text)">${esc(z.order || "")}</b>
+          ${z.ready ? '<span class="status go">trigger conditions met</span>' : ""}</div>
         <ul class="muted">${z.why.map(w => `<li>${esc(w)}</li>`).join("")}</ul>
+        ${(z.missing && z.missing.length) ? `<div style="margin-top:4px"><b>Missing:</b> ${z.missing.map(esc).join(" · ")}</div>` : ""}
       </div>`;
     }).join("") : `<div class="muted">No zones in this mode — stand aside.</div>`;
 
@@ -88,12 +92,33 @@
     $("check").innerHTML = g.checklist.map(c => `<li class="${c.ok ? "ok" : "no"}">${esc(c.text)}</li>`).join("");
   }
 
+  function renderAlerts(a) {
+    const tg = a.telegram || {};
+    const pill = $("tgpill");
+    pill.textContent = tg.enabled ? `Telegram: on · ${tg.sent} sent · ${tg.timezone}` : "Telegram: not configured (.env)";
+    pill.className = "pill " + (tg.enabled ? "bull" : "");
+    if (tg.last_error) pill.textContent += " · last error: " + tg.last_error;
+    const feed = a.feed || [];
+    $("alerts").innerHTML = feed.length ? feed.slice(0, 25).map(x =>
+      `<div class="alert ${esc(x.event)}"><span class="t">${esc(x.time.replace("T", " "))} UTC</span>
+       ${x.sent ? "" : '<span class="t">(not sent)</span>'}
+${esc(x.text.replace(/<[^>]+>/g, ""))}</div>`).join("")
+      : `<div class="muted">no alerts yet — they start with the next new bar</div>`;
+  }
+
   async function load() {
     try {
       const r = await fetch("/api/guide", {cache: "no-store"});
       render(await r.json());
+      const a = await fetch("/api/alerts", {cache: "no-store"});
+      renderAlerts(await a.json());
     } catch (e) { toast("guide unavailable: " + e.message); }
   }
+  $("tgtest").onclick = async () => {
+    const r = await fetch("/api/telegram/test", {method: "POST", body: "{}"});
+    const d = await r.json();
+    toast(d.ok ? "test message sent" : ("failed: " + (d.error || "unknown")));
+  };
   load();
   setInterval(load, 5000);
 })();
