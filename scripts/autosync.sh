@@ -18,7 +18,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO" || exit 1
 
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
-LOCK="${TMPDIR:-/tmp}/scalper-autosync.lock"
+LOCK="${TMPDIR:-/tmp}/scalper-autosync-$(printf '%s' "$REPO" | cksum | cut -d' ' -f1).lock"   # per checkout
 
 log() { echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] $*"; }
 

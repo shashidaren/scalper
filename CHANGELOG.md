@@ -13,6 +13,18 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · PR #126 — Checkout folder renamed (`scalper` → `scalper-app`): nothing assumes the name
+
+- The scripts already resolve the repo from their own location, so the
+  folder name never mattered to them. What *did* assume it: the README's
+  `cd scalper` (now "cd into your checkout, whatever it is called").
+- `install_autosync.sh` warns about leftover cron lines that run
+  `autosync.sh` / `restart_engine.sh` from a *different* path (a stale
+  entry from before the rename would otherwise keep running the old copy).
+- Autosync lock file is now per checkout, so two folders never share one.
+- **On the server after the rename:** `cd scalper-app && git pull && bash
+  scripts/install_autosync.sh` — then remove any old-path line it warns about.
+
 ## 2026-12-08 · PR #125 — Wrong assumptions fixed, hands-off server, this changelog
 
 Found by running the full backtest on `data/GOLD_M5.csv` and reading the

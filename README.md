@@ -19,11 +19,18 @@ running). Every merged PR adds an entry there.
 ## Hands-off server (set up once, then leave it)
 
 ```bash
-git clone git@github.com:shashidaren/scalper.git && cd scalper
+cd /path/to/your/checkout            # whatever the folder is called (e.g. scalper-app)
+git pull
 bash scripts/install_autosync.sh      # cron: autosync every 15 min + restart on reboot
 bash scripts/restart_engine.sh        # start the bot now (port 8080)
 bash scripts/install_autosync.sh --status   # is it installed / running? last log lines
 ```
+
+The scripts find the repo from their own location — the folder name does
+not matter and nothing has to be edited when you move or rename it. If you
+*did* move it, re-run `install_autosync.sh`: it rewrites the cron lines to
+the new path and warns about any leftover line that still points at the
+old one (remove that one by hand with `crontab -e`).
 
 From then on: merging a PR on GitHub is all you do. Within 15 minutes the
 server pulls it, restarts the bot if bot files changed, and the bot
