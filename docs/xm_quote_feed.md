@@ -33,9 +33,9 @@ or run broad Docker cleanup.
 
 | Piece | What it does | State |
 |---|---|---|
-| `tools/mt5_xm_quotes.py` | Windows Python in the MT5 prefix; writes GOLD/BTCUSD bid/ask to a private JSON snapshot. Reads terminal status, company and ticks only. | Manual, temporary |
+| `tools/mt5_xm_quotes.py` | Windows Python in the MT5 prefix; writes GOLD/BTCUSD bid/ask to a private JSON snapshot. Reads terminal status, company and ticks only. | Unit template (`scalper-xm-quotes.service`) — replaces the manual process |
 | `xm_quotes.read_snapshot()` + `/xm`, `/api/xm/quotes` | Fail-closed bid/ask reader (30 s). Never a public fallback. | Deployed |
-| `tools/mt5_xm_btc_history.py` | Separate publisher for BTCUSD M5/M15/H1/H4/D1 (300 bars each), raw broker-clock timestamps. | Manual, temporary |
+| `tools/mt5_xm_btc_history.py` | Separate publisher for BTCUSD M5/M15/H1/H4/D1 (300 bars each), raw broker-clock timestamps. | Unit template (`scalper-xm-btc-history.service`) — installed and enabled on `scalping` 2026-12-07 |
 | `xm_quotes.read_btc_history()` + `/xm/btc`, `/api/xm/btc/candles` | Labelled broker-clock preview. Deliberately **not** UTC. | Deployed (`utc=1` adds the conversion below) |
 | `docs/xm_clock_evidence_2026-12-06.json` + `tools/xm_clock_evidence.py` | Recorded offset runs from published quote logs, and the only place intervals come from. | In repo |
 | `xm_quotes.read_btc_history_utc()` | Adds the recorded-offset UTC conversion and a UTC freshness verdict. | Deployed |
@@ -285,6 +285,76 @@ BTCUSD history (a **separate** process; do not run two copies):
 )
 ```
 
+### The reboot chain (install once)
+
+`services/` ships four templates that together survive a reboot; nothing here
+is installed by deploy. The observed manual processes map one-to-one:
+
+| Unit | Replaces | Depends on |
+|---|---|---|
+| `scalper-xm-xvfb.service` | `Xvfb :88 ...` | — |
+| `scalper-xm-terminal.service` | `wine ...terminal64.exe` | Xvfb (real readiness: waits for `/tmp/.X11-unix/X88`) |
+| `scalper-xm-quotes.service` | `mt5_xm_quotes.py --out .../xm-quotes.json` | Terminal (real readiness: waits for `terminal64.exe`, max 180 s) |
+| `scalper-xm-btc-history.service` | `mt5_xm_btc_history.py --out .../xm-btc-history.json` | Terminal (same wait) |
+
+The chain is `xvfb → terminal → publishers`. Deliberately NOT included:
+`x11vnc` (your eyes via SSH tunnel, not required by the feed; if you want it as
+a unit too, say so), and any bot/trading state (untouched). The terminal reuses
+its stored login — no credential ever goes into a unit.
+
+Install block (on `scalping`, as root). It stops the hand-started copies
+first — **two writers on the same JSON file race and corrupt it** — then starts
+the units in dependency order:
+
+```bash
+cd /root/scalper && git pull -q
+sudo cp services/scalper-xm-xvfb.service services/scalper-xm-terminal.service \
+  services/scalper-xm-quotes.service services/scalper-xm-btc-history.service \
+  /etc/systemd/system/
+sudo systemctl daemon-reload
+# stop the manual copies (SIGTERM; the terminal takes a few seconds to wind down)
+sudo pkill -f 'mt5_xm_quotes.py'
+sudo systemctl stop scalper-xm-btc-history.service
+sudo pkill -f '[t]erminal64[.]exe'
+sudo pkill -f '[X]vfb :88'
+sleep 2
+sudo systemctl enable --now scalper-xm-xvfb.service
+sudo systemctl enable --now scalper-xm-terminal.service
+sudo systemctl enable --now scalper-xm-quotes.service scalper-xm-btc-history.service
+```
+
+Verify — **all of these must show the expected line, else do the rollback
+below instead of trusting it**:
+
+```bash
+systemctl status scalper-xm-xvfb.service --no-pager | grep -E 'Active|Main PID'
+systemctl status scalper-xm-terminal.service --no-pager | grep -E 'Active|Main PID'
+journalctl -u scalper-xm-quotes.service -n 20 --no-pager | grep -iE 'publishing|initialization failed|error'
+journalctl -u scalper-xm-btc-history.service -n 20 --no-pager | grep -iE 'publishing|initialization failed|error'
+# then the proof that matters — the boards themselves:
+#   http://<host>:8088/btc  and  http://<host>:8089/btc   -> clock_source=xm, available=True
+```
+
+Expected: Xvfb `active (running)`; terminal `active (running)`; both journals
+show `publishing BTCUSD candles as: XMGlobal-MT5 17` / the quotes equivalent.
+The first publisher cycle waits up to 180 s for the terminal to log in.
+
+**Rollback to the manual way** (nothing is lost; the units are just supervisors):
+
+```bash
+sudo systemctl disable --now scalper-xm-quotes.service scalper-xm-btc-history.service scalper-xm-terminal.service scalper-xm-xvfb.service
+# then relaunch by hand exactly as before (recipe above): Xvfb, x11vnc, terminal, publishers
+```
+
+**Known limits:** (1) the terminal unit's launch line is reconstructed from
+`ps`, not copied from your notes — if `wine ...terminal64.exe` is wrong for any
+local reason, the unit fails and the rollback above gets you back; (2) if the
+stored terminal login is ever logged out (forced logout, password prompt),
+the units keep the terminal up but un-logged-in and the publishers go dark —
+by design on both dashboards, and visible in the journals; (3) x11vnc is not
+under systemd, so after a reboot nobody can see the terminal until someone
+starts VNC by hand.
+
 ### The evidence expires, and autosync says so
 
 `BTC_CLOCK_SOURCE=xm` turns an expired clock evidence into a **dark page**, not a
@@ -299,21 +369,21 @@ reads only the evidence JSON.
 
 The quote snapshot ages out in 30 seconds, the history snapshot in 90.
 
-`services/scalper-xm-btc-history.service` supervises the HISTORY publisher and is
-the only one with a unit. It is **not** a reboot fix: the publisher talks to an
-already-running Wine terminal on `DISPLAY=:88`, and neither the display nor the
-terminal has a unit here, so after a reboot it fails (bounded to a few retries,
-so it lands in `failed` rather than looping). The quote publisher stays manual.
-Restarting a publisher clears its observations; after a publisher stops, the
-reader reports the snapshot stale. The quote page adds no authentication, so
-secure dashboard access separately.
+The reboot chain above is the only set of units for the feed. Restarting a
+publisher clears its observations; after a publisher stops, the reader reports
+the snapshot stale. The dashboards' pages add no authentication beyond what the
+dashboards already have, so secure dashboard access separately.
 
 ## Open items
 
 * Verify on `scalping` that the terminal's server name matches the stated claim
   and that the account is the intended one (investor password preferred).
+* Install and enable the four-unit reboot chain from the section above; until
+  then a reboot still darkens the BTC boards (the journals and the stale
+  snapshot are the signals).
 * Refresh `docs/xm_clock_evidence_2026-12-06.json` after each DST switch; the
-  builder refuses stale evidence rather than reusing an offset.
+  builder refuses stale evidence rather than reusing an offset. Autosync
+  Telegrams you in 7/3/1-day bands and once on expiry.
 * Measure the actual XM BTCUSD spread (the `$120` ATR floor uses a reference
   constant) and record swaps per `plans/btc.json` → `btc-recon`.
 * The publishers are not services; decide whether that changes before treating

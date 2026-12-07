@@ -665,6 +665,12 @@ python3 tools/xm_clock_deadline_telegram.py --test       # send one test to your
 
 `TELEGRAM_XM_CLOCK_ALERTS=0` silences it. It reads only the evidence JSON.
 
+If the box REBOOTS, the feed chain comes back only if the four units in
+`docs/xm_quote_feed.md` ("The reboot chain") are installed and enabled:
+display :88 → Wine terminal → both publishers. Without them the boards go dark
+with a stale-snapshot reason, not silent bad data. x11vnc is deliberately not a
+unit; after a reboot nobody can SEE the terminal until VNC is started by hand.
+
 At the time of writing the deadline is **2026-12-18 21:59Z** (last observation
 2026-12-04 + 14 days); the March switch becomes the binding limit once a fresh
 file is recorded.
