@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 NY = ZoneInfo("America/New_York")
-# ASSUMPTION: MT5 export times are UTC. If the broker clock differs, change this.
+# ASSUMPTION: source/export times are UTC. If the feed clock differs, change this.
 SOURCE_TZ = timezone.utc
 
 BIN = 0.50          # USD per price bin
