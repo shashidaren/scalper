@@ -62,6 +62,10 @@ SCRIPTS = [
     ("heartbeat", ["tests/test_heartbeat.py"], []),
     ("ledger export", ["tests/test_ledger_export.py"], []),
     ("learning report", ["tests/test_learning_report.py"], []),
+    # The position-count check used to be gated on engine health "ok", so it was
+    # silent exactly when the heartbeat was a stale snapshot.
+    ("learning report position gate",
+     ["tests/test_learning_report_position_gate.py"], []),
     ("scalp view", ["tests/test_scalp_view.py"], []),
     ("btc view", ["tests/test_btc_view.py"], []),
     ("XM quote snapshot", ["tests/test_xm_quotes.py"], []),
