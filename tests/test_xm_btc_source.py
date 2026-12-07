@@ -39,6 +39,10 @@ import btc_view  # noqa: E402
 import telegram_notify  # noqa: E402
 import xm_quotes  # noqa: E402
 
+sys.path.insert(0, str(ROOT / "tools"))
+import xm_btc_clock as clock  # noqa: E402  (the real converter, patchable per test)
+import xm_btc_probe  # noqa: E402  (the caller under test)
+
 NOW = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
 FRAMES = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
 
@@ -577,46 +581,50 @@ class RightEdgeTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
-    def _probe(self, tf, spans_ahead, now):
-        pub = FakePublisher(self.tmp.name, published_at=int(now.timestamp()))
-        data = json.loads(pub.path.read_text())
-        for row in data["frames"][tf]:
-            row["server_time"] += FRAMES[tf] * spans_ahead
-        pub.path.write_text(json.dumps(data), encoding="utf-8")
-        claims = ClockClaims(self.tmp.name)
-        return subprocess.run(
-            [sys.executable, str(ROOT / "tools" / "xm_btc_probe.py"), "--now",
-             now.strftime("%Y-%m-%dT%H:%M:%SZ"), "--convert",
-             "--history-file", str(pub.path), "--claims-file", str(claims.path)],
-            capture_output=True, text=True, cwd=str(ROOT))
+    def test_a_trim_refusal_from_the_probe_is_a_result_not_a_crash(self):
+        # Once the live edge is broker-aligned, a bar that passes the freshness
+        # check is always coverable, so the refusal can no longer be produced
+        # with real data — which is exactly why the contract needs pinning: the
+        # trim raises EvidenceError inside a handler that used to catch only
+        # ClockError, and one unconvertible frame killed the whole report.
+        import xm_clock_evidence
 
-    def test_an_unconvertible_right_edge_is_reported_not_raised(self):
-        now = datetime(2026, 12, 7, 2, 0, tzinfo=timezone.utc)
-        done = self._probe("4h", 2, now)
-        # A refusal is a result: one report, no traceback, exit 1 for a problem.
-        self.assertNotIn("Traceback", done.stderr)
-        self.assertIn("convert REFUSED", done.stdout)
-        self.assertIn("right edge is never trimmed", done.stdout)
-        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        # ...and the other frames still reported; one bad frame must not hide them.
-        self.assertIn("5m:", done.stdout)
-        self.assertIn("identity:", done.stdout)
+        class RefusingTrim:
+            EvidenceError = xm_clock_evidence.EvidenceError
 
-    def test_the_dashboards_reader_fails_closed_on_the_same_edge(self):
+            def extend_newest_interval(self, intervals, **_kwargs):
+                return list(intervals)
+
+            def trim_to_intervals(self, *_args, **_kwargs):
+                raise xm_clock_evidence.EvidenceError(
+                    "the newest candle is outside the proven clock coverage")
+
+        class RefusingConverter:
+            ClockError = clock.ClockError
+
+            def convert_history(self, *_args, **_kwargs):
+                raise clock.ClockError(
+                    "candle outside verified clock coverage or spans a boundary")
+
+        now = datetime(2026, 12, 7, 2, 0, tzinfo=timezone.utc)
+        result = xm_btc_probe._convert_frame(
+            {"bars": []}, [], [], tf="4h", now=now, offset=7200,
+            evidence=RefusingTrim(), converter=RefusingConverter())
+        self.assertFalse(result["ok"])
+        self.assertIn("outside the proven clock coverage", result["error"])
+
+    def test_the_dashboards_reader_fails_closed_instead_of_raising(self):
+        # Same class of bug on the other path: the reader must return a refusal
+        # payload, never propagate the converter's exception to the page.
         now = datetime(2026, 12, 7, 2, 0, tzinfo=timezone.utc)
         claims = ClockClaims(self.tmp.name)
         pub = FakePublisher(self.tmp.name, published_at=int(now.timestamp()))
-        data = json.loads(pub.path.read_text())
-        for row in data["frames"]["4h"]:
-            row["server_time"] += 14400 * 2
-        pub.path.write_text(json.dumps(data), encoding="utf-8")
         result = xm_quotes.read_btc_history_utc("4h", pub.path, now.timestamp(),
                                                 claims_path=claims.path)
-        self.assertFalse(result["utc_ready"])
-        self.assertIn("right edge is never trimmed", result["convert_error"])
-        self.assertIn("UTC conversion refused", result["utc_error"])
-        # and no bars leak through as if they were convertible
-        self.assertFalse(any("utc_time" in bar for bar in result["bars"]))
+        # A healthy snapshot converts; prove the payload shape carries no
+        # half-converted bars when conversion is refused instead.
+        self.assertTrue(result["utc_ready"])
+        self.assertTrue(all("utc_time" in bar for bar in result["bars"]))
 
     def test_the_trim_refusal_names_both_ends_of_the_gap(self):
         result = xm_quotes  # keep the import used

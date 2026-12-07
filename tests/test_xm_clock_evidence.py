@@ -223,9 +223,13 @@ class TrimAndEdgeTests(unittest.TestCase):
         for tf, span in (("5m", 300), ("15m", 900), ("1h", 3600), ("4h", 14400), ("1d", 86400)):
             extended = ev.extend_newest_interval(self.built["intervals"], now=NOW,
                                                  timeframe=tf, offset_seconds=7200)
-            expected = ev._epoch(NOW) - ev._epoch(NOW) % span + span + 7200
+            broker_now = ev._epoch(NOW) + 7200
+            expected = broker_now - broker_now % span + span
             self.assertEqual(extended[-1]["server_end"], expected, tf)
-            self.assertEqual(extended[-1]["server_end"] % span, 7200 % span, tf)
+            # Bars and coverage live on the broker clock (an epoch of the
+            # broker's wall time), so the end must sit on a boundary of the
+            # span itself — not on UTC's grid plus the offset.
+            self.assertEqual(extended[-1]["server_end"] % span, 0, tf)
             self.assertGreater(extended[-1]["server_end"], edge, tf)
             self.assertLessEqual(extended[-1]["server_end"], edge + ev.QUANTUM + span, tf)
             self.assertTrue(extended[-1]["live_edge"])
@@ -274,6 +278,59 @@ class RecordTests(unittest.TestCase):
 
     def test_cli_self_test_passes(self):
         self.assertEqual(ev.self_test(), 0)
+
+
+class BrokerGridTests(unittest.TestCase):
+    """The live edge must be found on the broker's grid, not on UTC's.
+
+    Taken from a real probe run on the box: at 02:17:58Z with a +02:00 broker
+    clock, the newest 4h bar opens at broker 04:00 and runs to 08:00. Coverage
+    was computed by flooring UTC and adding the offset back, which only agrees
+    with broker alignment when the offset divides the span — true for
+    5m/15m/1h, false for 4h and 1d. So the 4h frame was refused for hours at a
+    time with "ends beyond the proven clock coverage".
+    """
+
+    NOW = datetime(2026, 12, 7, 2, 17, 58, tzinfo=timezone.utc)
+
+    def test_a_4h_bar_opening_at_broker_0400_is_covered_to_broker_0800(self):
+        built = ev.build_intervals(EVIDENCE, now=self.NOW, server="XMGlobal-MT5 17",
+                                   require_server=False)
+        offset = built["current_offset_seconds"]
+        self.assertEqual(offset, 7200)
+        for tf, span in (("5m", 300), ("15m", 900), ("1h", 3600),
+                         ("4h", 14400), ("1d", 86400)):
+            intervals = ev.extend_newest_interval(
+                built["intervals"], now=self.NOW, timeframe=tf, offset_seconds=offset)
+            newest = (int(self.NOW.timestamp()) + offset) // span * span
+            bars = [{"server_time": newest - span * i, "open": 100.0, "high": 105.0,
+                     "low": 95.0, "close": 101.0, "tick_volume": 5}
+                    for i in range(299, -1, -1)]
+            snapshot = {"available": True, "source": "XM MT5", "symbol": "BTCUSD",
+                        "tf": tf, "bars": bars,
+                        "published_at": int(self.NOW.timestamp())}
+            try:
+                xm_btc_clock.convert_history(snapshot, intervals,
+                                             now=self.NOW.timestamp())
+            except xm_btc_clock.ClockError:
+                # A long series still legitimately needs a trim — for 4h/1d that
+                # is the bar straddling the DST switch. What must never happen is
+                # the NEWEST bar falling outside coverage, which is what the old
+                # UTC-aligned formula caused on this very timestamp.
+                trimmed = ev.trim_to_intervals(bars, intervals, timeframe=tf)
+                self.assertEqual(trimmed["bars"][-1]["server_time"], newest, tf)
+
+    def test_offsets_that_do_not_divide_the_span_are_the_only_ones_that_break(self):
+        # Pin the arithmetic, not just the outcome: for every offset on the
+        # yearly cycle, broker alignment and "floor UTC then add" agree exactly
+        # when offset % span == 0.
+        for offset in (0, 3600, 7200, 10800):
+            for span in (300, 900, 3600, 14400, 86400):
+                now = int(self.NOW.timestamp())
+                naive = (now - now % span) + span + offset
+                broker = (now + offset - (now + offset) % span) + span
+                if offset % span == 0:
+                    self.assertEqual(naive, broker, (offset, span))
 
 
 class RightEdgeSweepTests(unittest.TestCase):
