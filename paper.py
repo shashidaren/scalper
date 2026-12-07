@@ -185,7 +185,6 @@ class PaperAccount:
                 "wins": self.wins,
                 "losses": self.losses,
                 "time_exits": self.time_exits,
-            "weekend_exits": self.weekend_exits,
                 "weekend_exits": self.weekend_exits,
                 "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             }, f, indent=2)

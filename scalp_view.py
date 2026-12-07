@@ -72,6 +72,24 @@ def _num(x):
     return v
 
 
+
+def _balance(live: dict, state: dict):
+    """The balance this book is actually running at, live vs published paper.
+
+    Order of preference: a connected live broker balance, then the published
+    paper balance, then the live number. Never 0.0 just because the live
+    snapshot file is absent — that file is machine-local and is missing in a
+    checkout and on any host whose engine is not looping.
+    """
+    live_balance = _num(live.get("balance"))
+    paper_balance = _num(state.get("balance"))
+    if live.get("connected") and live_balance:
+        return live_balance
+    if paper_balance is not None:
+        return paper_balance
+    return live_balance
+
+
 def _r2(x):
     """Round for display, without the `-0.0` that upsets a currency column."""
     v = round(float(x), 2)
@@ -610,8 +628,13 @@ def build(logs_dir, contract_size=100.0, digits=2, limit=DEFAULT_LIMIT,
         "events": len(events),
         "unpaired_exits": unpaired,
         "state_closed": state_closed,
-        "balance": _num(live.get("balance")) if live.get("balance") is not None
-                   else _num(state.get("balance")),
+        # `logger.get_live_status()` always returns a ``balance`` key — 0.0 when
+        # the machine-local live file is missing or unreadable. Preferring that
+        # 0.0 over the published paper book made this tab (and `/api/scalp`)
+        # show $0.00 while `paper_account.json` held the real balance. A live
+        # balance only wins when it is a real, non-zero number AND the live feed
+        # is actually connected.
+        "balance": _balance(live, state),
         "position": position,
         "pending_entry": pending if not raw_position else None,
         "trades": shown[:limit],
