@@ -69,9 +69,6 @@ def read_snapshot(path=None, now=None):
         location = _location(data)
         if location:
             result["location"] = location
-        if data.get("connected") is not True:
-            result["error"] = "XM terminal disconnected or wrong broker"
-            return result
         quotes = data.get("quotes")
         if not isinstance(quotes, dict):
             return result
@@ -130,6 +127,11 @@ def read_btc_history(tf, path=None, now=None):
         location = _location(data)
         if location:
             result["location"] = location
+        elif "location" not in data:
+            # New publishers ALWAYS emit the key (maybe empty strings). Its
+            # absence means the process writing this file predates the stamp, so
+            # say that instead of leaving a bare None to be misread.
+            result["stale_publisher_code"] = True
         if data.get("connected") is not True:
             result["error"] = "XM terminal disconnected or wrong broker"
             return result

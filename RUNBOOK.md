@@ -594,6 +594,8 @@ mt5env/bin/python tools/xm_btc_probe.py --now --convert --json /tmp/xm-probe.jso
 #      A 4h/1d series older than the proven clock window says
 #      "(N kept, M dropped before the proven clock window)" — the documented
 #      trim, not a failure.
+#      If it says "the publisher writing this file predates the identity stamp",
+#      the publisher process is older than the code — restart it.
 #      Exit 0 = every timeframe current; exit 1 = a stale/missing timeframe (read
 #      the PROBLEMS lines first — that is the normal message when a publisher is
 #      not running); exit 2 = the clock evidence or claims were refused.

@@ -90,6 +90,15 @@ def main():
     if not mt5.initialize(timeout=10000):
         print("MT5 initialization failed:", mt5.last_error(), flush=True)
         return 1
+    # Say which terminal this is once, so a publish that cannot be attributed is
+    # obvious in the log instead of showing up later as a bare None.
+    try:
+        initial = sample(mt5)
+        where = mt5_location.describe(initial.get("location") or {})
+        print(f"publishing BTCUSD candles as: {where} -> {args.out}", flush=True)
+        atomic_write(args.out, initial)
+    except Exception as exc:                                   # noqa: BLE001
+        print(f"WARN: could not stamp identity at startup: {exc}", flush=True)
     try:
         while True:
             atomic_write(args.out, sample(mt5))
