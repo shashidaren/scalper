@@ -22,8 +22,10 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import subprocess
 import threading
+import time
 from datetime import datetime, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -38,6 +40,7 @@ ROOT = STATIC.parent.parent
 CHANGELOG = ROOT / "CHANGELOG.md"
 WINDOW = 320          # bars sent to the browser
 EQUITY_MAX = 600      # downsampled equity points
+RELOAD_EVERY = 30     # seconds between CSV mtime checks (hot-load new bars)
 
 
 def build_info() -> dict:
@@ -77,9 +80,66 @@ class Desk:
         self.backtesting = False
         self.autorun = autorun
         self.info = build_info()
+        self.data = {"mtime": self._mtime(), "last_reload": None,
+                     "reloads": 0, "added": 0, "warning": None}
         self.build(balance, risk_pct)
         if autorun:
             self.control({"action": "backtest"})
+            threading.Thread(target=self._watch_csv, daemon=True).start()
+
+    # ---------------------------------------------------------- hot-load
+
+    def _mtime(self) -> float:
+        try:
+            return os.stat(self.csv_path).st_mtime
+        except OSError:
+            return 0.0
+
+    def reload_bars(self) -> dict:
+        """Append bars that a data refresh added to the CSV, in place, so the
+        running bot keeps trading on them — no restart, ledger untouched.
+        History must be unchanged (same bars up to our last one); otherwise
+        we refuse and say so, and a restart is needed."""
+        try:
+            fresh = engine.load_bars(self.csv_path)
+        except (OSError, ValueError) as e:
+            self.data["warning"] = f"could not read {self.csv_path}: {e}"
+            return {"added": 0, "warning": self.data["warning"]}
+        with self.lock:
+            cur = self.bars
+            n = len(cur)
+            same = (len(fresh) >= n and n > 0
+                    and fresh[0]["time"] == cur[0]["time"]
+                    and fresh[n - 1]["time"] == cur[n - 1]["time"]
+                    and fresh[n // 2]["time"] == cur[n // 2]["time"])
+            if not same:
+                self.data["warning"] = ("CSV history changed (not a pure append) — "
+                                        "restart the engine to load it")
+                return {"added": 0, "warning": self.data["warning"]}
+            add = fresh[n:]
+            if add:
+                cur.extend(add)                 # broker.bars is this same list
+                self.data.update(added=self.data["added"] + len(add),
+                                 reloads=self.data["reloads"] + 1,
+                                 last_reload=datetime.now(timezone.utc)
+                                 .isoformat(timespec="seconds"),
+                                 warning=None)
+                self.broker.log.append({"time": add[-1]["time"].isoformat(),
+                                        "text": f"DATA +{len(add)} new bar(s) "
+                                                f"to {add[-1]['time']:%m-%d %H:%M}"})
+            self.data["mtime"] = self._mtime()
+        if add and self.autorun and not self.backtesting:
+            self.control({"action": "backtest"})   # step through the new bars
+        return {"added": len(add), "warning": None}
+
+    def _watch_csv(self) -> None:
+        while True:
+            time.sleep(RELOAD_EVERY)
+            try:
+                if self._mtime() != self.data["mtime"]:
+                    self.reload_bars()
+            except Exception as e:          # never let the watcher die
+                self.data["warning"] = f"reload failed: {e}"
 
     def build(self, balance: float, risk_pct: float) -> None:
         self.broker = engine.Broker(self.bars, balance=balance,
@@ -180,6 +240,7 @@ class Desk:
                     "autorun": self.autorun,
                     "csv": self.csv_path},
             "build": self.info,
+            "data": self.data,
         }
 
     def guide(self) -> dict:
@@ -197,7 +258,8 @@ class Desk:
         return {"ok": True, "build": self.info, "bars": len(self.bars),
                 "idx": b.i, "trades": len(b.trades),
                 "backtesting": self.backtesting,
-                "last_bar": self.bars[-1]["time"].isoformat() if self.bars else None}
+                "last_bar": self.bars[-1]["time"].isoformat() if self.bars else None,
+                "data": self.data}
 
     def export_csv(self) -> str:
         buf = io.StringIO()

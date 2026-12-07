@@ -56,3 +56,46 @@ def test_autorun_replays_whole_dataset_without_clicks(tmp_path):
         assert h["idx"] == h["bars"] - 1
     finally:
         httpd.shutdown()
+
+
+def _csv(path, n, start_min=0):
+    from datetime import datetime, timedelta
+    t0 = datetime(2026, 8, 24, 9, 30)
+    rows = [] if path.exists() else ["time,open,high,low,close,tick_volume,spread"]
+    for i in range(start_min, start_min + n):
+        t = t0 + timedelta(minutes=5 * i)
+        rows.append(f"{t:%Y-%m-%d %H:%M:%S},4000,4001,3999,4000,100,30")
+    with open(path, "a") as f:
+        f.write("\n".join(rows) + "\n")
+
+
+def test_hot_load_appends_new_bars_and_keeps_trading(tmp_path):
+    import time
+    p = tmp_path / "bars.csv"
+    _csv(p, 60)
+    desk = server.Desk(str(p), 200.0, 1.0, autorun=False)
+    desk.control({"action": "backtest"})
+    for _ in range(50):
+        if not desk.backtesting:
+            break
+        time.sleep(0.05)
+    assert desk.broker.i == 59
+    desk.broker.balance = 123.0            # ledger must survive the reload
+    _csv(p, 10, start_min=60)              # data refresh appended 10 bars
+    r = desk.reload_bars()
+    assert r["added"] == 10 and len(desk.bars) == 70
+    assert desk.broker.bars is desk.bars and desk.broker.balance == 123.0
+    desk.broker.step(100)
+    assert desk.broker.i == 69
+    assert desk.data["reloads"] == 1 and desk.data["warning"] is None
+
+
+def test_hot_load_refuses_rewritten_history(tmp_path):
+    p = tmp_path / "bars.csv"
+    _csv(p, 20)
+    desk = server.Desk(str(p), 200.0, 1.0, autorun=False)
+    p.unlink()
+    _csv(p, 25, start_min=3)               # different first bar
+    r = desk.reload_bars()
+    assert r["added"] == 0 and "history changed" in r["warning"]
+    assert len(desk.bars) == 20

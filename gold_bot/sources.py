@@ -184,26 +184,133 @@ def write_csv(path: str | Path, bars: list[dict]) -> None:
         w.writerows(rows)
 
 
-def sync(source: str = "yahoo", out: str | Path | None = None,
-         symbol: str | None = None, interval: str | None = None) -> dict:
-    """Fetch from a source and rewrite the local CSV cache."""
+# ------------------------------------------------------------ merging
+
+MAX_LEVEL_DIFF = 0.003     # 0.3 %: more than this between feeds = a different instrument
+MAX_GAP_DAYS = 4           # no overlap and a hole longer than this: cannot verify continuity
+MIN_OVERLAP = 5            # bars needed for a level comparison
+
+
+def _read_rows(path: Path) -> list[dict]:
+    """Existing CSV rows as written (strings), sorted by time; skips junk."""
+    if not path.exists():
+        return []
+    rows = []
+    with open(path, newline="") as f:
+        for r in csv.DictReader(f):
+            try:
+                datetime.strptime(r["time"], "%Y-%m-%d %H:%M:%S")
+                float(r["close"])
+            except (KeyError, ValueError, TypeError):
+                continue
+            rows.append(r)
+    rows.sort(key=lambda r: r["time"])
+    return rows
+
+
+def merge_into(path: str | Path, new_bars: list[dict]) -> dict:
+    """Append bars newer than the file's last bar — never rewrite history.
+
+    Refuses (nothing written) when the new feed does not look like the same
+    instrument: on overlapping timestamps the median close differs by more
+    than 0.3 %, or there is no overlap and the hole is longer than 4 days or
+    the price jumps > 1 % across it. Partial (in-progress) bars are skipped.
+    The write is atomic (tmp + rename) so a reader never sees a half file.
+    """
+    path = Path(path)
+    old = _read_rows(path)
+    new = sorted((b for b in new_bars if b["time"].second == 0),
+                 key=lambda b: b["time"])
+    if not new:
+        return {"added": 0, "refused": "feed returned no complete bars"}
+    if not old:
+        write_csv(path, new)
+        return {"added": len(new), "refused": None, "overlap": 0,
+                "level_diff": None, "last": new[-1]["time"].isoformat()}
+
+    old_close = {r["time"]: float(r["close"]) for r in old}
+    diffs = []
+    for b in new:
+        k = b["time"].strftime("%Y-%m-%d %H:%M:%S")
+        if k in old_close and old_close[k] > 0:
+            diffs.append(abs(b["close"] - old_close[k]) / old_close[k])
+    last_t = datetime.strptime(old[-1]["time"], "%Y-%m-%d %H:%M:%S")
+    level = None
+    if len(diffs) >= MIN_OVERLAP:
+        diffs.sort()
+        level = diffs[len(diffs) // 2]
+        if level > MAX_LEVEL_DIFF:
+            return {"added": 0, "overlap": len(diffs), "level_diff": round(level, 5),
+                    "refused": f"feed differs from the existing data by "
+                               f"{level:.2%} on {len(diffs)} overlapping bars — "
+                               f"different instrument (futures vs spot?); "
+                               f"nothing merged"}
+    else:
+        after = [b for b in new if b["time"] > last_t]
+        if not after:
+            return {"added": 0, "overlap": len(diffs), "level_diff": None,
+                    "refused": None, "last": old[-1]["time"]}
+        gap_days = (after[0]["time"] - last_t).total_seconds() / 86400
+        jump = abs(after[0]["open"] - float(old[-1]["close"])) / float(old[-1]["close"])
+        if gap_days > MAX_GAP_DAYS or jump > 0.01:
+            return {"added": 0, "overlap": len(diffs), "level_diff": round(jump, 5),
+                    "refused": f"no overlap with the existing data: hole of "
+                               f"{gap_days:.1f} days and a {jump:.2%} price jump "
+                               f"across it — cannot verify it is the same "
+                               f"instrument; nothing merged"}
+
+    add = [b for b in new if b["time"] > last_t]
+    if not add:
+        return {"added": 0, "overlap": len(diffs), "level_diff": level,
+                "refused": None, "last": old[-1]["time"]}
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(path, newline="") as src, open(tmp, "w", newline="") as dst:
+        head = src.readline()
+        if not head.lower().startswith("time"):
+            head = ",".join(COLUMNS) + "\n"
+        dst.write(head)
+        w = csv.DictWriter(dst, fieldnames=COLUMNS)
+        for r in old:
+            w.writerow({c: r.get(c, "0") for c in COLUMNS})
+        for b in add:
+            w.writerow({"time": b["time"].strftime("%Y-%m-%d %H:%M:%S"),
+                        "open": f"{b['open']:g}", "high": f"{b['high']:g}",
+                        "low": f"{b['low']:g}", "close": f"{b['close']:g}",
+                        "tick_volume": f"{int(b['volume'])}", "spread": "0"})
+    tmp.replace(path)
+    return {"added": len(add), "overlap": len(diffs), "level_diff": level,
+            "refused": None, "last": add[-1]["time"].isoformat()}
+
+
+def _fetch(source: str, symbol: str | None, interval: str | None):
     source = source.lower()
     if source == "yahoo":
         symbol = symbol or "GC=F"
         interval = interval or "5m"
-        bars = fetch_yahoo(symbol, interval)
-    elif source == "stooq":
+        return source, symbol, interval, fetch_yahoo(symbol, interval)
+    if source == "stooq":
         symbol = symbol or "xauusd"
         interval = interval or "m5"
-        bars = fetch_stooq(symbol, interval)
-    else:
-        raise FeedError(f"unknown source '{source}' (choose yahoo or stooq)")
+        return source, symbol, interval, fetch_stooq(symbol, interval)
+    raise FeedError(f"unknown source '{source}' (choose yahoo or stooq)")
+
+
+def sync(source: str = "yahoo", out: str | Path | None = None,
+         symbol: str | None = None, interval: str | None = None,
+         merge: bool = False) -> dict:
+    """Fetch from a source and write the local CSV: rewrite it (default) or
+    ``merge`` new bars onto the end of an existing file."""
+    source, symbol, interval, bars = _fetch(source, symbol, interval)
     out = Path(out) if out else DATA / f"GOLD_{_tf_name(interval)}.csv"
-    write_csv(out, bars)
-    return {"source": source, "symbol": symbol, "interval": interval,
+    info = {"source": source, "symbol": symbol, "interval": interval,
             "bars": len(bars), "out": str(out),
             "first": bars[0]["time"].isoformat(),
             "last": bars[-1]["time"].isoformat()}
+    if merge:
+        info["merge"] = merge_into(out, bars)
+    else:
+        write_csv(out, bars)
+    return info
 
 
 def main() -> None:
@@ -217,14 +324,26 @@ def main() -> None:
     ap.add_argument("--interval", default=None,
                     help="Yahoo: 5m/15m/1h/1d  ·  Stooq: m5/m15/h1/d1")
     ap.add_argument("--out", default=None, help="CSV path to write")
+    ap.add_argument("--merge-into", default=None, metavar="CSV",
+                    help="append only NEW bars to this file (history kept, "
+                         "refuses a feed that looks like another instrument)")
     a = ap.parse_args()
     try:
-        info = sync(a.source, a.out, a.symbol, a.interval)
+        info = sync(a.source, a.merge_into or a.out, a.symbol, a.interval,
+                    merge=bool(a.merge_into))
     except FeedError as e:
         raise SystemExit(f"feed error: {e}")
     print(f"{info['source']} {info['symbol']} {info['interval']}: "
           f"{info['bars']} bars  {info['first']} -> {info['last']}")
-    print(f"written to {info['out']}")
+    m = info.get("merge")
+    if m is None:
+        print(f"written to {info['out']}")
+    elif m["refused"]:
+        raise SystemExit(f"REFUSED: {m['refused']}")
+    else:
+        print(f"merged {m['added']} new bar(s) into {info['out']}"
+              + (f" (overlap {m['overlap']} bars, level diff "
+                 f"{m['level_diff']:.3%})" if m.get("level_diff") is not None else ""))
 
 
 if __name__ == "__main__":

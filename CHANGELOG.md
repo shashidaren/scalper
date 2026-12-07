@@ -13,6 +13,53 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · PR #129 — Data refresh is hands-off too (and the bot hot-loads it)
+
+The last manual step is gone: autosync now pulls fresh bars every cycle
+and the **running bot appends them live** — no restart, the $200 ledger
+and the W/L record keep going. (The naive version — refresh then restart —
+would have reset the ledger every 15 minutes; that is why the engine now
+watches the CSV instead.)
+
+- `scripts/refresh_data.sh` (step 0 of autosync, `DATA_REFRESH=0` or
+  `GOLD_FEED=off` disables): fetches `GOLD_FEED` (yahoo default, or stooq)
+  and **merges** into `GOLD_BOT_CSV` (default `data/GOLD_M5.csv`).
+- `sources.merge_into()` / `python3 -m gold_bot.sources --merge-into CSV`:
+  appends only bars newer than the file's last bar, keeps existing rows
+  verbatim, skips in-progress bars, writes atomically (tmp + rename).
+  **Refuses** a feed that does not look like the same instrument: median
+  close differs > 0.3 % on ≥ 5 overlapping bars, or no overlap with a hole
+  > 4 days / a > 1 % jump across it. A wrong symbol (COMEX futures vs spot)
+  can therefore never splice a price step into your data — it is logged,
+  nothing is written, the bot keeps running on what it has.
+- Server: a watcher checks the CSV mtime every 30 s; `Desk.reload_bars()`
+  extends the bar list in place when the file is a pure append (first /
+  middle / last bar unchanged), logs `DATA +n new bar(s)` in the bot log,
+  and with autorun steps through the new bars immediately. A rewritten
+  history is refused with a warning in `/health` → `data.warning`
+  (restart to load it). `/health` and `/api/state` carry `data`
+  (reloads, added, last_reload, warning).
+- autosync: CSV changes no longer trigger an engine restart (only code
+  does); new bars are committed and pushed like any local change, so the
+  repo is the data journal.
+- `install_autosync.sh` bakes the feed knobs into the cron line
+  (`GOLD_FEED`, `GOLD_FEED_SYMBOL`, `GOLD_FEED_INTERVAL`, `GOLD_BOT_CSV`,
+  `DATA_REFRESH`, `ENSURE_ENGINE`).
+- Tests: 54 (+7) — merge create/append/no-op, instrument refusal, gap
+  refusal, verbatim rows, CLI, hot-load keeps the ledger, rewritten history
+  refused. Verified live: 12 appended bars picked up in < 30 s, balance
+  carried over.
+
+**One thing to check on the server after the first cycle:** `out/autosync.log`
+will either say `refresh: merged N new bar(s)` — done — or
+`refresh: FAILED … REFUSED: feed differs … by X%`. The second means the
+bundled CSV is not the same instrument as Yahoo `GC=F` (COMEX futures trade
+a little above spot). Then choose: `GOLD_FEED_SYMBOL=XAUUSD=X` (spot, but
+Yahoo gives **no volume** for it, which starves the volume-based setups), or
+start a clean futures file: `GOLD_BOT_CSV=data/GOLD_M5_GC.csv` + re-run
+`install_autosync.sh` + `restart_engine.sh` (the bot then has 5 days of
+history from the first fetch and grows from there).
+
 ## 2026-12-08 · PR #128 — Trade guide tab: where to buy / sell, for manual trading
 
 New page **`/guide`** (link "📐 Trade guide ↗" in the bot's top bar, opens

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Autosync for the gold bot server — one cycle, safe to run every 15 min:
 #
+#   0. refresh data: append fresh bars to the CSV (scripts/refresh_data.sh;
+#      DATA_REFRESH=0 or GOLD_FEED=off disables). The running bot hot-loads
+#      new bars by itself — no restart, the ledger keeps going.
 #   1. commit local work first (so a merge can never be blocked by it)
 #   2. fetch origin/<current branch>
 #   3. merge incoming commits ("pull" side)
@@ -9,9 +12,9 @@
 #          is reset to origin, and the log says so loudly. The server keeps
 #          following GitHub; nothing is lost.
 #   4. push if ahead ("push" side)
-#   5. restart the engine if the merge pulled bot-relevant files
-#      (gold_bot/, data/*.csv, scripts/restart_engine.sh) — RESTART_ON_SYNC=0
-#      disables
+#   5. restart the engine if the merge pulled CODE (gold_bot/*.py, static/,
+#      scripts/restart_engine.sh) — RESTART_ON_SYNC=0 disables. CSV changes
+#      do NOT restart: the bot appends them live.
 #   6. make sure the engine is up at all (probe /health; start it if not) —
 #      ENSURE_ENGINE=0 disables
 #
@@ -32,7 +35,7 @@ if [ -z "$BRANCH" ]; then
 fi
 LOCK="${TMPDIR:-/tmp}/scalper-autosync-$(printf '%s' "$REPO" | cksum | cut -d' ' -f1).lock"
 PORT="${GOLD_BOT_PORT:-8080}"
-BOT_FILES='^(gold_bot/|data/.*\.csv|scripts/restart_engine\.sh)'
+BOT_FILES='^(gold_bot/|scripts/restart_engine\.sh)'
 
 # --- one cycle at a time ------------------------------------------------
 exec 9>"$LOCK"
@@ -42,6 +45,11 @@ flock -n 9 || { log "another sync holds the lock — skipping"; exit 0; }
 if [ -f .git/MERGE_HEAD ]; then
   log "stale merge state found — aborting it"
   git merge --abort >/dev/null 2>&1 || true
+fi
+
+# --- 0. fresh bars ---------------------------------------------------------
+if [ "${DATA_REFRESH:-1}" != "0" ]; then
+  bash "$REPO/scripts/refresh_data.sh" || log "data refresh failed — bot keeps running on existing bars"
 fi
 
 # --- 1. commit local work FIRST -----------------------------------------
