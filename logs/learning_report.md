@@ -1,7 +1,7 @@
 # Automated paper-trading review
 
 **Report date (UTC):** 2026-12-07  
-**Published heartbeat snapshot:** 2026-12-07T13:00:17Z
+**Published heartbeat snapshot:** 2026-12-07T14:00:11Z
 
 > **Report-only.** This review reads published paper state; it does not
 > tune or select parameters, place orders, change a trading mode, or
@@ -20,8 +20,8 @@
 ### Gold (GOLD)
 
 - **Plan:** NO-GO; next phase `breakout-b-protocol` — Repair and freeze the BREAKOUT-B research protocol (blocked).
-- **Engine health:** stale (heartbeat as of 2026-12-07T13:00:17Z; age 1287.8 min; last status said connected=True; reported open positions 0).
-- **Paper state:** balance $340.01; 162 closed; position flat; updated 2026-12-04 19:09:46 UTC (66.59 h ago).
+- **Engine health:** stale (heartbeat as of 2026-12-07T14:00:11Z; age 1347.7 min; last status said connected=True; reported open positions 0).
+- **Paper state:** balance $340.01; 162 closed; position flat; updated 2026-12-04 19:09:46 UTC (66.84 h ago).
 - **Current-book performance:** n=162; net $40.01; PF 1.04; wins/losses/flat 43/103/16; max drawdown $149.51.
 - **Last 20 exits:** n=20; net $49.82; PF 1.36; wins/losses/flat 6/13/1; max drawdown $62.93.
 - **Last 50 exits:** n=50; net $142.80; PF 1.43; wins/losses/flat 17/30/3; max drawdown $91.60.
@@ -31,8 +31,8 @@
 ### Bitcoin (BTCUSD)
 
 - **Plan:** NO-GO; next phase `btc-recon` — Broker recon: symbol spec, swap and the server offset (parallel).
-- **Engine health:** stale (heartbeat as of 2026-12-07T13:00:17Z; age 2031.8 min; last status said connected=True; reported open positions 1).
-- **Paper state:** balance $257.96; 344 closed; position flat; updated 2026-12-06 03:08:40 UTC (34.61 h ago).
+- **Engine health:** stale (heartbeat as of 2026-12-07T14:00:11Z; age 2091.7 min; last status said connected=True; reported open positions 1).
+- **Paper state:** balance $257.96; 344 closed; position flat; updated 2026-12-06 03:08:40 UTC (34.86 h ago).
 - **Current-book performance:** n=344; net -$42.04; PF 0.91; wins/losses/flat 75/219/50; max drawdown $79.22.
 - **Last 20 exits:** n=20; net -$27.40; PF 0.57; wins/losses/flat 4/13/3; max drawdown $35.24.
 - **Last 50 exits:** n=50; net -$19.54; PF 0.81; wins/losses/flat 11/31/8; max drawdown $35.24.
