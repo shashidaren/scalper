@@ -41,9 +41,9 @@
         "status": "ok"
       },
       "health": {
-        "as_of_utc": "2026-12-06T23:00:17Z",
+        "as_of_utc": "2026-12-07T00:00:16Z",
         "engine_connected": true,
-        "engine_status_age_min": 1191.8,
+        "engine_status_age_min": 1251.8,
         "error": null,
         "mode": "FORWARD_TEST",
         "open_positions": 1,
@@ -52,7 +52,7 @@
       },
       "label": "Bitcoin (BTCUSD)",
       "paper_account": {
-        "age_hours": 20.61,
+        "age_hours": 20.86,
         "balance": 257.96,
         "closed": 344,
         "losses": 269,
@@ -132,20 +132,18 @@
         }
       },
       "utc_day": {
-        "closed": 2,
-        "exit_reasons": {
-          "SL": 2
-        },
+        "closed": 0,
+        "exit_reasons": {},
         "flat": 0,
-        "gross_loss": 8.94,
+        "gross_loss": 0.0,
         "gross_profit": 0.0,
-        "losses": 2,
-        "max_drawdown": 8.94,
-        "mean_pnl": -4.47,
-        "net_pnl": -8.94,
-        "profit_factor": 0.0,
+        "losses": 0,
+        "max_drawdown": null,
+        "mean_pnl": null,
+        "net_pnl": 0.0,
+        "profit_factor": null,
         "profit_factor_unbounded": false,
-        "win_rate_pct": 0.0,
+        "win_rate_pct": null,
         "wins": 0
       }
     },
@@ -165,9 +163,9 @@
         "status": "ok"
       },
       "health": {
-        "as_of_utc": "2026-12-06T23:00:17Z",
+        "as_of_utc": "2026-12-07T00:00:16Z",
         "engine_connected": true,
-        "engine_status_age_min": 447.8,
+        "engine_status_age_min": 507.8,
         "error": null,
         "mode": "FORWARD_TEST",
         "open_positions": 0,
@@ -176,7 +174,7 @@
       },
       "label": "Gold (GOLD)",
       "paper_account": {
-        "age_hours": 52.59,
+        "age_hours": 52.84,
         "balance": 340.01,
         "closed": 162,
         "losses": 119,
@@ -274,8 +272,8 @@
       }
     }
   },
-  "heartbeat_as_of_utc": "2026-12-06T23:00:17Z",
-  "report_date_utc": "2026-12-06",
+  "heartbeat_as_of_utc": "2026-12-07T00:00:16Z",
+  "report_date_utc": "2026-12-07",
   "schema": 1,
   "sources": {
     "heartbeat": "logs/heartbeat.json",
