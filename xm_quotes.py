@@ -121,8 +121,20 @@ def read_btc_history(tf, path=None, now=None):
                 or data.get("source") != "XM MT5" or data.get("symbol") != "BTCUSD"):
             return result
         stamp = _number(data.get("published_at"))
-        if stamp is None or not -2 <= now - stamp <= BTC_HISTORY_MAX_AGE:
-            result["error"] = "XM candle publisher stale or host clock inconsistent"
+        # A stale publisher and a disagreeing host clock are different faults
+        # with different fixes; the old single message named both and so told the
+        # operator nothing. Say which one it is, and in seconds.
+        if stamp is None:
+            result["error"] = "XM candle snapshot has no readable published_at"
+            return result
+        age = now - stamp
+        if age > BTC_HISTORY_MAX_AGE:
+            result["error"] = (f"XM candle publisher stale — last snapshot {age:.0f}s old "
+                               f"(limit {BTC_HISTORY_MAX_AGE:.0f}s); it is not running")
+            return result
+        if age < -2:
+            result["error"] = (f"host clock is {-age:.0f}s BEHIND the publisher's clock — "
+                               "the two hosts disagree, so freshness cannot be judged")
             return result
         location = _location(data)
         if location:
