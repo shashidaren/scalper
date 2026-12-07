@@ -11,7 +11,7 @@ import math
 import time
 from datetime import datetime, timezone
 
-BAR_SECONDS = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
+BAR_SECONDS = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
 
 
 class ClockError(ValueError):
@@ -74,7 +74,7 @@ def convert_history(snapshot, intervals, *, now=None):
     """
     if not isinstance(snapshot, dict) or snapshot.get("available") is not True:
         raise ClockError("XM history snapshot unavailable")
-    if snapshot.get("source") != "XM MT5" or snapshot.get("symbol") != "BTCUSD":
+    if snapshot.get("source") != "XM MT5" or snapshot.get("symbol") not in ("BTCUSD", "GOLD"):
         raise ClockError("wrong history source or symbol")
     published = snapshot.get("published_at")
     if isinstance(published, bool):
@@ -133,6 +133,6 @@ def convert_history(snapshot, intervals, *, now=None):
             raise ClockError("UTC timestamp out of range") from None
         converted.append({"time": label, "utc_epoch": utc, "server_time": stamp,
                           **prices, "tick_volume": volume})
-    return {"source": "XM MT5", "symbol": "BTCUSD", "tf": tf,
+    return {"source": "XM MT5", "symbol": snapshot["symbol"], "tf": tf,
             "time_basis": "UTC from supplied broker-clock intervals; verify provenance",
             "volume_basis": "XM broker tick count, not exchange volume", "bars": converted}

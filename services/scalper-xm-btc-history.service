@@ -1,5 +1,5 @@
 [Unit]
-Description=XM MT5 BTCUSD candle publisher (Wine, read-only)
+Description=XM MT5 BTCUSD/GOLD candle publisher (Wine, read-only)
 Documentation=file:/root/scalper/docs/xm_quote_feed.md
 # This publisher needs an already-running Wine terminal on $DISPLAY. The repo
 # ships the rest of the chain: services/scalper-xm-xvfb.service (display :88)
@@ -34,7 +34,7 @@ WorkingDirectory=/var/lib/scalper-mt5
 # connected:false snapshot. Bounded to 180 s; [t]erminal64[.]exe avoids the
 # pattern matching this shell itself.
 ExecStartPre=/bin/sh -c 'i=0; while [ $i -lt 90 ]; do pgrep -f "[t]erminal64[.]exe" >/dev/null && exit 0; i=$((i+1)); sleep 2; done; echo "terminal64.exe did not appear within 180s" >&2; exit 1'
-ExecStart=/usr/sbin/runuser -u scalper-mt5 -- /usr/bin/wine /var/lib/scalper-mt5/wineprefix/drive_c/users/scalper-mt5/AppData/Local/Programs/Python/Python312/python.exe -u Z:/var/lib/scalper-mt5/mt5_xm_btc_history.py --out Z:/var/lib/scalper-mt5/xm-btc-history.json
+ExecStart=/usr/sbin/runuser -u scalper-mt5 -- /usr/bin/wine /var/lib/scalper-mt5/wineprefix/drive_c/users/scalper-mt5/AppData/Local/Programs/Python/Python312/python.exe -u Z:/var/lib/scalper-mt5/mt5_xm_btc_history.py --out Z:/var/lib/scalper-mt5/xm-btc-history.json --gold-out Z:/var/lib/scalper-mt5/xm-gold-history.json
 # It writes a snapshot every ~30 s, so a crash should come back on its own —
 # but only a few times. With no terminal at boot, `Restart=always` retries
 # forever: the publisher writes a connected:false snapshot on each attempt and

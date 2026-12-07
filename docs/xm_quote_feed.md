@@ -35,11 +35,12 @@ or run broad Docker cleanup.
 |---|---|---|
 | `tools/mt5_xm_quotes.py` | Windows Python in the MT5 prefix; writes GOLD/BTCUSD bid/ask to a private JSON snapshot. Reads terminal status, company and ticks only. | Unit template (`scalper-xm-quotes.service`) — replaces the manual process |
 | `xm_quotes.read_snapshot()` + `/xm`, `/api/xm/quotes` | Fail-closed bid/ask reader (30 s). Never a public fallback. | Deployed |
-| `tools/mt5_xm_btc_history.py` | Separate publisher for BTCUSD M5/M15/H1/H4/D1 (300 bars each), raw broker-clock timestamps. | Unit template (`scalper-xm-btc-history.service`) — installed and enabled on `scalping` 2026-12-07 |
+| `tools/mt5_xm_btc_history.py` | Separate publisher for BTCUSD M5/M15/H1/H4/D1 and GOLD M1/M5/M15/H1/D1 (300 bars each), raw broker-clock timestamps. | Unit template (`scalper-xm-btc-history.service`) — installed and enabled on `scalping` 2026-12-07; GOLD output lands in `xm-gold-history.json` after re-install + restart |
 | `xm_quotes.read_btc_history()` + `/xm/btc`, `/api/xm/btc/candles` | Labelled broker-clock preview. Deliberately **not** UTC. | Deployed (`utc=1` adds the conversion below) |
 | `docs/xm_clock_evidence_2026-12-06.json` + `tools/xm_clock_evidence.py` | Recorded offset runs from published quote logs, and the only place intervals come from. | In repo |
 | `xm_quotes.read_btc_history_utc()` | Adds the recorded-offset UTC conversion and a UTC freshness verdict. | Deployed |
 | `btc_view.build_xm()` + `btc_consensus` XM mode | `/btc` and `/btc/consensus` on the broker's own BTCUSD candles. | Behind `BTC_CLOCK_SOURCE=xm`, default off |
+| `xm_quotes.read_gold_history_utc()` + `gold_view` XM mode | `/gold` and `/gold/consensus` on the broker's own GOLD CFD candles (UTC from the same terminal-wide clock evidence). | Behind `GOLD_CLOCK_SOURCE=xm`, default off |
 | `tools/xm_btc_probe.py` | Host check: candle freshness per timeframe, clock intervals, optional conversion; writes the one-time claims file. | Ready for `scalping` |
 
 The MT5 API itself and the terminal can still be order-capable; limited calls in
@@ -159,6 +160,68 @@ What changes in `xm` mode, in words that must stay on the page:
   floor still comes from `btc_view.REF_CFD_SPREAD_USD`, which is an estimate,
   not a measured XM BTCUSD spread.
 
+## Turning on native XM GOLD — the same switch, one symbol over
+
+Default is **off** and unchanged: `/gold` and `/gold/consensus` read the
+read-only MT5 bridge (or `Unavailable`), and nothing reads the broker's GOLD
+snapshot.
+
+`GOLD_CLOCK_SOURCE=xm` switches both Gold surfaces to the broker's own GOLD
+CFD candles, converted to UTC from the **same recorded clock evidence and the
+same claims file** the BTCUSD feed uses — the clock belongs to the terminal,
+not to one symbol:
+
+* `/gold` and `/api/gold`,
+* `/gold/consensus` and `/api/gold/consensus` (the page and the 3-beep alerts).
+
+There is **no fallback in either direction**, and there is no mixing with the
+old RPyC bridge: in `xm` mode a missing, stale, disconnected, off-grid or
+uncovered snapshot produces an explicit reason and no vote, and the bridge is
+never opened; in the default mode the broker snapshot is never read. The mode
+is chosen once per request from the environment, so there is no per-request
+mixing and no silent downgrade.
+
+What changes in `xm` mode, in words that stay on the page:
+
+* the instrument is **XM Global's GOLD CFD** — an over-the-counter contract
+  priced by the broker's own book, not spot gold and not COMEX GC=F;
+* volume is the **broker's tick count**, never exchange volume;
+* timestamps are UTC from the recorded offset; H4 keeps the broker's day
+  boundary; 1m/5m/15m/1h/D1 are native, 2m/3m/4m are aggregated from native
+  1m in UTC buckets;
+* the dashboard probes GOLD with `tools/xm_btc_probe.py --gold`, which mirrors
+  every BTCUSD check (freshness after the offset is removed, identity claim
+  vs the terminal stamp, and `--convert` for the edges). GOLD has no D-frames
+  beyond 1d and no 4h native frame, exactly like the page's resample design.
+
+### Gold host checks on `scalping` (read-only, in addition to the BTCUSD ones)
+
+```bash
+cd /root/scalper
+# 1. after re-installing tools/mt5_xm_btc_history.py and restarting
+#    scalper-xm-btc-history.service (see below), the publisher also writes:
+cat /var/lib/scalper-mt5/xm-gold-history.json | head -c 400
+
+# 2. the GOLD probe: same verdicts as BTCUSD, on the gold snapshot.
+mt5env/bin/python tools/xm_btc_probe.py --gold --now --convert \
+  --json /tmp/xm-gold-probe.json
+
+# 3. the claims file (xm-btc-clock.json) is shared — --write-clock only needs
+#    to be run once per terminal, not once per symbol. If it exists already,
+#    step 3 is done; no second claims file is written.
+
+# 4. only after 2 is clean: set GOLD_CLOCK_SOURCE=xm in /etc/scalper/xm-clock.env
+#    (next to BTC_CLOCK_SOURCE=xm) and restart ONLY the two dashboards
+#    (deploy.sh does this on the next timer tick, or by hand:
+#     systemctl restart scalper-dashboard scalper-btc-dashboard)
+```
+
+The GOLD snapshot is written by the **same** publisher process as BTCUSD; there
+is no second unit and no second terminal. Re-installing means copying the two
+files into `/var/lib/scalper-mt5/` and restarting the unit — the installer block
+below is unchanged apart from the added `--gold-out` flag, which is already in
+the unit template.
+
 ### Dashboard switches file (no service unit is edited)
 
 The dashboard units do not read `/root/scalper/.env`, and adding
@@ -176,10 +239,10 @@ install -o root -g root -m 0600 \
 #   BTC_CLOCK_SOURCE=xm
 ```
 
-Only these keys are read: `BTC_CLOCK_SOURCE`, `XM_CLOCK_COMPANY`,
-`XM_QUOTES_FILE`, `XM_BTC_HISTORY_FILE`, `XM_BTC_CLOCK_FILE`. A real environment
-variable always wins. An account number or login must never appear in that file
-or on a dashboard.
+Only these keys are read: `BTC_CLOCK_SOURCE`, `GOLD_CLOCK_SOURCE`,
+`XM_CLOCK_COMPANY`, `XM_QUOTES_FILE`, `XM_BTC_HISTORY_FILE`, `XM_GOLD_HISTORY_FILE`,
+`XM_BTC_CLOCK_FILE`. A real environment variable always wins. An account number
+or login must never appear in that file or on a dashboard.
 
 ### One-time claims: which server is this terminal?
 
@@ -264,7 +327,7 @@ copying only the publisher gives `ModuleNotFoundError: mt5_location` on start.
 A restarted publisher prints `publishing BTCUSD candles as: <server> (<path>)`,
 which is the terminal's own identity, before its first snapshot.
 
-BTCUSD history (a **separate** process; do not run two copies):
+BTCUSD + GOLD history (a **separate** process; do not run two copies):
 
 ```bash
 (
@@ -281,9 +344,14 @@ BTCUSD history (a **separate** process; do not run two copies):
   runuser -u scalper-mt5 -- env HOME="$home" DISPLAY=:88 \
     XAUTHORITY="$home/Xauthority" WINEPREFIX="$home/wineprefix" WINEDEBUG=-all \
     wine "${py[0]}" -u 'Z:/var/lib/scalper-mt5/mt5_xm_btc_history.py' \
-    --out 'Z:/var/lib/scalper-mt5/xm-btc-history.json'
+    --out 'Z:/var/lib/scalper-mt5/xm-btc-history.json' \
+    --gold-out 'Z:/var/lib/scalper-mt5/xm-gold-history.json'
 )
 ```
+
+`--gold-out` defaults to `/var/lib/scalper-mt5/xm-gold-history.json` when
+omitted, so the unit needs no change when the publisher is re-installed as-is;
+the flag is spelled out here so a hand-run is not mistaken for a BTC-only run.
 
 ### The reboot chain (install once)
 
@@ -295,7 +363,7 @@ is installed by deploy. The observed manual processes map one-to-one:
 | `scalper-xm-xvfb.service` | `Xvfb :88 ...` | — |
 | `scalper-xm-terminal.service` | `wine ...terminal64.exe` | Xvfb (real readiness: waits for `/tmp/.X11-unix/X88`) |
 | `scalper-xm-quotes.service` | `mt5_xm_quotes.py --out .../xm-quotes.json` | Terminal (real readiness: waits for `terminal64.exe`, max 180 s) |
-| `scalper-xm-btc-history.service` | `mt5_xm_btc_history.py --out .../xm-btc-history.json` | Terminal (same wait) |
+| `scalper-xm-btc-history.service` | `mt5_xm_btc_history.py --out .../xm-btc-history.json --gold-out .../xm-gold-history.json` | Terminal (same wait) |
 
 The chain is `xvfb → terminal → publishers`. The publisher readiness checks
 (`pgrep terminal64.exe`) prove a process exists, not that it is logged in or

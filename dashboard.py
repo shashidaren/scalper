@@ -469,25 +469,87 @@ class _ReadOnlyMT5GoldFeed:
                     pass
 
 
+class _XMGoldFeed:
+    """gold_view fetcher over the XM MT5 GOLD CFD candles (UTC, evidence-converted).
+
+    Reads only the publisher's private snapshot (`xm-gold-history.json`) through
+    `xm_quotes.read_gold_history_utc` — no broker connection, no RPyC, no public
+    feed, and no fallback of any kind. A missing/stale snapshot or an unproven
+    or stale clock renders the page in its existing fail-closed state.
+    """
+
+    source_mode = gold_view.XM_SOURCE_MODE
+    symbol = "GOLD"
+
+    def __call__(self, tf: str) -> dict:
+        try:
+            snapshot = xm_quotes.read_gold_history_utc(
+                tf, None, datetime.now(timezone.utc).timestamp())
+        except Exception as exc:  # noqa: BLE001 — fail closed, never guess
+            return {"ok": False, "tf": tf,
+                    "error": f"XM GOLD candles unavailable: {exc}"}
+        if not snapshot.get("utc_ready"):
+            return {"ok": False, "tf": tf,
+                    "error": snapshot.get("utc_error") or snapshot.get("error")
+                    or "XM GOLD candles are not UTC-ready"}
+        bars = [{"time": bar["utc_time"],
+                 "open": bar["open"], "high": bar["high"],
+                 "low": bar["low"], "close": bar["close"],
+                 "volume": bar["tick_volume"]}
+                for bar in snapshot["bars"]]
+        return {"ok": True, "symbol": "GOLD",
+                "source": "XM MT5 · GOLD CFD",
+                "market": "XM MT5 GOLD CFD (UTC)",
+                "bars": bars,
+                "time_basis": snapshot.get("utc_time_basis")
+                or snapshot.get("time_basis"),
+                "server_offset_seconds": (snapshot.get("clock") or {}).get("current_offset_seconds"),
+                "meta": {"name": "Gold (XM CFD)", "symbol": "GOLD",
+                         "volume_basis": "broker tick count"}}
+
+    def close(self):
+        """Nothing to close: no sockets are opened by the XM path."""
+        return None
+
+
 _GOLD_MT5_CACHE = gold_view.BarCache()
+_GOLD_XM_CACHE = gold_view.BarCache()
 
 
 def gold_price_context(tf: str = gold_view.DEFAULT_TF,
                        refresh: bool = False) -> dict:
-    """Gold charts from read-only MT5 broker candles; never submits trades."""
-    feed = _ReadOnlyMT5GoldFeed()
-    try:
-        view = gold_view.build(
-            tf=tf,
-            refresh=bool(refresh),
-            data_dir=None,
-            live_fetch=False,
-            fetcher=feed,
-            cache=_GOLD_MT5_CACHE,
-            include_spot_proxy=False,
-        )
-    finally:
-        feed.close()
+    """Gold charts: XM CFD candles if GOLD_CLOCK_SOURCE=xm, else the read-only
+    MT5 bridge feed; never submits trades. No fallback between the two."""
+    if gold_view.clock_source() == gold_view.CLOCK_SOURCE_XM:
+        feed = _XMGoldFeed()
+        try:
+            view = gold_view.build(
+                tf=tf,
+                refresh=False,          # the snapshot is cache; don't refresh a file
+                data_dir=None,
+                live_fetch=False,
+                fetcher=feed,
+                cache=_GOLD_XM_CACHE,
+                include_spot_proxy=False,
+            )
+            view["clock_source"] = "xm"
+        finally:
+            feed.close()
+    else:
+        feed = _ReadOnlyMT5GoldFeed()
+        try:
+            view = gold_view.build(
+                tf=tf,
+                refresh=bool(refresh),
+                data_dir=None,
+                live_fetch=False,
+                fetcher=feed,
+                cache=_GOLD_MT5_CACHE,
+                include_spot_proxy=False,
+            )
+            view.setdefault("clock_source", "mt5")
+        finally:
+            feed.close()
     return {
         "tab": "gold",
         "gold": view,
@@ -514,6 +576,23 @@ def gold_consensus_context(refresh: bool = False) -> dict:
             symbol, "mt5",
             reason=(f"Gold Consensus is a Gold-only view; this instance's configured "
                     f"symbol is {symbol}. No candle history is read and no vote is taken."))
+    elif gold_view.clock_source() == gold_view.CLOCK_SOURCE_XM:
+        feed = _XMGoldFeed()
+        try:
+            view = gold_view.build(
+                tf=gold_consensus.PRIMARY_TF,
+                refresh=False,
+                data_dir=None,
+                live_fetch=False,
+                fetcher=feed,
+                cache=_GOLD_XM_CACHE,
+                include_spot_proxy=False,
+                include_bars=True,
+            )
+            view["clock_source"] = "xm"
+        finally:
+            feed.close()
+        consensus = gold_consensus.build(view)
     else:
         feed = _ReadOnlyMT5GoldFeed()
         try:

@@ -56,6 +56,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import os
 import threading
 import time
 import urllib.error
@@ -191,8 +192,107 @@ SOURCE_DESCRIPTIONS = {
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) ScalperGoldPriceRef/1.0"
 
 
+# `GOLD_CLOCK_SOURCE` — unset means the pre-existing RPyC/MT5 path, exactly as
+# today. `xm` asks for the broker's own GOLD candles, converted to UTC from the
+# recorded clock evidence (the same server-wide evidence the BTCUSD feed uses).
+# No fallback between the two; the XM mode fails closed with its own reason.
+CLOCK_SOURCE_ENV = "GOLD_CLOCK_SOURCE"
+CLOCK_SOURCE_XM = "xm"
+XM_SOURCE_MODE = "xm_mt5"
+
+
+def clock_source() -> str:
+    """`'mt5'` (default) or `'xm'` from the environment; anything else is mt5."""
+    raw = str(os.environ.get(CLOCK_SOURCE_ENV, "") or "").strip().lower()
+    return CLOCK_SOURCE_XM if raw == CLOCK_SOURCE_XM else "mt5"
+
+
+def _xm_company() -> str:
+    """The broker's name, if the operator set `XM_CLOCK_COMPANY`; never an account id."""
+    return str(os.environ.get("XM_CLOCK_COMPANY", "") or "").strip()
+
+
+def _is_mt5_family(source_mode: str) -> bool:
+    return source_mode in ("mt5", XM_SOURCE_MODE)
+
+
 def _source_profile(source_mode: str, symbol: str) -> dict:
     """Public-facing labels for the active chart source, never inferred by price."""
+    if source_mode == XM_SOURCE_MODE:
+        xm = _xm_company() or "XM"
+        source_descriptions = {
+            "1m": f"XM broker {symbol} 1m candles (native)",
+            "2m": f"XM broker {symbol} 1m candles aggregated to 2m UTC buckets",
+            "3m": f"XM broker {symbol} 1m candles aggregated to 3m UTC buckets",
+            "4m": f"XM broker {symbol} 1m candles aggregated to 4m UTC buckets",
+            "5m": f"XM broker {symbol} 5m candles (native)",
+            "15m": f"XM broker {symbol} 15m candles (native)",
+            "1h": f"XM broker {symbol} 1h candles (native)",
+            "4h": f"XM broker {symbol} 1h candles resampled to 4h UTC buckets",
+            "1d": f"XM broker {symbol} 1d candles (native)",
+        }
+        return {
+            "mode": XM_SOURCE_MODE,
+            "source_label": f"XM MT5 {symbol} CFD (UTC)",
+            "data_description": f"XM broker {symbol} CFD candles with UTC timestamps",
+            "display_symbol": f"Gold ({xm} CFD)",
+            "retired_symbols": [],
+            "proxy_label": f"XM MT5 {symbol} CFD candles",
+            "warnings_note": (
+                f"Read-only observations of the XM broker {symbol} CFD candle tape. "
+                "Fixed thresholds describe bars that have already printed; they "
+                "are not predictions, trade signals, filters or strategy-gate "
+                "evidence."
+            ),
+            "timeframe_note": (
+                f"1m / 5m / 15m / 1h / 1D use native XM broker {symbol} CFD candles; "
+                "2m / 3m / 4m are aggregated from native 1m candles in UTC buckets, "
+                "and 4h is resampled from 1h UTC bars. Broker sessions and history "
+                "coverage may differ by symbol; stamps are UTC converted from "
+                "recorded broker-clock evidence."
+            ),
+            "proxy_note": (
+                f"Charts and analytics use the {xm} {symbol} CFD OHLC candles converted "
+                "to UTC from recorded broker-clock evidence — an OTC contract, not spot "
+                "gold or COMEX GC=F. This read-only history feed does not provide a "
+                "guaranteed executable bid/ask and this page sends no orders or "
+                "changes trading settings."
+            ),
+            "instrument_note": (
+                f"The chart source is the {xm} broker symbol {symbol}; the bars reflect "
+                "the CFD's server data with UTC timestamps derived from recorded, "
+                "bounded clock evidence. This viewer reads OHLC history only."
+            ),
+            "execution_note": (
+                f"{xm} {symbol} candle closes are historical CFD OHLC values, not a "
+                "current bid/ask or guaranteed fill price. The chart does not invoke "
+                "the trading engine, submit orders, or change TRADING_MODE or other "
+                "execution settings. Tick volume is broker tick count, not exchange "
+                "volume. H4/D1 keep the broker's day boundary, not a UTC-aligned "
+                "aggregation. Verify live bid/ask, spread, contract size, stop rules "
+                "and risk independently."
+            ),
+            "connection_note": "Read-only XM MT5 terminal feed; no engine state is read or written.",
+            "feed_error_headline": f"XM {symbol} candle feed unavailable right now.",
+            "feed_unavailable_note": "No price or direction is being invented and no candle is fabricated — this page fails closed.",
+            "minute_intro": f"Sub-5m candles come from the {xm} {symbol} 1-minute feed.",
+            "notice_source": XM_SOURCE_MODE,
+            "minute_note": (
+                f"Sub-5m candles use {xm} broker {symbol} CFD 1m bars (1m native; "
+                "2m/3m/4m aggregated into UTC buckets). Bars arrive with UTC stamps "
+                "converted from recorded broker-clock evidence; the newest forming "
+                "bar may be incomplete."
+            ),
+            "minute_source_label": source_descriptions["1m"],
+            "manual_scenario_note": "Reference scenarios only — not a signal, recommendation or executable order. These levels use unmodified XM 5m CFD candles, not COMEX GC=F futures prices; do not copy them into MT5. The latest candle may still be forming. No edge or readiness is implied.",
+            "alerts_note": "Alerts follow the same 5m guide rules: pattern changes, downside radar and pinned entry zone, TP1 and SL, using the sampled XM 5m CFD close — not the public spot. A pattern is not an executable trade signal. Polling every 60s may miss moves between samples; the last candle may be incomplete. Keep this tab open, allow sound, and verify all prices and risk with your broker. While Alerts are ON the full-screen auto-refresh is paused (so a reload cannot drop the audio context) and the 60s poll updates the guide plus the header price and timestamp; turn Alerts OFF for full-screen refresh every 60s.",
+            "playbook_note": "The shared guide’s EMA, RSI, structure and multi-timeframe rules are applied to the XM GOLD CFD without evidence that they work for it. BUY READY describes a price pattern only, not a recommendation. Gold spread, contract size, news and market hours are not checked; verify broker conditions independently. Latest candles may be incomplete.",
+            "calculator_note": "Enter your own broker's mid-price levels and contract details below. This calculator never imports the reference levels. It assumes USD account currency, USD per troy ounce and symmetric, constant spread; ask your broker to confirm its contract and quote units. Estimates exclude gaps, swap and currency conversion. Stops and targets are not guaranteed.",
+            "manual_levels_note": "Entry is the latest CFD close; SL is 1.5 × 5m ATR away, and targets are 1.5 and 2.5 times that distance. Both directions are hypothetical, not a choice of direction. Costs and slippage are excluded.",
+            "before_manual_note": "Before any manual trade, independently check current broker bid/ask, spread, contract size, market hours, news and risk; calculate position size and stops for the actual instrument. These CFD levels cannot be translated directly to a futures or spot contract. Practice on demo first.",
+            "symbol": symbol,
+            "source_descriptions": source_descriptions,
+        }
     if source_mode != "mt5":
         return {
             "mode": "yahoo",
@@ -760,6 +860,13 @@ def _stale_market_note(now: datetime | None = None, *,
                        symbol: str = SYMBOL) -> str:
     """Explain stale sub-5m data without guessing broker/session state."""
     current = _utc_now(now)
+    if source_mode == XM_SOURCE_MODE:
+        return (
+            f"No fresh 1m candles for {symbol}. The broker session may be closed "
+            "(weekends and daily breaks), history may be delayed, or the XM "
+            "terminal feed may be disconnected. Treat the shown bars as "
+            "historical until a new candle arrives; verify the terminal."
+        )
     if source_mode == "mt5":
         return (
             f"No fresh 1m candles for MT5 symbol {symbol}. The broker session may "
@@ -906,6 +1013,8 @@ def fetch_bars(tf: str, *, data_dir=DEFAULT_DATA_DIR, live_fetch=True,
     if fetcher is not None:
         try:
             result = fetcher(tf)
+            if result and result.get("ok") is False:
+                raise ValueError(result.get("error") or "no bars returned")
             if not result or not result.get("bars"):
                 raise ValueError("no bars returned")
             if cache is not None:
@@ -1028,6 +1137,8 @@ def _fetch_minute(tf: str, *, data_dir, live_fetch, cache, refresh, timeout,
     if fetcher is not None:
         try:
             result = fetcher(tf)
+            if result and result.get("ok") is False:
+                raise ValueError(result.get("error") or "no bars returned")
             if not result or not result.get("bars"):
                 raise ValueError("no bars returned")
             if cache is not None:
@@ -1070,10 +1181,12 @@ def build(*, tf: str | None = None, refresh: bool = False,
     source_symbol = str(getattr(fetcher, "symbol", SYMBOL) or SYMBOL)
     profile = _source_profile(source_mode, source_symbol)
     source_descriptions = profile["source_descriptions"]
-    market_fallback = (f"MT5 broker candle feed ({source_symbol})"
-                       if source_mode == "mt5" else "COMEX futures")
-    instrument_label = (f"MT5 broker {source_symbol}"
-                        if source_mode == "mt5" else "Gold futures")
+    market_fallback = (f"{'XM CFD' if source_mode == XM_SOURCE_MODE else 'MT5 broker'} "
+                       f"candle feed ({source_symbol})"
+                       if _is_mt5_family(source_mode) else "COMEX futures")
+    instrument_label = (f"{'XM CFD' if source_mode == XM_SOURCE_MODE else 'MT5 broker'} "
+                        f"{source_symbol}"
+                        if _is_mt5_family(source_mode) else "Gold futures")
     direct_tfs = ("5m", "15m", "1h", "1d")
 
     # Sub-5m block first: one 1m read verifies the feed and feeds the derived
@@ -1163,7 +1276,7 @@ def build(*, tf: str | None = None, refresh: bool = False,
                        if fetched.get(key, {}).get("ok")
                        and "local gold_view CSV" not in str(fetched[key].get("source", ""))),
                       None)
-                 if include_spot_proxy and source_mode != "mt5" else None)
+                 if include_spot_proxy and not _is_mt5_family(source_mode) else None)
     if quote_key is not None:
         quote = spot_quote(cache=spot_cache, refresh=refresh, timeout=timeout,
                            fetcher=spot_fetcher)
@@ -1229,9 +1342,11 @@ def build(*, tf: str | None = None, refresh: bool = False,
             row["time_basis"] = result.get("time_basis")
             if is_local_fixture:
                 row["price_basis"] = "Local gold_view fixture candle close"
-            elif source_mode == "mt5":
+            elif _is_mt5_family(source_mode):
                 row["broker_price"] = row["price"]
-                row["price_basis"] = f"MT5 {source_symbol} candle close"
+                row["price_basis"] = (f"XM {source_symbol} CFD candle close (broker tick chart)"
+                                      if source_mode == XM_SOURCE_MODE
+                                      else f"MT5 {source_symbol} candle close")
             else:
                 row["futures_price"] = row["price"]
                 row["price_basis"] = "COMEX GC=F candle close"
