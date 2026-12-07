@@ -609,8 +609,11 @@ mt5env/bin/python tools/xm_btc_probe.py --now --convert --json /tmp/xm-probe.jso
 #    --from-snapshot takes the name from the publisher's own MT5 stamp, so the
 #    claim cannot disagree with the terminal. `hostname` (SCALPING) is NOT a
 #    server name — the server is broker-side ("XMGlobal-MT5 17"), not the host.
-mt5env/bin/python tools/xm_btc_probe.py --write-clock --from-snapshot \
-  --observed-from 2026-12-06T16:00:00Z
+#    Omit --observed-from: the probe defaults it to the oldest candle in the
+#    snapshot (the widest provable window). A value only a day or two old makes
+#    the pages withhold the 1D frame, so it refuses that; pass an explicit
+#    earlier UTC date only when you deliberately want a narrower window.
+mt5env/bin/python tools/xm_btc_probe.py --write-clock --from-snapshot
 
 # 3. Switch on, then restart ONLY the dashboards.
 install -o root -g root -m 0600 services/scalper-xm-clock.env.example /etc/scalper/xm-clock.env
