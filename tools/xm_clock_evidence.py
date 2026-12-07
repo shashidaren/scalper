@@ -398,10 +398,17 @@ def extend_newest_interval(intervals, *, now: datetime, timeframe: str,
     # timeframe's own boundary — and the edge can lag `now` by up to 15 minutes,
     # so aligning from the edge would refuse a bar that has already started.
     # Take the end of the bar that *contains* `now`: that admits the forming
-    # bar and nothing after it. Bars are aligned to the broker clock, so the
-    # offset is subtracted before aligning and added back.
+    # bar and nothing after it.
+    #
+    # The alignment must happen ON THE BROKER CLOCK, because that is the clock
+    # the bars and `server_end` live on. Flooring UTC and then adding the offset
+    # back is only equivalent when the offset divides the span, which holds for
+    # 5m/15m/1h but not for 4h or 1d: with +02:00 a 4h bar opening at broker
+    # 04:00 ends at broker 08:00, while the old formula stopped at 06:00 and
+    # refused the frame until the next bar opened — half of every day on 4h.
     offset = int(offset_seconds)
-    end = (_epoch(now) - _epoch(now) % span) + span + offset
+    broker_now = _epoch(now) + offset
+    end = (broker_now - broker_now % span) + span
     if end <= int(last["server_end"]):
         raise EvidenceError("the newest interval already reaches the forming bar")
     last["server_end"] = end
