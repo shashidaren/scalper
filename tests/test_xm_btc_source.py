@@ -59,12 +59,14 @@ class FakePublisher:
     """The publisher's private snapshot, written exactly as `atomic_write` does."""
 
     def __init__(self, directory: str, *, connected: bool = True, shift: int = 0,
-                 published_at: int | None = None):
+                 published_at: int | None = None, location: dict | None = None):
         self.frames = {tf: bars(tf, shift=shift) for tf in FRAMES}
         self.data = {"version": 1, "source": "XM MT5", "symbol": "BTCUSD",
                      "connected": connected,
                      "published_at": int(NOW.timestamp()) if published_at is None else published_at,
-                     "frames": self.frames}
+                     "frames": self.frames,
+                     "location": location if location is not None
+                     else {"server": "XMGlobal-MT5 17", "path": "C:/MT5"}}
         self.path = Path(directory) / "xm-btc-history.json"
         self.path.write_text(json.dumps(self.data), encoding="utf-8")
 
@@ -100,6 +102,33 @@ class ReaderTests(unittest.TestCase):
         self.assertIn("not exchange volume", result["volume_basis"])
         self.assertTrue(result["freshness"]["ok"])
         self.assertEqual(result["clock_claims"]["server"], "XMGlobal-MT5 17")
+
+    def test_a_claim_that_disagrees_with_the_terminal_is_refused(self):
+        # The offsets are another repo's evidence. A claim like the Linux
+        # hostname ("scalping") must never be silently accepted as the broker
+        # server: the publisher stamps what MT5 reports, and a mismatch refuses.
+        publisher = FakePublisher(self.tmp.name,
+                                  location={"server": "XMGlobal-MT5 17", "path": "C:/MT5"})
+        result = xm_quotes.read_btc_history_utc(
+            "5m", publisher.path, self.now, claims_path=self.claims.path)
+        wrong = ClockClaims(self.tmp.name, server="scalping")
+        refused = xm_quotes.read_btc_history_utc(
+            "5m", publisher.path, self.now, claims_path=wrong.path)
+        self.assertFalse(refused["utc_ready"])
+        self.assertIn("claim/terminal mismatch", refused["utc_error"])
+        self.assertIn("scalping", refused["utc_error"])
+        self.assertEqual(refused["clock_mismatch"],
+                         {"claimed": "scalping", "reported": "XMGlobal-MT5 17"})
+        # The matching claim still converts: identity is a check, not a blocker.
+        self.assertTrue(result["utc_ready"], result["utc_error"])
+        self.assertNotIn("clock_mismatch", result)
+
+    def test_a_snapshot_without_a_stamp_is_flagged_not_trusted(self):
+        publisher = FakePublisher(self.tmp.name, location={})
+        result = xm_quotes.read_btc_history_utc(
+            "5m", publisher.path, self.now, claims_path=self.claims.path)
+        self.assertTrue(result.get("clock_location_unstamped"))
+        self.assertNotIn("location", result)
 
     def test_the_bar_that_contains_now_converts_mid_bar(self):
         # Proven coverage is quantised to 15 minutes while a 5m bar ends on a
@@ -213,6 +242,62 @@ class ViewTests(unittest.TestCase):
         called = {node.func.id for node in ast.walk(body)
                   if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
         self.assertIn("assemble", called)
+
+
+class ProbeIdentityTests(unittest.TestCase):
+    """`--write-clock` must record the terminal's own server, not a typed guess."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.publisher = FakePublisher(self.tmp.name)
+        self.claims = Path(self.tmp.name) / "claims.json"
+
+    PINNED = "2026-12-06T23:00:00Z"
+
+    def run_probe(self, *argv):
+        import subprocess
+        return subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "xm_btc_probe.py"),
+             "--now", self.PINNED, *argv],
+            capture_output=True, text=True,
+            cwd=str(ROOT))
+
+    def test_from_snapshot_records_the_reported_server_and_path(self):
+        done = self.run_probe("--write-clock", "--from-snapshot",
+                              "--history-file", str(self.publisher.path),
+                              "--claims-file", str(self.claims))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        written = json.loads(self.claims.read_text())
+        self.assertEqual(written["server"], "XMGlobal-MT5 17")
+        self.assertEqual(written["path"], "C:/MT5")
+        self.assertEqual(self.claims.stat().st_mode & 0o777, 0o600)
+
+    def test_a_typed_name_that_disagrees_is_refused(self):
+        done = self.run_probe("--write-clock", "--from-snapshot", "--server", "scalping",
+                              "--history-file", str(self.publisher.path),
+                              "--claims-file", str(self.claims))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("REFUSED", done.stderr)
+        self.assertIn("XMGlobal-MT5 17", done.stderr)
+        self.assertFalse(self.claims.exists(), "a refused claim must not be written")
+
+    def test_an_unstamped_snapshot_cannot_produce_a_claim(self):
+        unstamped = FakePublisher(self.tmp.name, location={})
+        done = self.run_probe("--write-clock", "--from-snapshot",
+                              "--history-file", str(unstamped.path),
+                              "--claims-file", str(self.claims))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("no server location", done.stderr)
+        self.assertFalse(self.claims.exists())
+
+    def test_the_probe_reports_a_mismatch_as_a_problem(self):
+        wrong = ClockClaims(self.tmp.name, server="scalping")
+        done = self.run_probe("--now", "--history-file", str(self.publisher.path),
+                              "--claims-file", str(wrong.path))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("identity: MISMATCH", done.stdout)
+        self.assertIn("identity:", done.stdout)
 
 
 class ConsensusTests(unittest.TestCase):

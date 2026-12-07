@@ -3,12 +3,20 @@
 
 Run on `scalping` (the box that has the Wine MT5 terminal and its snapshots):
 
-    mt5env/bin/python tools/xm_btc_probe.py --now --server "XMGlobal-MT5 17"
-    mt5env/bin/python tools/xm_btc_probe.py --now --server "XMGlobal-MT5 17" --convert
+    mt5env/bin/python tools/xm_btc_probe.py --now --convert
+    mt5env/bin/python tools/xm_btc_probe.py --now --convert --server "XMGlobal-MT5 17"
     mt5env/bin/python tools/xm_btc_probe.py --now --server "XMGlobal-MT5 17" --json /tmp/xm-probe.json
     # one-time: record the claims this terminal must be judged against
-    mt5env/bin/python tools/xm_btc_probe.py --write-clock \
-        --server "XMGlobal-MT5 17" --observed-from 2026-12-06T16:00:00Z
+    mt5env/bin/python tools/xm_btc_probe.py --write-clock --from-snapshot \
+        --observed-from 2026-12-06T16:00:00Z
+
+`--write-clock --from-snapshot` takes the server name from the publisher's own
+stamp (`location.server`, read from MT5's `account_info().server`), so the claim
+cannot disagree with the terminal. Typing the name by hand is still allowed, but
+a claim that disagrees with the reported server is **refused** rather than
+recorded, and a green probe now reports the comparison explicitly. `hostname`
+(SCALPING) is *not* the server name: the server is a broker-side property like
+"XMGlobal-MT5 17", not the Linux host.
 
 It reads **only** the two private snapshots the publishers already write
 (`/var/lib/scalper-mt5/xm-btc-history.json` and `xm-quotes.json`) through the
@@ -50,6 +58,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import xm_quotes  # noqa: E402 — the dashboard's own reader
+from tools import mt5_location as _location_lib  # noqa: E402
 from tools import xm_btc_clock  # noqa: E402
 from tools import xm_clock_evidence as evidence_lib  # noqa: E402
 
@@ -100,6 +109,34 @@ def probe(frames=FRAMES, *, now, evidence_path=DEFAULT_EVIDENCE, server=None,
             "last_rule_transition_utc": built["last_rule_transition_utc"],
             "provenance": evidence.get("provenance") or {},
         }
+
+    # Identity: compare the stated claim with what the snapshot's publisher
+    # stamped. A name that disagrees is reported as a problem — a green
+    # freshness row must never be read as "this is the server I claimed".
+    stated = (claims or {}).get("server") or (server if server and claims else None)
+    reported = {}
+    for tf in frames:
+        snapshot = xm_quotes.read_btc_history(tf, path=history_path, now=now.timestamp())
+        if snapshot.get("location"):
+            reported = snapshot["location"]
+            break
+    if stated and reported:
+        ok, why = _location_lib.compare({"server": stated}, reported)
+        report["identity"] = {"ok": ok, "stated": stated,
+                              "reported": reported.get("server") or None,
+                              "path": reported.get("path") or None,
+                              "reason": why}
+        if not ok:
+            report["problems"].append(f"identity: {why}")
+    elif reported:
+        report["identity"] = {"ok": False, "stated": None,
+                              "reported": reported.get("server") or None,
+                              "path": reported.get("path") or None,
+                              "reason": "no claim recorded — run --write-clock --from-snapshot"}
+    elif stated:
+        report["identity"] = {"ok": False, "stated": stated, "reported": None, "path": None,
+                              "reason": ("the snapshot carries no server location — restart "
+                                         "the publishers from the current checkout")}
 
     for tf in frames:
         # Judge the publisher age against the SAME instant as the candles, so a
@@ -185,6 +222,15 @@ def _summary(report: dict) -> str:
         lines.append(f"  {tf:>3}: {verdict} {detail}")
         for reason in row.get("reasons") or []:
             lines.append(f"        - {reason}")
+    identity = report.get("identity") or {}
+    if identity:
+        mark = "MATCH" if identity.get("ok") else "MISMATCH"
+        lines.append(f"identity: {mark} — {identity.get('reason')}")
+        if identity.get("reported"):
+            lines.append(f"  terminal reports server '{identity['reported']}'"
+                         + (f", path {identity['path']}" if identity.get("path") else ""))
+    else:
+        lines.append("identity: NOT CHECKED — no claim and no stamped location")
     quote = report.get("quote_feed") or {}
     lines.append(f"quote feed: connected={quote.get('connected')} "
                  f"BTCUSD={quote.get('btcusd')}")
@@ -218,26 +264,58 @@ def main(argv=None) -> int:
                         help="override the quote snapshot path (default: the reader's)")
     parser.add_argument("--json", default=None, help="write the JSON report here (keep it out of the repo)")
     parser.add_argument("--write-clock", action="store_true",
-                        help="record --server/--observed-from in the private claims file and exit")
+                        help="record the server/observed-from in the private claims file and exit")
+    parser.add_argument("--from-snapshot", action="store_true",
+                        help="with --write-clock: take the server name from the publisher's "
+                             "own terminal stamp instead of a typed value")
     parser.add_argument("--claims-file", default=None,
                         help="claims file to read or write (default: XM_BTC_CLOCK_FILE)")
     parser.add_argument("--account-fingerprint", default=None,
                         help="non-secret text to hash into the account footprint (never the login)")
     args = parser.parse_args(argv)
+    now = evidence_lib.utc_now(None if args.now in (None, "default") else args.now)
 
     if args.write_clock:
-        if not args.server:
-            print('REFUSED: --write-clock needs --server "<exact server name from MT5>"', file=sys.stderr)
+        target = Path(args.claims_file or os.environ.get(
+            "XM_BTC_CLOCK_FILE", xm_quotes.DEFAULT_CLOCK_CLAIMS_PATH))
+        location = {}
+        if args.from_snapshot:
+            # The claim is only worth something if it matches the terminal, so
+            # read the server the publishers stamped instead of believing a
+            # typed string (a Linux hostname is not a broker server name).
+            for tf in FRAMES:
+                snapshot = xm_quotes.read_btc_history(
+                    tf, path=args.history_file, now=now.timestamp())
+                if snapshot.get("location"):
+                    location = snapshot["location"]
+                    break
+            if not location.get("server"):
+                print("REFUSED: the candle snapshot carries no server location — restart "
+                      "tools/mt5_xm_btc_history.py from the current checkout, or state "
+                      '--server "<exact server name>" after reading it off MT5.',
+                      file=sys.stderr)
+                return 2
+            if args.server and args.server.strip().casefold() != location["server"].casefold():
+                print(f"REFUSED: --server says '{args.server.strip()}' but this terminal "
+                      f"reports '{location['server']}' — the terminal wins; re-run with "
+                      "--from-snapshot and no --server, or correct the name.",
+                      file=sys.stderr)
+                return 2
+        if not args.server and not location.get("server"):
+            print('REFUSED: --write-clock needs --from-snapshot or '
+                  '--server "<exact server name from MT5>"', file=sys.stderr)
             return 2
-        claims = {"server": args.server.strip()}
+        claims = {"server": (location.get("server") or args.server.strip())}
+        if location.get("path"):
+            claims["path"] = location["path"]
+        if location.get("company"):
+            claims["company"] = location["company"]
         if args.observed_from:
             claims["observed_from"] = evidence_lib.utc_now(args.observed_from).strftime(
                 "%Y-%m-%dT%H:%M:%SZ")
         if args.account_fingerprint:
             claims["account_footprint"] = hashlib.sha256(
                 args.account_fingerprint.strip().encode()).hexdigest()
-        target = Path(args.claims_file or os.environ.get(
-            "XM_BTC_CLOCK_FILE", xm_quotes.DEFAULT_CLOCK_CLAIMS_PATH))
         target.parent.mkdir(parents=True, exist_ok=True)
         temp = target.with_name(target.name + ".tmp")
         temp.write_text(json.dumps(claims, indent=1) + "\n", encoding="utf-8")
@@ -248,7 +326,6 @@ def main(argv=None) -> int:
               "this server name matches the connected terminal.")
         return 0
 
-    now = evidence_lib.utc_now(None if args.now in (None, "default") else args.now)
     report = probe(
         tuple(args.tf or FRAMES), now=now,
         evidence_path=Path(args.evidence),

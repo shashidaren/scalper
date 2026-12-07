@@ -32,6 +32,23 @@ def _number(value):
         return None
 
 
+def _location(data):
+    """`{server, path, company}` the publisher stamped, or `{}` when it did not.
+
+    Bounded and shape-checked: this is only ever compared with an operator's
+    claim, never used to derive prices, offsets or a symbol.
+    """
+    raw = data.get("location") if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for key in ("server", "path", "company"):
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            out[key] = value.strip()[:260]
+    return out
+
+
 def read_snapshot(path=None, now=None):
     """Return only validated market fields. A stale writer never looks live."""
     now = time.time() if now is None else float(now)
@@ -49,6 +66,9 @@ def read_snapshot(path=None, now=None):
         if published is None or not -2 <= now - published <= MAX_AGE:
             result["error"] = "XM quote feed is stale or clock is inconsistent"
             return result
+        location = _location(data)
+        if location:
+            result["location"] = location
         if data.get("connected") is not True:
             result["error"] = "XM terminal disconnected or wrong broker"
             return result
@@ -107,6 +127,9 @@ def read_btc_history(tf, path=None, now=None):
         if stamp is None or not -2 <= now - stamp <= BTC_HISTORY_MAX_AGE:
             result["error"] = "XM candle publisher stale or host clock inconsistent"
             return result
+        location = _location(data)
+        if location:
+            result["location"] = location
         if data.get("connected") is not True:
             result["error"] = "XM terminal disconnected or wrong broker"
             return result
@@ -305,6 +328,21 @@ def read_btc_history_utc(tf, path=None, now=None, *, evidence_path=None,
     if not result.get("available"):
         result["utc_error"] = result.get("error") or "candles unavailable"
         return result
+    # The offsets are evidence from another repo's collector; the only thing
+    # tying them to THIS terminal is the stated claim. Check it against what the
+    # publisher stamped, and refuse on a mismatch instead of converting anyway.
+    claim = (result.get("clock_claims") or {}).get("server")
+    location = result.get("location") or {}
+    reported = location.get("server")
+    if claim and reported and claim.casefold() != reported.casefold():
+        result["utc_error"] = (
+            f"claim/terminal mismatch: the clock claims '{claim}' but this terminal "
+            f"reports '{reported}' — re-run tools/xm_btc_probe.py --write-clock with "
+            "the server MT5 actually shows")
+        result["clock_mismatch"] = {"claimed": claim, "reported": reported}
+        return result
+    if claim and not reported:
+        result["clock_location_unstamped"] = True
     freshness = module.candle_freshness(
         result["bars"], timeframe=tf, now=datetime.fromtimestamp(now, timezone.utc),
         offset_seconds=built["current_offset_seconds"])

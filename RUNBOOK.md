@@ -596,7 +596,11 @@ mt5env/bin/python tools/xm_btc_probe.py --now --convert   --server "XMGlobal-MT5
 #      not running); exit 2 = the clock evidence or claims were refused.
 
 # 2. Record which server this terminal is (one time; mode 0600, no credential).
-mt5env/bin/python tools/xm_btc_probe.py --write-clock   --server "XMGlobal-MT5 17" --observed-from 2026-12-06T16:00:00Z
+#    --from-snapshot takes the name from the publisher's own MT5 stamp, so the
+#    claim cannot disagree with the terminal. `hostname` (SCALPING) is NOT a
+#    server name — the server is broker-side ("XMGlobal-MT5 17"), not the host.
+mt5env/bin/python tools/xm_btc_probe.py --write-clock --from-snapshot \
+  --observed-from 2026-12-06T16:00:00Z
 
 # 3. Switch on, then restart ONLY the dashboards.
 install -o root -g root -m 0600 services/scalper-xm-clock.env.example /etc/scalper/xm-clock.env
@@ -609,6 +613,11 @@ curl -s localhost:8089/api/btc | head -c 400      # symbol BTCUSD, clock_source 
 
 What to expect, and what must not be claimed:
 
+* Step 1 prints an `identity:` line. **MISMATCH means stop**: the claim and the
+  terminal disagree, and nothing converts on a mismatch (the view refuses with
+  "claim/terminal mismatch"). A snapshot published before this change carries
+  no `location`, so restart the publishers first — an unstamped snapshot is
+  flagged (`clock_location_unstamped`), never silently trusted.
 * The page says **BTCUSD / XM CFD**, the volume is **broker tick count**, H4/D1
   keep the **broker's day boundary**, and the timestamp basis names the recorded
   offset (+02:00 winter / +03:00 summer).
