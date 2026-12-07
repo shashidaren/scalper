@@ -1,14 +1,13 @@
 [Unit]
 Description=XM MT5 BTCUSD candle publisher (Wine, read-only)
 Documentation=file:/root/scalper/docs/xm_quote_feed.md
-# THE TERMINAL AND ITS DISPLAY ARE NOT UNITS. This publisher calls
-# mt5.initialize() against an ALREADY RUNNING Wine terminal on $DISPLAY; if that
-# terminal is absent it prints "MT5 initialization failed" and exits 1. There is
-# no unit in this repo that starts Xvfb or the terminal (docs/xm_quote_feed.md:
-# "Terminal, VNC and publishers are manual"), so after a REBOOT this unit will
-# fail until someone starts them by hand. It is not a reboot fix; it is a
-# supervisor for a terminal that is already up.
-After=network.target
+# This publisher needs an already-running Wine terminal on $DISPLAY. The repo
+# ships the rest of the chain: services/scalper-xm-xvfb.service (display :88)
+# and services/scalper-xm-terminal.service (Wine terminal). They are templates
+# too -- the operator installs and enables all four; once installed, this unit
+# is the last link of a reboot-safe chain.
+After=scalper-xm-xvfb.service scalper-xm-terminal.service network.target
+Wants=scalper-xm-terminal.service
 
 [Service]
 Type=simple
@@ -27,6 +26,11 @@ WorkingDirectory=/var/lib/scalper-mt5
 #   install -o scalper-mt5 -g scalper-mt5 -m 0600 \
 #     /root/scalper/tools/mt5_location.py \
 #     /root/scalper/tools/mt5_xm_btc_history.py /var/lib/scalper-mt5/
+# WAIT for the terminal, not just order after it: at boot the terminal needs
+# time to log in, and mt5.initialize() against a half-up terminal publishes a
+# connected:false snapshot. Bounded to 180 s; [t]erminal64[.]exe avoids the
+# pattern matching this shell itself.
+ExecStartPre=/bin/sh -c 'i=0; while [ $i -lt 90 ]; do pgrep -f "[t]erminal64[.]exe" >/dev/null && exit 0; i=$((i+1)); sleep 2; done; echo "terminal64.exe did not appear within 180s" >&2; exit 1'
 ExecStart=/usr/sbin/runuser -u scalper-mt5 -- /usr/bin/wine /var/lib/scalper-mt5/wineprefix/drive_c/users/scalper-mt5/AppData/Local/Programs/Python/Python312/python.exe -u Z:/var/lib/scalper-mt5/mt5_xm_btc_history.py --out Z:/var/lib/scalper-mt5/xm-btc-history.json
 # It writes a snapshot every ~30 s, so a crash should come back on its own —
 # but only a few times. With no terminal at boot, `Restart=always` retries
