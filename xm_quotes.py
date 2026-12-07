@@ -376,8 +376,8 @@ def read_btc_history_utc(tf, path=None, now=None, *, evidence_path=None,
                 view = {**result, "bars": trimmed["bars"]}
                 converted = convert_history(view, intervals, now=now)
                 result["trimmed"] = {key: trimmed[key] for key in
-                                     ("kept", "dropped", "proven_from_utc",
-                                      "proven_to_utc", "note")}
+                                     ("kept", "dropped", "older", "interior", "gaps",
+                                      "proven_from_utc", "proven_to_utc", "note")}
         except Exception as exc:                            # noqa: BLE001 — includes ClockError
             result["convert_error"] = str(exc)
             result["utc_error"] = f"UTC conversion refused: {exc}"
