@@ -456,7 +456,22 @@ def trim_to_intervals(bars, intervals, *, timeframe: str, minimum: int = 2) -> d
         raise EvidenceError("no candles to trim")
     newest = bars[-1].get("server_time")
     if not kept or kept[-1].get("server_time") != newest:
-        raise EvidenceError("the newest candle is outside the proven clock coverage")
+        # The right edge is never trimmed: a newest bar the evidence cannot cover
+        # means the broker's data is ahead of the proven window, and hiding it
+        # would answer a question nobody asked. Name both ends so the gap is
+        # visible instead of mysterious.
+        offset = _offset_at(newest, periods)
+        limit = int(periods[-1]["server_end"])
+        try:
+            showed = _iso(datetime.fromtimestamp(newest - offset, timezone.utc))
+            covered = _iso(datetime.fromtimestamp(limit - int(periods[-1]["offset_seconds"]),
+                                                  timezone.utc))
+        except (OSError, ValueError, OverflowError):
+            showed, covered = str(newest), str(limit)
+        raise EvidenceError(
+            f"the newest {timeframe} candle (opens {showed} UTC) ends beyond the proven "
+            f"clock coverage, which stops at {covered} UTC — the right edge is never "
+            f"trimmed, so this frame cannot be converted")
     if len(kept) < minimum:
         raise EvidenceError(f"only {len(kept)} candle(s) fall inside the proven clock coverage; "
                             f"{minimum} are needed to show {timeframe}")
