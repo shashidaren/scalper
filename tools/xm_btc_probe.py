@@ -203,6 +203,8 @@ def probe(frames=FRAMES, *, now, evidence_path=DEFAULT_EVIDENCE, server=None,
                     if trimmed is not None:
                         row["convert"].update(
                             kept=trimmed["kept"], dropped=trimmed["dropped"],
+                            older=trimmed.get("older"), interior=trimmed.get("interior"),
+                            gaps=trimmed.get("gaps") or [],
                             proven_from_utc=trimmed["proven_from_utc"],
                             proven_to_utc=trimmed["proven_to_utc"])
                     if not row["ok"]:
@@ -246,8 +248,22 @@ def _summary(report: dict) -> str:
             if conv.get("ok"):
                 detail += f" · converted {conv.get('first_utc')}..{conv.get('last_utc')}"
                 if conv.get("dropped"):
-                    detail += (f" ({conv['kept']} kept, {conv['dropped']} dropped "
-                               f"before the proven clock window)")
+                    older = conv.get("older")
+                    interior = conv.get("interior") or 0
+                    if older is None:      # an older report: say only what is known
+                        detail += (f" ({conv['kept']} kept, {conv['dropped']} dropped "
+                                   "outside the proven clock window)")
+                    else:
+                        detail += f" ({conv['kept']} kept, {conv['dropped']} dropped"
+                        if older:
+                            detail += f": {older} older"
+                        if interior:
+                            detail += f"{', ' if older else ': '}{interior} mid-series gap"
+                        detail += ")"
+                    for gap in conv.get("gaps") or []:
+                        detail += (f"\n        ! {gap['bars']} {tf} bars missing between "
+                                   f"{gap['from_utc']} and {gap['to_utc']} "
+                                   f"({gap['hours']:g}h) — the series is not continuous there")
             else:
                 detail += f" · convert REFUSED: {conv.get('error')}"
         lines.append(f"  {tf:>3}: {verdict} {detail}")
