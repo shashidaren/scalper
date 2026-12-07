@@ -73,6 +73,9 @@ SCRIPTS = [
     # A hard-coded --observed-from date in an operator recipe ages into the
     # refusal within days and silently withholds the 1D frame (2026-12-07).
     ("no observed-from example", ["tests/test_no_observed_from_example.py"], []),
+    # The switch-on recipe edits a live env file with sed; a sed that matches
+    # nothing exits 0, and a re-install silently reverts the other switch.
+    ("runbook switch recipe", ["tests/test_runbook_switch_recipe.py"], []),
     ("scalp view", ["tests/test_scalp_view.py"], []),
     ("btc view", ["tests/test_btc_view.py"], []),
     ("XM quote snapshot", ["tests/test_xm_quotes.py"], []),
