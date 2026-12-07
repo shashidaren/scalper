@@ -32,11 +32,20 @@ not matter and nothing has to be edited when you move or rename it. If you
 the new path and warns about any leftover line that still points at the
 old one (remove that one by hand with `crontab -e`).
 
-From then on: merging a PR on GitHub is all you do. Within 15 minutes the
-server pulls it, restarts the bot if bot files changed, and the bot
-**autoruns** the full dataset on start so the dashboard is populated with
-no clicks. Logs: `out/autosync.log`, `out/engine.log`. Liveness:
-`curl localhost:8080/health`.
+From then on: merging a PR on GitHub is all you do. Every 15 minutes the
+server **pulls fresh gold bars** (Yahoo by default) into the CSV — the
+running bot appends them live and keeps trading, ledger intact — then
+syncs with GitHub, restarts the bot only if *code* changed (autorun
+repopulates the dashboard with no clicks), and makes sure the bot is up.
+Logs: `out/autosync.log`, `out/engine.log`. Liveness: `curl localhost:8080/health`
+(`data.added` = bars appended since start, `data.warning` = anything wrong).
+
+Feed knobs (set in the environment when you run `install_autosync.sh`):
+`GOLD_FEED=yahoo|stooq|off`, `GOLD_FEED_SYMBOL` (Yahoo `GC=F` COMEX with
+volume — default — or `XAUUSD=X` spot without volume), `GOLD_BOT_CSV`. The
+merge refuses a feed that is not the same instrument as the existing file
+(> 0.3 % apart on overlapping bars) instead of splicing a price jump in —
+see CHANGELOG #129 for what to do if that happens.
 
 ## The bot
 
@@ -138,7 +147,13 @@ All signals are decided at the **close** of a bar, with structural stops and
 
 ## Fresh data (no MT5)
 
+Hands-off: autosync does this every cycle via `scripts/refresh_data.sh`.
+By hand:
+
 ```bash
+# append only NEW bars to the bot's file (history kept, instrument checked)
+python3 -m gold_bot.sources --source yahoo --merge-into data/GOLD_M5.csv
+
 # Yahoo Finance — no key: 5m for the last 5 days
 python3 -m gold_bot.sources --source yahoo --symbol GC=F --interval 5m
 
@@ -164,7 +179,7 @@ message; the local CSV keeps working regardless.
 - `gold_bot/server.py` + `static/` — the dashboard and the guide tab
   (`/guide`, `/api/guide`, `/health`, `/changelog`, `/api/state`, `/api/export`).
 - `scripts/` — `install_autosync.sh` (cron), `autosync.sh`,
-  `restart_engine.sh`.
+  `refresh_data.sh`, `restart_engine.sh`.
 - `CHANGELOG.md` — every update, newest first.
 - `data/GOLD_M5.csv` — sample M5 bars (tick volume).
 - `data/trades.json` — the recorded trades (written by the bot).
@@ -183,5 +198,4 @@ message; the local CSV keeps working regardless.
 
 ## Not yet
 
-- Live prices on a schedule (run `sources.sync()` yourself for now).
 - Any order placement. Live trading is much later, by explicit decision.
