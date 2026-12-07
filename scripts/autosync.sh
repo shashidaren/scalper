@@ -24,9 +24,11 @@ exec 9>"$LOCK"
 flock -n 9 || { log "another sync holds the lock — skipping"; exit 0; }
 
 # --- 1. talk to the server --------------------------------------------
+REMOTE_EXISTS=1
 git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1
 rc=$?
 if [ "$rc" -eq 2 ]; then
+  REMOTE_EXISTS=0
   log "remote branch $BRANCH does not exist yet — first push will create it"
 elif [ "$rc" -ne 0 ]; then
   log "cannot reach origin — skipping this cycle"
@@ -55,7 +57,11 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 # --- 3. push only if ahead ---------------------------------------------
-AHEAD=$(git rev-list --count "origin/$BRANCH..HEAD")
+if [ "$REMOTE_EXISTS" -eq 1 ]; then
+  AHEAD=$(git rev-list --count "origin/$BRANCH..HEAD")
+else
+  AHEAD=$(git rev-list --count "origin/main..HEAD" 2>/dev/null || echo 1)
+fi
 if [ "$AHEAD" -eq 0 ]; then
   log "in sync — nothing to push"
   exit 0
