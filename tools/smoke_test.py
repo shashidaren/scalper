@@ -264,26 +264,43 @@ def main(argv=None) -> int:
         results.append(("imports", True))
 
     print("  suites")
+    skipped_labels: list[str] = []
     for label, rel, needs in SCRIPTS:
         if label == "autosync" and os.environ.get("AUTOSYNC_SMOKE") == "1":
             print("    [SKIP] autosync — would recurse inside the autosync gate")
+            skipped_labels.append(label)
             results.append((label, True))
             continue
         status, detail = check_script(label, rel, needs)
         print(f"    [{status}] {label}" + (f" — {detail}" if detail else ""))
+        if status == "SKIP":
+            skipped_labels.append(label)
+        # A SKIP still counts as "did not fail" — hard-failing on an optional
+        # dependency rolled back every merge on a box without pandas
+        # (2026-12-01). What it must never do is read as *verified*: see the
+        # summary, which names every suite that did not run.
         results.append((label, status != "FAIL"))
 
     failed = [name for name, ok in results if not ok]
     skipped = sum(1 for _, _, needs in SCRIPTS
                   if needs and any(importlib.util.find_spec(m) is None for m in needs))
     print()
+    if skipped_labels:
+        # The point of this line: `PASSED (52 checks, 10 skipped)` read like a
+        # green board while ten route suites — including the ones covering
+        # /health and the error page — had never executed on the box. Name them.
+        print(f"NOT RUN (missing dependencies): {', '.join(skipped_labels)}")
     if failed:
         print(f"SMOKE TEST FAILED: {', '.join(failed)}")
         if skipped:
             print(f"({skipped} suite(s) skipped for missing optional modules)")
         return 1
-    print(f"SMOKE TEST PASSED ({len(results)} checks"
-          f"{', ' + str(skipped) + ' skipped' if skipped else ''})")
+    ran = len(results) - len(skipped_labels)
+    if skipped_labels:
+        print(f"SMOKE TEST PASSED ({len(results)} checks, but only {ran} actually ran; "
+              f"{len(skipped_labels)} skipped - see NOT RUN above)")
+    else:
+        print(f"SMOKE TEST PASSED ({len(results)} checks)")
     return 0
 
 
