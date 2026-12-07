@@ -12,16 +12,39 @@ python3 -m gold_bot --port 8080
 Needs Python 3.11+ only — standard library, nothing to install.
 Tests: `pip install -r requirements-dev.txt && python -m pytest -q`.
 
+**What changed recently?** → [`CHANGELOG.md`](CHANGELOG.md) (also served by
+the running bot at `/changelog`; the dashboard footer shows which commit is
+running). Every merged PR adds an entry there.
+
+## Hands-off server (set up once, then leave it)
+
+```bash
+git clone git@github.com:shashidaren/scalper.git && cd scalper
+bash scripts/install_autosync.sh      # cron: autosync every 15 min + restart on reboot
+bash scripts/restart_engine.sh        # start the bot now (port 8080)
+bash scripts/install_autosync.sh --status   # is it installed / running? last log lines
+```
+
+From then on: merging a PR on GitHub is all you do. Within 15 minutes the
+server pulls it, restarts the bot if bot files changed, and the bot
+**autoruns** the full dataset on start so the dashboard is populated with
+no clicks. Logs: `out/autosync.log`, `out/engine.log`. Liveness:
+`curl localhost:8080/health`.
+
 ## The bot
 
 - **$200 dummy balance**, risking **1% ($2) per trade**, sized in ounces from
-  the stop: `oz = balance × risk% / stop$` (capped at 2 oz).
+  the stop: `oz = balance × risk% / stop$`, rounded **down** to 0.1 oz
+  (never more risk than planned; min 0.1 oz, cap 2 oz).
 - **Auto-scalp is ON by default**: the bot takes volume-confirmed setups
   rated ≥ 70% confidence, one position at a time, 2-bar cooldown after a
   close. You can switch it off and trade manually from the dashboard.
 - **Exits**: half off at 1.5R, stop to breakeven, runner at 2.5R.
 - **Weekend flat**: no entries from Friday 20:00 UTC, open positions closed
   at market — gold gaps over the weekend and a scalper never pays for it.
+- **Reopen guard**: no entries for the first 3 bars after any session gap
+  (daily 22:00–23:00 UTC break, weekend) — a reopen "breakout" is gap noise.
+- **Closed bars only**: a trailing partial candle in the CSV is dropped.
 - **Daily loss limit**: after −3% on the day the bot stops for the day.
   Max 10 trades/day.
 - **Pessimistic fills**: spread/2 + 0.05 slippage on entries, 0.10 on stops,
@@ -36,7 +59,7 @@ Press **⚡ Full backtest** to run the bot through the whole dataset at once,
 or **▶ Play** to watch it scalp bar by bar. Keyboard: `space` = play/pause,
 `→` = step.
 
-## Autosync (server, every 15 minutes)
+## Autosync (what the cron job runs)
 
 `scripts/autosync.sh` runs one cycle: **fetch → merge incoming → commit local
 work → push (only if ahead) → restart the engine (only if the merge pulled
@@ -53,13 +76,17 @@ The engine restart (`scripts/restart_engine.sh`) fires only when a merge
 pulls `gold_bot/`, `data/*.csv`, or the restart helper itself; docs-only or
 config-only syncs leave the running bot alone. Disable it with
 `RESTART_ON_SYNC=0 bash scripts/autosync.sh`. Run the helper by hand any
-time to bounce the bot; knobs are `GOLD_BOT_PORT` (default 8080) and
-`GOLD_BOT_BALANCE` (default 200), logs in `out/engine.log`.
+time to bounce the bot; knobs are `GOLD_BOT_PORT` (default 8080),
+`GOLD_BOT_BALANCE` (default 200), `GOLD_BOT_AUTORUN` (default 1),
+`GOLD_BOT_PYTHON` (default python3); logs in `out/engine.log`. Set the knobs
+in the environment when you run `install_autosync.sh` and they are baked
+into the cron lines.
 
 Two things to know:
 - A restart flattens any open position and resets the in-memory ledger to
-  $200 / 0W-0L. `data/trades.json` (gitignored) keeps appending, so the
-  on-disk record survives; the dashboard restarts from scratch.
+  $200 / 0W-0L, then autorun replays the whole CSV — so with the same data
+  the dashboard looks the same a few seconds later. `data/trades.json`
+  (gitignored) is the record of the *current* run.
 - Autosync pushes through whatever remote `origin` points at; use the SSH
   remote (`git remote set-url origin git@github.com:OWNER/REPO.git`) — plain
   HTTPS without a credential helper cannot push.
@@ -103,18 +130,25 @@ message; the local CSV keeps working regardless.
 - `gold_bot/levels.py` — sessions (RTH 09:30–16:00 ET, overnight 18:00–09:30
   ET), volume profiles (POC/VAH/VAL/HVN/LVN), bias.
 - `gold_bot/sources.py` — Yahoo/Stooq fetchers + CSV normaliser.
-- `gold_bot/server.py` + `static/` — the one dashboard.
+- `gold_bot/server.py` + `static/` — the one dashboard (`/health`,
+  `/changelog`, `/api/state`, `/api/export`).
+- `scripts/` — `install_autosync.sh` (cron), `autosync.sh`,
+  `restart_engine.sh`.
+- `CHANGELOG.md` — every update, newest first.
 - `data/GOLD_M5.csv` — sample M5 bars (tick volume).
 - `data/trades.json` — the recorded trades (written by the bot).
 
-## Assumptions to confirm
+## Assumptions (checked 2026-12-08, see CHANGELOG)
 
-- **Timezone:** CSV timestamps are treated as **UTC** (`SOURCE_TZ` in
-  `levels.py`). If your broker/export clock differs (often UTC+2/+3),
-  session boundaries shift — confirm before trusting session times.
-- **Spread:** taken from the CSV `spread` column (points × 0.01); sources
-  that don't provide it default to 0.30.
+- **Timezone:** CSV timestamps are **UTC** (`SOURCE_TZ` in `levels.py`).
+  Confirmed for the bundled file: its daily hole is 21:55→23:00 UTC, the
+  COMEX break. A broker export in UTC+2/+3 would shift sessions — re-check
+  if you swap the data source.
+- **Spread:** CSV `spread` column (points × 0.01); the bundled file has
+  zeros, so every fill pays the 0.30 default.
 - **Volume:** tick volume is the proxy; profile price bin is 0.50 USD.
+- **Day boundary:** daily loss limit / trade cap use the UTC calendar day,
+  not gold's 22:00 UTC roll.
 
 ## Not yet
 

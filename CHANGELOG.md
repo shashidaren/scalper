@@ -1,0 +1,127 @@
+# Changelog — gold scalping bot
+
+The one place to look for what changed. Newest first. Every merged PR adds
+an entry here; the running server shows this file at `/changelog` and the
+build it is running in the dashboard footer.
+
+Format per entry: **date · PR** — what changed, and *why* (the assumption it
+corrected, when there was one).
+
+---
+
+## Unreleased
+
+_(nothing yet — add the next change here)_
+
+## 2026-12-08 · PR #125 — Wrong assumptions fixed, hands-off server, this changelog
+
+Found by running the full backtest on `data/GOLD_M5.csv` and reading the
+trade list line by line.
+
+### Bot (behaviour changes — the W/L record moves)
+
+- **Partial bars are dropped on load.** The CSV ended with a
+  `2026-12-07 20:21:11` row: a live snapshot of the candle still forming.
+  The bot treated it as a closed bar and signalled on it. `load_bars` now
+  drops rows with odd seconds and a trailing bar that arrives sooner than
+  the dataset's dominant spacing (interval-agnostic: m1/m5/m15/h1 all fine).
+- **Reopen guard.** The bot opened a long on `2026-12-06 23:10`, the very
+  first bar after the weekend gap — a gap-up close over VAH is not
+  "acceptance", it is noise, and rvol/ATR are polluted by the hole. No
+  entries for `GAP_COOLDOWN = 3` bars after any gap > 30 min (daily break
+  22:00–23:00 UTC, weekend). Shown as *"market just reopened"* in the
+  blocked reason.
+- **Breakeven stops are labelled `breakeven`, not `stop`.** Five trades read
+  `stop` with a *positive* P&L — runner stopped at entry after T1 was
+  banked. Same win/lose accounting (a WIN, because T1 paid), honest label.
+- **Position size now rounds DOWN to 0.1 oz.** `round()` turned 0.67 oz
+  into 0.7 and 0.15 into 0.2 — real risk up to ~1.3% against a planned 1%.
+  Now floored; the floor at 0.1 oz remains. Consequence on the bundled
+  data: +$7.74 becomes **+$2.53** (17 trades, 9W/8L, PF 1.18, max DD 2.7%).
+  The old number was flattered by oversizing.
+- **Manual trades count towards the 10/day cap** (only auto entries did).
+
+### Server
+
+- `GET /health` — `{ok, build, bars, idx, trades, backtesting, last_bar}`;
+  the restart script probes this instead of the heavy `/api/state`.
+- `GET /changelog` (alias `/api/changelog`) serves this file.
+- **Autorun** (default on; `--no-autorun` to disable): the server runs the
+  full backtest by itself right after start-up, so a restarted bot shows
+  the complete record within seconds — nobody has to press ⚡.
+- Dashboard footer shows the running git commit + date and a *what's new*
+  link.
+
+### Ops (hands-off)
+
+- `scripts/install_autosync.sh` — idempotent crontab installer:
+  `*/15 * * * *` autosync + `@reboot` engine restart. `--status`,
+  `--uninstall`. Before this, nothing actually scheduled the loop the
+  README described.
+- `scripts/restart_engine.sh` — matches `python`, `python3`, `python3.12`
+  launches (it only matched `python3 -m gold_bot`, so a differently-started
+  bot was never stopped and two could run on one port); honours
+  `GOLD_BOT_PYTHON` and `GOLD_BOT_AUTORUN`; waits up to 10 s on `/health`.
+
+### Tests
+
+- 37 total (+9): partial-bar drop, reopen guard, breakeven label, floored
+  sizing, manual daily cap, `/health`, `/changelog`, autorun completes.
+
+### Assumptions re-checked and *confirmed*
+
+- **Timestamps are UTC.** The data's daily hole is 21:55→23:00 and the
+  weekend hole Fri 21:55→Sun 23:10, which is exactly the COMEX/CFD break
+  (17:00–18:00 ET = 22:00–23:00 UTC in December). `SOURCE_TZ = UTC` is right
+  for this file.
+- **Spread 0.30** — the CSV `spread` column is all zeros, so every fill pays
+  the 0.30 default. Realistic for ECN gold; change `load_bars` if yours differs.
+- **Weekend flat from Fri 20:00 UTC** is a deliberate 2-hour buffer before
+  the actual 22:00 close. Kept.
+
+### Still assumed (not changed)
+
+- Daily loss limit / trade cap use the **UTC calendar day**, while gold's
+  trading day rolls at 22:00 UTC. The 22:00–24:00 window counts to the
+  "wrong" day. Harmless for the limits, flagged for honesty.
+- Restart = fresh ledger ($200, 0W/0L) then autorun replays the same CSV, so
+  the dashboard is identical after a restart as long as the CSV is the same.
+  `data/trades.json` is overwritten by each replay (it is the record of the
+  current run, not an append-only journal).
+
+## 2026-12-07 · PR #124 — Autosync restarts the engine when a pull lands bot files
+
+- `scripts/autosync.sh` step 5: after merging incoming commits, if
+  `gold_bot/`, `data/*.csv` or `scripts/restart_engine.sh` changed, run
+  `scripts/restart_engine.sh`. Docs/config-only syncs leave the bot alone.
+  `RESTART_ON_SYNC=0` disables.
+- `scripts/restart_engine.sh` added (kill + relaunch on `GOLD_BOT_PORT`,
+  logs to `out/engine.log`).
+
+## 2026-12-07 · PR #123 — Single gold scalping bot with one dashboard
+
+- Collapsed the multi-page desk into **one bot, one dashboard**: `$200`
+  dummy, 1% risk, auto-scalp ≥ 70% confidence, one position, 2-bar cooldown,
+  half off at 1.5R / breakeven / runner at 2.5R, weekend flat, −3% daily
+  stop, 10 trades/day, pessimistic fills.
+- W/L record per *position* (partials are legs), live stats (win rate, PF,
+  expectancy, max DD), `data/trades.json`, CSV export, ⚡ full backtest.
+
+## 2026-12-07 · PR #122 — Docs: autosync section in README
+
+## 2026-12-07 · PR #121 — Volume-first entries, paper desk, playbook, non-MT5 feeds
+
+- The five volume-confirmed setups (`entries.py`): value breakout / LVN
+  drive, POC pullback, VWAP reclaim, volume climax reversal, value reversion.
+- Session volume profiles (`levels.py`): POC / VAH / VAL / HVN / LVN,
+  RTH 09:30–16:00 ET and overnight sessions, bias.
+- `sources.py`: Yahoo (`GC=F`) and Stooq (`xauusd`) fetchers normalised to
+  `time,open,high,low,close,tick_volume,spread`.
+- `scripts/autosync.sh`: fetch → merge → commit → push, locked, every 15 min.
+
+## 2026-12-07 · PR #120 — Fresh start: gold scalping dashboard (read-only)
+
+- Repository reset to a standard-library-only Python 3.11+ project around
+  `data/GOLD_M5.csv`. Everything before this (PRs #1–#118: the XM/MT5
+  feed, reboot chain, clock evidence, learning reports) belongs to the
+  previous incarnation and is not part of this codebase.

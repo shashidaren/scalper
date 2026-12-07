@@ -200,3 +200,92 @@ def test_state_serializes_with_open_trade(tmp_path):
     assert {"side", "pnl", "r", "how"} <= set(st["trades"][0])
     assert st["stats"]["trades"] == 1
     assert st["cfg"]["balance0"] == 200.0
+
+
+# ---------------------------------------------------------------- 2026-12-08
+# assumptions that turned out wrong on the real data, pinned here
+
+def test_load_bars_drops_partial_trailing_bar(tmp_path):
+    """A row off the M5 grid (hh:mm:11) is an in-progress candle, not a bar."""
+    p = tmp_path / "x.csv"
+    p.write_text("time,open,high,low,close,tick_volume,spread\n"
+                 "2026-12-07 20:15:00,1,2,0.5,1.5,10,0\n"
+                 "2026-12-07 20:20:00,1,2,0.5,1.5,10,0\n"
+                 "2026-12-07 20:21:11,1,1,1,1,0,0\n")
+    bars = engine.load_bars(p)
+    assert len(bars) == 2 and bars[-1]["time"].minute == 20
+
+
+def test_is_closed_bar_and_partial_tail():
+    assert engine.is_closed_bar(datetime(2026, 12, 7, 20, 20))
+    assert not engine.is_closed_bar(datetime(2026, 12, 7, 20, 21, 11))
+    # whole-minute but early: the M5 candle still forming at 20:22
+    bars = _bars(_flatish(5)) + [dict(_bars(_flatish(1))[0],
+                                      time=datetime(2026, 8, 24, 9, 52))]
+    assert len(engine.drop_partial_tail(bars)) == 5
+    # m1 data is left alone (spacing inferred, not assumed)
+    from datetime import timedelta
+    m1 = _bars(_flatish(5))
+    for k, b in enumerate(m1):
+        b["time"] = datetime(2026, 8, 24, 2, 13) + timedelta(minutes=k)
+    assert len(engine.drop_partial_tail(m1)) == 5
+
+
+def test_reopen_guard_blocks_first_bars_after_gap():
+    from datetime import timedelta
+    fri = _bars(_flatish(5), start=datetime(2026, 12, 4, 21, 35))   # Friday
+    sun = _bars(_flatish(6), start=datetime(2026, 12, 6, 23, 10))   # reopen
+    bars = fri + sun
+    br = engine.Broker(bars, auto=False)
+    br.step(5)                                   # last Friday bar
+    assert br.blocked_reason() == "weekend flat (Fri 20:00 - Sun 22:00 UTC)"
+    br.step(1)                                   # first bar after the gap
+    assert br.blocked_reason().startswith("market just reopened")
+    br.step(engine.GAP_COOLDOWN - 1)
+    assert br.blocked_reason().startswith("market just reopened")
+    br.step(1)
+    assert br.blocked_reason() is None
+    assert bars[5]["time"] - bars[4]["time"] > timedelta(hours=24)
+
+
+def test_breakeven_stop_after_t1_is_labelled_breakeven():
+    bars = _bars([(4000, 4001, 3999, 4000),
+                  (4000, 4008, 3999, 4007),       # through t1 -> stop to BE
+                  (4007, 4007, 3999, 4000)])      # back to entry -> BE stop
+    br = engine.Broker(bars)
+    br.step(1)
+    br.open("long", stop=3995.0, targets=[4007.5, 4012.5])
+    br.step(2)
+    t = br.trades[-1]
+    assert t.how == "breakeven" and t.took_t1 and t.legs == 2
+    assert t.pnl > 0                             # T1 leg banked -> a WIN
+
+
+def test_plain_stop_is_still_labelled_stop():
+    bars = _bars([(4000, 4001, 3999, 4000), (4000, 4001, 3990, 3991)])
+    br = engine.Broker(bars)
+    br.step(1)
+    br.open("long", stop=3995.0, targets=[4007.5, 4012.5])
+    br.step(1)
+    assert br.trades[-1].how == "stop"
+
+
+def test_sizing_floors_so_risk_never_exceeds_plan():
+    # $200 x 1% = $2 over a $3 stop = 0.667 oz -> 0.6 (not 0.7)
+    assert engine.size_ounces(200, 1.0, 3.0) == 0.6
+    assert 0.6 * 3.0 <= 2.0
+    assert engine.size_ounces(200, 1.0, 5.0) == 0.4
+    assert engine.size_ounces(200, 1.0, 50.0) == 0.1      # floor at minimum
+    assert engine.size_ounces(200, 1.0, 0.5) == engine.MAX_QTY
+
+
+def test_manual_trades_count_towards_daily_cap():
+    bars = _bars(_flatish(40))
+    br = engine.Broker(bars, auto=False)
+    br.step(1)
+    for _ in range(engine.MAX_TRADES_PER_DAY):
+        assert br.open("long", stop=3995.0)[0]["kind"] == "open"
+        br.close()
+        br.step(1)
+    assert br.trades_today() == engine.MAX_TRADES_PER_DAY
+    assert br.blocked_reason().startswith("max 10 trades")

@@ -1,21 +1,28 @@
 """Single-dashboard server for the gold scalping bot (standard library only).
 
   GET  /                 the bot dashboard
+  GET  /health           {ok, build, bars, idx} — cheap liveness probe
   GET  /api/state        full bot state (bars, position, W/L stats, trades…)
   GET  /api/export       closed trades as CSV (the win/lose record)
+  GET  /api/changelog    CHANGELOG.md as text (what changed, when)
   POST /api/control      {action: step|play|pause|speed|reset|auto|risk|
                           threshold|backtest, value}
   POST /api/order        {side: buy|sell, stop, targets?, note?} or {action: close}
 
 The bot scalps on its own (auto-entry is on by default). The browser drives
 replay speed; "backtest" runs the whole dataset server-side in a thread.
+With ``autorun=True`` (the server default, ``--no-autorun`` to disable) the
+bot runs that full backtest by itself right after start-up, so a restarted
+server shows the complete W/L record without anyone pressing a button.
 """
 from __future__ import annotations
 
 import csv
 import io
 import json
+import subprocess
 import threading
+from datetime import datetime, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,21 +32,52 @@ from . import entries, levels
 from . import engine
 
 STATIC = Path(__file__).resolve().parent / "static"
+ROOT = STATIC.parent.parent
+CHANGELOG = ROOT / "CHANGELOG.md"
 WINDOW = 320          # bars sent to the browser
 EQUITY_MAX = 600      # downsampled equity points
+
+
+def build_info() -> dict:
+    """Git commit + date of the code that is running (for the dashboard
+    footer and /health) — falls back gracefully outside a checkout."""
+    info = {"commit": "unknown", "commit_date": None,
+            "started": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(ROOT), "log", "-1", "--format=%h %cI"],
+            capture_output=True, text=True, timeout=3)
+        if out.returncode == 0 and out.stdout.strip():
+            sha, date = out.stdout.strip().split(" ", 1)
+            info.update(commit=sha, commit_date=date)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return info
+
+
+def changelog_text() -> str:
+    try:
+        return CHANGELOG.read_text()
+    except OSError:
+        return "# Changelog\n\n(no CHANGELOG.md in this checkout)\n"
 
 
 class Desk:
     """Shared bot state behind one lock."""
 
-    def __init__(self, csv_path: str, balance: float, risk_pct: float):
+    def __init__(self, csv_path: str, balance: float, risk_pct: float,
+                 autorun: bool = False):
         self.csv_path = csv_path
         self.bars = engine.load_bars(csv_path)
         self.lock = threading.Lock()
         self.speed = 4
         self.playing = False
         self.backtesting = False
+        self.autorun = autorun
+        self.info = build_info()
         self.build(balance, risk_pct)
+        if autorun:
+            self.control({"action": "backtest"})
 
     def build(self, balance: float, risk_pct: float) -> None:
         self.broker = engine.Broker(self.bars, balance=balance,
@@ -137,8 +175,17 @@ class Desk:
                     "risk_pct": b.risk_pct, "balance0": b.balance0,
                     "speed": self.speed, "playing": self.playing,
                     "backtesting": self.backtesting,
+                    "autorun": self.autorun,
                     "csv": self.csv_path},
+            "build": self.info,
         }
+
+    def health(self) -> dict:
+        b = self.broker
+        return {"ok": True, "build": self.info, "bars": len(self.bars),
+                "idx": b.i, "trades": len(b.trades),
+                "backtesting": self.backtesting,
+                "last_bar": self.bars[-1]["time"].isoformat() if self.bars else None}
 
     def export_csv(self) -> str:
         buf = io.StringIO()
@@ -229,10 +276,25 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _text(self, body: str, ctype: str = "text/plain; charset=utf-8") -> None:
+        data = body.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/api/state":
             self._json(self.desk.state())
+            return
+        if path == "/health":
+            self._json(self.desk.health())
+            return
+        if path in ("/api/changelog", "/changelog"):
+            self._text(changelog_text(), "text/markdown; charset=utf-8")
             return
         if path == "/api/export":
             body = self.desk.export_csv().encode()
@@ -270,11 +332,12 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def serve(host: str, port: int, csv_path: str, balance: float,
-          risk_pct: float) -> None:
-    Handler.desk = Desk(csv_path, balance, risk_pct)
+          risk_pct: float, autorun: bool = True) -> None:
+    Handler.desk = Desk(csv_path, balance, risk_pct, autorun=autorun)
     handler = partial(Handler, directory=str(STATIC))
     httpd = ThreadingHTTPServer((host, port), handler)
     print(f"Gold scalper bot on http://{host}:{port}  "
           f"(replaying {csv_path}, {len(Handler.desk.bars)} bars, "
-          f"${balance:.0f} dummy)", flush=True)
+          f"${balance:.0f} dummy, build {Handler.desk.info['commit']}, "
+          f"autorun {'on' if autorun else 'off'})", flush=True)
     httpd.serve_forever()
