@@ -70,6 +70,9 @@ SCRIPTS = [
     # no bot token that warning was silent. It is mirrored in the published report.
     ("learning report clock evidence",
      ["tests/test_learning_report_clock_evidence.py"], []),
+    # A hard-coded --observed-from date in an operator recipe ages into the
+    # refusal within days and silently withholds the 1D frame (2026-12-07).
+    ("no observed-from example", ["tests/test_no_observed_from_example.py"], []),
     ("scalp view", ["tests/test_scalp_view.py"], []),
     ("btc view", ["tests/test_btc_view.py"], []),
     ("XM quote snapshot", ["tests/test_xm_quotes.py"], []),

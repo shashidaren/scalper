@@ -640,7 +640,9 @@ mt5env/bin/python tools/xm_btc_probe.py --now --convert --json /tmp/xm-probe.jso
 #    Omit --observed-from: the probe defaults it to the oldest candle in the
 #    snapshot (the widest provable window). A value only a day or two old makes
 #    the pages withhold the 1D frame, so it refuses that; pass an explicit
-#    earlier UTC date only when you deliberately want a narrower window.
+#    earlier UTC date only when you deliberately want a narrower window. Never
+#    paste a date from an example: a hard-coded value ages into the refusal
+#    within days — that is exactly how the 1D frame was stranded on 2026-12-07.
 mt5env/bin/python tools/xm_btc_probe.py --write-clock --from-snapshot
 
 # 3. Switch on, then restart ONLY the dashboards.
