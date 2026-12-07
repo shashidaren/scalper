@@ -13,7 +13,7 @@
       "severity": "warning"
     },
     {
-      "message": "btc: published engine position count (1) differs from the paper account position flag (False); the heartbeat is stale as of 2026-12-07T12:00:11Z (engine status 1971.7 min old), so reconcile on the host before trusting either.",
+      "message": "btc: published engine position count (1) differs from the paper account position flag (False); the heartbeat is stale as of 2026-12-07T13:00:17Z (engine status 2031.8 min old), so reconcile on the host before trusting either.",
       "severity": "attention"
     },
     {
@@ -36,7 +36,7 @@
           "severity": "warning"
         },
         {
-          "message": "btc: published engine position count (1) differs from the paper account position flag (False); the heartbeat is stale as of 2026-12-07T12:00:11Z (engine status 1971.7 min old), so reconcile on the host before trusting either.",
+          "message": "btc: published engine position count (1) differs from the paper account position flag (False); the heartbeat is stale as of 2026-12-07T13:00:17Z (engine status 2031.8 min old), so reconcile on the host before trusting either.",
           "severity": "attention"
         },
         {
@@ -49,9 +49,9 @@
         "status": "ok"
       },
       "health": {
-        "as_of_utc": "2026-12-07T12:00:11Z",
+        "as_of_utc": "2026-12-07T13:00:17Z",
         "engine_connected": true,
-        "engine_status_age_min": 1971.7,
+        "engine_status_age_min": 2031.8,
         "error": null,
         "mode": "FORWARD_TEST",
         "open_positions": 1,
@@ -60,7 +60,7 @@
       },
       "label": "Bitcoin (BTCUSD)",
       "paper_account": {
-        "age_hours": 33.61,
+        "age_hours": 33.86,
         "balance": 257.96,
         "closed": 344,
         "losses": 269,
@@ -171,9 +171,9 @@
         "status": "ok"
       },
       "health": {
-        "as_of_utc": "2026-12-07T12:00:11Z",
+        "as_of_utc": "2026-12-07T13:00:17Z",
         "engine_connected": true,
-        "engine_status_age_min": 1227.7,
+        "engine_status_age_min": 1287.8,
         "error": null,
         "mode": "FORWARD_TEST",
         "open_positions": 0,
@@ -182,7 +182,7 @@
       },
       "label": "Gold (GOLD)",
       "paper_account": {
-        "age_hours": 65.59,
+        "age_hours": 65.84,
         "balance": 340.01,
         "closed": 162,
         "losses": 119,
@@ -281,14 +281,14 @@
     }
   },
   "clock_evidence": {
-    "days_left": 11.38,
+    "days_left": 11.37,
     "expires_at": "2026-12-18T21:59:30Z",
     "last_observation": "2026-12-04T21:59:30Z",
     "path": "docs/xm_clock_evidence_2026-12-06.json",
     "reason_after": "the newest observation is 14 days, 0:02:00 old; the plate cannot be assumed to still hold \u2014 re-record the evidence",
     "status": "ok"
   },
-  "heartbeat_as_of_utc": "2026-12-07T12:00:11Z",
+  "heartbeat_as_of_utc": "2026-12-07T13:00:17Z",
   "report_date_utc": "2026-12-07",
   "schema": 1,
   "sources": {

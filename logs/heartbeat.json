@@ -1,9 +1,9 @@
 {
-  "as_of_utc": "2026-12-07T12:00:11Z",
+  "as_of_utc": "2026-12-07T13:00:17Z",
   "books": {
     "btc": {
       "engine_connected": true,
-      "engine_status_age_min": 1971.7,
+      "engine_status_age_min": 2031.8,
       "last_ledger_event": "2026-12-06 03:08:40",
       "mode": "FORWARD_TEST",
       "open_positions": 1,
@@ -16,7 +16,7 @@
     },
     "gold": {
       "engine_connected": true,
-      "engine_status_age_min": 1227.7,
+      "engine_status_age_min": 1287.8,
       "last_ledger_event": "2026-12-04 19:09:46",
       "mode": "FORWARD_TEST",
       "open_positions": 0,
@@ -28,11 +28,11 @@
       "verdict": "stale"
     }
   },
-  "bucket": "499068",
+  "bucket": "499069",
   "host": "scalping",
   "notes": [
-    "gold: live_status.json is 1228 min old (limit 10) - engine is not looping",
-    "btc: live_status.json is 1972 min old (limit 10) - engine is not looping"
+    "gold: live_status.json is 1288 min old (limit 10) - engine is not looping",
+    "btc: live_status.json is 2032 min old (limit 10) - engine is not looping"
   ],
   "stale_after_minutes": 10.0,
   "verdict": "stale"
