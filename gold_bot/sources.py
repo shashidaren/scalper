@@ -11,8 +11,8 @@ read:  time,open,high,low,close,tick_volume,spread
 
 Anything fetched is written to `data/` so runs are reproducible:
 
-    python3 -m scalp_dash.sources --source yahoo --interval 5m
-    python3 -m scalp_dash.sources --source stooq --interval m5 --out data/GOLD_M5.csv
+    python3 -m gold_bot.sources --source yahoo --interval 5m
+    python3 -m gold_bot.sources --source stooq --interval m5 --out data/GOLD_M5.csv
 
 Network errors raise FeedError with a plain-language message; the rest of
 the system keeps working off the local CSV either way.
@@ -209,7 +209,7 @@ def sync(source: str = "yahoo", out: str | Path | None = None,
 def main() -> None:
     import argparse
     ap = argparse.ArgumentParser(
-        prog="python3 -m scalp_dash.sources",
+        prog="python3 -m gold_bot.sources",
         description="Download gold bars without MT5 (Yahoo / Stooq).")
     ap.add_argument("--source", choices=["yahoo", "stooq"], default="yahoo")
     ap.add_argument("--symbol", default=None,

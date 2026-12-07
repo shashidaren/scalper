@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from scalp_dash import feed, levels
+from gold_bot import engine, levels
 
 
 def test_session_labels():
@@ -24,7 +24,7 @@ def test_profile_poc_and_value_area():
 
 
 def test_summary_on_sample_data():
-    bars = feed.load_bars()
+    bars = engine.load_bars()
     s = levels.summary(bars)
     assert s["sessions"], "expected session profiles from the sample CSV"
     for p in s["sessions"]:

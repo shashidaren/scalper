@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gold Paper Desk</title>
+<title>Gold Scalper Bot — $200 dummy</title>
 <style>
   :root{
     --bg:#0c0b09; --panel:#151310; --panel2:#1a1713; --line:#2a2620;
@@ -38,6 +38,15 @@
   .ticker{display:flex; align-items:baseline; gap:8px; font-variant-numeric:tabular-nums}
   .ticker b{font-size:17px; letter-spacing:.03em}
   .ticker .chg{font-size:12px; color:var(--muted)}
+  .status-pill{display:flex; align-items:center; gap:7px; font-size:11px;
+    font-weight:700; letter-spacing:.1em; padding:4px 11px; border-radius:99px;
+    border:1px solid var(--line); text-transform:uppercase}
+  .status-pill .dot{width:8px; height:8px; border-radius:50%; background:var(--muted)}
+  .status-pill.live{color:var(--up); border-color:rgba(61,220,132,.4)}
+  .status-pill.live .dot{background:var(--up); animation:pulse 1.2s infinite}
+  .status-pill.blocked{color:var(--gold2); border-color:rgba(240,180,41,.45)}
+  .status-pill.blocked .dot{background:var(--gold)}
+  @keyframes pulse{0%,100%{opacity:.3}50%{opacity:1}}
   .controls{margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap}
   .controls button{padding:6px 12px; border-radius:9px}
   .controls .primary{background:linear-gradient(180deg,#f5c04a,#e09b1e);
@@ -47,7 +56,7 @@
   .auto{display:flex; gap:6px; align-items:center; color:var(--muted);
     font-size:12px; user-select:none}
   main{
-    display:grid; grid-template-columns:minmax(0,1fr) 390px; gap:12px;
+    display:grid; grid-template-columns:minmax(0,1fr) 400px; gap:12px;
     padding:12px; height:calc(100% - 54px);
   }
   .card{
@@ -66,7 +75,14 @@
   #chart{flex:1; min-height:340px; width:100%; display:block; cursor:crosshair}
   #equity{width:100%; height:110px; display:block; border-top:1px solid var(--line)}
   .side{display:flex; flex-direction:column; gap:12px; overflow-y:auto; min-width:0}
-  .stats{display:grid; grid-template-columns:repeat(4,1fr); gap:8px}
+  .wl{display:grid; grid-template-columns:1fr 1fr; gap:8px}
+  .wl-hero{grid-column:1/-1; text-align:center; padding:12px 10px 10px}
+  .wl-hero .k{font-size:10px; letter-spacing:.2em; text-transform:uppercase; color:var(--muted)}
+  .wl-hero .score{font-size:34px; font-weight:800; letter-spacing:.02em;
+    font-variant-numeric:tabular-nums; margin:2px 0}
+  .wl-hero .score .w{color:var(--up)} .wl-hero .score .l{color:var(--down)}
+  .wl-hero .rate{font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums}
+  .wl-hero .rate b{color:var(--gold2); font-size:16px}
   .tile{background:var(--panel); border:1px solid var(--line); border-radius:10px;
     padding:8px 9px; min-width:0}
   .tile .k{font-size:9.5px; letter-spacing:.12em; text-transform:uppercase;
@@ -117,14 +133,10 @@
   .sig .lv{display:flex; gap:10px; font-size:11px; font-variant-numeric:tabular-nums;
     color:var(--muted); margin-top:6px}
   .sig .lv b{color:var(--text)}
-  .sig .add{width:100%; margin-top:8px; padding:6px; border-radius:7px;
-    font-size:12px; font-weight:650; background:rgba(240,180,41,.1);
-    border-color:rgba(240,180,41,.4); color:var(--gold2)}
   .empty{color:var(--muted); font-size:12px; padding:6px 2px; display:flex;
     gap:8px; align-items:center}
   .pulse{width:8px; height:8px; border-radius:50%; background:var(--gold);
     animation:pulse 1.2s infinite}
-  @keyframes pulse{0%,100%{opacity:.25; transform:scale(.8)}50%{opacity:1; transform:scale(1.15)}}
   .blotter{padding:12px 14px}
   table{width:100%; border-collapse:collapse; font-size:11.5px;
     font-variant-numeric:tabular-nums}
@@ -135,6 +147,11 @@
   .pos-num{color:var(--up)} .neg-num{color:var(--down)}
   .how{font-size:9.5px; letter-spacing:.08em; text-transform:uppercase;
     color:var(--muted); border:1px solid var(--line); padding:1px 5px; border-radius:5px}
+  .wl-badge{font-size:9.5px; font-weight:800; letter-spacing:.08em;
+    padding:1px 6px; border-radius:5px}
+  .wl-badge.w{background:rgba(61,220,132,.15); color:var(--up)}
+  .wl-badge.l{background:rgba(255,92,122,.15); color:var(--down)}
+  .wl-badge.s{background:rgba(154,145,127,.15); color:var(--muted)}
   .log{padding:10px 14px; max-height:150px; overflow-y:auto}
   .log div{font:11px/1.7 ui-monospace,Menlo,Consolas,monospace; color:var(--muted)}
   .log div b{color:var(--gold2); font-weight:600}
@@ -152,12 +169,14 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="gem">◆</span> GOLD
-      <span class="sub">paper desk</span></div>
+    <div class="brand"><span class="gem">◆</span> GOLD SCALPER
+      <span class="sub">bot · $200 dummy</span></div>
     <div class="ticker"><span style="color:var(--muted)">XAU/USD</span>
-      <b id="px">—</b><span class="chg" id="clock">replay idle</span></div>
+      <b id="px">—</b><span class="chg" id="clock">idle</span></div>
+    <div class="status-pill" id="statusPill"><span class="dot"></span><span id="statusTxt">BOT</span></div>
     <div class="controls">
       <button id="reset" title="restart replay">⟲ Reset</button>
+      <button id="backtest" title="run the whole dataset now">⚡ Full backtest</button>
       <button id="play" class="primary">▶ Play</button>
       <button id="step" title="advance one bar">⏭ Step</button>
       <select id="speed" title="bars per second">
@@ -172,7 +191,7 @@
         <option value="1" selected>1% risk</option>
         <option value="2">2% risk</option>
       </select>
-      <label class="auto"><input type="checkbox" id="auto"> auto-entry</label>
+      <label class="auto"><input type="checkbox" id="auto" checked> auto-scalp</label>
     </div>
   </header>
 
@@ -193,28 +212,29 @@
     </section>
 
     <aside class="side">
-      <div class="stats" id="stats"></div>
+      <div class="wl" id="wlPanel"></div>
 
       <div class="card pos" id="posCard">
-        <h3>Open position</h3>
+        <h3>Bot position</h3>
         <div id="posBody"></div>
       </div>
 
       <div class="card signals">
-        <h3>Entry assistant · volume setups</h3>
+        <h3>Latest setups · bot takes ≥ 70%</h3>
         <div id="signals"></div>
       </div>
 
       <div class="card blotter">
-        <h3>Blotter</h3>
+        <h3>Trade record · win / lose
+          <a href="/api/export" style="float:right;color:var(--gold2);font-size:11px;text-decoration:none">⬇ CSV</a></h3>
         <table id="blotter">
-          <thead><tr><th>Closed</th><th>Side</th><th>Oz</th>
+          <thead><tr><th>Closed</th><th></th><th>Side</th><th>Oz</th>
             <th>In→Out</th><th>P&amp;L</th><th>R</th><th>How</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
 
-      <div class="card log"><h3 style="padding:10px 14px 0">Tape</h3>
+      <div class="card log"><h3 style="padding:10px 14px 0">Bot tape</h3>
         <div id="log"></div></div>
     </aside>
   </main>

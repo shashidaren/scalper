@@ -1,56 +1,45 @@
-# Gold (XAUUSD) scalping system — guide, entries, paper desk
+# Gold (XAUUSD) scalping bot — $200 dummy, one dashboard
 
-Volume-first trade entries for gold, a visual playbook to learn them, and a
-separate dummy-trading desk to practise on. **No MT5 anywhere**: prices come
-from free normalised feeds (or any OHLCV CSV), and nothing here places a
-live order.
-
-| Piece | What it is | Run |
-|---|---|---|
-| **Guide** (`guide/`) | *The Gold Entry Playbook* — SVG diagrams of volume anatomy, the 5 setups, risk model, routine | open `guide/index.html` (or `python3 -m http.server 8081 --directory guide`) |
-| **Entry engine** (`scalp_dash/entries.py`) | 5 volume-confirmed setups → entry / stop / 1.5R / 2.5R + confidence + reasons | library (used by the desk) |
-| **Paper desk** (`paper_trading/`) | Separate dummy trading: bar-by-bar replay through a simulated broker, manual + auto entries, R-scored blotter, equity curve | `python3 -m paper_trading --port 8080` |
-| **Data without MT5** (`scalp_dash/sources.py`) | Yahoo Finance (`GC=F`, `XAUUSD=X`) and Stooq (`xauusd`) → canonical CSV | `python3 -m scalp_dash.sources --source yahoo --interval 5m` |
-| **Levels dashboard** (`scalp_dash/`) | Read-only M5 candles + session volume-profile levels (POC/VAH/VAL/HVN/LVN) | `python3 -m scalp_dash --port 8082` |
-
-Needs Python 3.11+ only — standard library, nothing to install to run any of
-it. Tests: `pip install -r requirements-dev.txt && python -m pytest -q`.
-
-## Autosync (every 15 minutes)
-
-`scripts/autosync.sh` performs one cycle: **fetch → merge incoming → commit
-local work → push**, acting only when something actually changed (it skips
-clean trees, stays quiet when up to date, aborts loudly on conflicts, and
-locks so cycles never overlap). A background loop runs it every 15 minutes
-and appends to `out/autosync.log`; run a cycle by hand any time:
+A single autonomous bot: it replays gold M5 bars through a simulated broker,
+scalps on its own, and records every trade's win/lose. **Dummy money only —
+nothing here places a real order.**
 
 ```bash
-bash scripts/autosync.sh
+python3 -m gold_bot --port 8080
+# open http://localhost:8080
 ```
 
-## Connect to gold without MT5
+Needs Python 3.11+ only — standard library, nothing to install.
+Tests: `pip install -r requirements-dev.txt && python -m pytest -q`.
 
-```bash
-# Yahoo Finance — no key: 5m for the last 5 days (15m/1h/1d further back)
-python3 -m scalp_dash.sources --source yahoo --symbol GC=F --interval 5m
+## The bot
 
-# Stooq — no key: m5/m15/h1/d1 history as CSV
-python3 -m scalp_dash.sources --source stooq --symbol xauusd --interval m5
+- **$200 dummy balance**, risking **1% ($2) per trade**, sized in ounces from
+  the stop: `oz = balance × risk% / stop$` (capped at 2 oz).
+- **Auto-scalp is ON by default**: the bot takes volume-confirmed setups
+  rated ≥ 70% confidence, one position at a time, 2-bar cooldown after a
+  close. You can switch it off and trade manually from the dashboard.
+- **Exits**: half off at 1.5R, stop to breakeven, runner at 2.5R.
+- **Weekend flat**: no entries from Friday 20:00 UTC, open positions closed
+  at market — gold gaps over the weekend and a scalper never pays for it.
+- **Daily loss limit**: after −3% on the day the bot stops for the day.
+  Max 10 trades/day.
+- **Pessimistic fills**: spread/2 + 0.05 slippage on entries, 0.10 on stops,
+  gaps filled at the open.
+- **Win/lose record**: every closed position is one trade (partial fills are
+  legs of the same trade, so a T1-then-breakeven is one win, not a win plus
+  a scratch). The dashboard shows W/L count, win rate, profit factor,
+  expectancy and max drawdown live; trades persist to `data/trades.json`
+  and export to CSV from the dashboard.
 
-# anything else: drop an OHLCV CSV into data/ and point at it
-python3 -m paper_trading --csv data/YOUR_FILE.csv
-```
-
-Both fetchers normalise into `time,open,high,low,close,tick_volume,spread`,
-so every consumer (dashboard, engine, desk) reads one format. Keyed/streaming
-feeds later (OANDA practice, Twelve Data, Alpha Vantage) slot into
-`sources.py` behind the same normaliser. Fetch failures raise `FeedError`
-with a plain message; local CSVs keep working regardless.
+Press **⚡ Full backtest** to run the bot through the whole dataset at once,
+or **▶ Play** to watch it scalp bar by bar. Keyboard: `space` = play/pause,
+`→` = step.
 
 ## The five entries (volume confirms, price decides)
 
 All signals are decided at the **close** of a bar, with structural stops and
-1.5R/2.5R targets (half off at T1, stop to breakeven, runner at T2):
+1.5R/2.5R targets:
 
 1. **Value breakout / LVN drive** — close beyond VAH/VAL with rvol ≥ 1.25;
    bonus when a low-volume node sits beyond (fast travel).
@@ -62,41 +51,33 @@ All signals are decided at the **close** of a bar, with structural stops and
 5. **Value reversion** — >1 ATR beyond value on *fading* volume (rvol < 0.9):
    no conviction, fade back to the POC.
 
-`position_size(balance, risk_pct, stop_distance)` sizes in ounces from the
-stop: `oz = balance × risk% / stop$` (e.g. $10k × 1% ÷ $5 = 20 oz).
-
-## Paper desk (dummy trading, separate place)
+## Fresh data (no MT5)
 
 ```bash
-python3 -m paper_trading --port 8080 --balance 10000 --risk 1
+# Yahoo Finance — no key: 5m for the last 5 days
+python3 -m gold_bot.sources --source yahoo --symbol GC=F --interval 5m
+
+# Stooq — no key: m5/m15/h1/d1 history as CSV
+python3 -m gold_bot.sources --source stooq --symbol xauusd --interval m5
+
+# anything else: drop an OHLCV CSV into data/ and point at it
+python3 -m gold_bot --csv data/YOUR_FILE.csv
 ```
 
-Replays `data/GOLD_M5.csv` bar by bar through a pessimistic simulated
-broker (spread/2 + 0.05 slippage on entries, 0.10 on stops, gap fills at the
-open). You drive it: **Play/Step/speed**, manual **Buy/Sell** with
-suggested 1.5×ATR stop, one-click **Add entry** from any signal card, or
-arm **auto-entry** to take setups ≥ 70% confidence. Every fill is scored in
-R; the blotter shows how each trade closed (`stop / t1 / t2 / manual`), and
-the equity curve + stats (win rate, profit factor, expectancy, max DD) are
-computed live. Reset restarts the replay.
-
-Keyboard: `space` = play/pause, `→` = step.
+Both fetchers normalise into `time,open,high,low,close,tick_volume,spread`,
+the one format the bot reads. Fetch failures raise `FeedError` with a plain
+message; the local CSV keeps working regardless.
 
 ## Layout
 
-- `guide/build_guide.py` — regenerates `guide/index.html` (all SVG
-  coordinates computed, no CDN assets).
-- `scalp_dash/sources.py` — Yahoo/Stooq fetchers + CSV normaliser.
-- `scalp_dash/entries.py` — the entry engine (`signals_at`, `evaluate_window`,
-  `position_size`).
-- `scalp_dash/levels.py` — sessions (RTH 09:30–16:00 ET, overnight
-  18:00–09:30 ET), profiles, bias (shared by dashboard + engine).
-- `scalp_dash/feed.py`, `scalp_dash/server.py`, `scalp_dash/static/` —
-  read-only levels dashboard.
-- `paper_trading/engine.py` — simulated broker; `paper_trading/server.py` +
-  `static/` — desk API and UI.
-- `data/GOLD_M5.csv`, `data/GOLD_M1.csv` — sample M5/M1 bars (tick volume).
-- `tests/` — sources, entries, paper-engine tests.
+- `gold_bot/engine.py` — the bot: simulated broker, risk rules, W/L record.
+- `gold_bot/entries.py` — the 5 volume-confirmed setups + position sizing.
+- `gold_bot/levels.py` — sessions (RTH 09:30–16:00 ET, overnight 18:00–09:30
+  ET), volume profiles (POC/VAH/VAL/HVN/LVN), bias.
+- `gold_bot/sources.py` — Yahoo/Stooq fetchers + CSV normaliser.
+- `gold_bot/server.py` + `static/` — the one dashboard.
+- `data/GOLD_M5.csv` — sample M5 bars (tick volume).
+- `data/trades.json` — the recorded trades (written by the bot).
 
 ## Assumptions to confirm
 
