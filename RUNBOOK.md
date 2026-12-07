@@ -50,6 +50,31 @@ there is no such file at all (never started, or the log dir is wrong).
 Neither one is ever reported as `ok`. On the box, confirm with
 `systemctl is-active` and `python3 btc/server_check.py`.
 
+### "Is the dashboard answering?" — `/health`
+
+Each dashboard answers `/health` without rendering a page: no template, no
+market feed, no MT5. Use it for a probe instead of `/`, which renders the whole
+overview and so cannot be polled cheaply or frequently.
+
+```bash
+curl -s localhost:8000/health | python3 -m json.tool
+curl -sf localhost:8001/health >/dev/null && echo "btc dashboard ok"
+```
+
+It reports **liveness**, not readiness, and that distinction is deliberate:
+
+- it answers **200** whenever the process is serving, even with
+  `"status": "stale"` in the body — a stale `live_status.json` is the normal
+  weekend state, and a liveness probe that fails on it pages somebody for a
+  quiet market;
+- `sources.live_status.state` is `fresh` / `stale` / `unknown` / `unreadable`,
+  with `age_minutes` when a timestamp could be read;
+- a broken source is named by exception **class** only — never its message,
+  traceback or a path.
+
+`"status": "ok"` means the dashboard is up *and* its data is fresh. Readiness
+(both books, Phase gates, go-live) stays on `/readiness`.
+
 ## LIVE position protection
 
 LIVE only (`docs/live_protection_2026-10-23.md`). Inert in `FORWARD_TEST`.
