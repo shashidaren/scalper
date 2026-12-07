@@ -212,8 +212,9 @@ cat /var/lib/scalper-mt5/xm-btc-history.json | head -c 400
 # 2. the probe: freshness per timeframe, clock intervals, optional conversion.
 #    It also prints `identity:` — the claim compared with the terminal's own
 #    stamp. Always read that line before believing the freshness rows.
-mt5env/bin/python tools/xm_btc_probe.py --now --convert \
-  --server "XMGlobal-MT5 17" --json /tmp/xm-probe.json
+#    `--convert` uses the dashboard's own live-edge + trim path, so a 4h/1d
+#    series shows "(N kept, M dropped before the proven clock window)".
+mt5env/bin/python tools/xm_btc_probe.py --now --convert --json /tmp/xm-probe.json
 
 # 3. one-time claims (optional but recommended; enables the dashboards).
 #    --from-snapshot copies the server from the publisher's MT5 stamp, so the
