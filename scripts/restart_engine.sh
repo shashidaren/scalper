@@ -42,7 +42,9 @@ cd "$ROOT" || exit 1
 EXTRA=()
 [ "$AUTORUN" = "0" ] && EXTRA+=(--no-autorun)
 log "starting gold_bot on port $PORT (balance $BALANCE, autorun $AUTORUN, $PY)"
-nohup setsid "$PY" -m gold_bot --port "$PORT" --balance "$BALANCE" "${EXTRA[@]}" >>"$LOG" 2>&1 &
+# 9>&- : never inherit autosync's lock fd — a long-lived bot holding it
+# would make every later autosync cycle think another sync is running.
+nohup setsid "$PY" -m gold_bot --port "$PORT" --balance "$BALANCE" "${EXTRA[@]}" >>"$LOG" 2>&1 9>&- </dev/null &
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   sleep 1
   if H="$(curl -fsS -m 3 "http://127.0.0.1:$PORT/health" 2>/dev/null)"; then

@@ -82,19 +82,25 @@ def drop_partial_tail(bars: list[dict]) -> list[dict]:
 def load_bars(path: str | Path = DEFAULT_CSV) -> list[dict]:
     """Canonical CSV (time,open,high,low,close,tick_volume,spread)."""
     bars = []
+    bad = 0
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
-            t = datetime.strptime(r["time"], "%Y-%m-%d %H:%M:%S")
-            if not is_closed_bar(t):
-                continue          # partial / in-progress candle: not a bar
-            spread_pts = float(r.get("spread") or 0)
-            bars.append({
-                "time": t,
-                "open": float(r["open"]), "high": float(r["high"]),
-                "low": float(r["low"]), "close": float(r["close"]),
-                "volume": float(r["tick_volume"]),
-                "spread": spread_pts / 100.0 or 0.30,   # point = 0.01
-            })
+            try:
+                t = datetime.strptime(r["time"], "%Y-%m-%d %H:%M:%S")
+                if not is_closed_bar(t):
+                    continue          # partial / in-progress candle: not a bar
+                spread_pts = float(r.get("spread") or 0)
+                bars.append({
+                    "time": t,
+                    "open": float(r["open"]), "high": float(r["high"]),
+                    "low": float(r["low"]), "close": float(r["close"]),
+                    "volume": float(r["tick_volume"]),
+                    "spread": spread_pts / 100.0 or 0.30,   # point = 0.01
+                })
+            except (KeyError, ValueError, TypeError):
+                bad += 1              # a malformed row must not kill the bot
+    if bad:
+        print(f"load_bars: skipped {bad} malformed row(s) in {path}", flush=True)
     bars.sort(key=lambda b: b["time"])
     return drop_partial_tail(bars)
 

@@ -68,11 +68,14 @@ or **▶ Play** to watch it scalp bar by bar. Keyboard: `space` = play/pause,
 
 ## Autosync (what the cron job runs)
 
-`scripts/autosync.sh` runs one cycle: **fetch → merge incoming → commit local
-work → push (only if ahead) → restart the engine (only if the merge pulled
-bot-relevant files)**. Everything is skipped when the tree is clean and in
-sync, a lock keeps two cycles from overlapping, and merge conflicts abort
-loudly instead of forcing anything.
+`scripts/autosync.sh` runs one cycle: **commit local work → fetch → merge
+incoming → push (only if ahead) → restart the engine (only if the merge
+pulled bot-relevant files) → make sure the engine is up at all**. Everything
+is skipped when there is nothing to do and a lock keeps two cycles from
+overlapping. A real merge conflict never wedges the server: local commits
+are parked on an `autosync-conflict-<timestamp>` branch, the checkout
+follows origin, and the log says so (`git log main..autosync-conflict-…`
+to see what was parked). `ENSURE_ENGINE=0` turns off the engine check.
 
 ```bash
 bash scripts/autosync.sh   # run one cycle by hand any time

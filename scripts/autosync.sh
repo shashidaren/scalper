@@ -1,32 +1,61 @@
 #!/usr/bin/env bash
-# Autosync for shashidaren/scalper — one cycle:
+# Autosync for the gold bot server — one cycle, safe to run every 15 min:
 #
-#   1. fetch origin/<current branch>
-#   2. merge any incoming commits ("pull" side)
-#   3. commit local work if there is any (respects .gitignore)
-#   4. push if we are ahead ("push" side) — only then
-#   5. if the merge pulled bot-relevant files (gold_bot/, data/*.csv,
-#      scripts/restart_engine.sh), restart the engine via
-#      scripts/restart_engine.sh — set RESTART_ON_SYNC=0 to disable
+#   1. commit local work first (so a merge can never be blocked by it)
+#   2. fetch origin/<current branch>
+#   3. merge incoming commits ("pull" side)
+#        - a real content conflict is NOT left wedged: local commits are
+#          saved on a rescue branch (autosync-conflict-<ts>), the checkout
+#          is reset to origin, and the log says so loudly. The server keeps
+#          following GitHub; nothing is lost.
+#   4. push if ahead ("push" side)
+#   5. restart the engine if the merge pulled bot-relevant files
+#      (gold_bot/, data/*.csv, scripts/restart_engine.sh) — RESTART_ON_SYNC=0
+#      disables
+#   6. make sure the engine is up at all (probe /health; start it if not) —
+#      ENSURE_ENGINE=0 disables
 #
-# Everything is skipped when there is nothing to do, so a 15-minute loop
-# around this script only touches the server when needed. Safe to run by
-# hand at any time; a lock keeps two cycles from overlapping.
+# Everything is skipped when there is nothing to do. A per-checkout lock
+# keeps two cycles from overlapping. The repo is found from this file's
+# location, so the folder can be called anything.
 set -u
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO" || exit 1
 
-BRANCH="$(git rev-parse --abbrev-ref HEAD)"
-LOCK="${TMPDIR:-/tmp}/scalper-autosync-$(printf '%s' "$REPO" | cksum | cut -d' ' -f1).lock"   # per checkout
-
 log() { echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] $*"; }
+
+BRANCH="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+if [ -z "$BRANCH" ]; then
+  log "ERROR: detached HEAD in $REPO — run 'git checkout main' once, then autosync works again"
+  exit 1
+fi
+LOCK="${TMPDIR:-/tmp}/scalper-autosync-$(printf '%s' "$REPO" | cksum | cut -d' ' -f1).lock"
+PORT="${GOLD_BOT_PORT:-8080}"
+BOT_FILES='^(gold_bot/|data/.*\.csv|scripts/restart_engine\.sh)'
 
 # --- one cycle at a time ------------------------------------------------
 exec 9>"$LOCK"
 flock -n 9 || { log "another sync holds the lock — skipping"; exit 0; }
 
-# --- 1. talk to the server --------------------------------------------
+# a previous cycle died mid-merge? never build on top of that
+if [ -f .git/MERGE_HEAD ]; then
+  log "stale merge state found — aborting it"
+  git merge --abort >/dev/null 2>&1 || true
+fi
+
+# --- 1. commit local work FIRST -----------------------------------------
+if [ -n "$(git status --porcelain)" ]; then
+  git add -A || { log "git add failed (index locked?) — retry next cycle"; exit 1; }
+  if git commit -q -m "autosync: local changes $(date -u '+%Y-%m-%d %H:%M UTC')"; then
+    log "committed local changes: $(git show --stat --format= HEAD | tail -1 | sed 's/^ *//')"
+  else
+    log "commit failed (index locked?) — retry next cycle"; exit 1
+  fi
+fi
+
+# --- 2./3. fetch + merge -------------------------------------------------
+NEED_RESTART=0
 REMOTE_EXISTS=1
 git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1
 rc=$?
@@ -34,67 +63,63 @@ if [ "$rc" -eq 2 ]; then
   REMOTE_EXISTS=0
   log "remote branch $BRANCH does not exist yet — first push will create it"
 elif [ "$rc" -ne 0 ]; then
-  log "cannot reach origin — skipping this cycle"
-  exit 1
-elif ! git fetch origin "$BRANCH"; then
-  log "fetch failed — skipping this cycle"
-  exit 1
+  log "cannot reach origin — skipping sync (engine check still runs)"
+elif ! git fetch -q origin "$BRANCH"; then
+  log "fetch failed — skipping sync (engine check still runs)"
 else
   BEHIND=$(git rev-list --count "HEAD..origin/$BRANCH")
   if [ "$BEHIND" -gt 0 ]; then
     PRE_MERGE="$(git rev-parse HEAD)"
     log "merging $BEHIND incoming commit(s) from origin/$BRANCH"
-    if ! git merge --no-edit "origin/$BRANCH"; then
-      log "CONFLICT merging origin/$BRANCH — merge aborted, resolve by hand"
-      git merge --abort >/dev/null 2>&1 || true
-      exit 1
-    fi
-    # --- 5. restart the engine if the merge pulled bot-relevant files ---
-    if [ "${RESTART_ON_SYNC:-1}" != "0" ]; then
-      CHANGED="$(git diff --name-only "$PRE_MERGE" HEAD)"
-      if printf '%s\n' "$CHANGED" | grep -qE '^(gold_bot/|data/.*\.csv|scripts/restart_engine\.sh)'; then
-        log "merge pulled bot-relevant files ($(printf '%s' "$CHANGED" | tr '\n' ' ' | cut -c1-160)) — restarting engine"
-        RESTART_ON_SYNC=0 bash "$REPO/scripts/restart_engine.sh" || \
-          log "WARNING: engine restart failed — bot may be down until next manual restart"
-      else
-        log "no bot-relevant files in merge — engine left running"
-      fi
+    if git merge -q --no-edit "origin/$BRANCH" >/dev/null 2>&1; then
+      :
     else
-      log "RESTART_ON_SYNC=0 — engine left running"
+      git merge --abort >/dev/null 2>&1 || true
+      RESCUE="autosync-conflict-$(date -u '+%Y%m%d-%H%M%S')"
+      git branch "$RESCUE" "$PRE_MERGE"
+      git reset -q --hard "origin/$BRANCH"
+      log "CONFLICT with origin/$BRANCH — local commits kept on branch '$RESCUE', checkout reset to origin so the server keeps following GitHub. Inspect with: git log main..$RESCUE"
+    fi
+    CHANGED="$(git diff --name-only "$PRE_MERGE" HEAD)"
+    if printf '%s\n' "$CHANGED" | grep -qE "$BOT_FILES"; then
+      NEED_RESTART=1
+      log "bot-relevant files changed ($(printf '%s' "$CHANGED" | tr '\n' ' ' | cut -c1-160))"
+    else
+      log "no bot-relevant files in merge — engine left running"
     fi
   fi
-fi
 
-# --- 2. commit local work, if any --------------------------------------
-if [ -n "$(git status --porcelain)" ]; then
-  git add -A || { log "git add failed (index locked?) — retry next cycle"; exit 1; }
-  git commit -m "autosync: local changes $(date -u '+%Y-%m-%d %H:%M UTC')" \
-    || { log "commit failed (index locked?) — retry next cycle"; exit 1; }
-  log "committed local changes"
-fi
-
-# --- 3. push only if ahead ---------------------------------------------
-if [ "$REMOTE_EXISTS" -eq 1 ]; then
+  # --- 4. push only if ahead ------------------------------------------
   AHEAD=$(git rev-list --count "origin/$BRANCH..HEAD")
-else
-  AHEAD=$(git rev-list --count "origin/main..HEAD" 2>/dev/null || echo 1)
+  if [ "$AHEAD" -gt 0 ]; then
+    if git push -q -u origin "$BRANCH" 2>/dev/null; then
+      log "pushed $AHEAD commit(s) to origin/$BRANCH"
+    else
+      log "push rejected (someone pushed meanwhile) — will merge and push next cycle"
+    fi
+  elif [ "$BEHIND" -eq 0 ]; then
+    log "in sync — nothing to do"
+  fi
 fi
-if [ "$AHEAD" -eq 0 ]; then
-  log "in sync — nothing to push"
-  exit 0
+if [ "$REMOTE_EXISTS" -eq 0 ]; then
+  git push -q -u origin "$BRANCH" 2>/dev/null && log "created origin/$BRANCH" \
+    || log "could not create origin/$BRANCH — check the remote URL / SSH key"
 fi
 
-if git push -u origin "$BRANCH"; then
-  log "pushed $AHEAD commit(s) to origin/$BRANCH"
-  exit 0
+# --- 5./6. engine ---------------------------------------------------------
+engine_up() { curl -fsS -m 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; }
+
+if [ "$NEED_RESTART" -eq 1 ]; then
+  if [ "${RESTART_ON_SYNC:-1}" = "0" ]; then
+    log "RESTART_ON_SYNC=0 — engine NOT restarted; it is running old code until you restart it"
+  else
+    log "restarting engine"
+    RESTART_ON_SYNC=0 bash "$REPO/scripts/restart_engine.sh" 9>&- \
+      || log "WARNING: engine restart failed — see out/engine.log"
+  fi
+elif [ "${ENSURE_ENGINE:-1}" != "0" ] && ! engine_up; then
+  log "engine not answering on :$PORT — starting it"
+  RESTART_ON_SYNC=0 bash "$REPO/scripts/restart_engine.sh" 9>&- \
+    || log "WARNING: engine start failed — see out/engine.log"
 fi
-
-# push raced with another writer: merge their work and retry once
-log "push rejected — merging remote work and retrying"
-git fetch origin "$BRANCH" \
-  && git merge --no-edit "origin/$BRANCH" \
-  && git push -u origin "$BRANCH" \
-  && { log "pushed after merge"; exit 0; }
-
-log "push still failing — will retry next cycle"
-exit 1
+exit 0
