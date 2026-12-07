@@ -7,6 +7,8 @@
   GET  /api/changelog    CHANGELOG.md as text (what changed, when)
   GET  /guide            manual-trading guide page (buy/sell zones)
   GET  /api/guide        the guide payload (guide.compute at the current bar)
+  GET  /api/alerts       alert feed + Telegram status (zone STALK/TRIGGER/...)
+  POST /api/telegram/test  send a test message to the configured chat
   POST /api/control      {action: step|play|pause|speed|reset|auto|risk|
                           threshold|backtest, value}
   POST /api/order        {side: buy|sell, stop, targets?, note?} or {action: close}
@@ -32,7 +34,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import entries, guide, levels
+from . import alerts, entries, guide, levels
 from . import engine
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -82,6 +84,7 @@ class Desk:
         self.info = build_info()
         self.data = {"mtime": self._mtime(), "last_reload": None,
                      "reloads": 0, "added": 0, "warning": None}
+        self.alerter = alerts.Alerter()
         self.build(balance, risk_pct)
         if autorun:
             self.control({"action": "backtest"})
@@ -130,6 +133,13 @@ class Desk:
             self.data["mtime"] = self._mtime()
         if add and self.autorun and not self.backtesting:
             self.control({"action": "backtest"})   # step through the new bars
+        # zone alerts run on NEW closed bars only — never on historical replay
+        for j in range(n, n + len(add)):
+            try:
+                self.alerter.observe(self.bars, j, balance=self.broker.balance0,
+                                     risk_pct=self.broker.risk_pct)
+            except Exception as e:              # alerts must never break data
+                self.data["warning"] = f"alerts failed on bar {j}: {e}"
         return {"added": len(add), "warning": None}
 
     def _watch_csv(self) -> None:
@@ -259,7 +269,8 @@ class Desk:
                 "idx": b.i, "trades": len(b.trades),
                 "backtesting": self.backtesting,
                 "last_bar": self.bars[-1]["time"].isoformat() if self.bars else None,
-                "data": self.data}
+                "data": self.data,
+                "telegram": self.alerter.tg.status()}
 
     def export_csv(self) -> str:
         buf = io.StringIO()
@@ -370,6 +381,9 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/guide":
             self._json(self.desk.guide())
             return
+        if path == "/api/alerts":
+            self._json(self.desk.alerter.status())
+            return
         if path == "/guide":
             self.path = "/guide.html"
         if path in ("/api/changelog", "/changelog"):
@@ -401,6 +415,16 @@ class Handler(SimpleHTTPRequestHandler):
                 self._json(self.desk.control(body))
             elif path == "/api/order":
                 self._json(self.desk.order(body))
+            elif path == "/api/telegram/test":
+                tg = self.desk.alerter.tg
+                if not tg.enabled:
+                    self._json({"error": "Telegram not configured — set "
+                                         "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID "
+                                         "in .env and restart"})
+                else:
+                    ok = tg.send("✅ <b>Gold bot</b> — Telegram alerts connected.\n"
+                                 f"<i>{tg.stamp()}</i>")
+                    self._json({"ok": ok, "error": None if ok else tg.last_error})
             else:
                 self.send_error(404)
         except (KeyError, ValueError, TypeError) as e:

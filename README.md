@@ -124,6 +124,14 @@ multiple and size for the account. The headline is the day's *mode*:
 | held, but price now back inside value | **trend-failed** | gap trade is over — rotation zones only |
 | within 0.25 ATR of a POC | **no-fly banner** | no breakout / trend entries |
 
+**Telegram alerts** follow those zones: 👀 STALK (zone armed, with what is
+still *Missing*) → 🚨 ENTRY TRIGGERED (rejection close at the zone, with
+size) → 🎯 TARGET / 🛑 STOPPED, plus ❌ INVALID / ⚪ CANCELLED / 🔁 MODE. Put
+`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_TIMEZONE` in `.env` in
+the repo root and restart; test with `python3 -m gold_bot.notify --test`.
+The same feed is on the guide page. One alert per level per session: a
+stopped level is burned until the next session.
+
 Stops hide behind the nearest HVN or value edge with ≥ 0.5 ATR buffer and
 are never closer than 1 ATR; targets prefer an untouched prev POC. LVNs
 (25-bin, < 30 % of mean, flanked) come with today's test count — first
@@ -176,6 +184,7 @@ message; the local CSV keeps working regardless.
   ET), volume profiles (POC/VAH/VAL/HVN/LVN), bias.
 - `gold_bot/sources.py` — Yahoo/Stooq fetchers + CSV normaliser.
 - `gold_bot/guide.py` — the manual trade guide (regime, gates, zones).
+- `gold_bot/alerts.py` + `notify.py` — zone state machine and Telegram.
 - `gold_bot/server.py` + `static/` — the dashboard and the guide tab
   (`/guide`, `/api/guide`, `/health`, `/changelog`, `/api/state`, `/api/export`).
 - `scripts/` — `install_autosync.sh` (cron), `autosync.sh`,

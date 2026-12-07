@@ -13,6 +13,53 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · PR #130 — Telegram alerts from the trade guide (stalk → entry → target/stop)
+
+The guide's zones now drive a **state machine** that messages you on
+Telegram and shows the same feed on the `/guide` page.
+
+**Setup** (server, once): put in `/root/scalper-app/.env` (gitignored)
+`TELEGRAM_BOT_TOKEN=…`, `TELEGRAM_CHAT_ID=…`, `TELEGRAM_TIMEZONE=Asia/Kuala_Lumpur`,
+then `bash scripts/restart_engine.sh`. Test: `python3 -m gold_bot.notify --test`
+or the **send test** button on the guide page. Not configured = silent no-op.
+
+**Messages** (your format, HTML, timestamps in your timezone):
+- 👀 **STALK** — a new armed zone within 4 ATR of price: entry zone, SL,
+  TP1/TP2/TP3 with R, last 5m close, order type (*Buy Limit on pullback* /
+  *Sell on trigger*), ATR, EMA(20) stretch, mode, why, and **Missing:** what
+  still has to happen (price X above the zone — do not chase; close is
+  +1.7×ATR from EMA(20) — stretched; no-fly; the trigger candle). Silent
+  notification.
+- 🚨 **ENTRY TRIGGERED** — price traded into the zone and the 5m bar closed
+  back in the trade direction *at* the zone (not half an ATR through it —
+  that is chasing). Includes size and $ at risk. Loud.
+- 🎯 **TARGET HIT** — TP1 (take half, stop to breakeven), TP2 (trail), TP3
+  (flat). 🛑 **STOPPED** — stop traded through.
+- ❌ **INVALID** — armed zone closed through its stop side / LVN burned.
+  ⚪ **CANCELLED** — zone left the guide (mode changed, new day). 🔁 **MODE**.
+
+**Rules that keep it from spamming** (learned from a dry run on the real
+data: the naive version produced 145 alerts in 311 bars, the final one 20):
+- A zone's identity is its *level* (prev VAH 3800.5), not its ATR-wobbling
+  edges — so it is not cancelled and re-announced every bar.
+- A level that was stopped out or invalidated is **burned for the rest of
+  the session** — one shot per level per session; the second attempt is
+  your discretion.
+- Before the RTH open the mode is always *pre-market* (location is not a
+  mode), so MODE no longer flaps as price crosses a level overnight.
+- A live trade keeps the stop/targets it was triggered with (they do not
+  drift with ATR afterwards). Alerts fire on **new** bars only, never on
+  the start-up replay, and state persists in `data/alerts_state.json`
+  (gitignored) so a restart does not re-announce.
+
+**Guide additions**: EMA(20) + stretch in ATRs in the header; per zone
+TP3, order type, **Missing:** list and a *trigger conditions met* badge;
+fade zones now target the developing POC / VWAP / value edge first when
+nearer (TP1 at 1–2R instead of a 10R prev-POC fantasy).
+
+Endpoints: `GET /api/alerts`, `POST /api/telegram/test`; `/health` carries
+`telegram`. 61 tests (+7).
+
 ## 2026-12-08 · PR #129 — Data refresh is hands-off too (and the bot hot-loads it)
 
 The last manual step is gone: autosync now pulls fresh bars every cycle

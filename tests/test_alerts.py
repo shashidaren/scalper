@@ -1,0 +1,122 @@
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from gold_bot import alerts, engine, notify
+from tests.test_guide import _three_days, RTH_OPEN
+
+
+class FakeTG(notify.Telegram):
+    def __init__(self):
+        super().__init__(token="t", chat_id="c", tz="Asia/Kuala_Lumpur")
+        self.msgs = []
+
+    def send(self, text, silent=False):
+        self.msgs.append((text, silent))
+        self.sent += 1
+        return True
+
+
+def _alerter(tmp_path, tg=None):
+    return alerts.Alerter(tg or FakeTG(), state_file=tmp_path / "state.json")
+
+
+def test_env_file_loads_without_overriding(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text('TELEGRAM_BOT_TOKEN="abc"\nTELEGRAM_CHAT_ID=42 # me\n'
+                   "TELEGRAM_TIMEZONE=Asia/Kuala_Lumpur\n# comment\n")
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "7")
+    d = notify.load_env(env)
+    assert d["TELEGRAM_BOT_TOKEN"] == "abc" and d["TELEGRAM_CHAT_ID"] == "42"
+    import os
+    assert os.environ["TELEGRAM_BOT_TOKEN"] == "abc"
+    assert os.environ["TELEGRAM_CHAT_ID"] == "7"          # existing env wins
+
+
+def test_stamp_uses_configured_timezone():
+    tg = FakeTG()
+    assert tg.stamp(datetime(2026, 12, 7, 22, 0)).startswith("08 Dec 06:00")
+    assert "Kuala_Lumpur" in tg.stamp(datetime(2026, 12, 7, 22, 0))
+
+
+def test_unconfigured_telegram_is_silent_noop():
+    tg = notify.Telegram(token="", chat_id="")
+    assert tg.enabled is False and tg.send("x") is False
+
+
+def test_stalk_then_trigger_then_target_then_burned(tmp_path):
+    # two days of value ~4001..4008.5, day 3 opens inside -> fade zones.
+    # (In this fixture the POC sits on VAL, so the long side is no-fly —
+    # which is correct — so the walk-through uses the SHORT zone at VAH.)
+    bars = _three_days([4000, 4010, 4000], [4000, 4010, 4000], [4005, 4005])
+    base = len(bars) - 78                      # first bar of day 3
+    tg = FakeTG()
+    a = _alerter(tmp_path, tg)
+    out = a.observe(bars, base + 2)
+    stalk = [r for r in out if r["event"] == "STALK"]
+    assert stalk and all("Entry zone $" in r["text"] and "Missing:" in r["text"]
+                         and "Kuala_Lumpur" in r["text"] for r in stalk)
+    zone = next(v["zone"] for v in a.zones.values() if v["zone"]["side"] == "short")
+    # 2) a rally into the short zone that closes back down = trigger
+    t = bars[base + 3]["time"]
+    rip = {"time": t, "open": zone["hi"] - 0.3, "high": zone["hi"] + 0.4,
+           "low": zone["lo"] - 0.5, "close": zone["lo"], "volume": 100, "spread": .3}
+    bars2 = bars[:base + 3] + [rip]
+    out = a.observe(bars2, len(bars2) - 1)
+    trig = [r for r in out if r["side"] == "short"]
+    assert [r["event"] for r in trig] == ["TRIGGER"]
+    assert "Size" in trig[0]["text"] and "at risk" in trig[0]["text"]
+    assert tg.msgs[-1][1] is False                      # TRIGGER is not silent
+    # 3) drop through TP1 and TP2 -> two TARGET alerts
+    t2 = t + timedelta(minutes=5)
+    drop = {"time": t2, "open": zone["lo"], "high": zone["lo"] + 0.1,
+            "low": zone["t2"] - 0.1, "close": zone["t2"], "volume": 100, "spread": .3}
+    bars3 = bars2 + [drop]
+    out = a.observe(bars3, len(bars3) - 1)
+    tgt = [r for r in out if r["event"] == "TARGET"]
+    assert len(tgt) == 2 and "TP1" in tgt[0]["text"] and "TP2" in tgt[1]["text"]
+    # 4) stop traded -> STOP, and the level is burned for this session
+    t3 = t2 + timedelta(minutes=5)
+    squeeze = {"time": t3, "open": zone["t2"], "high": zone["stop"] + 1,
+               "low": zone["t2"], "close": zone["stop"] + 0.5, "volume": 100, "spread": .3}
+    bars4 = bars3 + [squeeze]
+    out = a.observe(bars4, len(bars4) - 1)
+    assert any(r["event"] == "STOP" for r in out)
+    key = next(k for k, v in a.zones.items() if v["zone"]["side"] == "short")
+    assert a.zones[key]["state"] == "burned"
+    # same session, price back at the zone: no new STALK / TRIGGER for it
+    bars5 = bars4 + [dict(rip, time=t3 + timedelta(minutes=5))]
+    out = a.observe(bars5, len(bars5) - 1)
+    assert not [r for r in out if r["side"] == "short" and r["event"] in ("STALK", "TRIGGER")]
+    st = json.loads((tmp_path / "state.json").read_text())
+    assert st["zones"][key]["state"] == "burned"
+
+
+def test_restart_does_not_reannounce(tmp_path):
+    bars = _three_days([4000, 4010, 4000], [4000, 4010, 4000], [4005, 4005])
+    base = len(bars) - 78
+    a = _alerter(tmp_path)
+    first = a.observe(bars, base + 2)
+    assert first
+    b = _alerter(tmp_path)                      # new process, same state file
+    assert b.observe(bars, base + 3) == [] or all(r["event"] != "STALK" for r in b.observe(bars, base + 3))
+
+
+def test_zone_key_ignores_atr_wobble():
+    z1 = {"side": "long", "kind": "prev VAL", "level": 4000.0, "entry": 4000.1, "lo": 3999.5, "hi": 4000.5}
+    z2 = dict(z1, lo=3999.2, hi=4000.8, entry=4000.0, kind="prev VAL")
+    assert alerts.zone_key(z1) == alerts.zone_key(z2)
+    lvn1 = {"side": "long", "kind": "LVN dip-buy (1 test)", "level": 3990.0, "entry": 3990}
+    lvn2 = dict(lvn1, kind="LVN dip-buy (2 test)")
+    assert alerts.zone_key(lvn1) == alerts.zone_key(lvn2)
+
+
+def test_real_data_dry_run_is_not_spammy(tmp_path):
+    bars = engine.load_bars()
+    a = _alerter(tmp_path)
+    n = sum(len(a.observe(bars, i)) for i in range(700, len(bars)))
+    assert n < 40                               # ~26 market hours
+    from collections import Counter
+    c = Counter(r["event"] for r in a.feed)
+    assert c["MODE"] <= 4

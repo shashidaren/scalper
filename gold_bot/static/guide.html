@@ -50,6 +50,9 @@
   .ladder .row{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px dashed var(--line)}
   .ladder .px{color:var(--text)} .ladder .here{color:var(--gold2);font-weight:700}
   footer{padding:8px 16px;font-size:11px;color:var(--muted);border-top:1px solid var(--line);display:flex;gap:14px;justify-content:flex-end}
+  .alert{padding:6px 0;border-bottom:1px dashed var(--line);white-space:pre-wrap;font-size:12px}
+  .alert .ev{font-weight:700} .alert.TRIGGER .ev{color:var(--up)} .alert.STOP .ev,.alert.INVALID .ev{color:var(--down)}
+  .alert.TARGET .ev{color:var(--gold2)} .alert .t{color:var(--muted);font-size:11px}
   .toast{position:fixed;bottom:16px;left:16px;background:#221e18;border:1px solid var(--line);padding:8px 12px;border-radius:8px;display:none}
 </style>
 </head>
@@ -68,6 +71,12 @@
         <div id="pills"></div>
         <div id="nofly"></div>
         <ul id="reasons"></ul>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <h2>Alerts <span id="tgpill" class="pill">Telegram: …</span>
+          <button id="tgtest" style="font-size:11px;padding:2px 8px;margin-left:6px">send test</button></h2>
+        <div class="muted" style="margin-bottom:6px">STALK → ENTRY TRIGGERED → TARGET / STOPPED · INVALID / CANCELLED · MODE. Fires on new bars only; a stopped level is burned for the session.</div>
+        <div id="alerts" class="ladder"></div>
       </div>
       <div class="card" style="margin-top:14px">
         <h2>Buy / sell zones — nearest first</h2>
