@@ -19,6 +19,8 @@ verification pending · `IN PROGRESS` = branch open · `PENDING` = not started
 | 7 | `/api/*` routes answer **200** with `{"error": …}`, so a failed API looks healthy to `curl -f` | — | — | — | PENDING |
 | 8 | The `autosync` deploy gate is **intermittently red on unmodified `main`**: the learning report embeds a wall-clock `age_hours` float, so "an unchanged report does not add a commit" is timing-dependent. A flaky gate rolls back good merges | — | — | — | PENDING |
 | 9 | `/xm` and `/xm/btc` are the only HTML routes with **no `error_page`** — a failure there returns a bare 500 with no reference and no journal tag | — | — | — | PENDING |
+| 10 | **The deploy gate was blind: `httpx` was undeclared, so 10 route suites skipped and `SKIP` was counted as a pass.** `SMOKE TEST PASSED (52 checks, 10 skipped)` was 42 real checks with both dashboards' routes untested. Fixed by declaring `httpx` and naming every unrun suite | #116 + this PR | — | — | **IN PROGRESS** |
+| 11 | **The four route suites are not hermetic against the XM switches.** They import `dashboard` → `xm_quotes` → `load_env_vars()`, which reads the host's live `/etc/scalper/xm-clock.env`. With `GOLD_CLOCK_SOURCE=xm` on (the box's real config), `test_gold_route` fails 5, `test_gold_consensus_route` 7, `test_btc_consensus_route` 3, `test_btc_route` 3. Installing `httpx` on the box turned the deploy gate red. The gate now runs with the switches isolated; **the live `xm`-on configuration still has no test coverage — that is the remaining gap** | this PR (isolation) | — | — | **PARTIAL** |
 
 ## Evidence behind each row
 

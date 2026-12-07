@@ -8,6 +8,12 @@ fastapi>=0.110.0
 uvicorn[standard]>=0.27.0
 jinja2>=3.1.0
 python-multipart>=0.0.9
+# Required by starlette.testclient.TestClient, which 11 test files use (65
+# assertions) and which tools/smoke_test.py runs as the deploy gate. Without it
+# those suites skip, so the gate passes while testing nothing on the dashboard
+# routes. Declared here because an undeclared test dependency is how the box
+# went blind on 2026-12-07.
+httpx>=0.27.0
 
 # Optional but useful later
 requests>=2.31.0
