@@ -304,6 +304,63 @@ class ProbeIdentityTests(unittest.TestCase):
         self.assertEqual(written["path"], "C:/MT5")
         self.assertEqual(self.claims.stat().st_mode & 0o777, 0o600)
 
+    def _oldest_snapshot_bar_utc(self):
+        """The oldest candle the fake snapshot holds, across every frame."""
+        span = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
+        oldest = min(int(self.publisher.frames[tf][0]["server_time"]) - 7200
+                     for tf in self.publisher.frames)
+        return datetime.fromtimestamp(oldest, timezone.utc)
+
+    def test_observed_from_defaults_to_the_oldest_candle_not_to_today(self):
+        # The documented example used to pass "today", which strands the daily
+        # frame: a 1D bar counts only once it is entirely inside the window.
+        # Omitting the flag must record the WIDEST provable window instead.
+        done = self.run_probe("--write-clock", "--from-snapshot",
+                              "--history-file", str(self.publisher.path),
+                              "--claims-file", str(self.claims))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        written = json.loads(self.claims.read_text())
+        self.assertEqual(
+            written["observed_from"],
+            self._oldest_snapshot_bar_utc().strftime("%Y-%m-%dT%H:%M:%SZ"))
+        self.assertIn("defaulted to the oldest candle", done.stderr)
+
+    def test_a_claim_that_would_strand_the_daily_frame_is_refused(self):
+        # The 2026-12-07 box incident: observed_from was "yesterday", so the
+        # pages withheld 1D ("only 1 candle(s) fall inside the proven clock
+        # coverage; 2 are needed"). That claim must not be written again.
+        recent = (NOW - timedelta(hours=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        done = self.run_probe("--write-clock", "--from-snapshot",
+                              "--observed-from", recent,
+                              "--history-file", str(self.publisher.path),
+                              "--claims-file", str(self.claims))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("REFUSED", done.stderr)
+        self.assertIn("1D frame", done.stderr)
+        self.assertIn("NEWER than the oldest candle", done.stderr)
+        self.assertFalse(self.claims.exists(), "a refused claim must not be written")
+
+    def test_a_future_claim_is_refused_for_the_right_reason(self):
+        done = self.run_probe("--write-clock", "--from-snapshot",
+                              "--observed-from", (NOW + timedelta(days=30)).strftime(
+                                  "%Y-%m-%dT%H:%M:%SZ"),
+                              "--history-file", str(self.publisher.path),
+                              "--claims-file", str(self.claims))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("is in the future", done.stderr)
+        self.assertNotIn("less than 3 days", done.stderr)
+        self.assertFalse(self.claims.exists())
+
+    def test_an_explicit_older_claim_is_kept_and_flagged(self):
+        done = self.run_probe("--write-clock", "--from-snapshot",
+                              "--observed-from", "2026-01-01T00:00:00Z",
+                              "--history-file", str(self.publisher.path),
+                              "--claims-file", str(self.claims))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(self.claims.read_text())["observed_from"],
+                         "2026-01-01T00:00:00Z")
+        self.assertIn("OLDER than the oldest candle", done.stderr)
+
     def test_a_typed_name_that_disagrees_is_refused(self):
         done = self.run_probe("--write-clock", "--from-snapshot", "--server", "scalping",
                               "--history-file", str(self.publisher.path),
