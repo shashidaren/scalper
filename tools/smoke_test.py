@@ -173,6 +173,9 @@ SCRIPTS = [
 ]
 
 TIMEOUT = 300
+# A path that cannot exist: `load_env_vars()` then leaves every switch at its
+# shipped default, so the gate never depends on the host's own config.
+ISOLATED_ENV_VARS_FILE = Path("/nonexistent/scalper-gate/isolated.env")
 
 
 def _python_files():
@@ -217,8 +220,22 @@ def check_script(label, rel_argv, needs):
     else:
         cmd = [sys.executable] + [str(ROOT / argv[0])] + argv[1:]
     try:
+        # Hermetic gate environment. The dashboard switches (BTC/GOLD_CLOCK_SOURCE)
+        # are read from /etc/scalper/xm-clock.env when a suite imports
+        # `dashboard` -> `xm_quotes` -> `load_env_vars()`. On the box that file
+        # has the XM feed switched ON, so route suites written for the default
+        # (off) path asserted against the live path and failed — which is why
+        # installing httpx on the box turned the gate red. Point the lookup at a
+        # path that does not exist: the suites then test the shipped default,
+        # exactly as they do on a machine with no XM configuration.
+        # The live configuration is tested separately; see
+        # docs/defect_checklist_2026-12-07.md (item 11).
+        env = dict(os.environ)
+        env["ENV_VARS_FILE"] = str(ISOLATED_ENV_VARS_FILE)
+        env.pop("BTC_CLOCK_SOURCE", None)
+        env.pop("GOLD_CLOCK_SOURCE", None)
         proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True,
-                              text=True, timeout=TIMEOUT)
+                              text=True, timeout=TIMEOUT, env=env)
     except subprocess.TimeoutExpired:
         return "FAIL", f"timed out after {TIMEOUT}s"
     if proc.returncode == 0:
