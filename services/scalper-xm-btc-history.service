@@ -1,0 +1,34 @@
+[Unit]
+Description=XM MT5 BTCUSD candle publisher (Wine, read-only)
+Documentation=file:/root/scalper/docs/xm_quote_feed.md
+# The terminal must be up first: this publisher logs in to it read-only and does
+# not start it. Ordering only — no Requires=, so a terminal restart does not
+# bounce the publisher's process identity.
+After=network.target
+
+[Service]
+Type=simple
+User=root
+# Wine needs the per-user home, the private X display and the prefix; these are
+# the same values docs/xm_quote_feed.md passes by hand.
+Environment=HOME=/var/lib/scalper-mt5
+Environment=DISPLAY=:88
+Environment=XAUTHORITY=/var/lib/scalper-mt5/Xauthority
+Environment=WINEPREFIX=/var/lib/scalper-mt5/wineprefix
+Environment=WINEDEBUG=-all
+WorkingDirectory=/var/lib/scalper-mt5
+# The interpreter path is discovered, not assumed: docs/xm_quote_feed.md finds
+# exactly one python312.exe under the prefix and refuses otherwise. Re-check it
+# after any Wine/Python upgrade, and keep both installed files in step:
+#   install -o scalper-mt5 -g scalper-mt5 -m 0600 \
+#     /root/scalper/tools/mt5_location.py \
+#     /root/scalper/tools/mt5_xm_btc_history.py /var/lib/scalper-mt5/
+ExecStart=/usr/sbin/runuser -u scalper-mt5 -- /usr/bin/wine /var/lib/scalper-mt5/wineprefix/drive_c/users/scalper-mt5/AppData/Local/Programs/Python/Python312/python.exe -u Z:/var/lib/scalper-mt5/mt5_xm_btc_history.py --out Z:/var/lib/scalper-mt5/xm-btc-history.json
+# It writes a snapshot every ~30 s; a crash should come back on its own.
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

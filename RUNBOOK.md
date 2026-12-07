@@ -650,6 +650,25 @@ python3 tests/test_xm_clock_evidence.py
 The builder refuses evidence older than 14 days or last seen before a rule
 switch, so a forgotten refresh fails closed instead of reusing an offset.
 
+**You do not have to remember that date.** `tools/xm_clock_deadline_telegram.py`
+runs inside every autosync tick (15 min), asks the same builder which instant it
+will refuse on, and sends ONE Telegram message per warning band (7, 3, 1 days
+left, then once when it has actually expired) — no daily nagging, and a
+re-recorded file starts a fresh band set. Autosync's `services/*` and `tools/*`
+paths are inert, so shipping this changed nothing that was running.
+
+```bash
+python3 tools/xm_clock_deadline_telegram.py --status     # deadline, days left, no HTTP
+python3 tools/xm_clock_deadline_telegram.py --dry-run    # the exact message, no send
+python3 tools/xm_clock_deadline_telegram.py --test       # send one test to yourself
+```
+
+`TELEGRAM_XM_CLOCK_ALERTS=0` silences it. It reads only the evidence JSON.
+
+At the time of writing the deadline is **2026-12-18 21:59Z** (last observation
+2026-12-04 + 14 days); the March switch becomes the binding limit once a fresh
+file is recorded.
+
 ### Telegram engine-health alerts (Gold + Bitcoin)
 
 The existing `scalper-autosync.timer` (every 15 minutes) now checks for an

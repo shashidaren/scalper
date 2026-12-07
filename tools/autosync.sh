@@ -725,6 +725,23 @@ if [ -f tools/engine_health_telegram.py ]; then
     fi
 fi
 
+# The broker-clock evidence expires: 14 days after its newest observation, or at
+# the next DST switch, whichever is first. When it does, `BTC_CLOCK_SOURCE=xm`
+# makes the BTC pages refuse — so the warning arrives by Telegram, in bands,
+# well before a person could be expected to remember a date. Same shape as the
+# engine-health notifier above: no timer, no service change, quiet when there is
+# nothing to say or no credentials.
+if [ -f tools/xm_clock_deadline_telegram.py ]; then
+    if XM_CLOCK_ALERT_OUT=$("$PYTHON" tools/xm_clock_deadline_telegram.py \
+        --repo "$REPO_DIR" --quiet 2>&1); then
+        [ -z "$XM_CLOCK_ALERT_OUT" ] || log "xm clock alert: $XM_CLOCK_ALERT_OUT"
+    else
+        log "WARN: xm clock-deadline Telegram alert failed: $XM_CLOCK_ALERT_OUT"
+        EXTRA="${EXTRA}
+⚠️ xm clock-deadline alert failed - inspect the autosync log"
+    fi
+fi
+
 DOC_MSG="n/a"
 if [ -f STATUS.md ]; then
     DOC_DATE=$(grep -m1 -oE 'Last verified on [^:]+: [0-9]{4}-[0-9]{2}-[0-9]{2}' STATUS.md \

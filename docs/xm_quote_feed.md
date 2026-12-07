@@ -285,6 +285,18 @@ BTCUSD history (a **separate** process; do not run two copies):
 )
 ```
 
+### The evidence expires, and autosync says so
+
+`BTC_CLOCK_SOURCE=xm` turns an expired clock evidence into a **dark page**, not a
+public fallback. The builder refuses evidence older than 14 days
+(`MAX_EVIDENCE_AGE`) or last observed before a rule switch, so the deadline is a
+property of the file, not a constant: today it is `2026-12-18 21:59Z`.
+
+`tools/xm_clock_deadline_telegram.py` runs in every autosync tick, asks the same
+builder which instant it will refuse on, and sends one Telegram message per band
+(7/3/1 days, then once on expiry). It adds no timer and changes no service; it
+reads only the evidence JSON.
+
 The quote snapshot ages out in 30 seconds, the history snapshot in 90. Neither
 publisher is reboot-persistent. Restarting a publisher clears its observations.
 After a publisher stops, the reader reports the snapshot stale. Terminal, VNC
