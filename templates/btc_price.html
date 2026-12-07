@@ -502,7 +502,7 @@
 
   <h1>{{ btc_page_title }}</h1>
   <p class="subtitle">
-    Read-only BTC-USD price action, volatility &amp; multi-timeframe movement tracker &nbsp;&bull;&nbsp;
+    Read-only {{ btc.symbol or 'BTC-USD' }} price action, volatility &amp; multi-timeframe movement tracker &nbsp;&bull;&nbsp;
     Refreshed: <span id="btc-refreshed-at">{{ btc.generated_at }}</span> &nbsp;&bull;&nbsp;
     <span id="btc-refresh-mode-label">Auto-refresh every 60s</span>
   </p>
@@ -550,9 +550,17 @@
     <div>
       <div class="label">Bitcoin-Only Price Reference &bull; Read-Only Analytics</div>
       <div>
+        {% if btc.source_mode == 'xm_mt5' %}
+        Tracks <strong>{{ btc.symbol }}</strong> — {{ btc.price_basis }} — across 5m / 15m / 1h / 4h / 1D,
+        rolling lookback windows and UTC sessions using EMA(20/50/200), RSI(14), ATR(14) and RVOL.
+        Volume is {{ btc.volume_basis }}. {{ btc.day_boundary }}.
+        <strong>Read from the broker's published snapshot only: no public fallback, no trading call,
+        no engine state, and not XM strategy-gate evidence.</strong>
+        {% else %}
         Tracks public <strong>BTC-USD</strong> price movements across 5m / 15m / 1h / 4h / 1D,
         rolling lookback windows, and UTC sessions using EMA(20/50/200), RSI(14), ATR(14), and RVOL.
         <strong>Never touches MT5, never reads or writes engine state, and is not XM strategy-gate evidence.</strong>
+        {% endif %}
       </div>
     </div>
     <div style="font-size:0.8rem;color:var(--muted)">
@@ -602,7 +610,7 @@
   <!-- Top BTC Summary Strip -->
   <div class="grid">
     <div class="card">
-      <h2>BTC-USD Price</h2>
+      <h2>{{ btc.symbol or 'BTC-USD' }}{% if btc.source_mode == 'xm_mt5' %} <small>(XM CFD)</small>{% endif %} Price</h2>
       <div class="value" id="btc-spot-price">{{ btc.spot.price|usd if btc.spot else f.price|usd }}</div>
       <div style="font-size:0.85rem;margin-top:0.35rem">
         {% if btc.window_24h %}
@@ -1018,7 +1026,11 @@
       </div>
 
       <div class="note">
+        {% if btc.source_mode == 'xm_mt5' %}
+        Manual reference only from XM BTCUSD 5m CFD candles ({{ btc.time_basis }}). A broker CFD is not spot; verify live Bid/Ask, spread and funding before any manual order.
+        {% else %}
         Manual reference only from public BTC-USD 5m candles. Verify live broker Bid/Ask before placing any manual order.
+        {% endif %}
       </div>
     </div>
 
@@ -2382,7 +2394,7 @@
         if (t.id === "copy-5m-levels-btn") {
           var rec = payload[payload.recommended_key || "pullback"];
           if (rec && navigator.clipboard) {
-            var txt = "BTC-USD 5m " + rec.side + " (" + rec.label + ") | Entry: " + fmtUsd(rec.entry, false) +
+            var txt = {{ (btc.symbol or "BTC-USD")|tojson }} + " 5m " + rec.side + " (" + rec.label + ") | Entry: " + fmtUsd(rec.entry, false) +
               " | SL: " + fmtUsd(rec.sl, false) + " | TP1 (1.5R/BE): " + fmtUsd(rec.tp1, false) +
               " | TP2 (2.5R): " + fmtUsd(rec.tp2, false);
             navigator.clipboard.writeText(txt).then(function () {
@@ -2433,7 +2445,7 @@
   {% endif %}
 
   <!-- Focused Timeframe Deep Dive -->
-  <h2 class="section-title">BTC-USD {{ f.tf_label }} Price Structure &amp; Session Breakdown</h2>
+  <h2 class="section-title">{{ btc.symbol or 'BTC-USD' }} {{ f.tf_label }} Price Structure &amp; Session Breakdown</h2>
   <div class="two-col" style="margin-bottom:1.5rem">
     <div class="card">
       <h2>

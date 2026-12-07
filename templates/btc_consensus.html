@@ -50,7 +50,8 @@
   {% include "_nav.html" %}
   {% set c = consensus %}
   <h1>{{ title }} — Bitcoin Consensus</h1>
-  <p class="subtitle">Read-only consensus of <strong>closed</strong> BTC-USD candles (<span class="mono">{{ c.config_key }}</span>) across 5m (fast timing), 15m (main context), 1h and 4h (higher-timeframe context) • Updated <span id="refreshed-at">{{ c.generated_at }}</span> • <span id="refresh-status">Auto-refresh every 60s</span></p>
+  <p class="subtitle">Read-only consensus of <strong>closed</strong> {{ c.symbol }} candles{% if c.source_mode == 'xm_mt5' %} — <strong>XM CFD, not spot</strong>{% endif %} (<span class="mono">{{ c.config_key }}</span>) across 5m (fast timing), 15m (main context), 1h and 4h (higher-timeframe context) • Updated <span id="refreshed-at">{{ c.generated_at }}</span> • <span id="refresh-status">Auto-refresh every 60s</span>
+    {% if c.price_basis_note %}<br><span class="note">{{ c.price_basis_note }} {{ c.volume_source_note }} {{ c.clock_note }}</span>{% endif %}</p>
   <script>
     (function () {
       var REFRESH_MS = 60000, deadline = Date.now() + REFRESH_MS, paused = false;
@@ -247,7 +248,7 @@
         </div>
         {% endfor %}
         {% else %}
-        <p class="note">Checklist unavailable until verified closed 15m BTC-USD candles load.</p>
+        <p class="note">Checklist unavailable until verified closed 15m {{ c.symbol }} candles load.</p>
         {% endif %}
         </div>
       </div>

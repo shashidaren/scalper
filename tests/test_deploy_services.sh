@@ -210,6 +210,12 @@ run_case btc_telegram_tool_restarts_nothing '' \
 run_case btc_telegram_units_restart_nothing '' \
   DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
   GIT_DIFF=$'services/scalper-btc-telegram.service\nservices/scalper-btc-telegram.timer'
+# The dashboard-side switch file is hand-installed and no unit reads it, so a
+# change there (or a new one) must never restart anything — the fail-safe
+# default would otherwise bounce both books on a comment edit.
+run_case xm_clock_env_restarts_nothing '' \
+  DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
+  GIT_DIFF='services/scalper-xm-clock.env.example'
 run_case btc_telegram_suite_restarts_nothing '' \
   DEPLOY_SERVICES='scalper-bot scalper-dashboard scalper-btc-bot scalper-btc-dashboard' \
   GIT_DIFF=$'tests/test_btc_consensus_telegram.py\nRUNBOOK.md\ndocs/dashboard_btc_consensus_telegram_2026-12-03.md'

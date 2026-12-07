@@ -38,6 +38,11 @@
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
   const instrumentLabel = initial.symbol ? 'Bitcoin (' + String(initial.symbol) + ')' : 'Bitcoin';
+  // 'BTCUSD' is XM's CFD; 'BTC-USD' is the public spot pair. Only the *label*
+  // changes — the candles, the gates and the state machine are identical. It is
+  // re-read from each poll, because a page loaded before the source switch shows
+  // the public pair until the next refresh.
+  const feedLabel = (symbol) => (symbol ? String(symbol) : 'BTC-USD') + ' candles';
 
   function status(message) {
     const el = $('consensus-alert-status');
@@ -261,7 +266,8 @@
           '</div><span class="dir-badge ' + (g.passed ? 'up' : 'flat') + '">' + (g.passed ? 'READY' : 'WAIT') + '</span></div>'
         ).join('');
       } else {
-        clEl.innerHTML = '<p class="note">Checklist unavailable until verified closed 15m BTC-USD candles load.</p>';
+        clEl.innerHTML = '<p class="note">Checklist unavailable until verified closed 15m ' +
+          esc(feedLabel(s.symbol)) + ' load.</p>';
       }
     }
 
@@ -344,7 +350,8 @@
       renderTelegramStatus(data.telegram);
       if (!data.available || !setup || !setup.available) {
         lastStateSig = 'unavailable';
-        status('Alerts ON • paused waiting for verified closed BTC-USD candles.');
+        status('Alerts ON • paused waiting for verified closed ' +
+          feedLabel(data.symbol || (setup && setup.symbol)) + '.');
         return;
       }
       const audioHint = (!prefs.muted && (!audio || audio.state !== 'running'))

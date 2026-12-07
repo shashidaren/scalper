@@ -28,6 +28,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import os
 import threading
 import time
 import urllib.error
@@ -2469,6 +2470,123 @@ def build(*, tf: str | None = None,
             cache=cache, refresh=refresh, timeout=timeout, fetcher=None,
         )
 
+    return assemble(
+        fetched, tf=tf_key, now=now, include_bars=include_bars,
+        symbol=SYMBOL, display_name="Bitcoin USD", instrument="BTC",
+        spot_currency="USD", extra=(),
+    )
+
+
+# --- broker (XM MT5) BTCUSD: opt-in replacement for the public candle path --- #
+# `BTС_CLOCK_SOURCE` / `BTC_CLOCK_SOURCE` — unset means the public path, exactly
+# as today. `xm` asks for the broker's own BTCUSD candles, converted to UTC from
+# recorded evidence; every gate below fails closed to the public path's honest
+# "unavailable" rather than to a different instrument.
+CLOCK_SOURCE_ENV = "BTC_CLOCK_SOURCE"
+CLOCK_SOURCE_XM = "xm"
+XM_SOURCE_MODE = "xm_mt5"
+
+
+def clock_source() -> str:
+    """`'public'` (default) or `'xm'` from the environment; anything else is public."""
+    raw = str(os.environ.get(CLOCK_SOURCE_ENV, "") or "").strip().lower()
+    return CLOCK_SOURCE_XM if raw == CLOCK_SOURCE_XM else "public"
+
+
+def _xm_company() -> str:
+    """The broker's name, if the operator set `XM_CLOCK_COMPANY`; never an account id."""
+    return str(os.environ.get("XM_CLOCK_COMPANY", "") or "").strip()
+
+
+def build_xm(*, tf: str | None = None, now: datetime | None = None,
+             include_bars: bool = False, reader=None, claims_path=None,
+             evidence_path=None) -> dict:
+    """`/btc` and `/btc/consensus` from the broker's own BTCUSD candles.
+
+    Read-only and offline: one call to `xm_quotes.read_btc_history_utc()`, which
+    reads the publisher's private snapshot. No public feed, no MT5 connection,
+    no RPyC, no engine state, and no fallback of any kind — when the snapshot is
+    missing, stale, off-grid or the clock evidence does not cover it, the page
+    fails closed with the reason.
+
+    What is *not* claimed anywhere in the payload: the CFD is not spot BTC-USD,
+    tick volume is not exchange volume, H4/D1 bars follow the broker's day
+    boundary, and a converted timestamp is only as good as the record.
+    """
+    import xm_quotes  # noqa: PLC0415 — local import keeps this module importable alone
+    reader = reader or xm_quotes.read_btc_history_utc
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    stamp = current.timestamp()
+    fetched, reasons = {}, []
+    clock = {}
+    for t in ("5m", "15m", "1h", "4h", "1d"):
+        try:
+            snapshot = reader(t, None, stamp, evidence_path=evidence_path,
+                              claims_path=claims_path)
+        except TypeError:       # a reader without the optional keyword arguments
+            snapshot = reader(t, None, stamp)
+        clock = snapshot.get("clock") or clock
+        if not snapshot.get("utc_ready"):
+            fetched[t] = {"ok": False, "tf": t,
+                          "error": snapshot.get("utc_error") or snapshot.get("error")
+                          or "XM candles are not UTC-ready"}
+            continue
+        bars = [{"time": bar["utc_time"],
+                 "open": bar["open"], "high": bar["high"], "low": bar["low"],
+                 "close": bar["close"], "volume": bar["tick_volume"]}
+                for bar in snapshot["bars"]]
+        fetched[t] = {"ok": True, "tf": t, "bars": bars,
+                      "source": f"XM MT5 · BTCUSD",
+                      "meta": {"name": "Bitcoin (XM CFD)", "symbol": "BTCUSD",
+                               "volume_basis": "broker tick count"}}
+        if snapshot.get("utc_error"):
+            reasons.append(f"{t}: {snapshot['utc_error']}")
+    payload = assemble(
+        fetched, tf=tf, now=current, include_bars=include_bars,
+        symbol="BTCUSD",
+        display_name=f"Bitcoin ({_xm_company() or 'XM'} CFD)",
+        instrument="BTC", spot_currency="USD",
+        extra={
+            "price_basis": (f"{_xm_company() or 'XM'} BTCUSD CFD (over-the-counter), "
+                            "not spot BTC-USD"),
+            "volume_basis": "XM broker tick count, not exchange volume",
+            "day_boundary": "H4/D1 keep the broker's day boundary (server clock 00:00), "
+                            "not a UTC-aligned aggregation",
+            "source_mode": XM_SOURCE_MODE,
+            "source_label": "XM MT5 BTCUSD candles (UTC via recorded broker-clock evidence)",
+            "data_description": "XM broker BTCUSD CFD candles",
+            "time_basis": (f"UTC — broker clock "
+                           f"{clock.get('current_offset_label') or '?'} removed, from recorded "
+                           "evidence; the switch instant is bounded, not observed"),
+            "clock": clock or None,
+            "warnings": reasons,
+        })
+    payload.setdefault("failed", [])
+    if not payload["available"] and not payload["failed"]:
+        payload["failed"] = [{"tf": t, "label": TIMEFRAMES[t]["label"],
+                              "error": "XM BTCUSD candles unavailable"}
+                             for t in TF_ORDER]
+    return payload
+
+
+def assemble(fetched: dict, *, tf: str | None = None,
+             now: datetime | None = None, include_bars: bool = False,
+             symbol: str = SYMBOL, display_name: str = "Bitcoin USD",
+             instrument: str = "BTC", spot_currency: str = "USD",
+             extra: dict | None = None) -> dict:
+    """Turn already-fetched series into the page payload (no I/O).
+
+    `build()` is the public-data caller. `build_xm()` is the second caller: the
+    broker's own BTCUSD candles, converted to UTC first. Everything below —
+    the indicators, the rolling windows, the session table, the downside radar,
+    the manual guide — therefore runs on exactly one code path, so the two
+    boards cannot drift apart. The *labels* come from the caller: a CFD is never
+    printed as `BTC-USD` spot and broker tick count is never printed as exchange
+    volume.
+    """
+    tf_key = normalize_tf(tf)
     rows = []
     failed = []
     bars_by_tf: dict[str, list[dict]] = {}
@@ -2480,6 +2598,7 @@ def build(*, tf: str | None = None,
             rows.append(
                 analyze_timeframe(
                     bars, tf=t, meta=res.get("meta"), source=res.get("source", "live"),
+                    symbol=symbol, name=display_name, instrument=instrument,
                 )
             )
         else:
@@ -2506,9 +2625,11 @@ def build(*, tf: str | None = None,
         or focused
     )
 
-    return {
+    payload = {
         "available": bool(rows),
-        "symbol": SYMBOL,
+        "symbol": symbol,
+        "display_name": display_name,
+        "spot_currency": spot_currency,
         "tf": focused["tf"] if focused else tf_key,
         "requested_tf": tf_key,
         "timeframes": [{"key": k, "label": TIMEFRAMES[k]["label"]} for k in TF_ORDER],
@@ -2529,7 +2650,9 @@ def build(*, tf: str | None = None,
         "manual_5m": manual_5m,
         "radar_5m": radar_5m,
         "generated_at": stamp,
-        # Opt-in: the exact fetched series, so a sibling viewer (Bitcoin
-        # Consensus) never needs its own fetch path. Not part of /api/btc.
+        # Opt-in: the exact series, so a sibling viewer (Bitcoin Consensus)
+        # never needs its own fetch path. Not part of /api/btc.
         **({"bars_by_tf": bars_by_tf} if include_bars else {}),
     }
+    payload.update(extra or {})
+    return payload
