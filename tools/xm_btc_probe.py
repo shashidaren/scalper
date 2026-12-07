@@ -207,9 +207,13 @@ def probe(frames=FRAMES, *, now, evidence_path=DEFAULT_EVIDENCE, server=None,
                         view = {**snapshot, "bars": trimmed["bars"]}
                         converted = xm_btc_clock.convert_history(
                             view, intervals, now=now.timestamp())
-                except xm_btc_clock.ClockError as exc:
+                except (xm_btc_clock.ClockError, evidence_lib.EvidenceError) as exc:
+                    # A refusal is a result, not a crash. The trim raises its own
+                    # EvidenceError, which used to escape this handler — the run
+                    # died with a traceback and no report at all.
                     row["convert"] = {"ok": False, "error": str(exc)}
                     row["ok"] = False
+                    row["reasons"] = [f"cannot convert to UTC: {exc}"]
                 else:
                     first, last = converted["bars"][0], converted["bars"][-1]
                     row["convert"] = {"ok": True, "first_utc": first["time"],

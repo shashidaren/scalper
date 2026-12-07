@@ -31,7 +31,8 @@ sys.path.insert(0, str(ROOT))
 from tools import xm_btc_clock  # noqa: E402
 from tools import xm_clock_evidence as ev  # noqa: E402
 
-EVIDENCE = ROOT / "docs" / "xm_clock_evidence_2026-12-06.json"
+EVIDENCE_PATH = ROOT / "docs" / "xm_clock_evidence_2026-12-06.json"
+EVIDENCE = ev._load(str(EVIDENCE_PATH))
 NOW = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
 
 
@@ -51,7 +52,7 @@ def snapshot(tf: str, bars: list[dict], *, now: datetime = NOW) -> dict:
 
 class EvidenceFileTests(unittest.TestCase):
     def setUp(self):
-        self.data = json.loads(EVIDENCE.read_text(encoding="utf-8"))
+        self.data = json.loads(EVIDENCE_PATH.read_text(encoding="utf-8"))
 
     def test_checked_in_evidence_matches_the_documented_capture(self):
         self.assertEqual(self.data["kind"], "xm-broker-clock-evidence")
@@ -104,7 +105,7 @@ class EvidenceFileTests(unittest.TestCase):
 
 class IntervalGuardTests(unittest.TestCase):
     def setUp(self):
-        self.evidence = json.loads(EVIDENCE.read_text(encoding="utf-8"))
+        self.evidence = json.loads(EVIDENCE_PATH.read_text(encoding="utf-8"))
 
     def test_a_server_must_be_stated(self):
         with self.assertRaises(ev.EvidenceError):
@@ -179,7 +180,7 @@ class FreshnessTests(unittest.TestCase):
 
 class TrimAndEdgeTests(unittest.TestCase):
     def setUp(self):
-        self.evidence = json.loads(EVIDENCE.read_text(encoding="utf-8"))
+        self.evidence = json.loads(EVIDENCE_PATH.read_text(encoding="utf-8"))
         self.built = ev.build_intervals(self.evidence, now=NOW, server="s")
 
     def test_trim_drops_older_bars_counts_them_and_keeps_the_newest(self):
@@ -273,6 +274,56 @@ class RecordTests(unittest.TestCase):
 
     def test_cli_self_test_passes(self):
         self.assertEqual(ev.self_test(), 0)
+
+
+class RightEdgeSweepTests(unittest.TestCase):
+    """No minute of the day may kill the probe, whatever the broker sends.
+
+    The crash on the box depended on the host clock: a 4h frame reaching the trim
+    for half of every day, a 1d frame for two hours of it. One hand-picked instant
+    cannot find that, and neither can a test that only inspects the helpers — the
+    bug was in the probe's error handling. So this drives the real `probe()` at
+    steps across a day and requires it to return a report every time instead of
+    raising.
+    """
+
+    def test_the_probe_returns_a_report_for_every_bar_the_broker_could_send(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        import xm_btc_probe
+        raised = []
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot = Path(tmp) / "xm-btc-history.json"
+            claims = Path(tmp) / "xm-btc-clock.json"
+            claims.write_text(json.dumps({"server": "XMGlobal-MT5 17"}), encoding="utf-8")
+            for step in range(0, 24 * 60, 20):
+                moment = datetime(2026, 12, 7, tzinfo=timezone.utc) + timedelta(minutes=step)
+                stamp = int(moment.timestamp())
+                frames = {}
+                for tf, span in (("4h", 14400), ("1d", 86400)):
+                    newest = (stamp + 7200) // span * span + span   # one bar ahead
+                    frames[tf] = [{"server_time": newest - span * i, "open": 100.0,
+                                   "high": 105.0, "low": 95.0, "close": 101.0,
+                                   "tick_volume": 5} for i in range(300, 0, -1)]
+                snapshot.write_text(json.dumps({
+                    "version": 1, "source": "XM MT5", "symbol": "BTCUSD",
+                    "connected": True, "published_at": stamp, "frames": frames,
+                    "location": {"server": "XMGlobal-MT5 17", "path": "C:/MT5"},
+                }), encoding="utf-8")
+                try:
+                    report = xm_btc_probe.probe(
+                        ("4h", "1d"), now=moment,
+                        evidence_path=EVIDENCE_PATH, convert=True,
+                        history_path=snapshot, claims_path=claims,
+                        quotes_path=Path(tmp) / "no-quotes.json")
+                except Exception as exc:                        # noqa: BLE001
+                    raised.append((moment.strftime("%H:%M"), type(exc).__name__, str(exc)[:60]))
+                    continue
+                self.assertIn("frames", report)
+                for row in report["frames"].values():
+                    # Every frame either converted or refused with a reason.
+                    self.assertTrue(row["convert"].get("ok") or row["convert"].get("error"),
+                                    row)
+        self.assertEqual(raised, [], f"{len(raised)} instants raised: {raised[:3]}")
 
 
 if __name__ == "__main__":

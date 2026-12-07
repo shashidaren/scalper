@@ -563,6 +563,83 @@ class DashboardSwitchTests(unittest.TestCase):
             self.assertNotIn("TRADING_MODE =", source)
 
 
+class RightEdgeTests(unittest.TestCase):
+    """The newest bar can be ahead of the host clock; the probe must not die.
+
+    On the box, `--now --convert` exited with a traceback: convert_history raised
+    ClockError, the trim raised EvidenceError while handling it, and only
+    ClockError was caught. The frames that reach the trim are the ones whose
+    right edge is *not* covered — 4h for half of every day and 1d for two hours
+    of it — so a working publisher still killed the run.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _probe(self, tf, spans_ahead, now):
+        pub = FakePublisher(self.tmp.name, published_at=int(now.timestamp()))
+        data = json.loads(pub.path.read_text())
+        for row in data["frames"][tf]:
+            row["server_time"] += FRAMES[tf] * spans_ahead
+        pub.path.write_text(json.dumps(data), encoding="utf-8")
+        claims = ClockClaims(self.tmp.name)
+        return subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "xm_btc_probe.py"), "--now",
+             now.strftime("%Y-%m-%dT%H:%M:%SZ"), "--convert",
+             "--history-file", str(pub.path), "--claims-file", str(claims.path)],
+            capture_output=True, text=True, cwd=str(ROOT))
+
+    def test_an_unconvertible_right_edge_is_reported_not_raised(self):
+        now = datetime(2026, 12, 7, 2, 0, tzinfo=timezone.utc)
+        done = self._probe("4h", 2, now)
+        # A refusal is a result: one report, no traceback, exit 1 for a problem.
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertIn("convert REFUSED", done.stdout)
+        self.assertIn("right edge is never trimmed", done.stdout)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        # ...and the other frames still reported; one bad frame must not hide them.
+        self.assertIn("5m:", done.stdout)
+        self.assertIn("identity:", done.stdout)
+
+    def test_the_dashboards_reader_fails_closed_on_the_same_edge(self):
+        now = datetime(2026, 12, 7, 2, 0, tzinfo=timezone.utc)
+        claims = ClockClaims(self.tmp.name)
+        pub = FakePublisher(self.tmp.name, published_at=int(now.timestamp()))
+        data = json.loads(pub.path.read_text())
+        for row in data["frames"]["4h"]:
+            row["server_time"] += 14400 * 2
+        pub.path.write_text(json.dumps(data), encoding="utf-8")
+        result = xm_quotes.read_btc_history_utc("4h", pub.path, now.timestamp(),
+                                                claims_path=claims.path)
+        self.assertFalse(result["utc_ready"])
+        self.assertIn("right edge is never trimmed", result["convert_error"])
+        self.assertIn("UTC conversion refused", result["utc_error"])
+        # and no bars leak through as if they were convertible
+        self.assertFalse(any("utc_time" in bar for bar in result["bars"]))
+
+    def test_the_trim_refusal_names_both_ends_of_the_gap(self):
+        result = xm_quotes  # keep the import used
+        self.assertTrue(result)
+        now = datetime(2026, 12, 7, 2, 0, tzinfo=timezone.utc)
+        sys.path.insert(0, str(ROOT / "tools"))
+        import xm_clock_evidence
+        evidence = xm_clock_evidence._load(
+            str(ROOT / "docs" / "xm_clock_evidence_2026-12-06.json"))
+        built = xm_clock_evidence.build_intervals(
+            evidence, now=now, server="XMGlobal-MT5 17", require_server=False)
+        intervals = xm_clock_evidence.extend_newest_interval(
+            built["intervals"], now=now, timeframe="4h",
+            offset_seconds=built["current_offset_seconds"])
+        newest = (int(now.timestamp()) + 7200) // 14400 * 14400 + 14400 * 2
+        bars = [{"server_time": newest - 14400 * i} for i in range(300, 0, -1)]
+        with self.assertRaises(xm_clock_evidence.EvidenceError) as caught:
+            xm_clock_evidence.trim_to_intervals(bars, intervals, timeframe="4h")
+        message = str(caught.exception)
+        self.assertIn("opens 2026-12-07T", message)
+        self.assertIn("stops at 2026-12-07T", message)
+
+
 class PublisherDownTests(unittest.TestCase):
     """A stopped publisher must not be reported as an identity finding.
 
