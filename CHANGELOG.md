@@ -13,6 +13,37 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · PR #127 — autosync verified end-to-end; three real bugs fixed
+
+Built a throwaway origin + server clone and ran the script through ten
+scenarios (clean, incoming docs, incoming bot file, local + incoming,
+true conflict, engine killed, origin unreachable, detached HEAD, lock
+contention, parallel cycles). Three bugs were real and would have broken
+hands-off operation:
+
+1. **The engine inherited the lock.** `restart_engine.sh` launched the bot
+   from inside autosync, so the bot held lock fd 9 for its whole life and
+   **every later cycle skipped with "another sync holds the lock"** — after
+   the first restart-on-sync the server silently stopped syncing. Fixed:
+   the bot is launched with fd 9 closed (`9>&-`) on both sides.
+2. **Merge before commit = permanent wedge.** Any uncommitted local change
+   to a file an incoming commit also touched (e.g. `data/GOLD_M5.csv`) made
+   `git merge` refuse, logged as CONFLICT, exit 1 — forever, every 15 min.
+   Fixed: local work is committed *first*.
+3. **A true content conflict also wedged forever.** Now: local commits are
+   saved on `autosync-conflict-<timestamp>`, the checkout is reset to
+   origin, loud log line. The server keeps following GitHub; nothing is lost.
+
+Also: autosync now **ensures the engine is up** every cycle (probes
+`/health`, starts it if not; `ENSURE_ENGINE=0` disables) — a crash or a
+reboot without the `@reboot` line no longer leaves the bot down; detached
+HEAD is refused with a clear message instead of pushing a branch named
+`HEAD`; a stale `MERGE_HEAD` from a crashed cycle is cleaned up; the engine
+check runs even when origin is unreachable.
+
+Engine: `load_bars` skips malformed CSV rows (and says so) instead of
+crashing — one stray line must not take the bot down. 38 tests.
+
 ## 2026-12-08 · PR #126 — Checkout folder renamed (`scalper` → `scalper-app`): nothing assumes the name
 
 - The scripts already resolve the repo from their own location, so the

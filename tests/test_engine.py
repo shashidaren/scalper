@@ -289,3 +289,14 @@ def test_manual_trades_count_towards_daily_cap():
         br.step(1)
     assert br.trades_today() == engine.MAX_TRADES_PER_DAY
     assert br.blocked_reason().startswith("max 10 trades")
+
+
+def test_load_bars_skips_malformed_rows(tmp_path, capsys):
+    p = tmp_path / "x.csv"
+    p.write_text("time,open,high,low,close,tick_volume,spread\n"
+                 "2026-12-07 20:15:00,1,2,0.5,1.5,10,0\n"
+                 "# a stray comment line\n"
+                 "2026-12-07 20:20:00,1,2,0.5,1.5,10,0\n"
+                 "2026-12-07 20:25:00,1,2,0.5,1.5,10,0\n")
+    assert len(engine.load_bars(p)) == 3
+    assert "skipped 1 malformed" in capsys.readouterr().out
