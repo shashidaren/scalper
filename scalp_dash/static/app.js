@@ -23,7 +23,7 @@
     const h = canvas.getBoundingClientRect().height;
     ctx.clearRect(0, 0, w, h);
     const bars = data.bars;
-    const padR = 70, padL = 10, padT = 10, padB = 24;
+    const padR = 118, padL = 10, padT = 10, padB = 24;
     const plotW = w - padL - padR, plotH = h - padT - padB;
 
     // price range including the levels of the most recent session
