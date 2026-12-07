@@ -70,6 +70,46 @@ def _stamp(now: datetime) -> str:
     return now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _convert_frame(snapshot, bars, base_intervals, *, tf, now, offset,
+                   evidence=evidence_lib, converter=xm_btc_clock):
+    """Convert one frame to UTC exactly as the dashboard does, or refuse.
+
+    (1) cover the bar forming right now, (2) trim a long 4h/1d series to the
+    proven window and count what was dropped. Converting with the raw intervals
+    refused EVERY timeframe at the right edge.
+
+    A refusal is a RESULT, not a crash: the trim raises its own `EvidenceError`,
+    which once escaped a handler that only caught `ClockError`, so one
+    unconvertible frame killed the whole report with a traceback. Both classes
+    are caught here. `evidence` and `converter` are parameters so this contract
+    can be tested directly rather than by patching module globals.
+    """
+    trimmed = None
+    try:
+        intervals = evidence.extend_newest_interval(
+            base_intervals, now=now, timeframe=tf, offset_seconds=offset)
+        try:
+            converted = converter.convert_history(snapshot, intervals, now=now.timestamp())
+        except converter.ClockError as exc:
+            if "coverage" not in str(exc) and "boundary" not in str(exc):
+                raise
+            trimmed = evidence.trim_to_intervals(bars, intervals, timeframe=tf)
+            converted = converter.convert_history(
+                {**snapshot, "bars": trimmed["bars"]}, intervals, now=now.timestamp())
+    except (converter.ClockError, evidence.EvidenceError) as exc:
+        return {"ok": False, "error": str(exc)}
+    first, last = converted["bars"][0], converted["bars"][-1]
+    result = {"ok": True, "first_utc": first["time"], "last_utc": last["time"],
+              "oldest_age_hours": round((now.timestamp() - first["utc_epoch"]) / 3600, 1)}
+    if trimmed is not None:
+        result.update(kept=trimmed["kept"], dropped=trimmed["dropped"],
+                      older=trimmed.get("older"), interior=trimmed.get("interior"),
+                      gaps=trimmed.get("gaps") or [],
+                      proven_from_utc=trimmed["proven_from_utc"],
+                      proven_to_utc=trimmed["proven_to_utc"])
+    return result
+
+
 def probe(frames=FRAMES, *, now, evidence_path=DEFAULT_EVIDENCE, server=None,
           account_footprint=None, observed_from=None, convert=False,
           history_path=None, quotes_path=None, claims_path=None,
@@ -185,51 +225,14 @@ def probe(frames=FRAMES, *, now, evidence_path=DEFAULT_EVIDENCE, server=None,
                         "age_seconds": check["age_seconds"],
                         "newest_looks_forming": check["newest_looks_forming"]})
             if convert:
-                # Same two steps the dashboard path uses, so the probe cannot
-                # report a refusal the view would not make: (1) cover the bar
-                # that is forming right now, (2) trim long 4h/1d series to the
-                # proven window and count what was dropped. Converting with the
-                # raw intervals refused EVERY timeframe at the right edge.
-                try:
-                    intervals = evidence_lib.extend_newest_interval(
-                        built["intervals"], now=now, timeframe=tf,
-                        offset_seconds=offset)
-                    view = snapshot
-                    trimmed = None
-                    try:
-                        converted = xm_btc_clock.convert_history(
-                            view, intervals, now=now.timestamp())
-                    except xm_btc_clock.ClockError as exc:
-                        if "coverage" not in str(exc) and "boundary" not in str(exc):
-                            raise
-                        trimmed = evidence_lib.trim_to_intervals(
-                            bars, intervals, timeframe=tf)
-                        view = {**snapshot, "bars": trimmed["bars"]}
-                        converted = xm_btc_clock.convert_history(
-                            view, intervals, now=now.timestamp())
-                except (xm_btc_clock.ClockError, evidence_lib.EvidenceError) as exc:
-                    # A refusal is a result, not a crash. The trim raises its own
-                    # EvidenceError, which used to escape this handler — the run
-                    # died with a traceback and no report at all.
-                    row["convert"] = {"ok": False, "error": str(exc)}
+                row["convert"] = _convert_frame(
+                    snapshot, bars, built["intervals"], tf=tf, now=now, offset=offset)
+                if not row["convert"]["ok"]:
                     row["ok"] = False
-                    row["reasons"] = [f"cannot convert to UTC: {exc}"]
-                else:
-                    first, last = converted["bars"][0], converted["bars"][-1]
-                    row["convert"] = {"ok": True, "first_utc": first["time"],
-                                      "last_utc": last["time"],
-                                      "oldest_age_hours": round(
-                                          (now.timestamp() - first["utc_epoch"]) / 3600, 1)}
-                    if trimmed is not None:
-                        row["convert"].update(
-                            kept=trimmed["kept"], dropped=trimmed["dropped"],
-                            older=trimmed.get("older"), interior=trimmed.get("interior"),
-                            gaps=trimmed.get("gaps") or [],
-                            proven_from_utc=trimmed["proven_from_utc"],
-                            proven_to_utc=trimmed["proven_to_utc"])
-                    if not row["ok"]:
-                        row["convert"]["note"] = ("converted, but the newest candle failed "
-                                                  "the freshness check above")
+                    row["reasons"] = [f"cannot convert to UTC: {row['convert']['error']}"]
+                elif not row["ok"]:
+                    row["convert"]["note"] = ("converted, but the newest candle failed "
+                                              "the freshness check above")
         if not row["ok"]:
             report["problems"].append(f"{tf}: " + "; ".join(row.get("reasons") or
                                                            [(row.get("convert") or {}).get("error", "failed")]))
