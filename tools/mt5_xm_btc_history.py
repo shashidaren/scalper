@@ -9,8 +9,12 @@ import argparse
 import json
 import math
 import os
+import sys
 import tempfile
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mt5_location  # noqa: E402  (sibling helper; no package needed)
 
 SYMBOL = "BTCUSD"
 FRAMES = {"5m": "TIMEFRAME_M5", "15m": "TIMEFRAME_M15", "1h": "TIMEFRAME_H1",
@@ -55,7 +59,9 @@ def sample(mt5, now=None):
                 continue
     return {"version": 1, "source": "XM MT5", "symbol": SYMBOL,
             "published_at": time.time() if now is None else now,
-            "connected": connected, "frames": frames}
+            "connected": connected, "frames": frames,
+            # Identity of the producing terminal (server/path, never a login).
+            "location": mt5_location.read_location(mt5)}
 
 
 def atomic_write(path, data):
@@ -79,7 +85,8 @@ def main():
         parser.error("interval must be between 5 and 60 seconds")
     import MetaTrader5 as mt5  # Windows package, loaded only inside Wine
     atomic_write(args.out, {"version": 1, "source": "XM MT5", "symbol": SYMBOL,
-                            "published_at": time.time(), "connected": False, "frames": {}})
+                            "published_at": time.time(), "connected": False, "frames": {},
+                            "location": {}})
     if not mt5.initialize(timeout=10000):
         print("MT5 initialization failed:", mt5.last_error(), flush=True)
         return 1

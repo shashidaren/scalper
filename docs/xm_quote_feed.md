@@ -187,7 +187,13 @@ The offset evidence cannot name the server it belongs to, so the view refuses to
 convert until the operator states it once. `--write-clock` writes
 `/var/lib/scalper-mt5/xm-btc-clock.json` (mode 0600) containing:
 
-* `server` — the exact server name shown in MT5 (e.g. `XMGlobal-MT5 17`);
+* `server` — the exact server MT5 reports (e.g. `XMGlobal-MT5 17`). Prefer
+  `--write-clock --from-snapshot`, which copies it from the publisher's own
+  `location.server` stamp instead of asking you to type it. A typed name that
+  disagrees with the stamp is **refused**, and a snapshot published before this
+  change carries no stamp, so restart the publishers first (an unstamped
+  snapshot is flagged, never trusted). `server` is broker-side: a Linux
+  `hostname` such as `SCALPING` is not a server name and will be rejected;
 * `observed_from` — optional: the earliest candle UTC this host actually saw,
   which narrows the converted window to what this terminal can vouch for;
 * `account_footprint` — optional: a sha256 of a non-secret fingerprint. **Never
@@ -203,13 +209,17 @@ cd /root/scalper
 # 1. publishers running in their foreground shells (docs below), then:
 cat /var/lib/scalper-mt5/xm-btc-history.json | head -c 400
 
-# 2. the probe: freshness per timeframe, clock intervals, optional conversion
+# 2. the probe: freshness per timeframe, clock intervals, optional conversion.
+#    It also prints `identity:` — the claim compared with the terminal's own
+#    stamp. Always read that line before believing the freshness rows.
 mt5env/bin/python tools/xm_btc_probe.py --now --convert \
   --server "XMGlobal-MT5 17" --json /tmp/xm-probe.json
 
-# 3. one-time claims (optional but recommended; enables the dashboards)
-mt5env/bin/python tools/xm_btc_probe.py --write-clock \
-  --server "XMGlobal-MT5 17" --observed-from <YYYY-MM-DDTHH:MM:SSZ>
+# 3. one-time claims (optional but recommended; enables the dashboards).
+#    --from-snapshot copies the server from the publisher's MT5 stamp, so the
+#    claim cannot disagree with the terminal (a typed name that does is refused).
+mt5env/bin/python tools/xm_btc_probe.py --write-clock --from-snapshot \
+  --observed-from <YYYY-MM-DDTHH:MM:SSZ>
 
 # 4. only after 2 and 3 are clean: install the switches file, set
 #    BTC_CLOCK_SOURCE=xm, and restart ONLY the two dashboards
