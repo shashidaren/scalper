@@ -66,6 +66,10 @@ SCRIPTS = [
     # silent exactly when the heartbeat was a stale snapshot.
     ("learning report position gate",
      ["tests/test_learning_report_position_gate.py"], []),
+    # The clock-evidence deadline used to be warned about by Telegram only; with
+    # no bot token that warning was silent. It is mirrored in the published report.
+    ("learning report clock evidence",
+     ["tests/test_learning_report_clock_evidence.py"], []),
     ("scalp view", ["tests/test_scalp_view.py"], []),
     ("btc view", ["tests/test_btc_view.py"], []),
     ("XM quote snapshot", ["tests/test_xm_quotes.py"], []),

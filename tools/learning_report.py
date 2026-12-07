@@ -441,6 +441,61 @@ def _book_report(root: Path, name: str, spec: dict[str, Any],
     }
 
 
+# The broker-clock evidence expires (14 days after its newest observation, or at
+# the next DST switch). When it does, BTC_CLOCK_SOURCE=xm makes the BTC pages
+# refuse outright. That was only ever warned about by Telegram, so on a box with
+# no bot token the date passed in silence. Mirror it here: the report is
+# published to git, so the warning lands somewhere it cannot be missed.
+CLOCK_WARN_DAYS = 7
+CLOCK_EVIDENCE_REL = Path("docs") / "xm_clock_evidence_2026-12-06.json"
+
+
+def _clock_evidence_snapshot(root: Path, now: datetime) -> dict[str, Any]:
+    """The deadline as the real builder computes it, or why it could not be read.
+
+    Deliberately calls `xm_clock_deadline_telegram.deadline()` rather than
+    re-deriving the age/DST rule: two implementations of an expiry are two
+    chances to disagree about the date that darkens the BTC pages.
+    """
+    path = root / CLOCK_EVIDENCE_REL
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "xm_clock_deadline_telegram", ROOT / "tools" / "xm_clock_deadline_telegram.py")
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        info = tool.deadline(path, now=now)
+    except FileNotFoundError:
+        return {"status": "unusable", "path": CLOCK_EVIDENCE_REL.as_posix(),
+                "expires_at": None, "days_left": None, "problem": "missing"}
+    except Exception:                                         # noqa: BLE001 - reported
+        return {"status": "unusable", "path": CLOCK_EVIDENCE_REL.as_posix(),
+                "expires_at": None, "days_left": None, "problem": "unreadable"}
+    if not info.get("ok"):
+        # A fixed classification, never the tool's text. Its reason embeds an
+        # OSError string — and the absolute path on a missing file — so a report
+        # committed from one checkout and read from another would differ, and the
+        # file would go dirty on every run. It also gave ONE condition two names
+        # ("missing" via the tool, "unreadable" via the import path above), which
+        # alone made the committed report flip between runs.
+        reason = str(info.get("reason") or "")
+        missing = "No such file" in reason or "FileNotFoundError" in reason
+        return {"status": "unusable", "path": CLOCK_EVIDENCE_REL.as_posix(),
+                "expires_at": None, "days_left": None,
+                "problem": "missing" if missing else "unreadable"}
+    expires = info["expires_at"]
+    days_left = (expires - now).total_seconds() / 86400.0
+    return {
+        "status": "expiring" if days_left <= CLOCK_WARN_DAYS else "ok",
+        "path": CLOCK_EVIDENCE_REL.as_posix(),
+        "expires_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "days_left": round(days_left, 2),
+        "last_observation": (info["observed_to"].strftime("%Y-%m-%dT%H:%M:%SZ")
+                             if info.get("observed_to") else None),
+        "reason_after": info.get("reason_after") or None,
+    }
+
+
 def build_report(root: Path = ROOT, now: datetime | None = None) -> dict[str, Any]:
     """Build a deterministic report for a snapshot; never write or import config."""
     root = Path(root).resolve()
@@ -455,6 +510,24 @@ def build_report(root: Path = ROOT, now: datetime | None = None) -> dict[str, An
         for name, spec in BOOKS.items()
     }
     alerts = [item for data in books.values() for item in data["alerts"]]
+    clock = _clock_evidence_snapshot(root, now)
+    if clock["status"] == "expiring":
+        alerts.append({
+            "severity": "attention" if (clock["days_left"] or 0) <= 3 else "warning",
+            "message": f"xm clock evidence: expires {clock['expires_at']} "
+                       f"({clock['days_left']} days left; last observation "
+                       f"{clock['last_observation'] or 'unknown'}). With "
+                       f"BTC_CLOCK_SOURCE=xm the BTC pages refuse after that - "
+                       f"re-record the evidence. Telegram delivery is not "
+                       f"guaranteed, so this report is the durable warning.",
+        })
+    elif clock["status"] == "unusable":
+        alerts.append({
+            "severity": "attention",
+            "message": f"xm clock evidence is {clock.get('problem') or 'unusable'} "
+                       f"({CLOCK_EVIDENCE_REL.as_posix()}); with BTC_CLOCK_SOURCE=xm "
+                       f"the BTC pages are dark - re-record it, or unset the switch.",
+        })
     return {
         "schema": REPORT_SCHEMA,
         "report_date_utc": now.date().isoformat(),
@@ -465,7 +538,9 @@ def build_report(root: Path = ROOT, now: datetime | None = None) -> dict[str, An
             "ledgers": ["logs/ledger.jsonl", "btc/logs/ledger.jsonl"],
             "heartbeat": HEARTBEAT_PATH.as_posix(),
             "plans": ["plans/gold.json", "plans/btc.json"],
+            "clock_evidence": CLOCK_EVIDENCE_REL.as_posix(),
         },
+        "clock_evidence": clock,
         "automation_policy": {
             "mode": "report-only",
             "strategy_parameters_changed": False,

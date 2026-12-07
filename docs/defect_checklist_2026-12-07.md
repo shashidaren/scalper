@@ -13,7 +13,7 @@ verification pending · `IN PROGRESS` = branch open · `PENDING` = not started
 | 2 | No `/health`; liveness could only be asked by rendering a whole page | #110 | `44c2318` | `68f71ab` · live `200` on `:8088` (gold) and `:8089` (btc), correct `book`, honest `stale` with a real age | **DONE** |
 | — | Doc: the `/health` recipe shipped with #110 named ports `8000/8001`; the units use `8088/8089` | #111 | `177ec4d` | docs only, no tick needed | **DONE** |
 | 3 | `heartbeat.json` btc `open_positions: 1` vs `paper_account.json` `position: null` — the reconciling alert was gated on the engine being **fresh**, so it was silent exactly when the data was stale | this PR | pending | pending | **IN PROGRESS** |
-| 4 | Clock evidence expires **2026-12-18T21:59:30Z** (11.5 days from 2026-12-07); `MAX_EVIDENCE_AGE` is 14 d; last observation 2026-12-04T21:59:30Z; **Telegram unconfigured → the deadline warning will be silent** | — | — | — | PENDING |
+| 4 | Clock evidence expires **2026-12-18T21:59:30Z** (11.4 days from 2026-12-07); `MAX_EVIDENCE_AGE` 14 d; last observation 2026-12-04T21:59:30Z. Telegram unconfigured, so `run_once` returns `not_configured` **before it computes a band** — the 7/3/1/0-day warnings are unreachable and the log line carries a credential error with no date | this PR | pending | pending | **IN PROGRESS** |
 | 5 | `tools/xm_clock_evidence.py:793` still teaches `--observed-from … 2026-12-06T16:00:00Z` — the same trap #108 removed | — | — | — | PENDING |
 | 6 | `RUNBOOK.md:644` `sed` switch command matches nothing → silent no-op | — | — | — | PENDING |
 | 7 | `/api/*` routes answer **200** with `{"error": …}`, so a failed API looks healthy to `curl -f` | — | — | — | PENDING |
