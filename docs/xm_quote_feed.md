@@ -251,13 +251,18 @@ Quotes (run as root on `scalping`, foreground shell):
     -ipath '*/python312/python.exe' -print0)
   [ "${#py[@]}" -eq 1 ] || { echo 'Python not uniquely found'; exit 1; }
   install -o scalper-mt5 -g scalper-mt5 -m 0600 \
-    /root/scalper/tools/mt5_xm_quotes.py "$home/mt5_xm_quotes.py"
+    /root/scalper/tools/mt5_location.py /root/scalper/tools/mt5_xm_quotes.py "$home/"
   runuser -u scalper-mt5 -- env HOME="$home" DISPLAY=:88 \
     XAUTHORITY="$home/Xauthority" WINEPREFIX="$home/wineprefix" WINEDEBUG=-all \
     wine "${py[0]}" -u 'Z:/var/lib/scalper-mt5/mt5_xm_quotes.py' \
     --out 'Z:/var/lib/scalper-mt5/xm-quotes.json'
 )
 ```
+
+Both publishers import `tools/mt5_location.py`, so **re-install both files** —
+copying only the publisher gives `ModuleNotFoundError: mt5_location` on start.
+A restarted publisher prints `publishing BTCUSD candles as: <server> (<path>)`,
+which is the terminal's own identity, before its first snapshot.
 
 BTCUSD history (a **separate** process; do not run two copies):
 
@@ -269,8 +274,10 @@ BTCUSD history (a **separate** process; do not run two copies):
   mapfile -d '' -t py < <(find "$home/wineprefix/drive_c" -type f \
     -ipath '*/python312/python.exe' -print0)
   [ "${#py[@]}" -eq 1 ] || { echo 'Python not uniquely found'; exit 1; }
+  # BOTH files: the publisher imports its sibling helper. Installing only the
+  # publisher leaves it with ModuleNotFoundError: mt5_location.
   install -o scalper-mt5 -g scalper-mt5 -m 0600 \
-    /root/scalper/tools/mt5_xm_btc_history.py "$home/mt5_xm_btc_history.py"
+    /root/scalper/tools/mt5_location.py /root/scalper/tools/mt5_xm_btc_history.py "$home/"
   runuser -u scalper-mt5 -- env HOME="$home" DISPLAY=:88 \
     XAUTHORITY="$home/Xauthority" WINEPREFIX="$home/wineprefix" WINEDEBUG=-all \
     wine "${py[0]}" -u 'Z:/var/lib/scalper-mt5/mt5_xm_btc_history.py' \

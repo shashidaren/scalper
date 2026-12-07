@@ -18,6 +18,42 @@ producer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(producer)
 
 
+class InstallRecipeTests(unittest.TestCase):
+    """The docs' install step must ship every file the publisher imports.
+
+    The publishers are INSTALLED out of the repo (copied to the MT5 home) and
+    run from there, so a sibling import that the recipe does not copy fails at
+    start-up on the box with ModuleNotFoundError - not in any test that runs
+    from the checkout, where the sibling is simply present.
+    """
+
+    def test_every_local_import_of_each_publisher_is_installed_by_the_recipe(self):
+        doc = (ROOT / "docs" / "xm_quote_feed.md").read_text()
+        installs = [line for line in doc.splitlines() if "install -o scalper-mt5" in line]
+        self.assertEqual(len(installs), 2, "expected one install step per publisher")
+        # Each install is continued on the next line; join the pair.
+        joined = []
+        for i, line in enumerate(doc.splitlines()):
+            if "install -o scalper-mt5" in line:
+                joined.append(line + " " + doc.splitlines()[i + 1])
+        for name in ("mt5_xm_quotes", "mt5_xm_btc_history"):
+            source = (ROOT / "tools" / f"{name}.py").read_text()
+            tree = ast.parse(source)
+            local = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    local |= {a.name for a in node.names}
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    local.add(node.module.split(".")[0])
+            siblings = {m for m in local
+                        if (ROOT / "tools" / f"{m}.py").exists()}
+            self.assertIn("mt5_location", siblings, f"{name} should share the helper")
+            step = next(j for j in joined if f"{name}.py" in j)
+            for sibling in siblings:
+                self.assertIn(f"{sibling}.py", step,
+                              f"the {name} install step does not copy {sibling}.py")
+
+
 class FakeMT5:
     TIMEFRAME_M5 = 5
     TIMEFRAME_M15 = 15
