@@ -75,6 +75,9 @@ def main() -> None:
     ap.add_argument("--ledger", default="data/trials.json",
                     help="trial ledger; N accumulates across runs")
     ap.add_argument("--no-ledger", action="store_true")
+    ap.add_argument("--reference", default="data/xauusd_annual.csv",
+                    help="verified annual OHLC (Yahoo-style CSV) used to "
+                         "check that the bars are really gold at those dates")
     a = ap.parse_args()
 
     try:
@@ -91,6 +94,24 @@ def main() -> None:
     print("=" * 70)
     audit = V.audit_bars(bars, provenance=a.provenance)
     print(audit.summary())
+
+    refcheck = None
+    if a.reference:
+        import os
+        if os.path.exists(a.reference):
+            ref = V.load_reference(a.reference)
+            refcheck = V.check_against_reference(bars, ref)
+            print()
+            print(f"against reference  {a.reference}")
+            print(refcheck.summary())
+            if not refcheck.ok and refcheck.uncovered_years:
+                audit.warnings.append(
+                    "the reference does not cover "
+                    f"{', '.join(refcheck.uncovered_years)}: those bars are "
+                    "still unverified.")
+        else:
+            print(f"\n(no reference file at {a.reference} — provenance "
+                  f"cannot be cross-checked)")
 
     base = engine.Broker(bars, balance=a.balance, risk_pct=a.risk)
     base.step(10 ** 9)
@@ -183,7 +204,7 @@ def main() -> None:
     print("=" * 70)
     print("VERDICT")
     print("=" * 70)
-    v = V.verdict(audit, edge, split, surface, dsr)
+    v = V.verdict(audit, edge, split, surface, dsr, refcheck)
     print(v.text())
     print()
     print("This is a screening tool, not a guarantee: it can only reject. A "
