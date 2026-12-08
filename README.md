@@ -299,8 +299,21 @@ python -m gold_bot.sources --check
 ```
 
 It probes Yahoo 5m, 1h and 1d plus Stooq (5 s each) and prints OK or BLOCKED
-for each. Coarser intervals reach further back: 5m → 5 days, 1h → 3 months,
-1d → 1 year.
+for each.
+
+Then measure how much history that host can really obtain:
+
+```
+python -m gold_bot.depth
+```
+
+Yahoo's `range=5d` cap for 5-minute bars is only one way to ask; the chart
+endpoint also takes explicit `period1`/`period2` windows. Whether those
+actually return years is an empirical question, so this asks for a long window
+and reports a **retention ratio** — `bars returned / bars expected`. A ratio
+near 1 means the archive is real; a ratio near 0.02 means Yahoo accepted the
+request and kept the last few days, which looks identical to success unless
+you measure it.
 
 It fetches month by month, de-duplicates, sorts, and reports **empty and
 failed windows explicitly** — a backfill that quietly returns less history than
