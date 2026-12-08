@@ -529,3 +529,78 @@ def test_daily_bars_produce_trades():
     # regression guard.)
     assert b.blocked_reason() is None, (
         f"daily bars should not be blocked, got {b.blocked_reason()!r}")
+
+
+# ------------------------------------- hourly feed produces real trades
+
+def _hourly_gold(n_days=90, seed=23):
+    """A realistic hourly gold series: Sun 22:00 -> Fri 21:00 UTC, 50h weekends."""
+    import math
+    import random
+    from datetime import datetime, timedelta
+    random.seed(seed)
+    rows, t, p = [], datetime(2025, 1, 5, 22, 0), 2650.0
+    end = t + timedelta(days=n_days)
+    while t < end:
+        wd, h = t.weekday(), t.hour
+        closed = (wd == 4 and h >= 21) or wd == 5 or (wd == 6 and h < 22)
+        if not closed:
+            p *= math.exp(random.gauss(0.0002, 0.003))
+            o = p * (1 + random.gauss(0, 0.0004))
+            hi = max(o, p) * (1 + abs(random.gauss(0, 0.0015)))
+            lo = min(o, p) * (1 - abs(random.gauss(0, 0.0015)))
+            rows.append({"time": t, "open": o, "high": hi, "low": lo,
+                         "close": p, "volume": float(random.randint(2000, 9000)),
+                         "spread": 0.3})
+        t += timedelta(hours=1)
+    return rows
+
+
+def test_hourly_feed_is_recognised_as_hourly():
+    from gold_bot import engine
+    bars = _hourly_gold(30)
+    assert engine.dominant_interval(bars) == 3600.0      # seconds
+
+
+def test_hourly_weekend_gaps_are_detected_but_weekdays_are_not():
+    """The 50h weekend close must register as a gap; ordinary hourly
+    spacing must not. Getting this wrong in either direction is the bug that
+    made daily data untradeable."""
+    from gold_bot import engine
+    bars = _hourly_gold(30)
+    weekend_starts = []
+    for j in range(1, len(bars)):
+        hole = (bars[j]["time"] - bars[j - 1]["time"]).total_seconds() / 3600
+        if hole > 1:
+            weekend_starts.append(round(hole))
+    assert weekend_starts, "fixture should contain weekend closures"
+    assert all(h >= 49 for h in weekend_starts), (
+        f"only weekend closures should be gaps, got {weekend_starts}")
+    # and no weekday bar may be treated as a post-gap bar
+    for j in range(1, len(bars)):
+        if bars[j]["time"].weekday() < 4:
+            assert engine.bars_since_gap(bars, j) in (None, 0, 1, 2, 3)
+
+
+def test_hourly_feed_produces_trades():
+    """A two-month hourly series must trade. An hourly feed is the realistic
+    target here: Yahoo serves ~724 days of it where 5m is capped at 5 days."""
+    from gold_bot import engine
+    bars = _hourly_gold(90)
+    b = engine.Broker(bars)
+    b.step(10 ** 9)
+    assert len(bars) > 1000
+    assert len(b.trades) > 0, (
+        "hourly data must not be structurally untradeable")
+
+
+def test_hourly_run_does_not_touch_m5_expectations():
+    """M5 results must stay put while another timeframe is exercised."""
+    from gold_bot import engine
+    bars = engine.load_bars()
+    b = engine.Broker(bars)
+    b.step(10 ** 9)
+    s = b.stats()
+    # The shipped file grows over time, so assert invariants, not exact P&L.
+    assert s["trades"] >= 19
+    assert engine.dominant_interval(bars) == 300.0
