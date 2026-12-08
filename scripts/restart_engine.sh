@@ -14,6 +14,12 @@
 # default; set GOLD_BOT_AUTORUN=1 only when intentionally running that tool.
 set -u
 
+if [ -f /etc/gold-scalper/mt5-bridge.env ]; then
+  set -a
+  . /etc/gold-scalper/mt5-bridge.env
+  set +a
+fi
+
 PORT="${GOLD_BOT_PORT:-8080}"
 BALANCE="${GOLD_BOT_BALANCE:-200}"
 PY="${GOLD_BOT_PYTHON:-python3}"
