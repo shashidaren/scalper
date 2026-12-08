@@ -138,16 +138,35 @@ def parse_stooq(text: str) -> list[dict]:
     return bars
 
 
-def fetch_stooq(symbol: str = "xauusd", interval: str = "m5",
-                days: int = 30) -> list[dict]:
+def fetch_stooq_range(symbol: str = "xauusd", interval: str = "m5",
+                      d1: "date | str | None" = None,
+                      d2: "date | str | None" = None) -> list[dict]:
+    """Fetch an explicit [d1, d2] window. This is what a backfill needs.
+
+    `d1`/`d2` may be `date` objects or Stooq's own "YYYYMMDD" strings. Yahoo
+    cannot do this at all -- its `range` parameter is relative to *now* -- so
+    an archive longer than the live window is Stooq's job.
+    """
     if interval not in STOOQ_INTERVALS:
         raise FeedError(f"Stooq interval must be one of {sorted(STOOQ_INTERVALS)}")
+    if d1 is None or d2 is None:
+        raise FeedError("fetch_stooq_range needs both d1 and d2")
+    s1 = d1.strftime("%Y%m%d") if hasattr(d1, "strftime") else str(d1)
+    s2 = d2.strftime("%Y%m%d") if hasattr(d2, "strftime") else str(d2)
+    if s1 > s2:
+        raise FeedError(f"d1 {s1} is after d2 {s2}")
+    url = STOOQ_URL.format(symbol=symbol, interval=interval, d1=s1, d2=s2)
+    return parse_stooq(_get(url))
+
+
+def fetch_stooq(symbol: str = "xauusd", interval: str = "m5",
+                days: int = 30) -> list[dict]:
+    """The trailing `days` window -- the live top-up used by refresh_data.sh."""
     from datetime import timedelta
     now = datetime.now(timezone.utc)
-    d2 = now.strftime("%Y%m%d")
-    d1 = (now - timedelta(days=days)).strftime("%Y%m%d")
-    url = STOOQ_URL.format(symbol=symbol, interval=interval, d1=d1, d2=d2)
-    return parse_stooq(_get(url))
+    return fetch_stooq_range(symbol=symbol, interval=interval,
+                             d1=(now - timedelta(days=days)).date(),
+                             d2=now.date())
 
 
 # ------------------------------------------------------------ caching
