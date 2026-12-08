@@ -13,6 +13,93 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · PR #133 — Honest fills: full spread both ways and the slippage the docs promised
+
+The fill model quietly flattered the record. Two defects, both in `engine.py`:
+
+1. **Exits filled at the raw price.** Entries lifted the ask (`close + spread/2`)
+   but a long's exit sold at the raw `stop`/`t1`/`t2`, not the bid. So a round
+   trip paid **half** a spread, not one. `close()` had the same flaw.
+2. **`MKT_SLIP` was decorative.** It was declared, documented in the README
+   ("spread/2 + 0.05 slippage on entries"), and never used. Only `STOP_SLIP`
+   was ever applied.
+
+**Now.** Explicit `_bid()` / `_ask()` helpers. Entries buy the ask (or sell the
+bid) **plus `MKT_SLIP`**; every exit sells the bid (or buys the ask) **plus
+`MKT_SLIP`**, and stops pay `STOP_SLIP`. Manual closes use the same path.
+`unrealized()` marks to the side you could actually exit on.
+
+Checkable identity, now a test — a flat round trip must lose exactly
+`spread + 2 × MKT_SLIP` per ounce (0.40):
+
+```
+entry 4000.20  exit 3999.80  →  0.40/oz  →  −$0.12 on 0.3 oz
+```
+
+### The record moves — that is the point
+
+| | before | after |
+|---|---|---|
+| total P&L | −$0.06 | **−$0.80** |
+| profit factor | 1.00 | **0.95** |
+| expectancy | +0.01R | **−0.01R** |
+| max drawdown | 3.49 % | 3.69 % |
+| trades / W-L | 19 · 9W/10L | 19 · 9W/10L (same entries) |
+
+Hand-verified per trade: the $0.025–$0.11 cost per trade is exactly
+`MKT_SLIP·qty + half-spread·qty + slip·qty` per leg (one example: −$0.0500
+modelled vs −$0.0500 observed). The strategy was marginally profitable on
+paper *because it was not paying for its exits*; with the real cost it is
+marginally negative. A nine-trade sample proves nothing either way — but the
+number is now honest, and that is what makes it usable.
+
+### Also
+
+- **Corrected my own earlier claim.** #131's note said risk was
+  "0.53 %–1.00 %"; measured against the static $200 start one trade reads
+  1.01 %. Measured correctly — against the balance *at entry* — **zero trades
+  breach the cap** (max $2.02 against a $2.07 cap). README now says so.
+- Tests: **76** (+3) — entry pays ask + slip both directions, exits pay the
+  half-spread, stop fills pay spread + `STOP_SLIP`, and the flat-round-trip
+  identity.
+- Still open: a 0.1 oz position closes whole at T1 instead of scaling.
+
+## 2026-12-08 · PR #132 — Daily limits now count the *trading* day, not the calendar day
+
+The last item #131 flagged as "still assumed" is fixed.
+
+**The bug.** The −3 % daily loss limit and the 10-trade cap keyed on
+`bar["time"].date()` — the **UTC calendar day**. Gold's session rolls at
+**22:00 UTC** (17:00 ET), so the 22:00–24:00 window counted to the day that
+was already over. Two consequences:
+
+- a trade at 23:30 paid its P&L into the *previous* day's ledger, so the
+  limit could be hit twice in one real session (or never, if the losses
+  straddled the roll);
+- the trade cap could be spent at 23:55 and reset at 00:00 — before the new
+  session's first bar.
+
+On the bundled data this hit two trades: `2026-12-02 23:30` and
+`2026-12-06 23:35` were booked to the wrong day.
+
+**The fix.** `engine.trading_day(t)` — a bar before 22:00 UTC keeps its own
+date, a bar at/after 22:00 belongs to the *next* date. `_day_pnl`,
+`_day_trades`, `day_pnl()` and `trades_today()` all use it, so entry
+counting and exit P&L land on the same day. `TRADING_DAY_ROLL_HOUR = 22`.
+
+**Visible.** `/api/state` → `bot` now carries `trading_day`, `day_roll_utc`,
+the day's P&L and the trade count; the dashboard's flat-panel line shows
+`trading day 2026-12-08 (rolls 22:00 UTC) · 2/10 trades · day P&L −2.58`.
+
+**Effect on the record:** none — no limit was reached on the bundled data,
+so P&L is unchanged (19 trades, 9W/10L, −$0.06, DD 3.49 %). The per-day
+counts now read 12-02: 1, 12-03: 6, 12-04: 3, 12-07: 7, 12-08: 2 instead of
+the calendar-day split.
+
+Tests: **73** (+4) — the 22:00 roll, a loss after the roll not blocking the
+next day, the cap being per trading day (spent before 22:00, fresh after),
+and the real dataset's counts landing on trading days.
+
 ## 2026-12-08 · PR #131 — Audit of #125–#130: three wrong assumptions corrected
 
 An audit of the three latest PRs against the shipped data (not against the

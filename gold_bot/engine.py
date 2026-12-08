@@ -46,8 +46,8 @@ DEFAULT_BALANCE = 200.0     # dummy starting money (USD)
 DEFAULT_RISK = 1.0          # % of balance risked per trade
 DEFAULT_THRESHOLD = 70      # min signal confidence the bot will take
 
-MKT_SLIP = 0.05
-STOP_SLIP = 0.10
+MKT_SLIP = 0.05             # extra adverse slippage on any market/stop fill
+STOP_SLIP = 0.10            # stop fills slip further than a plain market order
 MIN_QTY = 0.1               # ounces
 MAX_QTY = 2.0               # ounces — small-account leverage cap
 PARTIAL_AT = 0.50           # take half at t1
@@ -57,6 +57,21 @@ MAX_TRADES_PER_DAY = 10
 WEEKEND_FLAT_HOUR = 20      # UTC Friday — flat from here to Sunday 22:00 UTC
 GAP_MINUTES = 30            # a hole longer than this is a session gap
 GAP_COOLDOWN = 3            # bars to wait after a gap before entering
+TRADING_DAY_ROLL_HOUR = 22  # UTC: gold's session rolls at the 17:00 ET close
+
+
+def trading_day(t: datetime) -> str:
+    """The *trading day* a timestamp belongs to, as an ISO date string.
+
+    CORRECTED 2026-12-08: the daily loss limit and the 10-trade cap used the
+    UTC calendar day, so the 22:00-24:00 UTC window counted to the previous
+    day — the bot could double its intended daily budget by trading across
+    the roll. Gold's session rolls at the 22:00 UTC / 17:00 ET break, so a
+    bar at 23:30 belongs to the *next* trading day (the one that starts at
+    23:00 in this feed). Everything before 22:00 UTC keeps its own date.
+    """
+    return (t.date() + timedelta(days=1) if t.hour >= TRADING_DAY_ROLL_HOUR
+            else t.date()).isoformat()
 
 
 def is_closed_bar(t: datetime, interval: float | None = None,
@@ -259,27 +274,40 @@ class Broker:
     def _spread(self) -> float:
         return self.bar["spread"] if self.bar else 0.30
 
+    # The quote is the bar's close/mid. Buying lifts the ask (+spread/2),
+    # selling hits the bid (-spread/2). CORRECTED 2026-12-08: entries paid
+    # the half-spread but exits did not, so every round trip was credited
+    # half a spread it never paid.
+    def _ask(self, px: float | None = None) -> float:
+        return (self.price if px is None else px) + self._spread() / 2
+
+    def _bid(self, px: float | None = None) -> float:
+        return (self.price if px is None else px) - self._spread() / 2
+
     def unrealized(self) -> float:
-        p, px = self.position, self.price
-        if not p or px is None:
+        p = self.position
+        if not p or self.price is None:
             return 0.0
-        bid = px - self._spread() / 2
-        return (bid - p.entry) * p.qty if p.side == "long" \
-            else (p.entry - bid) * p.qty
+        # mark to the side we could actually exit on
+        mark = self._bid() if p.side == "long" else self._ask()
+        return (mark - p.entry) * p.qty if p.side == "long" \
+            else (p.entry - mark) * p.qty
 
     @property
     def equity(self) -> float:
         return self.balance + self.unrealized()
 
     def day_pnl(self) -> float:
+        """P&L of the current *trading* day (22:00 UTC roll), not the
+        calendar day — see `trading_day`."""
         if not self.bar:
             return 0.0
-        return self._day_pnl.get(self.bar["time"].date().isoformat(), 0.0)
+        return self._day_pnl.get(trading_day(self.bar["time"]), 0.0)
 
     def trades_today(self) -> int:
         if not self.bar:
             return 0
-        return self._day_trades.get(self.bar["time"].date().isoformat(), 0)
+        return self._day_trades.get(trading_day(self.bar["time"]), 0)
 
     def blocked_reason(self) -> str | None:
         """Why the bot is refusing new entries right now (None = clear)."""
@@ -337,21 +365,31 @@ class Broker:
                                              f"{best['reasons'][0]}"))
         return ev
 
+    def _exit_fill(self, raw: float, long: bool, slip: float) -> float:
+        """Exit a long by selling into the bid; exit a short by buying the ask.
+        Then apply adverse slippage. CORRECTED 2026-12-08: exits used to fill
+        at the raw price, so the half-spread was only ever paid on the way in
+        — every round trip was under-charged."""
+        px = self._bid(raw) if long else self._ask(raw)
+        return px - slip if long else px + slip
+
     def _manage(self, b: dict, p: Position) -> list[dict]:
         """Check SL / T1 / T2 against the bar. Stop is checked first."""
         long = p.side == "long"
         ev: list[dict] = []
         stop_hit = (b["low"] <= p.stop) if long else (b["high"] >= p.stop)
         if stop_hit:
-            fill = p.stop if (b["open"] >= p.stop if long else b["open"] <= p.stop) \
+            # gapped through the stop -> the open, otherwise the stop itself
+            raw = p.stop if (b["open"] >= p.stop if long else b["open"] <= p.stop) \
                 else b["open"]
-            fill = fill - STOP_SLIP if long else fill + STOP_SLIP
+            fill = self._exit_fill(raw, long, STOP_SLIP)
             ev += self._close(fill, "breakeven" if p.took_t1 else "stop")
             return ev
         t1_hit = (b["high"] >= p.t1) if long else (b["low"] <= p.t1)
         if t1_hit and not p.took_t1:
-            fill = p.t1 if (b["open"] <= p.t1 if long else b["open"] >= p.t1) \
+            raw = p.t1 if (b["open"] <= p.t1 if long else b["open"] >= p.t1) \
                 else b["open"]
+            fill = self._exit_fill(raw, long, MKT_SLIP)
             half = round(p.qty * PARTIAL_AT, 1)
             if half >= MIN_QTY and p.qty - half >= MIN_QTY:
                 self._realize(p, fill, half, "t1")
@@ -365,8 +403,9 @@ class Broker:
                 return ev
         t2_hit = (b["high"] >= p.t2) if long else (b["low"] <= p.t2)
         if t2_hit:
-            fill = p.t2 if (b["open"] <= p.t2 if long else b["open"] >= p.t2) \
+            raw = p.t2 if (b["open"] <= p.t2 if long else b["open"] >= p.t2) \
                 else b["open"]
+            fill = self._exit_fill(raw, long, MKT_SLIP)
             ev += self._close(fill, "t2")
         return ev
 
@@ -381,8 +420,9 @@ class Broker:
             return [{"kind": "error", "text": "no bar processed yet — step first"}]
         long = side in ("long", "buy", "buy_limit")
         sgn = 1.0 if long else -1.0
-        sp = self._spread() / 2
-        entry = self.price + sp if long else self.price - sp
+        # buy the ask / sell the bid, then pay the market-order slippage the
+        # docs always promised (MKT_SLIP was declared and never applied)
+        entry = self._ask() + MKT_SLIP if long else self._bid() - MKT_SLIP
         if sgn * (entry - stop) <= 0:
             return [{"kind": "error",
                      "text": "stop must be on the loss side of the entry"}]
@@ -420,7 +460,7 @@ class Broker:
         # can push it above the nominal risk%): keep both numbers honest.
         p.risk_planned = round(cap, 2)
         self.position = p
-        day = self.bars[self.i]["time"].date().isoformat()
+        day = trading_day(self.bars[self.i]["time"])
         self._day_trades[day] = self._day_trades.get(day, 0) + 1
         self._say(f"OPEN {p.side.upper()} {qty} oz @ {entry:.2f} · "
                   f"SL {stop:.2f} ({dist:.2f} risk) · {kind}")
@@ -429,10 +469,10 @@ class Broker:
     def close(self, how: str = "manual") -> list[dict]:
         if not self.position or self.price is None:
             return [{"kind": "error", "text": "flat"}]
-        sp = self._spread() / 2
-        px = self.price - sp if self.position.side == "long" \
-            else self.price + sp
-        return self._close(px, how)
+        # a market close sells the bid / buys the ask, plus slippage —
+        # identical to every other exit path (CORRECTED 2026-12-08)
+        long = self.position.side == "long"
+        return self._close(self._exit_fill(self.price, long, MKT_SLIP), how)
 
     def _close(self, fill: float, how: str) -> list[dict]:
         p = self.position
@@ -448,7 +488,7 @@ class Broker:
                   how=how, kind=p.kind, stop0=p.stop0,
                   legs=p.legs, took_t1=p.took_t1)
         self.trades.append(t)
-        day = self.bars[self.i]["time"].date().isoformat()
+        day = trading_day(self.bars[self.i]["time"])
         self._day_pnl[day] = self._day_pnl.get(day, 0.0) + total
         self._last_close = self.i
         self.position = None
