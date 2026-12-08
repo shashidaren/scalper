@@ -13,6 +13,42 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · Backfill diagnosed the wrong thing; now it diagnoses the network
+
+A real run on the server produced **24/24 failed windows**, eight minutes of
+timeouts, and this conclusion:
+
+> NOTHING downloaded — the source has no data for this range at this interval.
+
+That message was **wrong**. The source was never asked: `stooq.com` could not
+be reached from that machine at all. The tool cost eight minutes to learn
+something one request answers, then blamed the data for a network block — the
+worst class of bug, because it sends you to fix the wrong thing.
+
+Meanwhile the same server reaches **Yahoo** perfectly well; its live feed had
+been appending bars every 15 minutes throughout. One host is blocked, not the
+internet.
+
+**Fixed.**
+
+* `sources.probe(url, timeout)` — never raises; answers "can this machine
+  reach it?" in one call.
+* A **preflight** before any window is fetched. An unreachable host now fails
+  in ~0s with exit code **3** instead of 24 × 20s.
+* `_classify(exc)` turns a socket error into a diagnosis and an action:
+  timeout → firewall/ISP block; DNS failure → resolution blocked; TLS close →
+  interception filter; refused → host up, port closed. The literal `[Errno]`
+  is kept alongside it.
+* Unreachable is now a **separate state** from "no data", with a different
+  message, a different exit code, and a suggested fallback.
+* `--timeout` to tell a slow host from a blocked one.
+* `python -m gold_bot.sources --check` probes Yahoo 5m/1h/1d and Stooq and
+  prints what this machine can actually use.
+* Tests: 11 new (preflight short-circuits, injected fetchers never touch the
+  network, unreachable ≠ data shortage, every error class).
+
+Verified against the real block in this sandbox: 0s, exit 3, correct message.
+
 ## 2026-12-08 · Backfill: the system downloads its own history
 
 Asked whether the system could download the needed file itself. Mostly yes,
