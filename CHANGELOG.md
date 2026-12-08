@@ -40,12 +40,22 @@ returned a no — which is the tool working, not failing.
 
 ## Unreleased
 
+### Authenticated read-only MT5 live-bar bridge
+
+Added a GOLD M5 Expert Advisor that publishes only completed bars to a
+bearer-token-protected local endpoint. The server validates symbol, timeframe,
+time alignment, OHLC, spread, and closed-bar status; consensus prefers the live
+snapshot and exposes connection/freshness without changing the simulated bot
+or adding any order-placement path. EA source and host deployment guidance are
+in `mt5/GoldReadOnlyBridge.mq5` and `docs/mt5-live-bridge.md`.
+
 ### MT5 CSV import with validation and reversible replay switch
 
 The consensus page can now preview common MT5 bar exports, require explicit
 broker timestamp timezone and spread point size, normalize timestamps to UTC,
 and validate OHLC, duplicates, and closed-bar warmup before activation. The
-normalized copy is git-ignored at `data/mt5_import.csv`; the bundled source is
+common headerless eight-column MetaQuotes layout is supported with its schema
+shown for confirmation. The normalized copy is git-ignored at `data/mt5_import.csv`; the bundled source is
 not overwritten. Activation switches the entire replay and resets only the
 dummy ledger; a restore action switches back. This is file import, not a live
 MT5 terminal connection. Ambiguous/nonexistent DST wall times are rejected

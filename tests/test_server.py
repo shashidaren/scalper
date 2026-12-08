@@ -28,10 +28,10 @@ def _get(url):
         return r.status, r.headers.get("Content-Type"), r.read().decode()
 
 
-def _post(url, payload):
+def _post(url, payload, headers=None):
     data = json.dumps(payload).encode()
-    request = urllib.request.Request(url, data=data,
-                                     headers={"Content-Type": "application/json"})
+    request_headers = {"Content-Type": "application/json", **(headers or {})}
+    request = urllib.request.Request(url, data=data, headers=request_headers)
     with urllib.request.urlopen(request, timeout=10) as r:
         return r.status, json.loads(r.read().decode())
 
@@ -46,6 +46,21 @@ def _mt5_export(n=65):
         rows.append(f"{t:%Y.%m.%d},{t:%H:%M},{close:.2f},{close + .2:.2f},"
                     f"{close - .2:.2f},{close:.2f},100,30")
     return "\n".join(rows) + "\n"
+
+
+def _live_mt5_payload(n=80, offset_minutes=120):
+    from datetime import datetime, timedelta, timezone
+    start = datetime(2025, 1, 2, 9, 30, tzinfo=timezone.utc)
+    rows = []
+    for i in range(n):
+        stamp = start + timedelta(minutes=5 * i)
+        server_epoch = int((stamp + timedelta(minutes=offset_minutes)).timestamp())
+        close = 4000 + i * .2
+        rows.append({"time_server_epoch": server_epoch, "open": close - .05,
+                     "high": close + .25, "low": close - .2, "close": close,
+                     "tick_volume": 100 + i, "spread_points": 15})
+    return {"symbol": "GOLD", "timeframe": "M5", "point_size": .01,
+            "utc_offset_minutes": offset_minutes, "bars": rows}
 
 
 def test_health_and_changelog_endpoints(tmp_path):
@@ -76,6 +91,59 @@ def test_consensus_page_and_endpoint(tmp_path):
         code, ctype, body = _get(base + "/consensus")
         assert code == 200 and "text/html" in ctype
         assert "Gold consensus &amp; voting" in body
+    finally:
+        httpd.shutdown()
+
+
+def test_live_mt5_ingest_is_authenticated_and_drives_consensus(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOLD_MT5_INGEST_TOKEN", "test-token-" + "x" * 40)
+    monkeypatch.setenv("GOLD_MT5_SYMBOL", "GOLD")
+    httpd, base = _serve(tmp_path, autorun=False)
+    payload = _live_mt5_payload()
+    try:
+        request = urllib.request.Request(
+            base + "/api/mt5/ingest", data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer wrong-token"})
+        try:
+            urllib.request.urlopen(request, timeout=5)
+            assert False, "unauthorized ingest should be rejected"
+        except urllib.error.HTTPError as e:
+            assert e.code == 401
+
+        code, result = _post(base + "/api/mt5/ingest", payload,
+                             {"Authorization": "Bearer test-token-" + "x" * 40})
+        assert code == 200 and result["ok"] is True
+        assert result["bars"] == 80
+        code, _, body = _get(base + "/api/consensus")
+        consensus_result = json.loads(body)
+        assert code == 200
+        assert consensus_result["feed"]["kind"] == "live_mt5"
+        assert consensus_result["price"] == payload["bars"][-1]["close"]
+        code, _, body = _get(base + "/api/mt5/status")
+        status = json.loads(body)
+        assert code == 200 and status["connected"] is True
+        assert status["symbol"] == "GOLD" and status["utc_offset_minutes"] == 120
+    finally:
+        httpd.shutdown()
+
+
+def test_live_mt5_ingest_rejects_wrong_symbol_and_unclosed_bars(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOLD_MT5_INGEST_TOKEN", "test-token-" + "x" * 40)
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        payload = _live_mt5_payload()
+        payload["symbol"] = "XAUUSD"
+        code, result = _post(base + "/api/mt5/ingest", payload,
+                             {"Authorization": "Bearer test-token-" + "x" * 40})
+        assert code == 200 and "expects 'GOLD'" in result["error"]
+
+        payload = _live_mt5_payload()
+        now_epoch = int(__import__("time").time() // 300 * 300)
+        payload["bars"][-1]["time_server_epoch"] = now_epoch + 3 * 3600
+        code, result = _post(base + "/api/mt5/ingest", payload,
+                             {"Authorization": "Bearer test-token-" + "x" * 40})
+        assert code == 200 and "still forming" in result["error"]
     finally:
         httpd.shutdown()
 
