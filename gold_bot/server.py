@@ -245,7 +245,12 @@ class Desk:
             "profile": prof,
             "bot": {"blocked": b.blocked_reason(),
                     "day_pnl": round(b.day_pnl(), 2),
-                    "trades_today": b.trades_today()},
+                    "trades_today": b.trades_today(),
+                    # the trading day the limits are counted against: gold
+                    # rolls at 22:00 UTC, not midnight (CORRECTED 2026-12-08)
+                    "trading_day": engine.trading_day(self.bars[i]["time"])
+                    if i >= 0 else None,
+                    "day_roll_utc": f"{engine.TRADING_DAY_ROLL_HOUR:02d}:00"},
             "cfg": {"auto": b.auto, "threshold": b.threshold,
                     "risk_pct": b.risk_pct, "balance0": b.balance0,
                     "speed": self.speed, "playing": self.playing,

@@ -13,6 +13,42 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · PR #132 — Daily limits now count the *trading* day, not the calendar day
+
+The last item #131 flagged as "still assumed" is fixed.
+
+**The bug.** The −3 % daily loss limit and the 10-trade cap keyed on
+`bar["time"].date()` — the **UTC calendar day**. Gold's session rolls at
+**22:00 UTC** (17:00 ET), so the 22:00–24:00 window counted to the day that
+was already over. Two consequences:
+
+- a trade at 23:30 paid its P&L into the *previous* day's ledger, so the
+  limit could be hit twice in one real session (or never, if the losses
+  straddled the roll);
+- the trade cap could be spent at 23:55 and reset at 00:00 — before the new
+  session's first bar.
+
+On the bundled data this hit two trades: `2026-12-02 23:30` and
+`2026-12-06 23:35` were booked to the wrong day.
+
+**The fix.** `engine.trading_day(t)` — a bar before 22:00 UTC keeps its own
+date, a bar at/after 22:00 belongs to the *next* date. `_day_pnl`,
+`_day_trades`, `day_pnl()` and `trades_today()` all use it, so entry
+counting and exit P&L land on the same day. `TRADING_DAY_ROLL_HOUR = 22`.
+
+**Visible.** `/api/state` → `bot` now carries `trading_day`, `day_roll_utc`,
+the day's P&L and the trade count; the dashboard's flat-panel line shows
+`trading day 2026-12-08 (rolls 22:00 UTC) · 2/10 trades · day P&L −2.58`.
+
+**Effect on the record:** none — no limit was reached on the bundled data,
+so P&L is unchanged (19 trades, 9W/10L, −$0.06, DD 3.49 %). The per-day
+counts now read 12-02: 1, 12-03: 6, 12-04: 3, 12-07: 7, 12-08: 2 instead of
+the calendar-day split.
+
+Tests: **73** (+4) — the 22:00 roll, a loss after the roll not blocking the
+next day, the cap being per trading day (spent before 22:00, fresh after),
+and the real dataset's counts landing on trading days.
+
 ## 2026-12-08 · PR #131 — Audit of #125–#130: three wrong assumptions corrected
 
 An audit of the three latest PRs against the shipped data (not against the

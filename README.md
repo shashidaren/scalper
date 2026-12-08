@@ -66,8 +66,10 @@ see CHANGELOG #129 for what to do if that happens.
   passed. Both odd-second snapshots and the *on-grid candle still forming*
   (Yahoo returns `06:40:00` at 06:43) are dropped on refresh and on load, so
   the bot never decides on an unfinished bar.
-- **Daily loss limit**: after −3% on the day the bot stops for the day.
-  Max 10 trades/day.
+- **Daily loss limit**: after −3% on the **trading day** the bot stops for
+  the day. Max 10 trades/trading day. Gold's day rolls at **22:00 UTC**
+  (17:00 ET), not midnight — a 23:30 trade counts to the next day, so the
+  22:00–24:00 window cannot double the daily budget.
 - **Conservative fills**: half the spread on entry, plus 0.10 on stop fills,
   gaps filled at the open. (`MKT_SLIP = 0.05` is declared but *not* applied —
   the earlier "spread/2 + 0.05 on entries" claim overstated the model.)
@@ -210,8 +212,9 @@ message; the local CSV keeps working regardless.
 - **Spread:** CSV `spread` column (points × 0.01); the bundled file has
   zeros, so every fill pays the 0.30 default.
 - **Volume:** tick volume is the proxy; profile price bin is 0.50 USD.
-- **Day boundary:** daily loss limit / trade cap use the UTC calendar day,
-  not gold's 22:00 UTC roll.
+- **Day boundary:** daily loss limit / trade cap use the **trading day**
+  (rolls 22:00 UTC / 17:00 ET), not the UTC calendar day. Corrected
+  2026-12-08 — the dashboard shows which trading day is being counted.
 - **Partial exits:** a 0.1 oz position cannot take half — it is closed whole
   at T1 (round(0.05, 1) = 0.1). 0.2 oz and larger take a real partial.
 - **1% risk is a cap, not a promise:** the 0.1 oz floor means small accounts

@@ -139,7 +139,12 @@
       body.innerHTML =
         `<div class="empty" style="margin-bottom:4px">Flat — the bot is watching
           for ≥ 70% setups${st.bot.blocked ? " · <b style='color:var(--gold2)'>" +
-            st.bot.blocked + "</b>" : ""}.</div>
+            st.bot.blocked + "</b>" : ""}`
+          + (st.bot.trading_day ? `<div class="muted" style="margin-top:4px">trading day ` +
+             st.bot.trading_day + ` (rolls ${st.bot.day_roll_utc} UTC) · ` +
+             st.bot.trades_today + `/10 trades · day P&L ` +
+             (st.bot.day_pnl >= 0 ? "+" : "") + st.bot.day_pnl.toFixed(2) + `</div>` : "")
+          + `</div>
          <div class="actions">
            <button class="btn-long" id="buyBtn">BUY @ market</button>
            <button class="btn-short" id="sellBtn">SELL @ market</button>

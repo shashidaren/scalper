@@ -57,6 +57,21 @@ MAX_TRADES_PER_DAY = 10
 WEEKEND_FLAT_HOUR = 20      # UTC Friday — flat from here to Sunday 22:00 UTC
 GAP_MINUTES = 30            # a hole longer than this is a session gap
 GAP_COOLDOWN = 3            # bars to wait after a gap before entering
+TRADING_DAY_ROLL_HOUR = 22  # UTC: gold's session rolls at the 17:00 ET close
+
+
+def trading_day(t: datetime) -> str:
+    """The *trading day* a timestamp belongs to, as an ISO date string.
+
+    CORRECTED 2026-12-08: the daily loss limit and the 10-trade cap used the
+    UTC calendar day, so the 22:00-24:00 UTC window counted to the previous
+    day — the bot could double its intended daily budget by trading across
+    the roll. Gold's session rolls at the 22:00 UTC / 17:00 ET break, so a
+    bar at 23:30 belongs to the *next* trading day (the one that starts at
+    23:00 in this feed). Everything before 22:00 UTC keeps its own date.
+    """
+    return (t.date() + timedelta(days=1) if t.hour >= TRADING_DAY_ROLL_HOUR
+            else t.date()).isoformat()
 
 
 def is_closed_bar(t: datetime, interval: float | None = None,
@@ -272,14 +287,16 @@ class Broker:
         return self.balance + self.unrealized()
 
     def day_pnl(self) -> float:
+        """P&L of the current *trading* day (22:00 UTC roll), not the
+        calendar day — see `trading_day`."""
         if not self.bar:
             return 0.0
-        return self._day_pnl.get(self.bar["time"].date().isoformat(), 0.0)
+        return self._day_pnl.get(trading_day(self.bar["time"]), 0.0)
 
     def trades_today(self) -> int:
         if not self.bar:
             return 0
-        return self._day_trades.get(self.bar["time"].date().isoformat(), 0)
+        return self._day_trades.get(trading_day(self.bar["time"]), 0)
 
     def blocked_reason(self) -> str | None:
         """Why the bot is refusing new entries right now (None = clear)."""
@@ -420,7 +437,7 @@ class Broker:
         # can push it above the nominal risk%): keep both numbers honest.
         p.risk_planned = round(cap, 2)
         self.position = p
-        day = self.bars[self.i]["time"].date().isoformat()
+        day = trading_day(self.bars[self.i]["time"])
         self._day_trades[day] = self._day_trades.get(day, 0) + 1
         self._say(f"OPEN {p.side.upper()} {qty} oz @ {entry:.2f} · "
                   f"SL {stop:.2f} ({dist:.2f} risk) · {kind}")
@@ -448,7 +465,7 @@ class Broker:
                   how=how, kind=p.kind, stop0=p.stop0,
                   legs=p.legs, took_t1=p.took_t1)
         self.trades.append(t)
-        day = self.bars[self.i]["time"].date().isoformat()
+        day = trading_day(self.bars[self.i]["time"])
         self._day_pnl[day] = self._day_pnl.get(day, 0.0) + total
         self._last_close = self.i
         self.position = None
