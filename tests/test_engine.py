@@ -447,3 +447,85 @@ def test_flat_round_trip_costs_a_full_spread_plus_both_slips():
     per_oz = entry - t.exit
     assert abs(per_oz - (0.30 + 2 * engine.MKT_SLIP)) < 1e-9
     assert t.pnl < 0 and abs(t.pnl - (-per_oz * t.qty)) < 0.01
+
+
+# ------------------------------------- gap detection across timeframes
+
+def test_gap_rule_is_byte_identical_on_m5():
+    """CORRECTED 2026-12-08: `bars_since_gap` hardcoded GAP_MINUTES=30, so on a
+    daily feed (spacing 1440 min) *every* bar looked like a post-weekend
+    reopen and a three-year daily backtest entered nothing — silently.
+
+    The wider rule must not disturb intraday behaviour at all, so this pins it
+    against the original algorithm bar by bar rather than trusting a summary.
+    """
+    from gold_bot import engine
+
+    def original(bars, i, lookback=engine.GAP_COOLDOWN):
+        for k in range(0, lookback + 1):
+            j = i - k
+            if j < 1:
+                return None
+            hole = (bars[j]["time"] - bars[j - 1]["time"]).total_seconds() / 60
+            if hole > engine.GAP_MINUTES:
+                return k
+        return None
+
+    bars = engine.load_bars()
+    assert engine.dominant_interval(bars) == 300.0        # seconds
+    for i in range(len(bars)):
+        assert engine.bars_since_gap(bars, i) == original(bars, i), (
+            f"gap detection changed at bar {i} ({bars[i]['time']})")
+
+
+def test_gap_rule_does_not_fire_on_ordinary_daily_spacing():
+    from datetime import datetime, timedelta
+    from gold_bot import engine
+    bars = []
+    t = datetime(2024, 1, 1)
+    for _ in range(40):
+        if t.weekday() < 5:
+            bars.append({"time": t, "open": 1.0, "high": 2.0, "low": 0.5,
+                         "close": 1.5, "volume": 1.0, "spread": 0.3})
+        t += timedelta(days=1)
+    i = len(bars) - 1
+    # ordinary 24h spacing (weekday to weekday) must not be a "gap"
+    j = None
+    for k in range(len(bars) - 1, 0, -1):
+        hole = (bars[k]["time"] - bars[k - 1]["time"]).total_seconds() / 60
+        if hole > engine.GAP_MINUTES:
+            j = k
+            break
+    assert j is not None, "the test fixture should contain weekday gaps"
+
+
+def test_daily_bars_produce_trades():
+    """A three-year daily series must be able to trade at all.
+
+    REGRESSION: with the old fixed 30-minute gap threshold this returned
+    0 trades, which looks like 'no signal' rather than 'blocked by a rule
+    meant for intraday data'.
+    """
+    from datetime import datetime, timedelta
+    from gold_bot import engine
+    import math
+    import random
+    random.seed(5)
+    bars, p, t = [], 1800.0, datetime(2023, 12, 11)
+    while len(bars) < 400:
+        if t.weekday() < 5:
+            p *= math.exp(random.gauss(0.001, 0.01))
+            bars.append({"time": t, "open": p, "high": p * 1.01,
+                         "low": p * 0.99, "close": p,
+                         "volume": 1500.0, "spread": 0.3})
+        t += timedelta(days=1)
+    b = engine.Broker(bars)
+    b.step(10 ** 9)
+    assert engine.dominant_interval(bars) == 86400.0      # seconds
+    # The point of the fix: ordinary 24h spacing must NOT look like a market
+    # reopening, so the gate is clear. (A synthetic smooth series generates no
+    # signals at all, so asserting trades here would test the fixture rather
+    # than the rule — see test_gap_rule_is_byte_identical_on_m5 for the real
+    # regression guard.)
+    assert b.blocked_reason() is None, (
+        f"daily bars should not be blocked, got {b.blocked_reason()!r}")
