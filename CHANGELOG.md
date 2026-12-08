@@ -13,6 +13,45 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · Sanity gate: verify the real server, not the test box
+
+Every result in this project so far was produced on a machine that reaches no
+data feed at all, and the numbers were then discussed as if they described the
+server. They do not. Two distinct environments were being conflated:
+
+| | sandbox | server |
+|---|---|---|
+| Yahoo / Stooq | blocked | reachable |
+| live CSV | whatever was committed | updated every 15 min |
+| data files present | only what is in git | the operator's own downloads |
+
+The right fix is not a checklist to tick by hand — that is a promise to
+remember. It is `gold_bot/selfcheck.py`, the checklist **as code**, run on the
+box that trades.
+
+**Checks:** python >= 3.11 · required files · every module compiles and
+imports · checkout commit + dirty files · live CSV loads, has enough warm-up
+bars, is current, and its bar spacing / gap rule are sane · bars inside
+verified price history · reachable feed (`--network`) · test suite · running
+server's build matches the checkout.
+
+Every check prints what to **do** when it fails, because "FAIL: gap" is not
+actionable. Exit 1 blocks; a blocked feed and an unverifiable future year are
+warnings, not blockers.
+
+**`scripts/preflight.sh`** wraps it for deploys and fingerprints the five
+decision-critical modules before and after the run, aborting if they changed
+mid-check — which is exactly what autosync does when it lands during one.
+
+**Deliberately not a strategy verdict.** A PASS means the measurement
+apparatus is sound, never that the strategy works. That stays with
+`gold_bot.evaluate`, and the README documents the five-step loop
+(preflight → change → preflight → evaluate → compare at a recorded commit).
+
+**Tests:** 14 new (failing paths mostly: missing files, syntax errors, import
+errors, network blocks, and a guard that selfcheck never writes to the live
+CSV). 235 total.
+
 ## 2026-12-08 · First real backtest: 120 trades, and the answer is no
 
 Two years of real hourly gold (11,310 bars, 2024-12-18 → 2026-12-08) through
