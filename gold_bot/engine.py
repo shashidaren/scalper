@@ -57,6 +57,7 @@ MAX_TRADES_PER_DAY = 10
 WEEKEND_FLAT_HOUR = 20      # UTC Friday — flat from here to Sunday 22:00 UTC
 GAP_MINUTES = 30            # a hole longer than this is a session gap
 GAP_COOLDOWN = 3            # bars to wait after a gap before entering
+GAP_MIN_BARS = 3            # a hole must also be >= this many bars wide
 TRADING_DAY_ROLL_HOUR = 22  # UTC: gold's session rolls at the 17:00 ET close
 
 
@@ -188,15 +189,46 @@ def weekend_blocked(t: datetime) -> bool:
     return False
 
 
-def bars_since_gap(bars: list[dict], i: int, lookback: int = GAP_COOLDOWN) -> int | None:
+def bars_since_gap(bars: list[dict], i: int,
+                   lookback: int | None = None) -> int | None:
     """How many bars ago the last session gap closed (0 = this bar opened
-    after a gap). None when no gap sits inside `lookback` bars."""
+    after a gap). None when no gap sits inside `lookback` bars.
+
+    CORRECTED 2026-12-08: this compared every spacing against a hardcoded
+    ``GAP_MINUTES = 30``, which is an *M5* notion of "a hole". On daily bars
+    the ordinary spacing is 1440 minutes, so **every bar looked like a
+    post-weekend reopen** and the bot refused to enter anywhere in a three
+    year daily backtest — 74 signals, zero trades, with no error to explain
+    it. The threshold is now derived from the median spacing of the data
+    itself (``dominant_interval``), so "a gap" means "much wider than this
+    feed's normal cadence" at any timeframe.
+    """
+    if lookback is None:
+        lookback = GAP_COOLDOWN
+    nominal_s = dominant_interval(bars)          # SECONDS, not minutes
+    nominal_min = nominal_s / 60.0 if nominal_s else 0.0
+    # A hole must clear BOTH tests:
+    #   * longer than GAP_MINUTES of wall clock, and
+    #   * at least GAP_MIN_BARS bar-widths wide.
+    # On an M5 feed a 30-minute break is 6 bars wide, so the first test binds
+    # and behaviour is byte-identical to before. On a daily feed no hole is
+    # 3 bars (= 3 days) wide short of a real holiday closure, so ordinary
+    # 24-hour spacing stops registering as a reopening. A single
+    # multiplicative factor could not do both: any factor large enough for
+    # daily (>=289) swallowed the real 65-minute intraday break.
+    def is_gap(minutes: float) -> bool:
+        if minutes <= GAP_MINUTES:
+            return False
+        if nominal_min and minutes < nominal_min * GAP_MIN_BARS:
+            return False
+        return True
+
     for k in range(0, lookback + 1):
         j = i - k
         if j < 1:
             return None
         hole = (bars[j]["time"] - bars[j - 1]["time"]).total_seconds() / 60
-        if hole > GAP_MINUTES:
+        if is_gap(hole):
             return k
     return None
 

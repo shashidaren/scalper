@@ -190,12 +190,12 @@ def find_limit(interval: str = "5m", symbol: str = "GC=F",
             return sources.fetch_yahoo(symbol=symbol, interval=iv,
                                        d1=a, d2=b, timeout=30.0)
 
-    now = datetime.now(timezone.utc)
+    now = sources.to_naive_utc(datetime.now(timezone.utc))
     best: dict | None = None
     hist: list[tuple[int, bool]] = []
 
     def attempt(days: int):
-        d1 = now - timedelta(days=days)
+        d1 = now - timedelta(days=days)      # both naive UTC
         try:
             bars = fetch(d1, now)
         except FeedError as exc:
@@ -216,7 +216,9 @@ def find_limit(interval: str = "5m", symbol: str = "GC=F",
     # What actually signals silent truncation is the feed ignoring the far end
     # of the window, i.e. first bar far later than requested.
     def truncated(req: dict, d1: datetime) -> bool:
-        return (req["earliest"] - d1).days > TRUNC_SLACK_DAYS
+        first = sources.to_naive_utc(req["earliest"])
+        start = sources.to_naive_utc(d1)
+        return (first - start).days > TRUNC_SLACK_DAYS
 
     lo, hi = 0, None
     for days in ladder:
@@ -238,7 +240,7 @@ def find_limit(interval: str = "5m", symbol: str = "GC=F",
             mid = (lo + hi) // 2
             if mid <= lo or mid >= hi:
                 break
-            d1 = now - timedelta(days=mid)
+            d1 = now - timedelta(days=mid)   # both naive UTC
             res, err = attempt(mid)
             if res is not None and not truncated(res, d1):
                 best, lo = res, mid
