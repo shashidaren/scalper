@@ -1,25 +1,23 @@
 #!/usr/bin/env bash
-# Restart the gold scalping bot (used by autosync, or run by hand).
+# Restart the GOLD live trade-guide dashboard (used by autosync, or run by hand).
 #
-#   bash scripts/restart_engine.sh          # kill + relaunch on :8080
+#   bash scripts/restart_engine.sh          # kill + relaunch on :8080, no CSV backtest
 #
 # Config (environment):
 #   GOLD_BOT_PORT     port to bind            (default 8080)
 #   GOLD_BOT_BALANCE  dummy balance on reset  (default 200)
 #   GOLD_BOT_PYTHON   interpreter             (default python3)
-#   GOLD_BOT_AUTORUN  1 = replay the whole CSV right after start (default 1)
+#   GOLD_BOT_AUTORUN  1 = run legacy CSV simulator at startup (default 0)
 #   RESTART_ON_SYNC   checked by autosync.sh, not here (default 1)
 #
-# Notes: the bot keeps no state on disk except data/trades.json (gitignored);
-# a restart resets the in-memory ledger — balance back to $200, open position
-# flattened — and (with autorun) immediately replays the whole dataset, so
-# the dashboard is fully populated again within seconds, no clicks needed.
+# Notes: the live guide is read-only. The legacy CSV simulator is disabled by
+# default; set GOLD_BOT_AUTORUN=1 only when intentionally running that tool.
 set -u
 
 PORT="${GOLD_BOT_PORT:-8080}"
 BALANCE="${GOLD_BOT_BALANCE:-200}"
 PY="${GOLD_BOT_PYTHON:-python3}"
-AUTORUN="${GOLD_BOT_AUTORUN:-1}"
+AUTORUN="${GOLD_BOT_AUTORUN:-0}"
 # matches "python3 -m gold_bot", "python -m gold_bot", "/usr/bin/python3.12 -m gold_bot"
 PATTERN='python[0-9.]* -m gold_bot'
 # the gold_bot's own cmdline is the only thing that must match: exclude ourselves
@@ -40,7 +38,7 @@ fi
 
 cd "$ROOT" || exit 1
 EXTRA=()
-[ "$AUTORUN" = "0" ] && EXTRA+=(--no-autorun)
+[ "$AUTORUN" = "1" ] && EXTRA+=(--autorun)
 log "starting gold_bot on port $PORT (balance $BALANCE, autorun $AUTORUN, $PY)"
 # 9>&- : never inherit autosync's lock fd — a long-lived bot holding it
 # would make every later autosync cycle think another sync is running.

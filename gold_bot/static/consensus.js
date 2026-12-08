@@ -1,158 +1,182 @@
 (() => {
   const $ = id => document.getElementById(id);
-  let busy = false, pending = null;
-  const fmt = value => value == null || !Number.isFinite(Number(value)) ? "—" : Number(value).toFixed(2);
-  const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+  let state = null, fetching = false;
+  const esc = v => String(v ?? "—").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+  const number = (v, d = 2) => v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(d);
+  const priceDigits = () => {
+    const point = Number(state?.live_status?.point_size || 0.01);
+    const text = point.toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
+    return Math.max(0, Math.min(6, (text.split(".")[1] || "").length));
+  };
+  const price = v => v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(priceDigits());
+  const timeText = v => v ? String(v).replace("T", " ").slice(0, 19) : "—";
 
-  function render(data) {
-    const stamp = data.time ? data.time.replace("T", " ").slice(0, 16) : "—";
-    $("time").textContent = `${stamp} · bar ${data.idx == null ? "—" : data.idx + 1}/${data.total ?? "—"}`;
-    $("refresh").textContent = data.ready ? `${data.bars_used} bars evaluated · ATR ${fmt(data.atr)}` : (data.reason || "Waiting for enough closed bars");
-    const feed = data.feed || {};
-    $("active-feed").textContent = feed.kind === "mt5"
-      ? `ACTIVE · ${feed.symbol || "MT5"} · ${feed.rows || ""} bars`
-      : feed.kind === "live_mt5" ? `ACTIVE · LIVE ${feed.symbol} ${feed.timeframe}`
-      : `ACTIVE · ${feed.label || "original CSV"}`;
-    $("mt5-restore").hidden = feed.kind !== "mt5";
-    const live = data.live_status || {};
-    let bridgeText = !live.configured
-      ? "Bridge disabled · configure GOLD_MT5_INGEST_TOKEN on the dashboard server."
-      : !live.active ? `Token configured · waiting for an authenticated ${live.expected_symbol || "GOLD"} M5 snapshot from the EA.`
-      : !live.connected ? `EA disconnected · last snapshot ${live.received_age_seconds}s ago; consensus still displays the most recently received bars.`
-      : `EA connected · ${live.symbol} ${live.timeframe} · ${live.bars} bars · last closed ${live.last_bar_utc} UTC · offset ${live.utc_offset_minutes} min · point ${live.point_size}.`;
-    if (live.active && live.market_data_stale) bridgeText += " Market bars are stale; check whether the market is closed or the feed stopped.";
-    $("bridge-status").textContent = bridgeText;
-    if (!data.ready) {
-      $("summary").innerHTML = `<div class="none"><b>Consensus not ready</b>${esc(data.reason || "Waiting for closed gold bars")}</div>`;
-      $("plan").innerHTML = `<h2>Trade plan · SL &amp; targets</h2><div class="none"><b>Not available yet</b>Wait for the minimum history required by the indicators.</div>`;
-      $("vote-list").innerHTML = "";
-      $("vote-total").textContent = "";
-      return;
-    }
-    const signalClass = data.indication === "BUY" ? "buy" : data.indication === "SELL" ? "sell" : "hold";
-    const leanClass = data.lean === "BULLISH" ? "buy" : data.lean === "BEARISH" ? "sell" : "";
-    const buy = data.buy_votes || 0, sell = data.sell_votes || 0, neutral = data.neutral_votes || 0;
-    $("summary").innerHTML = `
-      <div class="hero"><div><div class="caption">MAJORITY INDICATION · ${data.majority_required} OF ${data.total_votes} VOTES NEEDED</div>
-      <div class="signal ${signalClass}">${esc(data.indication)}</div><div class="caption">Directional lean: <b class="lean ${leanClass}">${esc(data.lean)}</b> · ${data.agreement_pct}% strongest-side vote share</div></div>
-      <div class="bigprice">${fmt(data.price)}<div class="caption">XAU/USD · replay price</div></div></div>
-      <div class="score"><span class="pill buy">BUY ${buy}</span><span class="pill sell">SELL ${sell}</span><span class="pill neutral">NEUTRAL ${neutral}</span></div>
-      <div class="meter" aria-label="Vote distribution"><i class="up" style="width:${buy / data.total_votes * 100}%"></i><i class="down" style="width:${sell / data.total_votes * 100}%"></i><i class="flat" style="width:${neutral / data.total_votes * 100}%"></i></div>
-      <div class="caption" style="margin-top:9px">${data.indication === "HOLD" ? "No side has the required strict majority; wait for stronger alignment." : `${data.indication} has the required majority across the rule groups.`}</div>`;
-
-    const plan = data.levels;
-    if (!plan) {
-      $("plan").innerHTML = `<h2>Trade plan · SL &amp; targets</h2><div class="none"><b>No clear directional lean</b>Votes are tied; there is no directional level set.</div>`;
-    } else {
-      const sideName = plan.side === "long" ? "BUY / LONG" : "SELL / SHORT";
-      const status = plan.status === "consensus" ? "Majority-backed direction" : "Indicative only — no majority";
-      $("plan").innerHTML = `<h2>Trade plan · ${sideName}</h2><div class="caption" style="margin:-5px 0 12px">${esc(status)} · entry reference ${fmt(plan.entry)} · risk ${fmt(plan.risk)} per oz</div>
-        <div class="levelgrid"><div class="level"><label>Entry ref</label><b>${fmt(plan.entry)}</b></div><div class="level stop"><label>Stop loss</label><b>${fmt(plan.stop)}</b></div>
-        <div class="level target"><label>Target 1 · 1R</label><b>${fmt(plan.targets[0])}</b></div><div class="level target"><label>Target 2 · 1.5R</label><b>${fmt(plan.targets[1])}</b></div><div class="level target"><label>Target 3 · 2R</label><b>${fmt(plan.targets[2])}</b></div></div>
-        <div class="notice">${plan.status === "consensus" ? "Levels are a technical planning reference, not an order." : "The lean is not a majority signal. Treat these as a watch-plan only; standing aside is valid."} Stop distance is based on recent swing structure, bounded to 1.2–2.5 ATR.</div>`;
-    }
-    $("vote-total").textContent = `(${data.buy_votes} BUY · ${data.sell_votes} SELL · ${data.neutral_votes} NEUTRAL)`;
-    $("vote-list").innerHTML = data.votes.map(v => `<article class="vote"><div class="name">${esc(v.name)}</div><span class="badge ${esc(v.vote)}">${esc(v.vote)}</span><div class="detail">${esc(v.detail)}</div></article>`).join("");
+  function renderStatus(data) {
+    const s = data.live_status || {};
+    const pill = $("status");
+    pill.className = "status";
+    let label;
+    if (!s.configured) { label = "SETUP REQUIRED"; pill.classList.add("bad"); }
+    else if (!s.active || !s.connected) { label = s.active ? "DISCONNECTED" : "WAITING FOR MT5"; pill.classList.add(s.active ? "bad" : "warn"); }
+    else if (!s.quote_fresh || s.market_data_stale) { label = "STALE DATA"; pill.classList.add("warn"); }
+    else { label = "LIVE · READ ONLY"; pill.classList.add("live"); }
+    $("status-text").textContent = label;
+    $("last-bar").textContent = s.last_bar_utc ? `Last closed bar · ${timeText(s.last_bar_utc)} UTC` : "No live closed bar received";
+    $("freshness").textContent = s.active
+      ? `snapshot ${s.received_age_seconds}s ago · quote ${s.quote_age_seconds}s ago · ${s.bars} bars loaded`
+      : s.configured ? `waiting for ${s.expected_symbol || "GOLD"} M5 bridge snapshot` : "live bridge is disabled on the server";
+    $("build").textContent = data.build?.commit ? `build ${data.build.commit}` : "Read-only · no orders";
   }
 
-  async function post(path, body) {
-    const response = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json();
-    if (data.error) throw new Error(data.error);
-    return data;
+  function renderDecision(data) {
+    const timing = data.timing || {status:"NO TRADE",reason:data.reason || "Waiting for MT5"};
+    const s = data.live_status || {};
+    const quote = data.quote || s;
+    const status = timing.status || "NO TRADE";
+    const ready = status.includes("ENTRY WINDOW");
+    const wait = status.startsWith("WAIT");
+    $("timing-state").textContent = status;
+    $("timing-state").className = `timing-state ${ready ? "ready" : wait ? "wait" : "no"}`;
+    $("timing-reason").textContent = timing.reason || data.reason || "Waiting for a live setup.";
+    $("direction").textContent = data.ready
+      ? `${data.indication} · LEAN ${data.lean}`
+      : "WAITING FOR LIVE MT5";
+    $("direction").className = `signal ${data.indication === "BUY" ? "buy" : data.indication === "SELL" ? "sell" : "hold"}`;
+
+    const bid = quote.bid, ask = quote.ask;
+    const mid = bid != null && ask != null ? (Number(bid) + Number(ask)) / 2 : null;
+    $("bid").textContent = price(bid);
+    $("ask").textContent = price(ask);
+    $("spread").textContent = bid != null && ask != null ? `$${price(Number(ask) - Number(bid))}` : "—";
+    $("mid-price").innerHTML = `${price(mid)}<small>live bid/ask midpoint</small>`;
+    $("closed-price").textContent = price(data.price);
+    $("chart-asof").textContent = data.time ? `Last closed · ${timeText(data.time)} UTC` : "Waiting for closed candles";
+
+    if (!data.ready) {
+      $("vote-summary").innerHTML = "";
+      $("vote-count").textContent = "";
+      $("vote-list").innerHTML = `<div class="empty"><b>No live votes yet</b>${esc(data.reason || "The dashboard will not substitute bundled history.")}</div>`;
+      $("plan").innerHTML = `<div class="empty"><b>Waiting for a valid live setup</b>Entry, stop and targets appear after the feed has enough closed bars and a directional lean.</div>`;
+      $("metrics").innerHTML = `<div class="empty"><b>Waiting for data</b>Technical context appears after the live feed warms up.</div>`;
+      return;
+    }
+
+    $("vote-summary").innerHTML = `<span class="pill buy">BUY ${data.buy_votes}</span><span class="pill sell">SELL ${data.sell_votes}</span><span class="pill neutral">NEUTRAL ${data.neutral_votes}</span><span class="pill">${data.majority_required}/${data.total_votes} for direction</span>`;
+    $("vote-count").textContent = `· ${data.buy_votes} buy / ${data.sell_votes} sell / ${data.neutral_votes} neutral`;
+    $("vote-list").innerHTML = (data.votes || []).map(v => `<article class="vote"><div class="name">${esc(v.name)}</div><span class="badge ${esc(v.vote)}">${esc(v.vote)}</span><div class="detail">${esc(v.detail)}</div></article>`).join("");
+    renderPlan(data);
+    renderMetrics(data);
+  }
+
+  function renderPlan(data) {
+    const plan = data.levels;
+    if (!plan) {
+      $("plan").innerHTML = `<div class="empty"><b>No directional lean</b>The tools are split; there is no sensible SL/TP plan yet.</div>`;
+      return;
+    }
+    const backed = plan.status === "consensus";
+    $("plan").innerHTML = `<div class="planstatus">${backed ? "4-of-7 majority-backed guide" : "Directional lean only · not a majority"} · reference uses live ${plan.side === "long" ? "ask" : "bid"} · risk ${price(plan.risk)}</div>
+      <div class="levelgrid"><div class="level entry"><label>${plan.side === "long" ? "BUY entry reference" : "SELL entry reference"}</label><b>${price(plan.entry)}</b></div>
+      <div class="level stop"><label>Stop loss · swing + ATR</label><b>${price(plan.stop)}</b></div>
+      <div class="level target"><label>TP1 · 1R</label><b>${price(plan.targets[0])}</b></div>
+      <div class="level target"><label>TP2 · 1.5R</label><b>${price(plan.targets[1])}</b></div>
+      <div class="level target"><label>TP3 · 2R</label><b>${price(plan.targets[2])}</b></div></div>
+      <div class="caution">Planning guide only—not an order. ${backed ? "The entry window is still governed by live-feed freshness, candle confirmation, spread and higher-timeframe checks." : "No majority: treat these as provisional levels and wait."}</div>`;
+  }
+
+  function metric(label, value, note = "") {
+    return `<div class="metric"><label>${esc(label)}</label><strong>${esc(value)}</strong><small>${esc(note)}</small></div>`;
+  }
+
+  function renderMetrics(data) {
+    const f = data.facts || {}, s = data.live_status || {}, session = data.session || {};
+    const liveSpread = s.spread;
+    const spreadAtr = liveSpread != null && data.atr ? Number(liveSpread) / Number(data.atr) : null;
+    const trendName = t => t?.direction === "unknown" ? `warming · ${t.bars} bars`
+      : `${t?.direction || "—"} · EMA20 ${price(t?.ema20)} / EMA50 ${price(t?.ema50)}`;
+    const range = f.range_low_20 != null ? `${price(f.range_low_20)} — ${price(f.range_high_20)}` : "—";
+    const value = f.poc != null ? `POC ${price(f.poc)} · VA ${price(f.val)}–${price(f.vah)}` : "—";
+    const sessionTxt = session.name ? `${session.name} · ${session.date}` : "—";
+    $("metrics").innerHTML = [
+      metric("M5 trend", `${f.trend || "—"} · EMA20/50`, `${price(f.ema20)} / ${price(f.ema50)}`),
+      metric("M15 context", trendName(f.trend_15m)),
+      metric("H1 context", trendName(f.trend_1h), f.trend_1h?.direction === "unknown" ? "More MT5 bars needed" : "Higher-timeframe filter"),
+      metric("RSI · momentum", f.rsi14 == null ? "—" : number(f.rsi14, 1), "14-bar relative strength"),
+      metric("MACD · momentum", f.macd_histogram == null ? "—" : number(f.macd_histogram, 3), `line ${number(f.macd_line, 3)}`),
+      metric("Session VWAP", price(f.vwap), f.vwap == null ? "unavailable" : `Δ price ${price(Number(data.price) - Number(f.vwap))}`),
+      metric("Volume profile", value, "rolling POC / value area"),
+      metric("Volatility · ATR", price(data.atr), "14 closed-bar ATR"),
+      metric("20-bar range", range, "recent structure / breakout area"),
+      metric("Volume activity", `${number(f.relative_volume, 2)}×`, "relative to prior 20 M5 bars"),
+      metric("Live spread / ATR", liveSpread == null ? "—" : `$${number(liveSpread, 3)} · ${number(spreadAtr, 2)}×`, "entry timing limit: 0.25 ATR"),
+      metric("Session", sessionTxt, `${session.bars || 0} bars · range ${price(session.low)}–${price(session.high)}`),
+    ].join("");
+  }
+
+  function drawChart(data) {
+    const cv = $("chart"), ctx = cv.getContext("2d"), dpr = window.devicePixelRatio || 1;
+    const width = cv.clientWidth, height = cv.clientHeight;
+    if (!width || !height) return;
+    if (cv.width !== Math.round(width*dpr) || cv.height !== Math.round(height*dpr)) {
+      cv.width = Math.round(width*dpr); cv.height = Math.round(height*dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0,0,width,height);
+    const bars = data?.chart || [];
+    if (!bars.length) {
+      ctx.fillStyle = "#93a1b2";ctx.font="13px system-ui";ctx.fillText("Waiting for live MT5 closed bars…",18,32);return;
+    }
+    const pad={l:18,r:92,t:18,b:22}, plotW=width-pad.l-pad.r, plotH=height-pad.t-pad.b;
+    let hi=Math.max(...bars.map(b=>b.high)), lo=Math.min(...bars.map(b=>b.low));
+    const levels=[];
+    if(data.levels){levels.push({p:data.levels.entry,n:"ENTRY",c:"#f0b429"},{p:data.levels.stop,n:"SL",c:"#ff657a"},
+      ...data.levels.targets.map((p,i)=>({p,n:`TP${i+1}`,c:"#36d39a"})));}
+    const q=data.live_status||{}; if(q.bid!=null&&q.ask!=null) levels.push({p:(q.bid+q.ask)/2,n:"MID",c:"#69a8ff"});
+    for(const item of levels){hi=Math.max(hi,item.p);lo=Math.min(lo,item.p);}
+    const padP=(hi-lo)*.08||1;hi+=padP;lo-=padP;
+    const y=p=>pad.t+(hi-p)/(hi-lo)*plotH, step=plotW/bars.length, candleW=Math.max(2,Math.min(9,step*.62));
+    ctx.font="10px system-ui";ctx.textBaseline="middle";
+    for(let k=0;k<=4;k++){
+      const v=hi-(hi-lo)*k/4, yy=y(v);
+      ctx.strokeStyle="rgba(255,255,255,.07)";ctx.beginPath();ctx.moveTo(pad.l,yy);ctx.lineTo(width-pad.r,yy);ctx.stroke();
+      ctx.fillStyle="#93a1b2";ctx.fillText(v.toFixed(priceDigits()),width-pad.r+7,yy);
+    }
+    bars.forEach((b,i)=>{
+      const x=pad.l+i*step+step/2, up=b.close>=b.open, color=up?"#36d39a":"#ff657a";
+      ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x,y(b.high));ctx.lineTo(x,y(b.low));ctx.stroke();
+      ctx.fillStyle=color;const top=y(Math.max(b.open,b.close)), bottom=y(Math.min(b.open,b.close));
+      ctx.fillRect(x-candleW/2,top,candleW,Math.max(1.5,bottom-top));
+    });
+    for(const item of levels){
+      const yy=y(item.p);ctx.strokeStyle=item.c;ctx.globalAlpha=.65;ctx.setLineDash(item.n==="MID"?[2,4]:[5,4]);
+      ctx.beginPath();ctx.moveTo(pad.l,yy);ctx.lineTo(width-pad.r,yy);ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1;
+      ctx.fillStyle=item.c;ctx.font="700 10px system-ui";ctx.fillText(`${item.n} ${item.p.toFixed(priceDigits())}`,width-pad.r+7,yy);
+    }
+    ctx.fillStyle="#93a1b2";ctx.font="10px system-ui";
+    ctx.fillText(bars[0].time.replace("T"," ").slice(5,16),pad.l,height-5);
+    ctx.fillText(bars[bars.length-1].time.replace("T"," ").slice(5,16),Math.max(pad.l,width-pad.r-95),height-5);
+  }
+
+  function render(data) {
+    state = data;
+    renderStatus(data);
+    renderDecision(data);
+    drawChart(data);
   }
 
   async function update() {
-    if (busy) return;
-    busy = true;
-    try {
-      const response = await fetch("/api/consensus", {cache:"no-store"});
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if(fetching)return;fetching=true;
+    try{
+      const response=await fetch("/api/consensus",{cache:"no-store"});
+      if(!response.ok)throw new Error(`HTTP ${response.status}`);
       render(await response.json());
-    } catch (error) {
-      $("refresh").textContent = `Could not refresh: ${error.message}`;
-      $("refresh").classList.add("error");
-    } finally { busy = false; }
+      $("refresh").classList.remove("error");
+    }catch(error){
+      $("status").className="status bad";$("status-text").textContent="DASHBOARD ERROR";
+      $("timing-state").textContent="NO TRADE";$("timing-reason").textContent=error.message;
+      $("refresh").textContent="Cannot read live consensus";$("refresh").classList.add("error");
+    }finally{fetching=false;}
   }
-
-  function setResult(message, error = false) {
-    const node = $("mt5-result");
-    node.textContent = message;
-    node.classList.toggle("error", error);
-  }
-
-  async function selectedPayload() {
-    const file = $("mt5-file").files[0];
-    if (!file) throw new Error("Choose an MT5 CSV file first");
-    if (file.size > 20 * 1024 * 1024) throw new Error("File exceeds the 20 MB import limit");
-    const zone = $("mt5-timezone").value.trim();
-    if (!zone) throw new Error("Enter the timezone used by the export, such as UTC or +02:00");
-    const symbol = $("mt5-symbol").value.trim();
-    if (!symbol) throw new Error("Enter the broker symbol");
-    return {csv:await file.text(), symbol, timezone:zone, point_size:Number($("mt5-point").value)};
-  }
-
-  $("mt5-file").addEventListener("change", () => {
-    pending = null;
-    $("mt5-activate").disabled = true;
-    setResult("File selected. Validate it before activation.");
-  });
-
-  $("mt5-preview").onclick = async () => {
-    const button = $("mt5-preview");
-    button.disabled = true;
-    $("mt5-activate").disabled = true;
-    try {
-      setResult("Reading and validating export…");
-      const payload = await selectedPayload();
-      const result = await post("/api/mt5/preview", payload);
-      const r = result.report;
-      pending = payload;
-      const mins = r.interval_seconds ? `${Math.round(r.interval_seconds / 60)} min` : "unknown cadence";
-      const sorted = r.source_order === "reverse chronological (sorted for replay)"
-        ? " · reverse ordered (normalized)"
-        : r.source_order === "mixed order (sorted for replay)"
-          ? ` · sorted ${r.out_of_order_rows_sorted} out-of-order rows` : "";
-      const summary = `Valid MT5 export · ${r.symbol}\n${r.closed_bars} closed bars usable (${r.rows} parsed) · cadence ${mins}${sorted}\nSchema: ${r.header_mode}\n${r.from.replace("T", " ")} → ${(r.last_closed || r.to).replace("T", " ")} · normalized as UTC\nTimezone: ${r.timezone} · ${r.spread_assumption}\nSpread median / p99 / max: $${Number(r.spread_median_price).toFixed(3)} / $${Number(r.spread_p99_price).toFixed(3)} / $${Number(r.spread_max_price).toFixed(3)} · tick volume median / max: ${Number(r.volume_median).toFixed(0)} / ${Number(r.volume_max).toFixed(0)}`;
-      setResult(summary + (r.warning ? `\n⚠ ${r.warning}` : "\nReady to activate. Activation resets the dummy ledger and switches the replay source."));
-      $("mt5-activate").disabled = !r.consensus_ready;
-    } catch (error) {
-      pending = null;
-      setResult(error.message, true);
-    } finally { button.disabled = false; }
-  };
-
-  $("mt5-activate").onclick = async () => {
-    if (!pending) return;
-    if (!confirm("Activate this MT5 export? The active replay will switch datasets and the dummy trade ledger will reset. The original CSV file will remain unchanged.")) return;
-    const button = $("mt5-activate");
-    button.disabled = true;
-    try {
-      setResult("Activating normalized MT5 bars…");
-      const result = await post("/api/mt5/import", pending);
-      pending = null;
-      setResult(`Active feed: ${result.feed.symbol} · ${result.feed.rows} closed bars. The dummy ledger was reset.${result.backtesting ? " Full replay is running." : ""}`);
-      await update();
-    } catch (error) {
-      setResult(error.message, true);
-      button.disabled = false;
-    }
-  };
-
-  $("mt5-restore").onclick = async () => {
-    if (!confirm("Switch back to the original CSV replay? This resets the dummy ledger again.")) return;
-    const button = $("mt5-restore");
-    button.disabled = true;
-    try {
-      const result = await post("/api/mt5/restore", {});
-      setResult(`Restored ${result.feed.label}. The original MT5 import remains saved in data/mt5_import.csv.`);
-      pending = null;
-      await update();
-    } catch (error) { setResult(error.message, true); }
-    finally { button.disabled = false; }
-  };
-
-  update();
-  setInterval(update, 1000);
+  window.addEventListener("resize",()=>state&&drawChart(state));
+  update();setInterval(update,2000);
 })();

@@ -1,41 +1,40 @@
 # Read-only MT5 live bridge
 
-This bridge publishes completed **GOLD M5** bars from an MT5 Expert Advisor to
-the Gold Consensus dashboard. It has no `CTrade`, `OrderSend`, or position
-management calls. It does not submit or modify broker orders. The existing
-simulated dashboard bot and its dummy ledger remain separate; the consensus
-page selects live bars after the first valid snapshot and falls back to the
-current replay source before then.
+The bridge supplies the live GOLD trade-guide dashboard with current quotes
+and completed M5 bars from an existing MetaTrader 5 terminal. It is strictly
+read-only: the EA has no `CTrade`, `OrderSend`, or position-management calls,
+and the dashboard has no order-placement endpoint. Indicators and levels are
+heuristics, not guarantees.
 
-## Data flow and checks
+## Data flow and validation
 
-1. `mt5/GoldReadOnlyBridge.mq5` copies bars from shift 1 (never the forming
-   shift-0 candle), by default the latest 180 bars every 30 seconds.
-2. The EA sends symbol, timeframe, symbol point size, server UTC offset, OHLC,
-   tick volume, and spread points to `POST /api/mt5/ingest` on loopback.
-3. The dashboard requires a bearer token, the configured symbol (default
-   `GOLD`), timeframe `M5`, 60–800 bars, valid OHLC/volume/spread, unique
-   timestamps, and completed 5-minute candles. It converts broker-server bar
-   times to UTC and atomically replaces its in-memory live snapshot.
-4. `/api/mt5/status` reports whether the token is configured, whether the EA
-   has sent a recent snapshot, last closed-bar time, point size, UTC offset,
-   and market-data age. `GET /api/consensus` uses the live snapshot when one
-   exists; it does not silently fall back to replay after a live snapshot goes
-   stale. The consensus page marks stale data.
+1. `mt5/GoldReadOnlyBridge.mq5` reads closed candles from shift 1 (never the
+   forming shift-0 candle), plus the current bid/ask and quote timestamp.
+2. The EA sends its symbol, timeframe, symbol point size, server UTC offset,
+   quote, and up to 1,500 closed bars to `POST /api/mt5/ingest`.
+3. The server requires a bearer token and the configured symbol (default
+   `GOLD`), timeframe `M5`, 60–1,500 bars, valid OHLC/volume/spread, unique
+   timestamps, completed five-minute candles, and a valid quote. Broker-server
+   bar times are normalized to UTC and the snapshot is atomically replaced.
+4. `/api/mt5/status` reports bridge configuration, quote/bar freshness, last
+   closed-bar time, point size, UTC offset, and spread. `/api/consensus` uses
+   live MT5 data only. It does not fall back to CSV or replay data when the
+   bridge is absent or stale; the dashboard withholds guidance accordingly.
 
-The live snapshot is in memory only and is empty after a dashboard restart
-until the EA sends again. The dashboard's replay/import file is not modified.
+The live snapshot is held in memory and is empty after a dashboard restart
+until the EA sends a new one. CSV import/replay is not part of the live
+dashboard workflow.
 
-## Configure the dashboard server
+## Configure the dashboard service
 
-Generate a private random token on the server (do not put it in Git or chat):
+Generate a private random token on the dashboard host, for example:
 
 ```sh
 openssl rand -hex 32
 ```
 
-Set that value in the **dashboard service's** environment, not the MT5 service.
-A systemd drop-in can reference a root-readable environment file, for example:
+Set it in the **dashboard service's** environment, not in Git or chat. For a
+systemd service, an environment file can be referenced using a drop-in:
 
 ```ini
 [Service]
@@ -49,34 +48,32 @@ GOLD_MT5_INGEST_TOKEN=<the-generated-random-value>
 GOLD_MT5_SYMBOL=GOLD
 ```
 
-Restrict the file to the dashboard service account (for a root-run service,
-mode `600` is appropriate), then reload systemd and restart the dashboard using
-your host's normal deployment procedure. The endpoint is disabled when the
-token is unset. The token is compared in constant time and is never returned by
+Restrict access to the file (mode `600` is appropriate for a root-owned
+service), then reload/restart the dashboard using the host's normal procedure.
+Ingestion remains disabled when the token is unset or shorter than 32
+characters. The token is compared in constant time and is never returned by
 status APIs.
 
 Keep port 8080 private/firewalled. The example EA sends to `127.0.0.1`; if the
 MT5 terminal and dashboard are not on the same host, use a private network or
-VPN and HTTPS rather than exposing a plain-HTTP endpoint to the Internet.
+VPN and HTTPS rather than exposing plain HTTP to the Internet.
 
-## Install the EA in the existing portable terminal
+## Install the EA in the existing terminal
 
-1. Copy `mt5/GoldReadOnlyBridge.mq5` into the portable terminal's
-   `MQL5/Experts/` directory and compile it with that installation's
-   MetaEditor.
+1. Copy `mt5/GoldReadOnlyBridge.mq5` into the existing terminal's
+   `MQL5/Experts/` directory and compile it with that terminal's MetaEditor.
 2. In MT5 **Tools → Options → Expert Advisors**, allow WebRequest to
    `http://127.0.0.1:8080`.
-3. Attach **GoldReadOnlyBridge** to the broker's `GOLD` chart on M5. In its
-   inputs, set the same bearer token, symbol `GOLD`, and endpoint
-   `http://127.0.0.1:8080/api/mt5/ingest`. The default batch is 180 bars; the
-   server accepts 60–800.
-4. Confirm the EA is running and inspect `/api/mt5/status` or the
-   **Live MT5 bridge** section on `/consensus`. The latest bar should advance
-   after each completed five-minute candle. Check the status-reported UTC
-   offset and point size against the broker's symbol specification.
+3. Attach **GoldReadOnlyBridge** to the broker's `GOLD` chart on M5. Configure
+   the same bearer token, symbol `GOLD`, and endpoint
+   `http://127.0.0.1:8080/api/mt5/ingest` in the EA inputs.
+4. Check the dashboard's live-bridge status. The latest closed bar advances
+   after each completed five-minute candle. Independently check the reported
+   UTC offset and point size against the broker's symbol specification.
 
-The EA derives the current offset from `TimeTradeServer() - TimeGMT()` and
-applies it to the recent snapshot. Broker DST changes or a badly configured
-host clock can still affect time conversion; after a seasonal offset change,
-check the reported offset and last-bar UTC time against MT5. The CSV import
-workflow remains available as an alternative and fallback.
+This repository does not change the terminal, broker connection, login,
+service configuration, or deployment host. The EA derives the current offset
+from `TimeTradeServer() - TimeGMT()` and applies it to recent snapshots;
+broker DST changes or an incorrect host clock can still affect conversion.
+After a seasonal offset change, verify the reported offset and latest bar time
+against MT5.

@@ -1,30 +1,14 @@
-"""Single-dashboard server for the gold scalping bot (standard library only).
+"""Read-only live GOLD trade-guide dashboard (standard library only).
 
-  GET  /                 the bot dashboard
-  GET  /health           {ok, build, bars, idx} — cheap liveness probe
-  GET  /api/state        full bot state (bars, position, W/L stats, trades…)
-  GET  /api/export       closed trades as CSV (the win/lose record)
-  GET  /api/changelog    CHANGELOG.md as text (what changed, when)
-  GET  /guide            manual-trading guide page (buy/sell zones)
-  GET  /api/guide        the guide payload (guide.compute at the current bar)
-  GET  /consensus        multi-indicator gold consensus page
-  GET  /api/consensus    current-bar technical vote + indicative levels
-  POST /api/mt5/preview validate an MT5 CSV export without changing active data
-  POST /api/mt5/import  save a normalized copy and switch the active replay
-  POST /api/mt5/restore switch back to the original CSV source
-  POST /api/mt5/ingest accept authenticated read-only GOLD M5 snapshots
-  GET  /api/mt5/status report live-bridge connection and data freshness
-  GET  /api/alerts       alert feed + Telegram status (zone STALK/TRIGGER/...)
-  POST /api/telegram/test  send a test message to the configured chat
-  POST /api/control      {action: step|play|pause|speed|reset|auto|risk|
-                          threshold|backtest, value}
-  POST /api/order        {side: buy|sell, stop, targets?, note?} or {action: close}
+  GET  /                 single live entry-timing and risk-guide dashboard
+  GET  /api/consensus    live-only technical context, timing, and SL/TP guide
+  GET  /api/mt5/status   bridge connection and quote/bar freshness
+  POST /api/mt5/ingest   authenticated closed GOLD M5 bars and bid/ask quote
+  GET  /health           liveness and bridge status
 
-The bot scalps on its own (auto-entry is on by default). The browser drives
-replay speed; "backtest" runs the whole dataset server-side in a thread.
-With ``autorun=True`` (the server default, ``--no-autorun`` to disable) the
-bot runs that full backtest by itself right after start-up, so a restarted
-server shows the complete W/L record without anyone pressing a button.
+The dashboard never substitutes replay data for a missing MT5 feed and has no
+trade execution endpoint. The old simulator remains an explicit legacy CLI
+option only; automatic CSV backtests are disabled by default.
 """
 from __future__ import annotations
 
@@ -298,6 +282,8 @@ class Desk:
         received_age = max(0, int((now - received).total_seconds()))
         last_bar = datetime.fromisoformat(meta["last_bar_utc"]).replace(tzinfo=timezone.utc)
         bar_age = max(0, int((now - (last_bar + timedelta(minutes=5))).total_seconds()))
+        quote_time = datetime.fromisoformat(meta["quote_time_utc"]).replace(tzinfo=timezone.utc)
+        quote_age = int((now - quote_time).total_seconds())
         return {"configured": configured, "connected": received_age <= 120,
                 "active": True, "symbol": meta["symbol"],
                 "timeframe": meta["timeframe"], "bars": len(self.live_bars),
@@ -306,7 +292,12 @@ class Desk:
                 "received_age_seconds": received_age,
                 "bar_age_seconds": bar_age, "market_data_stale": bar_age > 900,
                 "point_size": meta["point_size"],
-                "utc_offset_minutes": meta["utc_offset_minutes"]}
+                "utc_offset_minutes": meta["utc_offset_minutes"],
+                "quote_time_utc": meta["quote_time_utc"],
+                "quote_age_seconds": quote_age,
+                "quote_fresh": -60 <= quote_age <= 120,
+                "bid": meta["bid"], "ask": meta["ask"],
+                "spread": round(meta["ask"] - meta["bid"], 4)}
 
     def live_status(self) -> dict:
         with self.lock:
@@ -327,9 +318,18 @@ class Desk:
             raise ValueError("Missing or invalid MT5 UTC offset / point size") from None
         if not -840 <= offset <= 840 or not math.isfinite(point_size) or not 0 < point_size <= 1:
             raise ValueError("MT5 UTC offset or point size is outside allowed bounds")
+        try:
+            quote_epoch = int(body["quote_server_epoch"])
+            bid, ask = float(body["bid"]), float(body["ask"])
+            quote_time = (datetime.fromtimestamp(quote_epoch, timezone.utc)
+                          - timedelta(minutes=offset))
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            raise ValueError("Live snapshot must include a valid bid/ask quote and timestamp") from None
+        if not math.isfinite(bid) or not math.isfinite(ask) or bid <= 0 or ask < bid:
+            raise ValueError("MT5 bid/ask quote is invalid")
         rows = body.get("bars")
-        if not isinstance(rows, list) or not consensus.MIN_BARS <= len(rows) <= 800:
-            raise ValueError(f"Send between {consensus.MIN_BARS} and 800 closed M5 bars")
+        if not isinstance(rows, list) or not consensus.MIN_BARS <= len(rows) <= 1500:
+            raise ValueError(f"Send between {consensus.MIN_BARS} and 1500 closed M5 bars")
 
         now = datetime.now(timezone.utc)
         by_time: dict[datetime, dict] = {}
@@ -370,29 +370,51 @@ class Desk:
                               "point_size": point_size,
                               "utc_offset_minutes": offset,
                               "received_at": received,
-                              "last_bar_utc": last_bar_utc}
+                              "last_bar_utc": last_bar_utc,
+                              "quote_time_utc": quote_time.replace(tzinfo=None).isoformat(),
+                              "bid": bid, "ask": ask}
             return {"ok": True, "symbol": symbol, "timeframe": timeframe,
                     "bars": len(normalized), "last_bar_utc": last_bar_utc,
                     "received_at": received}
 
     def consensus(self) -> dict:
-        """Prefer validated live MT5 bars; otherwise use the current replay bar."""
+        """Live-MT5-only analysis; never substitutes a CSV or replay bar."""
         with self.lock:
-            if self.live_bars:
-                bars = self.live_bars
-                idx = len(bars) - 1
-                feed = {"kind": "live_mt5", "label": "Live MT5",
-                        **self._live_status_unlocked()}
-            else:
-                bars = self.bars
-                idx = self.broker.i
-                feed = self.feed
-            result = consensus.analyze(bars, idx)
+            live_status = self._live_status_unlocked()
+            if not self.live_bars or not self.live_meta:
+                return {"ready": False,
+                        "reason": "Waiting for authenticated live MT5 GOLD M5 data. Replay data is disabled on this dashboard.",
+                        "votes": [], "feed": {"kind": "live_mt5", "label": "Live MT5",
+                                                **live_status},
+                        "live_status": live_status, "timing": {
+                            "status": "NO TRADE", "side": None,
+                            "reason": "Live MT5 feed is not connected."},
+                        "idx": None, "total": 0, "chart": [], "build": self.info}
+            bars = self.live_bars
+            idx = len(bars) - 1
+            quote = {"bid": self.live_meta["bid"], "ask": self.live_meta["ask"],
+                     "point_size": self.live_meta["point_size"],
+                     "time_utc": self.live_meta["quote_time_utc"]}
+            result = consensus.analyze(bars, idx, quote=quote)
             result["idx"] = idx
             result["total"] = len(bars)
             result["build"] = self.info
-            result["feed"] = feed
-            result["live_status"] = self._live_status_unlocked()
+            result["feed"] = {"kind": "live_mt5", "label": "Live MT5",
+                              **live_status}
+            result["live_status"] = live_status
+            result["timing"] = consensus.entry_timing(result, bars, live_status)
+            result["chart"] = [{"time": b["time"].isoformat(), "open": b["open"],
+                                 "high": b["high"], "low": b["low"],
+                                 "close": b["close"]} for b in bars[-90:]]
+            key = levels.session_of(bars[-1]["time"])
+            if key:
+                session_bars = [b for b in bars if levels.session_of(b["time"]) == key]
+                point_text = f"{self.live_meta['point_size']:.8f}".rstrip("0").rstrip(".")
+                price_digits = max(0, min(6, len(point_text.partition(".")[2])))
+                result["session"] = {"name": key[0], "date": key[1].isoformat(),
+                                     "bars": len(session_bars),
+                                     "high": round(max(b["high"] for b in session_bars), price_digits),
+                                     "low": round(min(b["low"] for b in session_bars), price_digits)}
             return result
 
     @staticmethod
@@ -492,14 +514,8 @@ class Desk:
         return {"ok": True, "feed": self.feed, "backtesting": self.backtesting}
 
     def health(self) -> dict:
-        b = self.broker
-        return {"ok": True, "build": self.info, "bars": len(self.bars),
-                "idx": b.i, "trades": len(b.trades),
-                "backtesting": self.backtesting,
-                "last_bar": self.bars[-1]["time"].isoformat() if self.bars else None,
-                "data": self.data, "feed": self.feed,
-                "live_mt5": self.live_status(),
-                "telegram": self.alerter.tg.status()}
+        return {"ok": True, "build": self.info,
+                "live_mt5": self.live_status()}
 
     def export_csv(self) -> str:
         buf = io.StringIO()
@@ -601,14 +617,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
-        if path == "/api/state":
-            self._json(self.desk.state())
-            return
         if path == "/health":
             self._json(self.desk.health())
-            return
-        if path == "/api/guide":
-            self._json(self.desk.guide())
             return
         if path == "/api/consensus":
             self._json(self.desk.consensus())
@@ -616,28 +626,11 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/mt5/status":
             self._json(self.desk.live_status())
             return
-        if path == "/consensus":
+        if path in ("/", "/index.html", "/consensus", "/guide"):
             self.path = "/consensus.html"
-        if path == "/api/alerts":
-            self._json(self.desk.alerter.status())
-            return
-        if path == "/guide":
-            self.path = "/guide.html"
         if path in ("/api/changelog", "/changelog"):
             self._text(changelog_text(), "text/markdown; charset=utf-8")
             return
-        if path == "/api/export":
-            body = self.desk.export_csv().encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/csv")
-            self.send_header("Content-Disposition",
-                             "attachment; filename=gold_trades.csv")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        if path == "/":
-            self.path = "/index.html"
         return super().do_GET()
 
     def do_POST(self):
@@ -664,28 +657,8 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError):
             body = {}
         try:
-            if path == "/api/control":
-                self._json(self.desk.control(body))
-            elif path == "/api/order":
-                self._json(self.desk.order(body))
-            elif path == "/api/mt5/preview":
-                self._json(self.desk.preview_mt5(body))
-            elif path == "/api/mt5/import":
-                self._json(self.desk.activate_mt5(body))
-            elif path == "/api/mt5/restore":
-                self._json(self.desk.restore_sample())
-            elif path == "/api/mt5/ingest":
+            if path == "/api/mt5/ingest":
                 self._json(self.desk.ingest_live_mt5(body))
-            elif path == "/api/telegram/test":
-                tg = self.desk.alerter.tg
-                if not tg.enabled:
-                    self._json({"error": "Telegram not configured — set "
-                                         "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID "
-                                         "in .env and restart"})
-                else:
-                    ok = tg.send("✅ <b>Gold bot</b> — Telegram alerts connected.\n"
-                                 f"<i>{tg.stamp()}</i>")
-                    self._json({"ok": ok, "error": None if ok else tg.last_error})
             else:
                 self.send_error(404)
         except (KeyError, ValueError, TypeError) as e:
@@ -696,12 +669,13 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def serve(host: str, port: int, csv_path: str, balance: float,
-          risk_pct: float, autorun: bool = True) -> None:
+          risk_pct: float, autorun: bool = False) -> None:
     Handler.desk = Desk(csv_path, balance, risk_pct, autorun=autorun)
     handler = partial(Handler, directory=str(STATIC))
     httpd = ThreadingHTTPServer((host, port), handler)
-    print(f"Gold scalper bot on http://{host}:{port}  "
-          f"(replaying {csv_path}, {len(Handler.desk.bars)} bars, "
-          f"${balance:.0f} dummy, build {Handler.desk.info['commit']}, "
-          f"autorun {'on' if autorun else 'off'})", flush=True)
+    bridge = Handler.desk.live_status()["configured"]
+    print(f"Gold live trade guide on http://{host}:{port}  "
+          f"(read-only MT5 bridge {'configured' if bridge else 'disabled'}, "
+          f"build {Handler.desk.info['commit']}, legacy simulator "
+          f"{'enabled' if autorun else 'off'})", flush=True)
     httpd.serve_forever()
