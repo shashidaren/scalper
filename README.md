@@ -405,6 +405,69 @@ while quietly breaking the old setup fails here before it reaches a decision.
 `entries.py` and `validate.py` before and after the run, and aborts if they
 changed underneath it — which is what happens when autosync lands mid-check.
 
+## Project status: parked on evidence (2026-12-08)
+
+**This strategy was tested and did not work. The project is stopped here, by
+decision, with the result recorded rather than argued away.**
+
+Two years of real hourly gold (`GC=F`, 11,310 bars, 2024-12-18 → 2026-12-08),
+measured by `python3 -m gold_bot.evaluate`:
+
+| metric | value |
+|---|---|
+| trades | 120 |
+| expectancy | **−0.079 R** per trade |
+| 95% confidence interval | **[−0.29, +0.13]** (p = 0.46) |
+| win rate | 39.2% (CI 30.9–48.1%) |
+| profit factor | **0.84** |
+| split sample | −0.235 R then +0.078 R — **sign flip** |
+| bootstrap P(profitable) | **19%** |
+| median drawdown | 13.6% (p95: 25.9%) |
+
+### Why this is a conclusion and not a shrug
+
+The first "result" this repo produced was −$0.80 over 19 trades spanning seven
+unverifiable days. That number was compatible with everything: ruin, genius,
+and nothing at all. 120 trades over two years is different — the *expectation
+itself* is negative, the two halves disagree on sign, and resampling the trades
+gives a 19% chance of finishing up.
+
+Three specific findings, in order of how much they matter:
+
+1. **The loss is structural.** A 39% win rate against 1.5R/2.5R targets needs
+   roughly 40%+ to break even *before* costs. It is close to the boundary and
+   the spread pushes it under. This is not bad luck; it is arithmetic.
+2. **There is no stable edge to wait for.** The second half was positive
+   (+0.078 R) only while the first was −0.235 R. A sign flip between halves is
+   the signature of noise, not of a regime the strategy is waiting out.
+3. **Drawdown binds before edge does.** A median 13.6% drawdown at 1% risk per
+   trade repeatedly trips the −3% daily limit, so live behaviour would diverge
+   from backtest even if the expectancy were positive.
+
+### What would be different next time
+
+The honest bar for revisiting this is not "a better parameter set" — the
+parameter neighbourhood was already shown to be uniformly negative, and 20+
+configurations have been searched, which the deflated Sharpe accounts for.
+It would take a genuinely different thesis about *why* a level should hold,
+tested on data this repo has never touched.
+
+### What is worth keeping
+
+The measurement apparatus outlived the hypothesis, which is the usual outcome
+and the reason it was worth building:
+
+- honest fills (full spread both ways, slippage on every exit)
+- verified data (`--reference` rejects bars that gold never traded)
+- a validation harness that cannot be flattered (CIs, split sample,
+  walk-forward, bootstrap, deflated Sharpe, trial ledger)
+- `selfcheck` + `selftest`, which run on the trading box with no dependencies
+
+All of it is reusable against a different strategy. None of it is a reason to
+run this one.
+
+---
+
 ## Assumptions (checked 2026-12-08, see CHANGELOG)
 
 - **Timezone:** CSV timestamps are **UTC** (`SOURCE_TZ` in `levels.py`).
