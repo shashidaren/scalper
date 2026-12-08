@@ -204,6 +204,26 @@ Both fetchers normalise into `time,open,high,low,close,tick_volume,spread`,
 the one format the bot reads. Fetch failures raise `FeedError` with a plain
 message; the local CSV keeps working regardless.
 
+### Import MT5-exported bars
+
+Open **🗳 Gold consensus** and use **MT5 CSV import**. Choose the broker's
+bar export, enter the symbol, the timezone used for its timestamps (`UTC`, a
+fixed offset such as `+02:00`, or an IANA timezone), and the dollar price per
+spread point (often `0.01` for XAUUSD; verify your broker's contract). Click
+**Validate CSV** first. The importer recognizes common Date/Time or timestamp
+columns, OHLC, Tick Volume/Volume, and optional Spread; it checks duplicate
+bars, malformed OHLC, timezone/DST ambiguity, and closed-bar count before
+activation. At least 60 closed bars are needed for consensus.
+
+Activation saves a normalized copy as `data/mt5_import.csv` (git-ignored),
+switches the whole replay to it, and resets the **dummy** trade ledger. The
+original CSV is not modified. **Restore original data** switches back and
+resets the ledger again. This imports bars only; it does not connect to an
+MT5 terminal or place orders. The symbol name is a user-provided label, not
+verified from the file. Incorrect symbol, timezone, or point-size assumptions
+can still make the comparison misleading, so verify the preview before
+activating.
+
 ## Layout
 
 - `gold_bot/engine.py` — the bot: simulated broker, risk rules, W/L record.
@@ -220,9 +240,11 @@ message; the local CSV keeps working regardless.
   multi-year M5 archive into the bot's CSV format (Stooq only — see below).
 - `gold_bot/guide.py` — the manual trade guide (regime, gates, zones).
 - `gold_bot/consensus.py` — the seven-rule majority vote and indicative SL/TP levels.
+- `gold_bot/mt5_import.py` — strict MT5 CSV validation and UTC normalization.
 - `gold_bot/alerts.py` + `notify.py` — zone state machine and Telegram.
 - `gold_bot/server.py` + `static/` — the dashboard, guide, and consensus tabs
-  (`/guide`, `/api/guide`, `/consensus`, `/api/consensus`, `/health`,
+  (`/guide`, `/api/guide`, `/consensus`, `/api/consensus`,
+  `/api/mt5/preview`, `/api/mt5/import`, `/api/mt5/restore`, `/health`,
   `/changelog`, `/api/state`, `/api/export`).
 - `scripts/` — `install_autosync.sh` (cron), `autosync.sh`,
   `refresh_data.sh`, `restart_engine.sh`.
