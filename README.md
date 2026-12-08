@@ -281,6 +281,27 @@ python -m gold_bot.backfill --source stooq --interval m5 \
     --start 2024-01-01 --end 2025-12-31 --out data/GOLD_M5_real.csv
 ```
 
+Before fetching it **checks that the machine can reach the source at all**.
+A blocked host fails in about a second with exit code 3 and a diagnosis,
+rather than timing out once per window and blaming the data:
+
+```
+$ python -m gold_bot.backfill --start 2024-01-01 --end 2025-12-31
+UNREACHABLE: this machine cannot reach the source at all.
+  stooq.com: host did not answer before the timeout — usually a firewall or
+  ISP block, not a data problem
+```
+
+To find out what your machine *can* reach:
+
+```
+python -m gold_bot.sources --check
+```
+
+It probes Yahoo 5m, 1h and 1d plus Stooq (5 s each) and prints OK or BLOCKED
+for each. Coarser intervals reach further back: 5m → 5 days, 1h → 3 months,
+1d → 1 year.
+
 It fetches month by month, de-duplicates, sorts, and reports **empty and
 failed windows explicitly** — a backfill that quietly returns less history than
 you asked for is worse than one that errors. Then verify it:

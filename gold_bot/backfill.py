@@ -37,7 +37,7 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 
 from . import sources
-from .sources import FeedError
+from .sources import FeedError, probe
 
 # One request per window. Stooq is a small site; a month per call is polite and
 # keeps a multi-year backfill to a few dozen requests rather than thousands.
@@ -66,18 +66,38 @@ def plan_windows(start: date, end: date,
 
 def backfill(start: date, end: date, symbol: str = "xauusd",
              interval: str = "m5", fetch=None,
-             window_days: int = WINDOW_DAYS) -> dict:
+             window_days: int = WINDOW_DAYS, timeout: float = 20.0,
+             preflight: bool = True, probe_fn=None) -> dict:
     """Fetch every window, de-duplicate, sort, and report honest coverage.
 
     `fetch(d1, d2)` must return a list of bars; it is injected so the whole
     loop is testable without touching the network.
+
+    A preflight request runs first. Without it an unreachable host costs
+    ``windows x timeout`` seconds to discover (24 windows at 20s is eight
+    minutes), which is how a firewall block gets misread as a data problem.
     """
+    injected = fetch is not None
     if fetch is None:
         def fetch(d1, d2):
             return sources.fetch_stooq_range(symbol=symbol, interval=interval,
-                                             d1=d1, d2=d2)
+                                             d1=d1, d2=d2, timeout=timeout)
 
     windows = plan_windows(start, end, window_days)
+    # Only the real network fetch needs a preflight; an injected fetcher is
+    # the caller's business (and in tests must not touch the network).
+    reach = None
+    if preflight and not injected:
+        url = sources.STOOQ_URL.format(symbol=symbol, interval=interval,
+                                       d1="20240101", d2="20240102")
+        reach = (probe_fn or probe)(url, timeout=min(timeout, 8.0))
+        if not reach["ok"]:
+            return {
+                "bars": [], "windows": len(windows), "empty_windows": [],
+                "failed_windows": [], "unreachable": reach["error"],
+                "first": None, "last": None,
+                "requested": (start.isoformat(), end.isoformat()),
+            }
     seen: dict[datetime, dict] = {}
     empty: list[tuple[date, date]] = []
     failed: list[tuple[date, date, str]] = []
@@ -131,9 +151,21 @@ def coverage_report(res: dict) -> str:
         lines.append(f"FAILED windows   {len(res['failed_windows'])}")
         for d1, d2, why in res["failed_windows"][:5]:
             lines.append(f"  ! {d1} .. {d2}: {why}")
-    if not res["bars"]:
-        lines.append("NOTHING downloaded — the source has no data for this "
-                     "range at this interval.")
+    if res.get("unreachable"):
+        lines.append("")
+        lines.append("UNREACHABLE: this machine cannot reach the source at all.")
+        lines.append(f"  {res['unreachable']}")
+        lines.append("  No request was made for the date range — a network "
+                     "block is not a")
+        lines.append("  data shortage, and reporting it as one sends you "
+                     "looking in the wrong place.")
+        lines.append("  Check with:   curl -sS -m 10 -o /dev/null -w '%{http_code}' "
+                     "'https://stooq.com/q/d/l/?s=xauusd&i=d'")
+        lines.append("  If that hangs, use --source yahoo (live top-up) or "
+                     "import a broker export.")
+    elif not res["bars"]:
+        lines.append("NOTHING downloaded — the source answered but returned "
+                     "no bars for this range at this interval.")
     return "\n".join(lines)
 
 
@@ -153,6 +185,11 @@ def main() -> None:
                     help="archive file; keep it separate from the live "
                          "data/GOLD_M5.csv the server appends to")
     ap.add_argument("--window-days", type=int, default=WINDOW_DAYS)
+    ap.add_argument("--timeout", type=float, default=20.0,
+                    help="seconds per request (raise it to tell a slow host "
+                         "apart from a blocked one)")
+    ap.add_argument("--no-preflight", action="store_true",
+                    help="skip the reachability check and just try")
     a = ap.parse_args()
 
     end = _d(a.end) if a.end else datetime.now(timezone.utc).date()
@@ -164,9 +201,12 @@ def main() -> None:
 
     print(f"backfill {a.symbol} {a.interval}: {start} .. {end}")
     res = backfill(start, end, symbol=a.symbol, interval=a.interval,
-                   window_days=a.window_days)
+                   window_days=a.window_days, timeout=a.timeout,
+                   preflight=not a.no_preflight)
     print(coverage_report(res))
 
+    if res.get("unreachable"):
+        raise SystemExit(3)
     if not res["bars"]:
         raise SystemExit(2)
 

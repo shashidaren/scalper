@@ -177,7 +177,7 @@ def test_fetch_stooq_range_accepts_dates_and_strings():
     from gold_bot import sources
     seen = {}
 
-    def fake_get(url):
+    def fake_get(url, timeout=None):
         seen["url"] = url
         raise FeedError("stop here")
 
@@ -195,3 +195,89 @@ def test_fetch_stooq_range_accepts_dates_and_strings():
         sources._get = orig
     assert a == b
     assert "d1=20240101" in a and "d2=20240102" in a
+
+
+# ------------------------------------------------- preflight & diagnosis
+
+def test_preflight_stops_immediately_when_host_is_unreachable():
+    """The bug this exists for: 24 windows x 20s to learn 'no route'.
+
+    A preflight must make an unreachable host fail in one request, and must
+    NOT report it as a data shortage.
+    """
+    calls = []
+
+    def fake_probe(url, timeout=None):
+        calls.append(url)
+        return {"ok": False, "host": "stooq.com", "bytes": 0,
+                "error": "stooq.com: host did not answer before the timeout"}
+
+    res = B.backfill(date(2024, 1, 1), date(2025, 12, 31),
+                     probe_fn=fake_probe)
+    assert len(calls) == 1                      # one probe, not 24 windows
+    assert res["unreachable"]
+    assert res["bars"] == []
+    assert res["failed_windows"] == []
+
+
+def test_unreachable_is_not_reported_as_a_data_shortage():
+    def fake_probe(url, timeout=None):
+        return {"ok": False, "host": "stooq.com", "bytes": 0,
+                "error": "stooq.com: TLS blocked mid-handshake"}
+
+    res = B.backfill(date(2024, 1, 1), date(2024, 1, 31), probe_fn=fake_probe)
+    rep = B.coverage_report(res)
+    assert "UNREACHABLE" in rep
+    assert "network block is not a" in rep
+    assert "no data for this range" not in rep
+
+
+def test_reachable_host_proceeds_to_fetch():
+    def fake_probe(url, timeout=None):
+        return {"ok": True, "host": "stooq.com", "bytes": 10, "error": None}
+
+    res = B.backfill(date(2024, 1, 1), date(2024, 1, 31),
+                     fetch=_bars, probe_fn=fake_probe)
+    assert res["bars"]
+    assert not res.get("unreachable")
+
+
+def test_injected_fetcher_skips_the_preflight():
+    """Tests must never touch the network; a stub fetch implies no probe."""
+    called = []
+
+    def boom(url, timeout=None):
+        called.append(url)
+        raise AssertionError("preflight must not run for an injected fetcher")
+
+    res = B.backfill(date(2024, 1, 1), date(2024, 1, 31),
+                     fetch=_bars, probe_fn=boom)
+    assert called == []
+    assert res["bars"]
+
+
+def test_coverage_report_offers_a_fallback_command():
+    def fake_probe(url, timeout=None):
+        return {"ok": False, "host": "stooq.com", "bytes": 0, "error": "x"}
+
+    rep = B.coverage_report(B.backfill(date(2024, 1, 1), date(2024, 1, 31),
+                                       probe_fn=fake_probe))
+    assert "curl" in rep
+    assert "yahoo" in rep
+
+
+# -------------------------------------------------- error classification
+
+@pytest.mark.parametrize("exc,fragment", [
+    (TimeoutError("timed out"), "firewall"),
+    (OSError("Connection refused"), "refused"),
+    (OSError("[Errno -2] Name or service not known"), "resolve"),
+    (OSError("[SSL: CERTIFICATE_VERIFY_FAILED]"), "TLS"),
+    (OSError("Network is unreachable"), "no route"),
+])
+def test_network_errors_say_what_to_do(exc, fragment):
+    assert fragment.lower() in B.sources._classify(exc).lower()
+
+
+def test_unknown_errors_are_still_labelled():
+    assert "ValueError" in B.sources._classify(ValueError("odd"))
