@@ -13,6 +13,40 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · Backfill: the system downloads its own history
+
+Asked whether the system could download the needed file itself. Mostly yes,
+and the useful answer splits in two.
+
+**Live data was already automatic.** `scripts/refresh_data.sh` runs from
+autosync every 15 minutes and appends new bars; the repo does not sit still —
+it went 1,124 → 1,140 rows over roughly ninety minutes while this was checked,
+each commit ahead of its own timestamp. Nothing to do there.
+
+**History was not.** `sources.py` could only fetch *recent* windows: Yahoo's
+`range` is relative to now and capped at `5d` for 5-minute bars, and Stooq's
+`days` defaulted to 30. Neither can produce the multi-year file a backtest
+needs.
+
+**New.** `gold_bot/backfill.py` + `sources.fetch_stooq_range()`.
+
+* Splits an arbitrary `--start/--end` into non-overlapping windows and fetches
+  each one, so a 3-year archive is a few dozen requests rather than thousands.
+* Reports **empty** and **failed** windows separately instead of silently
+  returning a shorter file. A backfill that quietly yields 18 months when you
+  asked for 3 years produces a wrong answer that looks like a right one.
+* De-duplicates on timestamp (later window wins) and sorts.
+* Writes to its own archive path — never into the live `data/GOLD_M5.csv`,
+  which the server appends to and the bot repeatedly replays.
+
+Also fixed: `fetch_stooq` could not be called for an arbitrary range at all,
+and `fetch_stooq_range` now validates interval, both endpoints, and ordering.
+
+**Not verified against a live source from here** — this sandbox has no route
+to `stooq.com` or Yahoo (TLS closed), so the download path is exercised with
+injected fetchers and the failure paths are tested explicitly. The first real
+run should be checked against `--reference data/xauusd_annual.csv`.
+
 ## 2026-12-08 · Verified gold reference: turn "can't verify" into a pass/fail
 
 The validation harness could only say *"no provenance"*. It now has something
