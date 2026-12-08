@@ -47,17 +47,59 @@ class FeedError(RuntimeError):
     """A source could not be reached or parsed."""
 
 
-def _get(url: str, timeout: float = 20.0) -> str:
+DEFAULT_TIMEOUT = 20.0
+
+# Why a fetch failed matters more than that it failed: "no route" was printed
+# for a plain socket timeout on a server whose network simply cannot reach the
+# host, which sent the reader looking for a data problem instead of a network
+# one. Classify, then say what to do about it.
+def _classify(exc: BaseException) -> str:
+    text = f"{type(exc).__name__}: {exc}".lower()
+    if "name or service not known" in text or "name resolution" in text \
+            or "nodename nor servname" in text or "getaddrinfo" in text:
+        return ("host does not resolve — DNS is broken or the name is "
+                "blocked")
+    if "timed out" in text or "timeout" in text:
+        return ("host did not answer before the timeout — usually a firewall "
+                "or ISP block, not a data problem (retry with a larger "
+                "--timeout to tell them apart)")
+    if "connection refused" in text:
+        return "connection refused — the host is up but not serving this port"
+    if "certificate" in text or "ssl" in text or "tls" in text:
+        return ("TLS blocked mid-handshake — typical of an interception "
+                "firewall or content filter")
+    if "no route to host" in text or "network is unreachable" in text:
+        return "no route to host — this machine has no path to it"
+    return f"network error ({type(exc).__name__})"
+
+
+def _get(url: str, timeout: float = DEFAULT_TIMEOUT) -> str:
     req = urllib.request.Request(
         url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) "
                                     "gold-scalp/1.0 (+local)"})
+    host = url.split("/")[2]
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         raise FeedError(f"{url.split('?')[0]} answered HTTP {e.code}") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise FeedError(f"no route to {url.split('/')[2]} ({e})") from e
+        raise FeedError(f"{host}: {_classify(e)} [{e}]") from e
+
+
+def probe(url: str, timeout: float = 5.0) -> dict:
+    """Can this machine reach `url` at all? Fast, and never raises.
+
+    Running a multi-window backfill against an unreachable host costs
+    windows x timeout seconds (24 windows at 20s is eight minutes) to learn
+    something a single 5-second call answers first.
+    """
+    host = url.split("/")[2]
+    try:
+        body = _get(url, timeout=timeout)
+        return {"ok": True, "host": host, "bytes": len(body), "error": None}
+    except FeedError as e:
+        return {"ok": False, "host": host, "bytes": 0, "error": str(e)}
 
 
 def _bar(t: datetime, o: float, h: float, l: float, c: float, v: float) -> dict:
@@ -140,7 +182,8 @@ def parse_stooq(text: str) -> list[dict]:
 
 def fetch_stooq_range(symbol: str = "xauusd", interval: str = "m5",
                       d1: "date | str | None" = None,
-                      d2: "date | str | None" = None) -> list[dict]:
+                      d2: "date | str | None" = None,
+                      timeout: float = DEFAULT_TIMEOUT) -> list[dict]:
     """Fetch an explicit [d1, d2] window. This is what a backfill needs.
 
     `d1`/`d2` may be `date` objects or Stooq's own "YYYYMMDD" strings. Yahoo
@@ -156,7 +199,7 @@ def fetch_stooq_range(symbol: str = "xauusd", interval: str = "m5",
     if s1 > s2:
         raise FeedError(f"d1 {s1} is after d2 {s2}")
     url = STOOQ_URL.format(symbol=symbol, interval=interval, d1=s1, d2=s2)
-    return parse_stooq(_get(url))
+    return parse_stooq(_get(url, timeout=timeout))
 
 
 def fetch_stooq(symbol: str = "xauusd", interval: str = "m5",
@@ -399,10 +442,45 @@ def main() -> None:
     ap.add_argument("--interval", default=None,
                     help="Yahoo: 5m/15m/1h/1d  ·  Stooq: m5/m15/h1/d1")
     ap.add_argument("--out", default=None, help="CSV path to write")
+    ap.add_argument("--check", action="store_true",
+                    help="probe every source and report which this machine "
+                         "can actually reach, then exit")
     ap.add_argument("--merge-into", default=None, metavar="CSV",
                     help="append only NEW bars to this file (history kept, "
                          "refuses a feed that looks like another instrument)")
     a = ap.parse_args()
+
+    if a.check:
+        print("Reachability from this machine (5s each):\n")
+        targets = [
+            ("yahoo GC=F  5m", "https://query1.finance.yahoo.com/v8/finance/"
+             "chart/GC%3DF?interval=5m&range=5d"),
+            ("yahoo GC=F  1h", "https://query1.finance.yahoo.com/v8/finance/"
+             "chart/GC%3DF?interval=1h&range=3mo"),
+            ("yahoo GC=F  1d", "https://query1.finance.yahoo.com/v8/finance/"
+             "chart/GC%3DF?interval=1d&range=1y"),
+            ("stooq xauusd m5", "https://stooq.com/q/d/l/?s=xauusd&i=m5"
+             "&d1=20240101&d2=20240131"),
+        ]
+        ok_any = False
+        for label, url in targets:
+            r = probe(url, timeout=5.0)
+            if r["ok"]:
+                ok_any = True
+                print(f"  OK        {label:18s} {r['bytes']:,} bytes")
+            else:
+                print(f"  BLOCKED   {label:18s} {r['error']}")
+        print()
+        if ok_any:
+            print("Use whichever source is OK. Coarser intervals reach "
+                  "further back:")
+            print("  5m -> 5 days · 1h -> 3 months · 1d -> 1 year")
+        else:
+            print("Nothing is reachable. On this machine the only way to get "
+                  "data is an")
+            print("export that already exists locally (MT5, or a broker file).")
+        return
+
     try:
         info = sync(a.source, a.merge_into or a.out, a.symbol, a.interval,
                     merge=bool(a.merge_into))
