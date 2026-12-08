@@ -275,8 +275,37 @@ def test_sizing_floors_so_risk_never_exceeds_plan():
     assert engine.size_ounces(200, 1.0, 3.0) == 0.6
     assert 0.6 * 3.0 <= 2.0
     assert engine.size_ounces(200, 1.0, 5.0) == 0.4
-    assert engine.size_ounces(200, 1.0, 50.0) == 0.1      # floor at minimum
     assert engine.size_ounces(200, 1.0, 0.5) == engine.MAX_QTY
+    # CORRECTED 2026-12-08: the 0.1 oz venue floor is NOT a licence to risk
+    # 2%: a $50 stop on $200 means 0.04 oz ideal, and 0.1 oz would risk $5.
+    # The honest size is "no trade" (0.0), not 0.1.
+    assert engine.size_ounces(200, 1.0, 20.0) == 0.1      # exactly at the cap
+    assert engine.size_ounces(200, 1.0, 50.0) == 0.0      # would over-risk
+    assert engine.size_ounces(200, 1.0, 100.0) == 0.0
+
+
+def test_open_refuses_a_stop_too_wide_for_the_risk_budget():
+    bars = _bars(_flatish(5))
+    br = engine.Broker(bars, auto=False)
+    br.step(1)
+    ev = br.open("long", stop=3950.0)          # $50 stop on $200 at 1% = $2
+    assert ev[0]["kind"] == "error" and "no trade" in ev[0]["text"]
+    assert br.position is None
+    ev = br.open("long", stop=3995.0)          # $5 stop -> 0.4 oz, fine
+    assert ev[0]["kind"] == "open" and br.position is not None
+    assert br.position.risk_dollars <= br.position.risk_planned + 1e-9
+
+
+def test_position_keeps_planned_risk_separate_from_actual():
+    bars = _bars(_flatish(5))
+    br = engine.Broker(bars, auto=False)
+    br.step(1)
+    br.open("long", stop=3995.0)
+    p = br.position
+    assert p.risk_planned == 2.0               # 1% of $200
+    assert p.qty == 0.3                        # $2 / $5.15 = 0.388 -> 0.3
+    assert p.risk_dollars == round(0.3 * 5.15, 2)   # actual, size-floored
+    assert p.risk_dollars <= p.risk_planned
 
 
 def test_manual_trades_count_towards_daily_cap():

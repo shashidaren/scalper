@@ -13,6 +13,86 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · PR #131 — Audit of #125–#130: three wrong assumptions corrected
+
+An audit of the three latest PRs against the shipped data (not against the
+docs) found three assumptions that were **stated as fixed but were not**, and
+one "checklist" that could never fail. Each is pinned by a test now.
+
+### 1. "Partial bars are dropped" was only half true — the live bug
+
+`is_closed_bar()` rejected **odd seconds** only (`20:21:11`). But a feed
+polled every 15 min returns the **candle still forming, on the grid**
+(`06:40:00` fetched at 06:43) with a truncated range and partial volume.
+That row passed the check, was merged into the CSV, hot-loaded, and the bot
+signalled and traded on an unfinished bar.
+
+- `sources.drop_forming()` — a bar is complete the moment **open + interval**
+  has passed (15 s clock-skew allowance only). `merge_into()` uses it and
+  reports `dropped_forming`; `sync()` passes the real interval
+  (`_interval_seconds`), so m1/h1 feeds are not judged by an M5 rule.
+- `engine.is_closed_bar(t, interval, now)` + `drop_partial_tail(bars, now)` +
+  `load_bars(..., now=...)` — the loader applies the same wall-clock rule, so
+  a CSV written by a pre-fix refresh is still safe to load. `reload_bars()`
+  therefore cannot hot-load a forming candle either.
+- Repro before the fix: merge a 06:40 candle at 06:43 → `added: 1`, the bot
+  decided on it. After: `added: 0`, `dropped_forming: 06:40`.
+
+### 2. The 16:00–18:00 ET window was modelled as "no data" — the feed has it
+
+`levels.session_of()` returned `None` for 16:00–18:00 ET ("the gap"), but
+this feed prints **48 bars a day** there (last bar 16:55 ET, 17:00 ET halt,
+resumes 18:00 ET). Consequences: each of those bars became its own
+`("gap",)` VWAP key — so the "session VWAP" restarted every single bar — and
+the guide called it session `break` while still looking at the RTH that
+closed an hour earlier.
+
+- RTH close is **17:00 ET** now (`RTH_CLOSE`), matching the data. No
+  timestamp is session-less any more, so VWAP can never reset mid-block.
+  Bars wedged in the 17:00–18:00 halt are kept with the RTH that just ended
+  (data wins over the calendar).
+- This also fixes the guide's `prev` lookup at 16:xx ET — it now uses the
+  RTH that just closed instead of one from the day before. Verified on the
+  real data: 12-07 16:30 ET now sees 12-07, not 12-04.
+- Bot result on the shipped data is unchanged (19 trades, 9W/10L,
+  −$0.06) — the fix protects the *guide/VWAP* path, not the trade list.
+
+### 3. "Risk 1% — never more than planned" was false at the size floor
+
+`position_size()` did `max(0.1, floored)`, so on $200 a $40 stop returned
+0.1 oz = **$4 = 2% risk** (a $100 stop: 5%). The docstring claimed the
+opposite, and the old test asserted it.
+
+- `position_size()` now returns **0.0** when the ideal size is under the
+  0.1 oz venue minimum — "no trade" is a position.
+- `Broker.open()` refuses a trade whose size would exceed the risk cap and
+  says why (`stop too wide for a 1.0% risk on $200: 0.1 oz would risk $5.00
+  vs the $2.00 cap — no trade`).
+- `Position.risk_dollars` is now the **actual** risk of the size taken, and
+  a new `risk_planned` carries the nominal cap, so R is not inflated by the
+  floor. Guide zones carry `tradeable` / `size_note` and the size line can
+  no longer show an over-risk "size".
+
+### Also
+
+- The guide **checklist** had three `{"ok": True}` rows — a checklist that
+  can never fail. Those rows now evaluate the armed zones (buffer, target
+  ≥ 0.8R, size within the cap) and are `false` when no tradeable zone exists.
+- `sources._interval_seconds("5m")` → 300 (also `m5`, `1h`, `h1`, `1d`).
+- Tests: **69** (+5 from 64). New: forming-candle merge/hot-load/drop, the
+  interval-honouring guard, no session-less bars in the real CSV, sizing
+  floor → no-trade, `Broker.open` refusing an over-risk stop, and no
+  announcement for a zone the account cannot size.
+- **Known doc errata** (the numbers did not reproduce; the direction did):
+  #130's "145 alerts in 311 bars → 20" — a replay of the shipped data gives
+  **46 alerts over 1,031 bars** (17 over the last 311). #129's in-progress
+  claim was the bug above. Both noted here rather than edited away.
+- **Still assumed (unchanged, flagged honestly):** `MKT_SLIP = 0.05` is
+  declared but never applied — entry fills pay spread/2 only (the README's
+  "spread/2 + 0.05 slippage" overstates the model); daily limits use the UTC
+  calendar day, not gold's 22:00 UTC roll; a 0.1 oz position is closed whole
+  at T1 because half of 0.05 oz cannot be traded.
+
 ## 2026-12-08 · PR #130 — Telegram alerts from the trade guide (stalk → entry → target/stop)
 
 The guide's zones now drive a **state machine** that messages you on

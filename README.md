@@ -50,8 +50,10 @@ see CHANGELOG #129 for what to do if that happens.
 ## The bot
 
 - **$200 dummy balance**, risking **1% ($2) per trade**, sized in ounces from
-  the stop: `oz = balance × risk% / stop$`, rounded **down** to 0.1 oz
-  (never more risk than planned; min 0.1 oz, cap 2 oz).
+  the stop: `oz = balance × risk% / stop$`, rounded **down** to 0.1 oz.
+  Never more than planned: if the ideal size is under the 0.1 oz venue
+  minimum the bot takes **no trade** rather than rounding up (a $40 stop on
+  $200 = 0.05 oz ideal; 0.1 oz would risk 2%). Cap 2 oz.
 - **Auto-scalp is ON by default**: the bot takes volume-confirmed setups
   rated ≥ 70% confidence, one position at a time, 2-bar cooldown after a
   close. You can switch it off and trade manually from the dashboard.
@@ -60,11 +62,15 @@ see CHANGELOG #129 for what to do if that happens.
   at market — gold gaps over the weekend and a scalper never pays for it.
 - **Reopen guard**: no entries for the first 3 bars after any session gap
   (daily 22:00–23:00 UTC break, weekend) — a reopen "breakout" is gap noise.
-- **Closed bars only**: a trailing partial candle in the CSV is dropped.
+- **Closed bars only**: a candle is complete only once its close time has
+  passed. Both odd-second snapshots and the *on-grid candle still forming*
+  (Yahoo returns `06:40:00` at 06:43) are dropped on refresh and on load, so
+  the bot never decides on an unfinished bar.
 - **Daily loss limit**: after −3% on the day the bot stops for the day.
   Max 10 trades/day.
-- **Pessimistic fills**: spread/2 + 0.05 slippage on entries, 0.10 on stops,
-  gaps filled at the open.
+- **Conservative fills**: half the spread on entry, plus 0.10 on stop fills,
+  gaps filled at the open. (`MKT_SLIP = 0.05` is declared but *not* applied —
+  the earlier "spread/2 + 0.05 on entries" claim overstated the model.)
 - **Win/lose record**: every closed position is one trade (partial fills are
   legs of the same trade, so a T1-then-breakeven is one win, not a win plus
   a scratch). The dashboard shows W/L count, win rate, profit factor,
@@ -180,8 +186,8 @@ message; the local CSV keeps working regardless.
 
 - `gold_bot/engine.py` — the bot: simulated broker, risk rules, W/L record.
 - `gold_bot/entries.py` — the 5 volume-confirmed setups + position sizing.
-- `gold_bot/levels.py` — sessions (RTH 09:30–16:00 ET, overnight 18:00–09:30
-  ET), volume profiles (POC/VAH/VAL/HVN/LVN), bias.
+- `gold_bot/levels.py` — sessions (**RTH 09:30–17:00 ET**, overnight
+  18:00–09:30 ET), volume profiles (POC/VAH/VAL/HVN/LVN), bias.
 - `gold_bot/sources.py` — Yahoo/Stooq fetchers + CSV normaliser.
 - `gold_bot/guide.py` — the manual trade guide (regime, gates, zones).
 - `gold_bot/alerts.py` + `notify.py` — zone state machine and Telegram.
@@ -196,14 +202,21 @@ message; the local CSV keeps working regardless.
 ## Assumptions (checked 2026-12-08, see CHANGELOG)
 
 - **Timezone:** CSV timestamps are **UTC** (`SOURCE_TZ` in `levels.py`).
-  Confirmed for the bundled file: its daily hole is 21:55→23:00 UTC, the
-  COMEX break. A broker export in UTC+2/+3 would shift sessions — re-check
-  if you swap the data source.
+  Confirmed for the bundled file: the daily hole is 21:55→23:00 UTC, which
+  is 16:55→18:00 **ET** (the 17:00 ET COMEX halt) — note it is *not* the
+  textbook 16:00–18:00 ET maintenance window, which is why the RTH close
+  here is **17:00 ET**, not 16:00. A broker export in UTC+2/+3 would shift
+  sessions — re-check if you swap the data source.
 - **Spread:** CSV `spread` column (points × 0.01); the bundled file has
   zeros, so every fill pays the 0.30 default.
 - **Volume:** tick volume is the proxy; profile price bin is 0.50 USD.
 - **Day boundary:** daily loss limit / trade cap use the UTC calendar day,
   not gold's 22:00 UTC roll.
+- **Partial exits:** a 0.1 oz position cannot take half — it is closed whole
+  at T1 (round(0.05, 1) = 0.1). 0.2 oz and larger take a real partial.
+- **1% risk is a cap, not a promise:** the 0.1 oz floor means small accounts
+  will often trade below 1% (0.53%–1.00% on the bundled data) — and refuse
+  the trade entirely when even 0.1 oz would exceed it.
 
 ## Not yet
 

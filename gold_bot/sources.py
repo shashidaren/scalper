@@ -24,7 +24,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -152,6 +152,18 @@ def fetch_stooq(symbol: str = "xauusd", interval: str = "m5",
 
 # ------------------------------------------------------------ caching
 
+def _interval_seconds(interval: str | None) -> int | None:
+    """'5m'/'m5' -> 300, '1h'/'h1' -> 3600; None when it cannot be parsed."""
+    if not interval:
+        return None
+    s = interval.lower()
+    num, unit = (s[:-1], s[-1]) if s[:-1].isdigit() else (s[1:], s[0])
+    if not num.isdigit():
+        return None
+    mult = {"m": 60, "h": 3600, "d": 86400}.get(unit)
+    return int(num) * mult if mult else None
+
+
 def _tf_name(interval: str) -> str:
     """'5m' | 'm5' -> 'M5';  '1h' | 'h1' -> 'H1';  '1d' -> 'D1'."""
     s = interval.lower()
@@ -208,25 +220,65 @@ def _read_rows(path: Path) -> list[dict]:
     return rows
 
 
-def merge_into(path: str | Path, new_bars: list[dict]) -> dict:
+# a feed bar is "in progress" if its close time (open + interval) is in the
+# future; without an explicit interval, assume M5 (the bot's default)
+DEFAULT_INTERVAL = 300
+FEED_CLOCK_SKEW = 15       # seconds of tolerance for clock rounding only:
+                           # a bar is complete the moment its close time passes
+
+
+def drop_forming(bars: list[dict], interval: int | None = None,
+                 now: datetime | None = None) -> tuple[list[dict], dict | None]:
+    """Drop the candle that is still forming at the feed's timestamp.
+
+    CORRECTED 2026-12-08: this module used to keep whole-minute bars and call
+    them complete, but a poll returns the *current* candle on the grid
+    (06:40:00 fetched at 06:43) with a truncated range and partial volume.
+    The old engine check was odd seconds only, so that bar was traded on.
+    Returns (kept, dropped_info).
+    """
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    step = interval or DEFAULT_INTERVAL
+    # complete the moment the close time passes; the skew allowance only
+    # gives a bar the benefit of the doubt when our clock runs ahead
+    skipped = {b["time"] for b in bars
+               if b["time"] + timedelta(seconds=step) > now + timedelta(
+                   seconds=FEED_CLOCK_SKEW)}
+    kept = [b for b in bars if b["time"] not in skipped]
+    info = None
+    if skipped:
+        t = max(skipped)
+        info = {"dropped_forming": t.isoformat(timespec="minutes"),
+                "reason": f"candle still forming (closes "
+                          f"{(t + timedelta(seconds=step)):%H:%M} UTC)"}
+    return kept, info
+
+
+def merge_into(path: str | Path, new_bars: list[dict],
+               now: datetime | None = None,
+               interval: int | None = None) -> dict:
     """Append bars newer than the file's last bar — never rewrite history.
 
     Refuses (nothing written) when the new feed does not look like the same
     instrument: on overlapping timestamps the median close differs by more
     than 0.3 %, or there is no overlap and the hole is longer than 4 days or
-    the price jumps > 1 % across it. Partial (in-progress) bars are skipped.
+    the price jumps > 1 % across it. In-progress candles are skipped (both
+    off-grid rows and the current on-grid candle — see `drop_forming`).
     The write is atomic (tmp + rename) so a reader never sees a half file.
     """
     path = Path(path)
     old = _read_rows(path)
     new = sorted((b for b in new_bars if b["time"].second == 0),
                  key=lambda b: b["time"])
+    new, forming = drop_forming(new, interval=interval, now=now)
     if not new:
-        return {"added": 0, "refused": "feed returned no complete bars"}
+        return {"added": 0, "refused": "feed returned no complete bars",
+                **(forming or {})}
     if not old:
         write_csv(path, new)
         return {"added": len(new), "refused": None, "overlap": 0,
-                "level_diff": None, "last": new[-1]["time"].isoformat()}
+                "level_diff": None, "last": new[-1]["time"].isoformat(),
+                **(forming or {})}
 
     old_close = {r["time"]: float(r["close"]) for r in old}
     diffs = []
@@ -249,7 +301,8 @@ def merge_into(path: str | Path, new_bars: list[dict]) -> dict:
         after = [b for b in new if b["time"] > last_t]
         if not after:
             return {"added": 0, "overlap": len(diffs), "level_diff": None,
-                    "refused": None, "last": old[-1]["time"]}
+                    "refused": None, "last": old[-1]["time"],
+                    **(forming or {})}
         gap_days = (after[0]["time"] - last_t).total_seconds() / 86400
         jump = abs(after[0]["open"] - float(old[-1]["close"])) / float(old[-1]["close"])
         if gap_days > MAX_GAP_DAYS or jump > 0.01:
@@ -262,7 +315,8 @@ def merge_into(path: str | Path, new_bars: list[dict]) -> dict:
     add = [b for b in new if b["time"] > last_t]
     if not add:
         return {"added": 0, "overlap": len(diffs), "level_diff": level,
-                "refused": None, "last": old[-1]["time"]}
+                "refused": None, "last": old[-1]["time"],
+                **(forming or {})}
     tmp = path.with_suffix(path.suffix + ".tmp")
     with open(path, newline="") as src, open(tmp, "w", newline="") as dst:
         head = src.readline()
@@ -279,7 +333,8 @@ def merge_into(path: str | Path, new_bars: list[dict]) -> dict:
                         "tick_volume": f"{int(b['volume'])}", "spread": "0"})
     tmp.replace(path)
     return {"added": len(add), "overlap": len(diffs), "level_diff": level,
-            "refused": None, "last": add[-1]["time"].isoformat()}
+            "refused": None, "last": add[-1]["time"].isoformat(),
+            **(forming or {})}
 
 
 def _fetch(source: str, symbol: str | None, interval: str | None):
@@ -307,7 +362,8 @@ def sync(source: str = "yahoo", out: str | Path | None = None,
             "first": bars[0]["time"].isoformat(),
             "last": bars[-1]["time"].isoformat()}
     if merge:
-        info["merge"] = merge_into(out, bars)
+        info["merge"] = merge_into(out, bars,
+                                   interval=_interval_seconds(interval))
     else:
         write_csv(out, bars)
     return info
@@ -343,7 +399,9 @@ def main() -> None:
     else:
         print(f"merged {m['added']} new bar(s) into {info['out']}"
               + (f" (overlap {m['overlap']} bars, level diff "
-                 f"{m['level_diff']:.3%})" if m.get("level_diff") is not None else ""))
+                 f"{m['level_diff']:.3%})" if m.get("level_diff") is not None else "")
+              + (f"; skipped forming candle {m['dropped_forming']}"
+                 if m.get("dropped_forming") else ""))
 
 
 if __name__ == "__main__":

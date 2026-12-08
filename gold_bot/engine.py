@@ -33,7 +33,7 @@ from __future__ import annotations
 import csv
 import json
 from dataclasses import dataclass, field, asdict
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import entries
@@ -59,28 +59,71 @@ GAP_MINUTES = 30            # a hole longer than this is a session gap
 GAP_COOLDOWN = 3            # bars to wait after a gap before entering
 
 
-def is_closed_bar(t: datetime) -> bool:
+def is_closed_bar(t: datetime, interval: float | None = None,
+                  now: datetime | None = None) -> bool:
     """A finished candle has a whole-minute timestamp; a live snapshot
-    (e.g. 20:21:11) does not."""
-    return t.second == 0 and t.microsecond == 0
+    (e.g. 20:21:11) does not.
+
+    A whole-minute timestamp is *not enough*: a feed that is polled every
+    15 min returns the candle that is still forming, timestamped at its open
+    time on the grid (e.g. 06:40:00 fetched at 06:43). With `interval` given
+    (seconds) and `now` known, a bar whose close time (bar + interval) is
+    still in the future is rejected — it is the candle in progress, with a
+    truncated range and partial volume.
+    """
+    if t.second != 0 or t.microsecond != 0:
+        return False
+    if interval and now is not None:
+        close_time = t + timedelta(seconds=interval)
+        if close_time > now:
+            return False
+    return True
 
 
-def drop_partial_tail(bars: list[dict]) -> list[dict]:
-    """Drop a trailing bar that arrived sooner than the dataset's dominant
-    bar spacing — that is the candle still forming when the CSV was written.
-    Works for any interval (m1/m5/m15/h1): the spacing is inferred."""
+def dominant_interval(bars: list[dict]) -> float:
+    """Modal bar spacing in seconds (0.0 when it cannot be inferred)."""
     if len(bars) < 3:
-        return bars
+        return 0.0
     gaps = [(bars[k]["time"] - bars[k - 1]["time"]).total_seconds()
             for k in range(1, len(bars))]
-    step = max(set(gaps), key=gaps.count)                  # modal spacing
-    if step > 0 and 0 < gaps[-1] < step:
+    gaps = [g for g in gaps if g > 0]
+    if not gaps:
+        return 0.0
+    return float(max(set(gaps), key=gaps.count))
+
+
+def drop_partial_tail(bars: list[dict], now: datetime | None = None) -> list[dict]:
+    """Drop a trailing bar that arrived sooner than the dataset's dominant
+    bar spacing — that is the candle still forming when the CSV was written.
+    Works for any interval (m1/m5/m15/h1): the spacing is inferred.
+
+    With `now` the same rule is applied against the wall clock as well: a
+    whole-minute trailing bar that is still the current candle (bar + step
+    is in the future) is the in-progress candle even though its timestamp is
+    on the grid. `now` is UTC-naive like the CSV clocks.
+    """
+    if len(bars) < 3:
+        return bars
+    step = dominant_interval(bars)
+    gaps_last = (bars[-1]["time"] - bars[-2]["time"]).total_seconds()
+    if step > 0 and 0 < gaps_last < step:
+        return bars[:-1]
+    if step > 0 and now is not None \
+            and bars[-1]["time"] + timedelta(seconds=step) > now:
         return bars[:-1]
     return bars
 
 
-def load_bars(path: str | Path = DEFAULT_CSV) -> list[dict]:
-    """Canonical CSV (time,open,high,low,close,tick_volume,spread)."""
+def load_bars(path: str | Path = DEFAULT_CSV,
+              now: datetime | None = None) -> list[dict]:
+    """Canonical CSV (time,open,high,low,close,tick_volume,spread).
+
+    In-progress candles are dropped: odd-second rows always, and (when `now`
+    is given) a trailing whole-minute bar that is still forming. The CSV
+    keeps them; the bot never decides on one. `now` defaults to the current
+    UTC clock, so a file written by an old refresh_data (which used to keep
+    the forming candle) is still safe to load.
+    """
     bars = []
     bad = 0
     with open(path, newline="") as f:
@@ -102,14 +145,20 @@ def load_bars(path: str | Path = DEFAULT_CSV) -> list[dict]:
     if bad:
         print(f"load_bars: skipped {bad} malformed row(s) in {path}", flush=True)
     bars.sort(key=lambda b: b["time"])
-    return drop_partial_tail(bars)
+    return drop_partial_tail(bars, now or datetime.now(timezone.utc)
+                             .replace(tzinfo=None))
 
 
 def size_ounces(balance: float, risk_pct: float, stop_distance: float) -> float:
     """Ounces for the planned risk, floored to 0.1 oz so real risk never
-    exceeds the plan (0.67 -> 0.6, not 0.7); never below the 0.1 minimum."""
-    qty = entries.position_size(balance, risk_pct, stop_distance)
-    return min(MAX_QTY, qty)
+    exceeds the plan when the plan is reachable (0.67 -> 0.6, not 0.7).
+
+    The 0.1 oz minimum is a venue floor, not a licence to over-risk: if even
+    the minimum size would risk more than `risk_pct` of the balance, the
+    correct size is 0.0 and the caller must stand aside ("no trade" is a
+    position). Callers that need a number anyway can use MIN_QTY and say so.
+    """
+    return min(MAX_QTY, entries.position_size(balance, risk_pct, stop_distance))
 
 
 def weekend_blocked(t: datetime) -> bool:
@@ -168,7 +217,8 @@ class Position:
     kind: str
     note: str
     qty0: float = 0.0         # initial oz
-    risk_dollars: float = 0.0 # planned risk at entry ($)
+    risk_dollars: float = 0.0 # actual risk of this position at entry ($)
+    risk_planned: float = 0.0 # nominal risk% of balance ($) — the cap
     realized_pnl: float = 0.0
     legs: int = 0
     took_t1: bool = False
@@ -337,9 +387,23 @@ class Broker:
             return [{"kind": "error",
                      "text": "stop must be on the loss side of the entry"}]
         dist = sgn * (entry - stop)        # always > 0 after the check
-        qty = qty or size_ounces(self.balance, self.risk_pct, dist)
+        planned = entries.position_size(self.balance, self.risk_pct, dist)
+        cap = self.balance * self.risk_pct / 100.0
+        if qty is None and planned <= 0.0:
+            # honest small-account answer: no trade instead of over-risking.
+            # (The 0.1 oz venue floor would risk more than the plan allows.)
+            return [{"kind": "error",
+                     "text": f"stop too wide for a {self.risk_pct:.1f}% risk on "
+                             f"${self.balance:.0f}: 0.1 oz would risk "
+                             f"${0.1 * dist:.2f} vs the ${cap:.2f} cap — no trade"}]
+        qty = qty if qty is not None else min(MAX_QTY, planned)
         if qty < MIN_QTY:
             return [{"kind": "error", "text": "size below minimum 0.1 oz"}]
+        risk_usd = qty * dist
+        if risk_usd > cap + 1e-9:
+            return [{"kind": "error",
+                     "text": f"requested size {qty} oz risks ${risk_usd:.2f} "
+                             f"vs the ${cap:.2f} cap — no trade"}]
         if targets and sgn * (targets[0] - entry) > 0 \
                 and sgn * (targets[1] - targets[0]) > 0:
             t1, t2 = targets[0], targets[1]
@@ -352,6 +416,9 @@ class Broker:
                      opened_at=self.bars[self.i]["time"].isoformat(),
                      kind=kind, note=note, qty0=qty,
                      risk_dollars=round(dist * qty, 2))
+        # R is measured against what this size actually risks (the size floor
+        # can push it above the nominal risk%): keep both numbers honest.
+        p.risk_planned = round(cap, 2)
         self.position = p
         day = self.bars[self.i]["time"].date().isoformat()
         self._day_trades[day] = self._day_trades.get(day, 0) + 1
