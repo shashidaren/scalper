@@ -53,6 +53,8 @@
 
   function apply(s) {
     st = s;
+    if (s.feed) $("feedTag").textContent = s.feed.kind === "mt5"
+      ? `MT5 · ${s.feed.symbol}` : "bot · $200 dummy · CSV";
     $("speed").value = String(s.cfg.speed);
     $("risk").value = String(s.cfg.risk_pct);
     $("auto").checked = s.cfg.auto;

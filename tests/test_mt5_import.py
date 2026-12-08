@@ -1,0 +1,51 @@
+from datetime import datetime
+
+import pytest
+
+from gold_bot import mt5_import
+
+
+def test_parses_common_mt5_date_time_export_and_normalizes_timezone():
+    text = """Date,Time,Open,High,Low,Close,Tick Volume,Spread
+2025.01.02,12:00,2650.00,2651.00,2649.50,2650.50,123,30
+2025.01.02,12:05,2650.50,2652.00,2650.00,2651.50,140,32
+2025.01.02,12:10,2651.50,2652.50,2651.00,2652.00,150,31
+"""
+    result = mt5_import.parse_export(text, timezone_name="+02:00", point_size=0.01)
+    assert result["report"]["rows"] == 3
+    assert result["bars"][0]["time"] == datetime(2025, 1, 2, 10, 0)
+    assert result["bars"][0]["spread"] == pytest.approx(0.30)
+    assert "2025-01-02 10:00:00" in result["csv_text"]
+    assert result["report"]["interval_seconds"] == 300
+
+
+def test_parses_semicolon_decimal_comma_and_defaults_missing_spread():
+    text = """DATE;TIME;OPEN;HIGH;LOW;CLOSE;TICK VOLUME
+02.01.2025;12:00;2650,00;2651,00;2649,50;2650,50;123
+02.01.2025;12:05;2650,50;2652,00;2650,00;2651,50;140
+02.01.2025;12:10;2651,50;2652,50;2651,00;2652,00;150
+"""
+    result = mt5_import.parse_export(text, timezone_name="UTC")
+    assert result["bars"][0]["close"] == pytest.approx(2650.5)
+    assert result["bars"][0]["spread"] == pytest.approx(0.30)
+    assert result["report"]["spread_column"] is False
+
+
+def test_requires_explicit_timezone_and_rejects_duplicate_timestamps():
+    text = "Time,Open,High,Low,Close,Volume\n2025-01-02 12:00,1,2,0.5,1.5,10\n"
+    with pytest.raises(mt5_import.ImportError, match="Specify the timezone"):
+        mt5_import.parse_export(text)
+    duplicate = """Time,Open,High,Low,Close,Volume
+2025-01-02 12:00,2650,2651,2649,2650.5,10
+2025-01-02 12:00,2650,2651,2649,2650.5,10
+"""
+    with pytest.raises(mt5_import.ImportError, match="Duplicate timestamp"):
+        mt5_import.parse_export(duplicate, timezone_name="UTC")
+
+
+def test_rejects_ambiguous_dst_wall_time():
+    text = """Time,Open,High,Low,Close,Volume
+2025-10-26 02:30,2650,2651,2649,2650.5,10
+"""
+    with pytest.raises(mt5_import.ImportError, match="ambiguous"):
+        mt5_import.parse_export(text, timezone_name="Europe/Berlin")

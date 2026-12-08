@@ -9,6 +9,9 @@
   GET  /api/guide        the guide payload (guide.compute at the current bar)
   GET  /consensus        multi-indicator gold consensus page
   GET  /api/consensus    current-bar technical vote + indicative levels
+  POST /api/mt5/preview validate an MT5 CSV export without changing active data
+  POST /api/mt5/import  save a normalized copy and switch the active replay
+  POST /api/mt5/restore switch back to the original CSV source
   GET  /api/alerts       alert feed + Telegram status (zone STALK/TRIGGER/...)
   POST /api/telegram/test  send a test message to the configured chat
   POST /api/control      {action: step|play|pause|speed|reset|auto|risk|
@@ -36,7 +39,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import alerts, consensus, entries, guide, levels
+from . import alerts, consensus, entries, guide, levels, mt5_import
 from . import engine
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -77,7 +80,10 @@ class Desk:
     def __init__(self, csv_path: str, balance: float, risk_pct: float,
                  autorun: bool = False):
         self.csv_path = csv_path
+        self.sample_csv_path = csv_path
         self.bars = engine.load_bars(csv_path)
+        self.feed = {"kind": "csv", "label": Path(csv_path).name,
+                     "symbol": None, "timezone": None, "rows": len(self.bars)}
         self.lock = threading.Lock()
         self.speed = 4
         self.playing = False
@@ -261,6 +267,7 @@ class Desk:
                     "csv": self.csv_path},
             "build": self.info,
             "data": self.data,
+            "feed": self.feed,
         }
 
     def guide(self) -> dict:
@@ -280,7 +287,104 @@ class Desk:
             result["idx"] = self.broker.i
             result["total"] = len(self.bars)
             result["build"] = self.info
+            result["feed"] = self.feed
             return result
+
+    @staticmethod
+    def _mt5_payload(body: dict) -> tuple[dict, dict]:
+        text = body.get("csv")
+        if not isinstance(text, str):
+            raise ValueError("Choose an MT5 CSV file first")
+        symbol = str(body.get("symbol") or "").strip()
+        if not symbol or len(symbol) > 40:
+            raise ValueError("Enter the MT5 symbol exactly as shown by your broker (for example XAUUSD)")
+        parsed = mt5_import.parse_export(
+            text, timezone_name=str(body.get("timezone") or ""),
+            point_size=body.get("point_size", 0.01))
+        # Apply the same forming-candle guard as the running bot. All importer
+        # timestamps are normalized to naive UTC before this check.
+        from datetime import datetime, timezone
+        bars = engine.drop_partial_tail(
+            parsed["bars"], datetime.now(timezone.utc).replace(tzinfo=None))
+        report = dict(parsed["report"])
+        report.update(symbol=symbol, closed_bars=len(bars),
+                      consensus_ready=len(bars) >= consensus.MIN_BARS,
+                      last_closed=(bars[-1]["time"].isoformat() if bars else None))
+        if len(bars) < consensus.MIN_BARS:
+            report["warning"] = (f"Only {len(bars)} closed bars remain; consensus needs "
+                                 f"at least {consensus.MIN_BARS} bars to warm up")
+        return parsed, report
+
+    def preview_mt5(self, body: dict) -> dict:
+        _, report = self._mt5_payload(body)
+        return {"ok": True, "report": report}
+
+    def activate_mt5(self, body: dict) -> dict:
+        parsed, report = self._mt5_payload(body)
+        from datetime import datetime, timezone
+        active_bars = engine.drop_partial_tail(
+            parsed["bars"], datetime.now(timezone.utc).replace(tzinfo=None))
+        if len(active_bars) < consensus.MIN_BARS:
+            raise ValueError(f"Need at least {consensus.MIN_BARS} closed bars; found {len(active_bars)}")
+
+        target = ROOT / "data" / "mt5_import.csv"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp = target.with_suffix(".csv.tmp")
+        try:
+            temp.write_text(parsed["csv_text"], encoding="utf-8", newline="")
+            with self.lock:
+                if self.backtesting:
+                    raise ValueError("Wait for the current backtest to finish before switching data")
+                # Keep the original source untouched; activation switches the
+                # in-memory replay and preserves the normalized import beside it.
+                os.replace(temp, target)
+                self.csv_path = str(target)
+                self.bars = active_bars
+                old = self.broker
+                self.build(old.balance0, old.risk_pct)
+                self.broker.auto = old.auto
+                self.broker.threshold = old.threshold
+                self.alerter = alerts.Alerter()
+                self.feed = {"kind": "mt5", "label": target.name,
+                             "symbol": report["symbol"],
+                             "timezone": report["timezone"],
+                             "rows": len(active_bars),
+                             "imported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                             "point_size": report["point_size"]}
+                self.data.update(mtime=self._mtime(), last_reload=None,
+                                 reloads=0, added=0, warning=None)
+                idx = self.broker.i
+            if self.autorun:
+                self.control({"action": "backtest"})
+            return {"ok": True, "feed": self.feed, "report": report,
+                    "idx": idx, "backtesting": self.backtesting}
+        finally:
+            try:
+                temp.unlink()
+            except FileNotFoundError:
+                pass
+
+    def restore_sample(self) -> dict:
+        bars = engine.load_bars(self.sample_csv_path)
+        if not bars:
+            raise ValueError("Bundled sample data is empty")
+        with self.lock:
+            if self.backtesting:
+                raise ValueError("Wait for the current backtest to finish before switching data")
+            old = self.broker
+            self.csv_path = self.sample_csv_path
+            self.bars = bars
+            self.build(old.balance0, old.risk_pct)
+            self.broker.auto = old.auto
+            self.broker.threshold = old.threshold
+            self.alerter = alerts.Alerter()
+            self.feed = {"kind": "csv", "label": Path(self.sample_csv_path).name,
+                         "symbol": None, "timezone": None, "rows": len(bars)}
+            self.data.update(mtime=self._mtime(), last_reload=None,
+                             reloads=0, added=0, warning=None)
+        if self.autorun:
+            self.control({"action": "backtest"})
+        return {"ok": True, "feed": self.feed, "backtesting": self.backtesting}
 
     def health(self) -> dict:
         b = self.broker
@@ -288,7 +392,7 @@ class Desk:
                 "idx": b.i, "trades": len(b.trades),
                 "backtesting": self.backtesting,
                 "last_bar": self.bars[-1]["time"].isoformat() if self.bars else None,
-                "data": self.data,
+                "data": self.data, "feed": self.feed,
                 "telegram": self.alerter.tg.status()}
 
     def export_csv(self) -> str:
@@ -431,6 +535,9 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             n = int(self.headers.get("Content-Length") or 0)
+            if n > 22 * 1024 * 1024:
+                self._json({"error": "Request exceeds the 20 MB MT5 import limit"})
+                return
             body = json.loads(self.rfile.read(n) or b"{}")
         except (ValueError, json.JSONDecodeError):
             body = {}
@@ -439,6 +546,12 @@ class Handler(SimpleHTTPRequestHandler):
                 self._json(self.desk.control(body))
             elif path == "/api/order":
                 self._json(self.desk.order(body))
+            elif path == "/api/mt5/preview":
+                self._json(self.desk.preview_mt5(body))
+            elif path == "/api/mt5/import":
+                self._json(self.desk.activate_mt5(body))
+            elif path == "/api/mt5/restore":
+                self._json(self.desk.restore_sample())
             elif path == "/api/telegram/test":
                 tg = self.desk.alerter.tg
                 if not tg.enabled:

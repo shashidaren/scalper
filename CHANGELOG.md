@@ -40,6 +40,17 @@ returned a no — which is the tool working, not failing.
 
 ## Unreleased
 
+### MT5 CSV import with validation and reversible replay switch
+
+The consensus page can now preview common MT5 bar exports, require explicit
+broker timestamp timezone and spread point size, normalize timestamps to UTC,
+and validate OHLC, duplicates, and closed-bar warmup before activation. The
+normalized copy is git-ignored at `data/mt5_import.csv`; the bundled source is
+not overwritten. Activation switches the entire replay and resets only the
+dummy ledger; a restore action switches back. This is file import, not a live
+MT5 terminal connection. Ambiguous/nonexistent DST wall times are rejected
+instead of guessed.
+
 ### Gold consensus tab — seven-rule voting with transparent planning levels
 
 Added `/consensus` (linked from the dashboard) and `GET /api/consensus`. EMA

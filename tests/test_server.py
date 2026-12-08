@@ -28,6 +28,26 @@ def _get(url):
         return r.status, r.headers.get("Content-Type"), r.read().decode()
 
 
+def _post(url, payload):
+    data = json.dumps(payload).encode()
+    request = urllib.request.Request(url, data=data,
+                                     headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=10) as r:
+        return r.status, json.loads(r.read().decode())
+
+
+def _mt5_export(n=65):
+    from datetime import datetime, timedelta
+    start = datetime(2025, 1, 2, 9, 30)
+    rows = ["Date,Time,Open,High,Low,Close,Tick Volume,Spread"]
+    for i in range(n):
+        t = start + timedelta(minutes=5 * i)
+        close = 2650 + i * 0.1
+        rows.append(f"{t:%Y.%m.%d},{t:%H:%M},{close:.2f},{close + .2:.2f},"
+                    f"{close - .2:.2f},{close:.2f},100,30")
+    return "\n".join(rows) + "\n"
+
+
 def test_health_and_changelog_endpoints(tmp_path):
     httpd, base = _serve(tmp_path, autorun=False)
     try:
@@ -56,6 +76,47 @@ def test_consensus_page_and_endpoint(tmp_path):
         code, ctype, body = _get(base + "/consensus")
         assert code == 200 and "text/html" in ctype
         assert "Gold consensus &amp; voting" in body
+    finally:
+        httpd.shutdown()
+
+
+def test_mt5_preview_activate_and_restore_are_explicit(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    httpd, base = _serve(tmp_path, autorun=False)
+    source_path = server.Handler.desk.csv_path
+    payload = {"csv": _mt5_export(), "symbol": "XAUUSD.test",
+               "timezone": "UTC", "point_size": 0.01}
+    try:
+        code, preview = _post(base + "/api/mt5/preview", payload)
+        assert code == 200 and preview["ok"] is True
+        assert preview["report"]["closed_bars"] == 65
+        assert preview["report"]["consensus_ready"] is True
+        assert server.Handler.desk.csv_path == source_path  # preview is non-mutating
+
+        code, imported = _post(base + "/api/mt5/import", payload)
+        assert code == 200 and imported["feed"]["kind"] == "mt5"
+        assert imported["feed"]["symbol"] == "XAUUSD.test"
+        assert len(server.Handler.desk.bars) == 65
+        saved = tmp_path / "data" / "mt5_import.csv"
+        assert saved.exists() and saved.read_text().startswith("time,open,high,low,close,tick_volume,spread")
+
+        code, restored = _post(base + "/api/mt5/restore", {})
+        assert code == 200 and restored["feed"]["kind"] == "csv"
+        assert server.Handler.desk.csv_path == source_path
+    finally:
+        httpd.shutdown()
+
+
+def test_mt5_import_rejects_insufficient_closed_bars(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    httpd, base = _serve(tmp_path, autorun=False)
+    payload = {"csv": _mt5_export(20), "symbol": "XAUUSD",
+               "timezone": "UTC", "point_size": 0.01}
+    try:
+        code, result = _post(base + "/api/mt5/import", payload)
+        assert code == 200 and "Need at least 60 closed bars" in result["error"]
+        assert server.Handler.desk.feed["kind"] == "csv"
+        assert not (tmp_path / "data" / "mt5_import.csv").exists()
     finally:
         httpd.shutdown()
 
