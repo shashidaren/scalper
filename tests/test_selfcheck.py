@@ -145,3 +145,65 @@ def test_gap_sanity_check_uses_the_real_feed():
     names = [c.name for c in r.checks]
     assert "gap rule sane on this feed" in names
     assert all(c.ok for c in r.checks), r.text()
+
+
+def test_missing_pytest_is_a_skip_not_a_failure(monkeypatch):
+    """REGRESSION: a production box without pytest reported
+    '[FAIL] test suite (no output)' and blocked — while being perfectly sane.
+
+    CPython writes 'No module named pytest' to *stderr*, which the original
+    check never read. A diagnostic that hides the diagnosis reads as 'your
+    tests are red' when the truth is 'you never ran them here'.
+    """
+    import subprocess as _sp
+
+    class R:
+        returncode = 1
+        stdout = ""
+        stderr = "/usr/bin/python3: No module named pytest\n"
+
+    monkeypatch.setattr(_sp, "run", lambda *a, **k: R())
+    r = S.Report()
+    S.check_tests(r)
+    c = r.checks[0]
+    assert c.ok, "missing pytest must not fail the gate"
+    assert not c.fatal
+    assert "not installed" in c.detail
+    assert r.ok
+
+
+def test_a_genuinely_red_suite_still_blocks(monkeypatch):
+    import subprocess as _sp
+
+    class R:
+        returncode = 1
+        stdout = "1 failed, 234 passed in 5s\n"
+        stderr = ""
+
+    monkeypatch.setattr(_sp, "run", lambda *a, **k: R())
+    r = S.Report()
+    S.check_tests(r)
+    assert not r.ok
+    assert "1 failed" in r.checks[0].detail
+
+
+def test_core_behaviour_check_runs_without_pytest():
+    r = S.Report()
+    S.check_core(r)
+    c = r.checks[0]
+    assert c.ok, c.detail
+    assert "no pytest needed" in c.detail
+
+
+def test_core_behaviour_failure_blocks(monkeypatch):
+    from gold_bot import selftest
+
+    class Bad:
+        passed = 0
+        failed = [("sizing", "size exceeds cap")]
+
+    monkeypatch.setattr(selftest, "run", lambda: Bad())
+    r = S.Report()
+    S.check_core(r)
+    assert not r.ok
+    assert "sizing" in r.checks[0].detail

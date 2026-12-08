@@ -284,21 +284,73 @@ def check_server(rep: Report) -> None:
         pass
 
 
+def check_core(rep: Report) -> None:
+    """Run the dependency-free smoke tests.
+
+    This is the check that works on a bare runtime box. `tests/` needs
+    pytest; this needs nothing, so "we never installed pytest for this
+    interpreter" can no longer mean "no code was ever executed here".
+    """
+    try:
+        from . import selftest
+        c = selftest.run()
+    except Exception as exc:                          # noqa: BLE001
+        rep.add("core behaviour", ok=False,
+                detail=f"{type(exc).__name__}: {exc}",
+                fix="the package cannot even be exercised; fix imports first")
+        return
+    if c.failed:
+        rep.add("core behaviour", ok=False,
+                detail="\n".join(f"{n}: {why}" for n, why in c.failed),
+                fix="decision-critical logic is broken — do not trade this build")
+    else:
+        rep.add("core behaviour", ok=True,
+                detail=f"{c.passed} smoke checks passed (no pytest needed)")
+
+
 def check_tests(rep: Report) -> None:
-    """Run the suite in a subprocess so a hang cannot wedge the check."""
+    """Run the suite in a subprocess so a hang cannot wedge the check.
+
+    CORRECTED 2026-12-08: this reported ``(no output)`` and failed a
+    production box that was perfectly sane — ``pytest`` simply is not
+    installed on the runtime interpreter, and CPython writes
+    ``No module named pytest`` to **stderr**, which the original only ever
+    read from stdout. A diagnostic that hides the diagnosis is worse than no
+    check: it reads as "your tests are red" when the truth is "you never ran
+    them here".
+
+    So: no pytest is a *skip*, a red suite is a *failure*, and whichever it
+    is, the reason is shown.
+    """
     try:
         out = subprocess.run([sys.executable, "-m", "pytest", "-q", "--no-header"],
                              cwd=str(ROOT), capture_output=True, text=True,
                              timeout=300)
     except FileNotFoundError:
-        rep.add("test suite", ok=True, fatal=False, detail="pytest not installed",
-                fix="only needed for development: pip install pytest")
+        rep.add("test suite", ok=True, fatal=False,
+                detail=f"skipped — no pytest module for {sys.executable}",
+                fix="runtime boxes do not need it; to run the suite install "
+                    "pytest into the same interpreter")
         return
     except subprocess.TimeoutExpired:
-        rep.add("test suite", ok=False, detail="timed out after 300s")
+        rep.add("test suite", ok=False, detail="timed out after 300s",
+                fix="a hanging suite usually means a test waits on the network")
         return
-    tail = (out.stdout or "").strip().splitlines()[-1:] or ["(no output)"]
-    rep.add("test suite", ok=(out.returncode == 0), detail=tail[0],
+
+    combined = ((out.stdout or "") + "\n" + (out.stderr or "")).strip()
+    lines = [ln for ln in combined.splitlines() if ln.strip()]
+    tail = lines[-1] if lines else "(no output on either stream)"
+
+    missing = "No module named pytest" in combined or "no module named pytest" in combined.lower()
+    if missing:
+        rep.add("test suite", ok=True, fatal=False,
+                detail=f"skipped — pytest is not installed for {sys.executable}",
+                fix="this box runs the bot, not the tests. To verify the code "
+                    "itself install pytest for the same interpreter, or run "
+                    "the suite in a checkout that has it.")
+        return
+
+    rep.add("test suite", ok=(out.returncode == 0), detail=tail,
             fix="do not deploy on a red suite")
 
 
@@ -335,6 +387,7 @@ def run(network: bool = False, with_tests: bool = True) -> Report:
     check_live_data(rep)
     check_reference(rep)
     check_network(rep, network)
+    check_core(rep)
     if with_tests:
         check_tests(rep)
     check_server(rep)

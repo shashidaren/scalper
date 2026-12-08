@@ -13,6 +13,43 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · The gate cried wolf on a healthy server
+
+First real run on the actual box came back:
+
+```
+[FAIL] test suite
+       (no output)
+       → do not deploy on a red suite
+```
+
+**The server was fine.** `pytest` is simply not installed for the interpreter
+that runs the bot, and CPython writes `No module named pytest` to **stderr** —
+which `check_tests` never read. It reported `(no output)` and blocked.
+
+A diagnostic that hides the diagnosis is worse than no check: it reads as
+"your tests are red" when the truth is "you never ran them here", and it
+undermines trust in every other line of the report.
+
+**Fixed.**
+
+* A missing pytest is now a **skip** (non-blocking) that says so. A genuinely
+  red suite still **blocks** — both paths are tested.
+* **New `gold_bot/selftest.py`** — 13 dependency-free smoke checks (imports,
+  stooq parsing, naive-UTC convention, ask/bid fills, slippage direction,
+  position sizing, the 22:00 trading-day roll, timeframe-aware gap rule,
+  normal-distribution helpers, deflated-Sharpe accept *and* reject, reference
+  checker accept *and* reject, live CSV well-formedness, a full backtest).
+* Wired into selfcheck as **"core behaviour"**, so a runtime box with no
+  pytest can still prove its decision-critical code executes.
+
+That last point matters: previously the only way to know the code *ran* was a
+suite that could not be installed on the box doing the trading.
+
+**Tests:** 247 total (12 new), and the smoke checks were verified to fail when
+their subject is broken — fill pricing, the daily-gap regression, non-monotonic
+timestamps, and red-suite blocking each have a failing-path test.
+
 ## 2026-12-08 · Sanity gate: verify the real server, not the test box
 
 Every result in this project so far was produced on a machine that reaches no
