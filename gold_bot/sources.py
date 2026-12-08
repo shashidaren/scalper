@@ -73,6 +73,17 @@ def _classify(exc: BaseException) -> str:
     return f"network error ({type(exc).__name__})"
 
 
+HTTP_HINTS = {
+    401: "this endpoint now needs a crumb/cookie — the feed has changed shape",
+    403: "blocked by the API's own rate/edge rules, not by your network",
+    404: "no such symbol at this endpoint",
+    422: "Yahoo refuses this interval for that date range — the requested "
+         "history does not exist at this granularity, so retry at a coarser "
+         "interval rather than a wider window",
+    429: "rate-limited — slow down or retry later",
+}
+
+
 def _get(url: str, timeout: float = DEFAULT_TIMEOUT) -> str:
     req = urllib.request.Request(
         url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) "
@@ -82,6 +93,23 @@ def _get(url: str, timeout: float = DEFAULT_TIMEOUT) -> str:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
+        # Yahoo's 4xx bodies explain *why* (HTTP 422 means "this interval
+        # cannot reach that far back"), and that text was being thrown away.
+        why = ""
+        try:
+            body = e.read().decode("utf-8", "replace")
+            doc = json.loads(body)
+            why = (doc.get("chart", {}).get("error") or {}).get("description") \
+                or body.strip()[:160]
+        except Exception:
+            pass
+        hint = HTTP_HINTS.get(e.code, "")
+        if why or hint:
+            raise FeedError(
+                f"{url.split('?')[0]} answered HTTP {e.code}"
+                + (f": {why}" if why else "")
+                + (f" [{hint}]" if hint else "")
+            ) from e
         raise FeedError(f"{url.split('?')[0]} answered HTTP {e.code}") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise FeedError(f"{host}: {_classify(e)} [{e}]") from e

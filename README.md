@@ -315,6 +315,21 @@ near 1 means the archive is real; a ratio near 0.02 means Yahoo accepted the
 request and kept the last few days, which looks identical to success unless
 you measure it.
 
+It then **bisects for the longest window each interval really serves**, since
+a refusal bounds the answer. An `HTTP 422` is reported as a *refusal*, not a
+network failure — it means "that interval does not go back that far", which is
+information, not an outage.
+
+Measured on the reference host: **1d serves 3 years** (753 bars,
+2023-12-11 → 2026-12-08), while 5m/1h return 422 for a 3-year window.
+
+Once the limit is known, write it out:
+
+```
+python -m gold_bot.backfill_yahoo --interval 1d --days 1093 \
+    --out data/GOLD_1D.csv
+```
+
 It fetches month by month, de-duplicates, sorts, and reports **empty and
 failed windows explicitly** — a backfill that quietly returns less history than
 you asked for is worse than one that errors. Then verify it:
