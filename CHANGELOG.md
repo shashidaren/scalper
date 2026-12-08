@@ -13,6 +13,57 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · PR #133 — Honest fills: full spread both ways and the slippage the docs promised
+
+The fill model quietly flattered the record. Two defects, both in `engine.py`:
+
+1. **Exits filled at the raw price.** Entries lifted the ask (`close + spread/2`)
+   but a long's exit sold at the raw `stop`/`t1`/`t2`, not the bid. So a round
+   trip paid **half** a spread, not one. `close()` had the same flaw.
+2. **`MKT_SLIP` was decorative.** It was declared, documented in the README
+   ("spread/2 + 0.05 slippage on entries"), and never used. Only `STOP_SLIP`
+   was ever applied.
+
+**Now.** Explicit `_bid()` / `_ask()` helpers. Entries buy the ask (or sell the
+bid) **plus `MKT_SLIP`**; every exit sells the bid (or buys the ask) **plus
+`MKT_SLIP`**, and stops pay `STOP_SLIP`. Manual closes use the same path.
+`unrealized()` marks to the side you could actually exit on.
+
+Checkable identity, now a test — a flat round trip must lose exactly
+`spread + 2 × MKT_SLIP` per ounce (0.40):
+
+```
+entry 4000.20  exit 3999.80  →  0.40/oz  →  −$0.12 on 0.3 oz
+```
+
+### The record moves — that is the point
+
+| | before | after |
+|---|---|---|
+| total P&L | −$0.06 | **−$0.80** |
+| profit factor | 1.00 | **0.95** |
+| expectancy | +0.01R | **−0.01R** |
+| max drawdown | 3.49 % | 3.69 % |
+| trades / W-L | 19 · 9W/10L | 19 · 9W/10L (same entries) |
+
+Hand-verified per trade: the $0.025–$0.11 cost per trade is exactly
+`MKT_SLIP·qty + half-spread·qty + slip·qty` per leg (one example: −$0.0500
+modelled vs −$0.0500 observed). The strategy was marginally profitable on
+paper *because it was not paying for its exits*; with the real cost it is
+marginally negative. A nine-trade sample proves nothing either way — but the
+number is now honest, and that is what makes it usable.
+
+### Also
+
+- **Corrected my own earlier claim.** #131's note said risk was
+  "0.53 %–1.00 %"; measured against the static $200 start one trade reads
+  1.01 %. Measured correctly — against the balance *at entry* — **zero trades
+  breach the cap** (max $2.02 against a $2.07 cap). README now says so.
+- Tests: **76** (+3) — entry pays ask + slip both directions, exits pay the
+  half-spread, stop fills pay spread + `STOP_SLIP`, and the flat-round-trip
+  identity.
+- Still open: a 0.1 oz position closes whole at T1 instead of scaling.
+
 ## 2026-12-08 · PR #132 — Daily limits now count the *trading* day, not the calendar day
 
 The last item #131 flagged as "still assumed" is fixed.
