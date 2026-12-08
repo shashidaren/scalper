@@ -148,6 +148,24 @@ are never closer than 1 ATR; targets prefer an untouched prev POC. LVNs
 test is the trade, third test burns the zone. `GET /api/guide` returns the
 same payload as JSON. Details and the reasoning in `CHANGELOG.md` (#128).
 
+## Gold consensus & voting — `/consensus`
+
+A separate dashboard tab votes the current **closed replay bar** through
+seven technical rule groups: EMA20/50 trend, RSI(14), MACD histogram, session
+VWAP, rolling volume-profile POC, 20-bar structure, and relative-volume
+impulse. Each votes BUY, SELL, or NEUTRAL; **4 of 7** is required for a BUY or
+SELL indication. Otherwise the result is HOLD, with the bullish/bearish lean
+still shown. The page reports each vote and an ATR/swing-based stop plus
+TP1/TP2/TP3 at 1R/1.5R/2R. If there is no majority, those levels are labeled
+indicative only. Open it from the dashboard's **🗳 Gold consensus** link;
+`GET /api/consensus` provides the same snapshot as JSON.
+
+This is a transparent confluence aid, not an order system or a measured
+probability. The indicator groups are correlated (not independent sources),
+and their displayed agreement is not win probability. Levels are planning
+references, not guarantees. The strategy remains unproven on the evidence
+above.
+
 ## The five entries (volume confirms, price decides)
 
 All signals are decided at the **close** of a bar, with structural stops and
@@ -201,9 +219,11 @@ message; the local CSV keeps working regardless.
 - `gold_bot/backfill.py` — `python -m gold_bot.backfill`; downloads a
   multi-year M5 archive into the bot's CSV format (Stooq only — see below).
 - `gold_bot/guide.py` — the manual trade guide (regime, gates, zones).
+- `gold_bot/consensus.py` — the seven-rule majority vote and indicative SL/TP levels.
 - `gold_bot/alerts.py` + `notify.py` — zone state machine and Telegram.
-- `gold_bot/server.py` + `static/` — the dashboard and the guide tab
-  (`/guide`, `/api/guide`, `/health`, `/changelog`, `/api/state`, `/api/export`).
+- `gold_bot/server.py` + `static/` — the dashboard, guide, and consensus tabs
+  (`/guide`, `/api/guide`, `/consensus`, `/api/consensus`, `/health`,
+  `/changelog`, `/api/state`, `/api/export`).
 - `scripts/` — `install_autosync.sh` (cron), `autosync.sh`,
   `refresh_data.sh`, `restart_engine.sh`.
 - `CHANGELOG.md` — every update, newest first.
