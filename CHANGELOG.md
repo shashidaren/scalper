@@ -13,6 +13,36 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · Verified gold reference: turn "can't verify" into a pass/fail
+
+The validation harness could only say *"no provenance"*. It now has something
+to check against.
+
+**Input.** A supplied Yahoo-style annual file (`data/xauusd_annual.csv`,
+2023–2025, one candle per year). Every value reconciles with public history:
+
+| year | open | high | low | close | real? |
+|---|---|---|---|---|---|
+| 2023 | 1828.86 | 2144.83 | 1805.10 | 2063.24 | yes |
+| 2024 | 2063.76 | 2790.08 | 1984.39 | 2624.59 | yes |
+| 2025 | 2624.84 | 4549.81 | 2615.27 | 4318.59 | yes (record ≈$4,550) |
+
+This is genuine. It is also **useless as backtest input**: 3 annual bars
+against a strategy needing a 200-bar EMA warm-up means the bot cannot form a
+single signal, and an annual bar's range is ~205× an M5 bar's, so every
+stop-distance calculation is meaningless at that resolution. It therefore is
+*not* wired into `data/GOLD_M5.csv`.
+
+**What it is good for.** As a falsifier. Any intraday bar must lie inside its
+own year's high/low envelope, so a file claiming $3,700 in 2024 is provably
+not gold — that year topped out at $2,790. `--reference` applies this and a
+violation is fatal to the verdict.
+
+Applied to the bundled sample: it spans 2026, which the reference does not
+cover, so the honest answer is **"unverifiable"** — reported as a distinct
+state from "verified". Verified the checker both ways (accepts valid bars,
+rejects impossible ones; 9 new tests).
+
 ## 2026-12-08 · Validation harness — measure whether any of this is real
 
 The fixes in #131–#133 made the *accounting* honest. They did not, and could

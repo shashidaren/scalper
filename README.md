@@ -206,6 +206,9 @@ message; the local CSV keeps working regardless.
   `refresh_data.sh`, `restart_engine.sh`.
 - `CHANGELOG.md` — every update, newest first.
 - `data/GOLD_M5.csv` — sample M5 bars (tick volume).
+- `data/xauusd_annual.csv` — **verified** yearly OHLC for 2023–2025. Not
+  backtest input: an independent yardstick used to prove or disprove that
+  other bar files really are gold at the dates they claim.
 - `data/trades.json` — the recorded trades (written by the bot).
 
 ## Is the strategy actually any good? (`python -m gold_bot.evaluate`)
@@ -237,6 +240,22 @@ What it reports today on the bundled sample:
 **Read this as: the strategy is unproven, not disproven.** 19 trades cannot
 distinguish a real edge from noise. What the harness establishes is that no
 claim in this repo's dashboard is currently supported by its data.
+
+### Cross-checking the data (`--reference`)
+
+`data/xauusd_annual.csv` holds verified yearly OHLC for 2023–2025 (every value
+reconciles with public gold history, including the December 2025 record high
+of ~$4,550). Any intraday bar must fall inside its own year's high/low
+envelope, so the file works as a **falsifier**: a bar claiming a price the
+metal never traded that year is provably not gold.
+
+```
+python -m gold_bot.evaluate --reference data/xauusd_annual.csv ...
+```
+
+A violation is fatal to the verdict. The bundled 7-day sample is dated 2026,
+which the reference does not cover, so it is reported as **unverifiable**
+rather than merely unverified — an honest "I cannot tell", not a pass.
 
 `--ledger data/trials.json` accumulates the number of configurations tried
 (N). That number is not bookkeeping: the deflated Sharpe ratio is meaningless

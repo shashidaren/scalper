@@ -633,7 +633,8 @@ class Verdict:
 
 def verdict(audit: BarsAudit, edge: EdgeReport, split: SplitReport,
             surface: SurfaceReport | None = None,
-            deflated: DeflatedReport | None = None) -> Verdict:
+            deflated: DeflatedReport | None = None,
+            refcheck: ReferenceCheck | None = None) -> Verdict:
     """Combine the checks into a single go/no-go.
 
     Deliberately strict: the cost of a false PASS (trading real money on
@@ -664,6 +665,18 @@ def verdict(audit: BarsAudit, edge: EdgeReport, split: SplitReport,
             fatal = True
             reasons.append("parameter neighbourhood is mostly negative — the "
                            "result is a spike in noise, not a plateau.")
+    if refcheck is not None:
+        if refcheck.violations:
+            fatal = True
+            reasons.append(f"{len(refcheck.violations)} bars lie outside "
+                           "verified gold price history for their own date — "
+                           "the file is not what it claims to be.")
+        elif not refcheck.years_checked:
+            fatal = True
+            years = ", ".join(refcheck.uncovered_years) or "any year"
+            reasons.append(f"no bar falls inside verified price history "
+                           f"({years} is not covered by the reference), so "
+                           "the data cannot be confirmed as gold.")
     if deflated is not None and deflated.psi < 0.95:
         reasons.append(f"deflated Sharpe {deflated.psi:.0%} < 95%: the result "
                        f"does not beat the best of {deflated.n_trials} "
@@ -785,3 +798,102 @@ def walk_forward(bars: list[dict], run_fn, grid: list[dict],
         v = ("out-of-sample is NEGATIVE. The configuration chosen on past "
              "data does not work on data it had not seen.")
     return WalkForwardReport(fold_reports, pooled, v)
+
+
+# ------------------------------------------------ external reference check
+
+@dataclass
+class ReferenceCheck:
+    """Does a bar file sit inside known, verified price history?
+
+    An annual OHLC series is useless for *backtesting* a scalper but excellent
+    for *validating* one: every intraday bar must fall inside the year's
+    high/low envelope, so a file that breaches it is provably not gold at that
+    date. This turns "I can't verify the data" into a check with a pass/fail.
+    """
+    years_checked: list[str]
+    bars_checked: int
+    violations: list[tuple[str, float, float, float]]
+    uncovered_years: list[str]
+
+    @property
+    def ok(self) -> bool:
+        return not self.violations and bool(self.years_checked)
+
+    def summary(self) -> str:
+        if not self.years_checked:
+            return ("  no bar fell inside a year covered by the reference — "
+                    "this file cannot be validated against it.")
+        lines = [f"  years checked    {', '.join(self.years_checked)}",
+                 f"  bars checked     {self.bars_checked}",
+                 f"  violations       {len(self.violations)}"]
+        if self.uncovered_years:
+            lines.append(f"  ! NOT covered by reference: "
+                         f"{', '.join(self.uncovered_years)} — those bars are "
+                         f"still unverified.")
+        for iso, lo, hi, px in self.violations[:5]:
+            lines.append(f"  ! {iso}: price {px:.2f} outside "
+                         f"[{lo:.2f}, {hi:.2f}]")
+        if len(self.violations) > 5:
+            lines.append(f"  ! ...and {len(self.violations) - 5} more")
+        if self.ok:
+            lines.append("  PASS: every checked bar is consistent with real "
+                         "gold history.")
+        return "\n".join(lines)
+
+
+def load_reference(path) -> dict[str, tuple[float, float]]:
+    """Read a Yahoo-style annual CSV (`Date,Open,High,Low,Close`) into
+    {year: (low, high)}. One row per year is all we need."""
+    import csv as _csv
+    from datetime import datetime as _dt
+
+    ref: dict[str, tuple[float, float]] = {}
+    with open(path, newline="") as f:
+        for r in _csv.DictReader(f):
+            key = (r.get("Date") or r.get("time") or "").strip()
+            if not key:
+                continue
+            try:
+                year = _dt.fromisoformat(key[:10]).strftime("%Y")
+                lo, hi = float(r["Low"]), float(r["High"])
+            except (KeyError, ValueError):
+                continue
+            if lo > hi:
+                lo, hi = hi, lo
+            ref[year] = (lo, hi)
+    return ref
+
+
+def check_against_reference(bars: list[dict],
+                            ref: dict[str, tuple[float, float]],
+                            tolerance: float = 0.0) -> ReferenceCheck:
+    """Every bar must lie inside its year's verified envelope.
+
+    `tolerance` allows a small absolute excursion for differences between
+    spot and futures feeds (they legitimately differ by a few dollars).
+    """
+    from datetime import datetime as _dt
+
+    checked: list[str] = []
+    violations: list[tuple[str, float, float, float]] = []
+    uncovered: set[str] = set()
+    n = 0
+    for b in bars:
+        t = b["time"]
+        if not isinstance(t, _dt):
+            t = _dt.fromisoformat(str(t))
+        year = t.strftime("%Y")
+        if year not in ref:
+            uncovered.add(year)
+            continue
+        lo, hi = ref[year]
+        lo, hi = lo - tolerance, hi + tolerance
+        px_low, px_high = float(b["low"]), float(b["high"])
+        n += 1
+        yr = year
+        if yr not in checked:
+            checked.append(yr)
+        if px_low < lo or px_high > hi:
+            violations.append((t.strftime("%Y-%m-%d %H:%M"), lo, hi, px_low))
+    return ReferenceCheck(sorted(checked), n, violations, sorted(uncovered))
