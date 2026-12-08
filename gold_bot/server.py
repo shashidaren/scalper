@@ -12,6 +12,8 @@
   POST /api/mt5/preview validate an MT5 CSV export without changing active data
   POST /api/mt5/import  save a normalized copy and switch the active replay
   POST /api/mt5/restore switch back to the original CSV source
+  POST /api/mt5/ingest accept authenticated read-only GOLD M5 snapshots
+  GET  /api/mt5/status report live-bridge connection and data freshness
   GET  /api/alerts       alert feed + Telegram status (zone STALK/TRIGGER/...)
   POST /api/telegram/test  send a test message to the configured chat
   POST /api/control      {action: step|play|pause|speed|reset|auto|risk|
@@ -27,13 +29,15 @@ server shows the complete W/L record without anyone pressing a button.
 from __future__ import annotations
 
 import csv
+import hmac
 import io
 import json
+import math
 import os
 import subprocess
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -84,6 +88,8 @@ class Desk:
         self.bars = engine.load_bars(csv_path)
         self.feed = {"kind": "csv", "label": Path(csv_path).name,
                      "symbol": None, "timezone": None, "rows": len(self.bars)}
+        self.live_bars: list[dict] = []
+        self.live_meta: dict | None = None
         self.lock = threading.Lock()
         self.speed = 4
         self.playing = False
@@ -280,14 +286,113 @@ class Desk:
             g["total"] = len(self.bars)
             return g
 
-    def consensus(self) -> dict:
-        """Seven-rule vote evaluated only through the current replay bar."""
+    def _live_status_unlocked(self) -> dict:
+        configured = len(os.environ.get("GOLD_MT5_INGEST_TOKEN", "")) >= 32
+        meta = self.live_meta
+        if not meta:
+            return {"configured": configured, "connected": False,
+                    "active": False, "expected_symbol":
+                    os.environ.get("GOLD_MT5_SYMBOL", "GOLD")}
+        now = datetime.now(timezone.utc)
+        received = datetime.fromisoformat(meta["received_at"])
+        received_age = max(0, int((now - received).total_seconds()))
+        last_bar = datetime.fromisoformat(meta["last_bar_utc"]).replace(tzinfo=timezone.utc)
+        bar_age = max(0, int((now - (last_bar + timedelta(minutes=5))).total_seconds()))
+        return {"configured": configured, "connected": received_age <= 120,
+                "active": True, "symbol": meta["symbol"],
+                "timeframe": meta["timeframe"], "bars": len(self.live_bars),
+                "last_bar_utc": meta["last_bar_utc"],
+                "received_at": meta["received_at"],
+                "received_age_seconds": received_age,
+                "bar_age_seconds": bar_age, "market_data_stale": bar_age > 900,
+                "point_size": meta["point_size"],
+                "utc_offset_minutes": meta["utc_offset_minutes"]}
+
+    def live_status(self) -> dict:
         with self.lock:
-            result = consensus.analyze(self.bars, self.broker.i)
-            result["idx"] = self.broker.i
-            result["total"] = len(self.bars)
+            return self._live_status_unlocked()
+
+    def ingest_live_mt5(self, body: dict) -> dict:
+        symbol = str(body.get("symbol") or "").strip()
+        expected = os.environ.get("GOLD_MT5_SYMBOL", "GOLD").strip()
+        if symbol != expected:
+            raise ValueError(f"Unexpected MT5 symbol {symbol!r}; server expects {expected!r}")
+        timeframe = str(body.get("timeframe") or "").upper()
+        if timeframe != "M5":
+            raise ValueError("Live consensus bridge accepts only M5 bars")
+        try:
+            offset = int(body["utc_offset_minutes"])
+            point_size = float(body["point_size"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("Missing or invalid MT5 UTC offset / point size") from None
+        if not -840 <= offset <= 840 or not math.isfinite(point_size) or not 0 < point_size <= 1:
+            raise ValueError("MT5 UTC offset or point size is outside allowed bounds")
+        rows = body.get("bars")
+        if not isinstance(rows, list) or not consensus.MIN_BARS <= len(rows) <= 800:
+            raise ValueError(f"Send between {consensus.MIN_BARS} and 800 closed M5 bars")
+
+        now = datetime.now(timezone.utc)
+        by_time: dict[datetime, dict] = {}
+        for n, row in enumerate(rows, 1):
+            if not isinstance(row, dict):
+                raise ValueError(f"bar {n} is not an object")
+            try:
+                epoch = int(row["time_server_epoch"])
+                stamp = (datetime.fromtimestamp(epoch, timezone.utc)
+                         - timedelta(minutes=offset)).replace(tzinfo=None)
+                o, h, l, c = (float(row[k]) for k in ("open", "high", "low", "close"))
+                volume = float(row["tick_volume"])
+                spread_points = float(row.get("spread_points", 0))
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                raise ValueError(f"bar {n} has missing or invalid fields") from None
+            if not all(math.isfinite(x) for x in (o, h, l, c, volume, spread_points)):
+                raise ValueError(f"bar {n} contains a non-finite value")
+            if min(o, h, l, c) <= 0 or h < max(o, c, l) or l > min(o, c, h):
+                raise ValueError(f"bar {n} has inconsistent OHLC")
+            if volume < 0 or spread_points < 0:
+                raise ValueError(f"bar {n} has negative volume or spread")
+            if stamp.second or stamp.minute % 5:
+                raise ValueError(f"bar {n} is not aligned to a 5-minute timestamp")
+            if stamp.replace(tzinfo=timezone.utc) + timedelta(minutes=5) > now + timedelta(minutes=2):
+                raise ValueError(f"bar {n} is still forming or has a timezone offset error")
+            if stamp in by_time:
+                raise ValueError(f"duplicate MT5 bar timestamp {stamp.isoformat()}")
+            by_time[stamp] = {"time": stamp, "open": o, "high": h,
+                              "low": l, "close": c, "volume": volume,
+                              "spread": spread_points * point_size}
+
+        normalized = [by_time[t] for t in sorted(by_time)]
+        received = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        last_bar_utc = normalized[-1]["time"].isoformat()
+        with self.lock:
+            self.live_bars = normalized
+            self.live_meta = {"symbol": symbol, "timeframe": timeframe,
+                              "point_size": point_size,
+                              "utc_offset_minutes": offset,
+                              "received_at": received,
+                              "last_bar_utc": last_bar_utc}
+            return {"ok": True, "symbol": symbol, "timeframe": timeframe,
+                    "bars": len(normalized), "last_bar_utc": last_bar_utc,
+                    "received_at": received}
+
+    def consensus(self) -> dict:
+        """Prefer validated live MT5 bars; otherwise use the current replay bar."""
+        with self.lock:
+            if self.live_bars:
+                bars = self.live_bars
+                idx = len(bars) - 1
+                feed = {"kind": "live_mt5", "label": "Live MT5",
+                        **self._live_status_unlocked()}
+            else:
+                bars = self.bars
+                idx = self.broker.i
+                feed = self.feed
+            result = consensus.analyze(bars, idx)
+            result["idx"] = idx
+            result["total"] = len(bars)
             result["build"] = self.info
-            result["feed"] = self.feed
+            result["feed"] = feed
+            result["live_status"] = self._live_status_unlocked()
             return result
 
     @staticmethod
@@ -393,6 +498,7 @@ class Desk:
                 "backtesting": self.backtesting,
                 "last_bar": self.bars[-1]["time"].isoformat() if self.bars else None,
                 "data": self.data, "feed": self.feed,
+                "live_mt5": self.live_status(),
                 "telegram": self.alerter.tg.status()}
 
     def export_csv(self) -> str:
@@ -475,9 +581,9 @@ class Desk:
 class Handler(SimpleHTTPRequestHandler):
     desk: Desk = None  # type: ignore[assignment]
 
-    def _json(self, payload: dict) -> None:
+    def _json(self, payload: dict, status: int = 200) -> None:
         body = json.dumps(payload).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
@@ -507,6 +613,9 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/consensus":
             self._json(self.desk.consensus())
             return
+        if path == "/api/mt5/status":
+            self._json(self.desk.live_status())
+            return
         if path == "/consensus":
             self.path = "/consensus.html"
         if path == "/api/alerts":
@@ -533,12 +642,25 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/api/mt5/ingest":
+            expected = os.environ.get("GOLD_MT5_INGEST_TOKEN", "")
+            if len(expected) < 32:
+                self._json({"error": "Live MT5 ingestion is disabled; configure a 32+ character GOLD_MT5_INGEST_TOKEN"}, 503)
+                return
+            scheme, _, supplied = self.headers.get("Authorization", "").partition(" ")
+            if scheme.lower() != "bearer" or not hmac.compare_digest(supplied, expected):
+                self._json({"error": "Unauthorized MT5 bridge"}, 401)
+                return
         try:
             n = int(self.headers.get("Content-Length") or 0)
-            if n > 22 * 1024 * 1024:
-                self._json({"error": "Request exceeds the 20 MB MT5 import limit"})
+            max_body = 2 * 1024 * 1024 if path == "/api/mt5/ingest" else 22 * 1024 * 1024
+            if n < 0 or n > max_body:
+                self._json({"error": "Request exceeds the size limit"}, 413)
                 return
             body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body, dict):
+                self._json({"error": "Expected a JSON object"}, 400)
+                return
         except (ValueError, json.JSONDecodeError):
             body = {}
         try:
@@ -552,6 +674,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self._json(self.desk.activate_mt5(body))
             elif path == "/api/mt5/restore":
                 self._json(self.desk.restore_sample())
+            elif path == "/api/mt5/ingest":
+                self._json(self.desk.ingest_live_mt5(body))
             elif path == "/api/telegram/test":
                 tg = self.desk.alerter.tg
                 if not tg.enabled:

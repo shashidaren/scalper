@@ -19,8 +19,13 @@ a{color:var(--gold2);text-decoration:none}.top{display:flex;align-items:center;g
 <main class="wrap">
   <div class="intro"><div><h1>Gold consensus &amp; voting</h1><p>Seven technical rule groups independently vote BUY, SELL, or NEUTRAL on the current closed replay bar. A strict majority (4 of 7) is required before the page calls a direction.</p></div><div class="asof"><div id="time">Loading current replay bar…</div><div id="refresh" class="status">Updates every second</div></div></div>
   <section class="card importer">
+    <h2>Live MT5 bridge</h2>
+    <p>Read-only GOLD M5 snapshots from the EA use an authenticated local endpoint. No trade commands are sent. Once the first valid batch arrives, consensus uses live MT5 bars; otherwise it uses the replay source below.</p>
+    <div id="bridge-status" class="import-result">Checking bridge configuration…</div>
+  </section>
+  <section class="card importer">
     <h2>MT5 CSV import <span id="active-feed" class="active-feed"></span></h2>
-    <p>Preview validates an export without changing your current data. The symbol is a label you provide (the bars do not prove which instrument they came from). Activating switches the entire replay and resets the dummy trade ledger; your original CSV remains untouched. Import is for bar data only—no MT5 login or orders.</p>
+    <p>Preview validates an export without changing your current data. Headerless files are interpreted as Date, Time, Open, High, Low, Close, Tick Volume, Spread—in that exact order. The symbol is a label you provide (the bars do not prove which instrument they came from). Activating switches the entire replay and resets the dummy trade ledger; your original CSV remains untouched. Import is for bar data only—no MT5 login or orders.</p>
     <div class="formgrid">
       <label>MT5 export file (.csv)<input id="mt5-file" type="file" accept=".csv,text/csv"></label>
       <label>Broker symbol<input id="mt5-symbol" type="text" value="XAUUSD" maxlength="40" placeholder="e.g. XAUUSD.a"></label>
