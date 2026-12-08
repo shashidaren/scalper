@@ -130,6 +130,22 @@ def probe(url: str, timeout: float = 5.0) -> dict:
         return {"ok": False, "host": host, "bytes": 0, "error": str(e)}
 
 
+def to_naive_utc(t: datetime) -> datetime:
+    """Normalise to naive UTC — the convention every bar in this codebase uses.
+
+    `parse_yahoo` strips tzinfo (`replace(tzinfo=None)`), but the *requests*
+    are built from timezone-aware values, so any code comparing a returned
+    bar's timestamp to a requested window mixed the two and raised
+    `TypeError: can't subtract offset-naive and offset-aware datetimes`.
+    That crashed `depth.find_limit` on a real run — the unit tests missed it
+    because their fake bars happened to be naive already. One helper, applied
+    at every boundary, rather than a cast sprinkled at each use site.
+    """
+    if t.tzinfo is None:
+        return t
+    return t.astimezone(timezone.utc).replace(tzinfo=None)
+
+
 def _bar(t: datetime, o: float, h: float, l: float, c: float, v: float) -> dict:
     return {"time": t, "open": o, "high": h, "low": l, "close": c,
             "volume": float(v or 0)}

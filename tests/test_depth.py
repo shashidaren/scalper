@@ -221,3 +221,71 @@ def test_http_error_hints_exist_for_the_codes_yahoo_uses():
     for code in (401, 403, 404, 422, 429):
         assert code in sources.HTTP_HINTS
     assert "coarser interval" in sources.HTTP_HINTS[422]
+
+
+# ------------------------------------- tz-aware / tz-naive mixing (regression)
+
+def test_to_naive_utc_normalises_both_ways():
+    from gold_bot import sources
+    naive = datetime(2026, 12, 8, 5, 0)
+    aware = naive.replace(tzinfo=timezone.utc)
+    assert sources.to_naive_utc(naive) == naive
+    assert sources.to_naive_utc(aware) == naive
+    # a non-UTC zone must be converted, not merely stripped
+    from datetime import timedelta as _td
+    tokyo = aware.astimezone(timezone(_td(hours=9)))
+    assert sources.to_naive_utc(tokyo) == naive
+
+
+def test_find_limit_handles_tz_aware_bars():
+    """REGRESSION: a real run crashed with 'can't subtract offset-naive and
+    offset-aware datetimes' because parse_yahoo returns naive bars while the
+    request window is aware. The fake bars in the original tests were naive,
+    so the mix was never exercised."""
+    def aware_bars(a, b):
+        if (b - a).days > 400:
+            raise FeedError("answered HTTP 422")
+        out, t = [], a.replace(tzinfo=timezone.utc)
+        while t.replace(tzinfo=None) < b:
+            if t.weekday() < 5:
+                out.append({"time": t, "open": 1.0, "high": 2.0, "low": 0.5,
+                            "close": 1.5, "volume": 1.0})
+            t += timedelta(hours=1)
+        return out
+
+    r = D.find_limit("1h", fetch=aware_bars)      # must not raise
+    assert r["limit_days"] > 300
+    assert "longest window served" in D.limit_report(r)
+
+
+def test_find_limit_handles_tz_naive_bars():
+    r = D.find_limit("1h", fetch=_feed_capped_at(730, 60))
+    assert r["limit_days"] >= 700
+
+
+def test_measure_survives_aware_bars():
+    def aware(a, b):
+        return [{"time": a.replace(tzinfo=timezone.utc), "open": 1.0,
+                 "high": 2.0, "low": 0.5, "close": 1.5, "volume": 1.0}]
+    res = D.measure("1h", 1, fetch=aware)
+    assert res["ok"]
+
+
+def test_cli_main_does_not_crash_on_aware_bars(monkeypatch):
+    """The crash surfaced through main(), so assert main() itself survives."""
+    def aware_bars(a, b, symbol=None):
+        if (b - a).days > 200:
+            raise FeedError("answered HTTP 422")
+        out, t = [], a.replace(tzinfo=timezone.utc)
+        while t.replace(tzinfo=None) < b:
+            if t.weekday() < 5:
+                out.append({"time": t, "open": 1.0, "high": 2.0, "low": 0.5,
+                            "close": 1.5, "volume": 1.0})
+            t += timedelta(hours=1)
+        return out
+
+    from gold_bot import sources
+    monkeypatch.setattr(sources, "fetch_yahoo",
+                        lambda **kw: aware_bars(kw.get("d1"), kw.get("d2")))
+    monkeypatch.setattr("sys.argv", ["depth", "--intervals", "1h", "--years", "1"])
+    D.main()                        # raises if the tz bug returns

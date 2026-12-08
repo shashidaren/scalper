@@ -13,6 +13,48 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · Daily data was structurally untradeable (tz crash + gap rule)
+
+Two defects surfaced by running against real daily bars.
+
+**1. The depth probe crashed.**
+
+```
+TypeError: can't subtract offset-naive and offset-aware datetimes
+```
+
+`parse_yahoo` returns **naive** UTC, but request windows are built **aware**,
+and `find_limit` compared the two. Every module's own tests passed because the
+fixtures happened to be naive — a per-module test cannot catch a *convention*
+mismatch. Fixed with `sources.to_naive_utc()` applied at every boundary, plus
+`tests/test_tz_hygiene.py`, which pins the convention for all parsers.
+
+**2. A three-year daily backtest produced zero trades.**
+
+The 753 daily bars loaded fine, the reference check passed, 74 signals fired —
+and the broker entered nothing. Cause: `bars_since_gap` compared every bar
+spacing against a hardcoded `GAP_MINUTES = 30`, which is an **M5** notion of a
+hole. At 1440-minute daily spacing *every bar* looked like a post-weekend
+reopen, so the bot refused to enter anywhere for three years, with no error.
+
+Fixed with a rule that clears both tests — longer than `GAP_MINUTES` **and** at
+least `GAP_MIN_BARS` bar-widths wide. A single multiplicative factor could not
+work: any factor large enough for daily (>= 289) swallowed the real 65-minute
+intraday break, which is exactly what the first attempt did and what the A/B
+comparison caught.
+
+**Verified a no-op on M5**, which matters more than the feature: a bar-by-bar
+comparison against the original algorithm over the entire file shows **zero**
+differences, and old-vs-new gate logic gives identical trade counts and P&L on
+both the current and pre-change datasets.
+
+**Two bugs inside this fix, caught before merge:** `dominant_interval` returns
+**seconds** and was compared against minutes; and my first regression test used
+a synthetic daily series so smooth it generated **0 signals**, so it proved
+nothing either way.
+
+**Tests:** 211 total (byte-identical M5 guard, tz hygiene, daily gate).
+
 ## 2026-12-08 · HTTP 422 means "no", not "network down"
 
 The depth probe on the real server returned:
