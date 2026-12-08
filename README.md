@@ -352,6 +352,46 @@ Archives are written to their **own** file. Mixing years of broker data into
 the live `data/GOLD_M5.csv` would rewrite bars the running bot already
 replayed and make every past result irreproducible.
 
+## Before trusting any result: the sanity gate
+
+A checklist in a document is a promise to remember. This is the checklist as
+code, and it inspects **the machine that actually trades**:
+
+```
+python3 -m gold_bot.selfcheck            # human report, exit 1 if not sane
+python3 -m gold_bot.selfcheck --json     # machine-readable
+bash scripts/preflight.sh --network      # same, plus feed probe
+```
+
+It verifies: interpreter version · required files · every module parses and
+imports · the checkout commit · the live CSV loads, has enough warm-up bars and
+is current · bar spacing and the gap rule are sane for that feed · bars sit
+inside verified price history · the running server's build matches the
+checkout · the test suite passes. Every failure prints what to **do**.
+
+| result | meaning |
+|---|---|
+| **exit 0 / SANE** | the installation is consistent |
+| **exit 1 / FAIL** | do not trust numbers from this box until fixed |
+
+**It never judges the strategy.** That is `gold_bot.evaluate`. A PASS here is
+not evidence of edge — it only means the measurement apparatus is sound.
+
+### The loop this enables
+
+1. `bash scripts/preflight.sh` → must be SANE *before* you start.
+2. Make the improvement, deploy, wait for autosync.
+3. `bash scripts/preflight.sh` again → must still be SANE *after*.
+4. `python3 -m gold_bot.evaluate --csv ... --provenance ... --reference ...`
+5. Only then compare results, and record the commit you compared at.
+
+Step 3 is the one that catches regressions: a change that fixes the new case
+while quietly breaking the old setup fails here before it reaches a decision.
+
+`preflight.sh` also fingerprints `engine.py`, `levels.py`, `sources.py`,
+`entries.py` and `validate.py` before and after the run, and aborts if they
+changed underneath it — which is what happens when autosync lands mid-check.
+
 ## Assumptions (checked 2026-12-08, see CHANGELOG)
 
 - **Timezone:** CSV timestamps are **UTC** (`SOURCE_TZ` in `levels.py`).

@@ -1,0 +1,383 @@
+"""Pre-flight sanity check — run this on the machine that actually trades.
+
+    python3 -m gold_bot.selfcheck            # human report, exit 1 if broken
+    python3 -m gold_bot.selfcheck --json     # machine-readable
+
+Why this exists
+---------------
+A checklist in a document is a promise to remember. This is the checklist as
+code: it inspects *this* checkout, *this* interpreter, *this* data and *this*
+running server, and fails loudly when any of them drifted from what the code
+expects. Run it before trusting a result, before deploying a change, and after
+a change lands — the regression it is really aimed at is "the numbers looked
+right on the test box because the test box had different data".
+
+What it deliberately does NOT do
+--------------------------------
+It never decides whether the strategy is *good*. That is `gold_bot.evaluate`.
+This answers only "is this installation sane", so a PASS here must never be
+read as evidence of edge.
+
+Design rules
+------------
+* **Standard library only**, like the rest of the runtime.
+* **Never destructive.** No writes outside the temp dir, no network by
+  default (`--network` opts in), never touches `data/GOLD_M5.csv`.
+* **Every check says what to DO when it fails**, because "FAIL: gap" is not
+  actionable at 2am.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import py_compile
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data"
+
+# Files the running bot must have. Missing one is not a warning.
+REQUIRED = [
+    "gold_bot/engine.py", "gold_bot/sources.py", "gold_bot/levels.py",
+    "gold_bot/entries.py", "gold_bot/guide.py", "gold_bot/alerts.py",
+    "gold_bot/server.py", "gold_bot/notify.py", "gold_bot/validate.py",
+    "gold_bot/evaluate.py", "data/GOLD_M5.csv", "data/xauusd_annual.csv",
+    "CHANGELOG.md", "README.md",
+]
+
+# The strategy needs this many bars before it can act at all.
+MIN_LIVE_BARS = 250
+
+
+@dataclass
+class Check:
+    name: str
+    ok: bool
+    detail: str = ""
+    fix: str = ""
+    fatal: bool = True
+
+
+@dataclass
+class Report:
+    checks: list[Check] = field(default_factory=list)
+
+    def add(self, *a, **k) -> Check:
+        c = Check(*a, **k)
+        self.checks.append(c)
+        return c
+
+    @property
+    def failed(self) -> list[Check]:
+        return [c for c in self.checks if not c.ok]
+
+    @property
+    def broken(self) -> list[Check]:
+        return [c for c in self.checks if not c.ok and c.fatal]
+
+    @property
+    def ok(self) -> bool:
+        return not self.broken
+
+    def text(self) -> str:
+        lines = []
+        for c in self.checks:
+            mark = "PASS" if c.ok else ("FAIL" if c.fatal else "WARN")
+            lines.append(f"[{mark}] {c.name}")
+            if c.detail and (not c.ok or c.detail):
+                for ln in str(c.detail).splitlines():
+                    lines.append(f"       {ln}")
+            if not c.ok and c.fix:
+                for ln in str(c.fix).splitlines():
+                    lines.append(f"       → {ln}")
+        return "\n".join(lines)
+
+
+# --------------------------------------------------------------- checks
+
+def check_python(rep: Report) -> None:
+    v = sys.version_info
+    rep.add("python version",
+            ok=v >= (3, 11),
+            detail=f"{v.major}.{v.minor}.{v.micro} at {sys.executable}",
+            fix="the repo targets 3.11+; install a newer interpreter")
+
+
+def check_files(rep: Report) -> None:
+    missing = [p for p in REQUIRED if not (ROOT / p).exists()]
+    rep.add("required files",
+            ok=not missing,
+            detail="all present" if not missing else f"missing: {', '.join(missing)}",
+            fix="git pull — or you are on a partial checkout")
+
+
+def check_compiles(rep: Report) -> None:
+    """Every module must parse under THIS interpreter.
+
+    Catches the class of failure where a merge left a syntax error and only
+    the live process noticed (that has happened in this repo).
+    """
+    bad = []
+    for path in sorted((ROOT / "gold_bot").glob("*.py")):
+        try:
+            py_compile.compile(str(path), doraise=True,
+                               cfile=os.path.join(tempfile.gettempdir(),
+                                                  path.stem + ".pyc"))
+        except py_compile.PyCompileError as exc:
+            bad.append(f"{path.name}: {str(exc).splitlines()[0]}")
+    rep.add("modules compile", ok=not bad,
+            detail="all parse" if not bad else "\n".join(bad),
+            fix="a syntax error will stop the server booting; fix it before deploying")
+
+
+def check_imports(rep: Report) -> None:
+    mods = ["engine", "sources", "levels", "entries", "guide", "alerts",
+            "server", "notify", "validate", "evaluate"]
+    bad = []
+    for m in mods:
+        try:
+            __import__(f"gold_bot.{m}")
+        except Exception as exc:                      # noqa: BLE001
+            bad.append(f"{m}: {type(exc).__name__}: {exc}")
+    rep.add("modules import", ok=not bad,
+            detail="all ten import" if not bad else "\n".join(bad),
+            fix="an import error means a missing dependency or a broken module")
+
+
+def check_git(rep: Report) -> None:
+    """Is this checkout actually the commit we think it is?"""
+    try:
+        head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
+                              capture_output=True, text=True, timeout=5)
+        dirty = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain"],
+                               capture_output=True, text=True, timeout=5)
+        if head.returncode != 0:
+            raise OSError(head.stderr.strip() or "git failed")
+        sha = head.stdout.strip()
+        changes = [l for l in dirty.stdout.splitlines() if l.strip()]
+        rep.add("checkout commit", ok=True, detail=f"{sha}"
+                + (f"  (+{len(changes)} uncommitted)" if changes else "  (clean)"))
+        if changes:
+            rep.add("uncommitted changes", ok=True, fatal=False,
+                    detail=f"{len(changes)} file(s) differ from the commit",
+                    fix="autosync commits its own changes; hand edits here are "
+                        "lost on the next pull")
+    except (OSError, subprocess.SubprocessError) as exc:
+        rep.add("checkout commit", ok=False, detail=str(exc),
+                fix="not a git checkout — autosync cannot update it",
+                fatal=False)
+
+
+def check_live_data(rep: Report) -> None:
+    """The file the bot actually replays must be fresh and well-formed."""
+    path = DATA / "GOLD_M5.csv"
+    if not path.exists():
+        rep.add("live CSV exists", ok=False, detail=str(path),
+                fix="run scripts/refresh_data.sh or restore the file")
+        return
+    try:
+        from . import engine
+        bars = engine.load_bars(path)
+    except Exception as exc:                          # noqa: BLE001
+        rep.add("live CSV loads", ok=False, detail=f"{type(exc).__name__}: {exc}",
+                fix="the file is corrupt; re-download with refresh_data.sh")
+        return
+
+    rep.add("live CSV loads", ok=True, detail=f"{len(bars)} usable bars")
+
+    if len(bars) < MIN_LIVE_BARS:
+        rep.add("enough history to trade", ok=False,
+                detail=f"{len(bars)} bars, need >= {MIN_LIVE_BARS}",
+                fix="the strategy cannot warm up; let the feed run or extend the file")
+        return
+    rep.add("enough history to trade", ok=True, detail=f"{len(bars)} bars")
+
+    age_h = (datetime.now(timezone.utc).replace(tzinfo=None)
+             - bars[-1]["time"]).total_seconds() / 3600
+    fresh = age_h < 26          # a weekend is ~50h, so 26h is "current session"
+    rep.add("feed is current", ok=fresh,
+            detail=f"newest bar {bars[-1]['time']} ({age_h:.1f} h old)",
+            fix="scripts/refresh_data.sh — if it fails, `python -m "
+                "gold_bot.sources --check` will say which host is blocked",
+            fatal=False)
+
+    # gap sanity: the bug that made daily data untradeable
+    nominal = engine.dominant_interval(bars)
+    rep.add("bar spacing recognised", ok=nominal > 0,
+            detail=f"dominant interval {nominal:.0f}s "
+                   f"({nominal / 60:.0f} min)",
+            fix="the file mixes timeframes or has duplicate timestamps")
+    if nominal:
+        probe = engine.bars_since_gap(bars, len(bars) - 1)
+        rep.add("gap rule sane on this feed", ok=probe in (None, 0, 1, 2, 3),
+                detail=f"bars_since_gap at head = {probe}",
+                fix="if every bar reports 0, the gap threshold is wrong for "
+                    "this timeframe (this exact bug blocked all daily trades)")
+
+
+def check_reference(rep: Report) -> None:
+    """Cross-check the live bars against verified price history."""
+    ref_path = DATA / "xauusd_annual.csv"
+    if not ref_path.exists():
+        rep.add("price reference present", ok=False, fatal=False,
+                detail=str(ref_path),
+                fix="restore data/xauusd_annual.csv so bars can be verified")
+        return
+    try:
+        from . import engine, validate
+        ref = validate.load_reference(ref_path)
+        bars = engine.load_bars(DATA / "GOLD_M5.csv")
+        res = validate.check_against_reference(bars, ref)
+    except Exception as exc:                          # noqa: BLE001
+        rep.add("price reference usable", ok=False, fatal=False,
+                detail=f"{type(exc).__name__}: {exc}")
+        return
+    if res.violations:
+        rep.add("bars inside real history", ok=False,
+                detail=f"{len(res.violations)} bar(s) outside the verified "
+                       f"envelope\n" + res.summary(),
+                fix="the data is not what it claims to be; re-download it")
+    elif res.years_checked:
+        rep.add("bars inside real history", ok=True,
+                detail=f"checked {res.bars_checked} bars in "
+                       f"{', '.join(res.years_checked)}")
+    else:
+        rep.add("bars inside real history", ok=True, fatal=False,
+                detail=f"NOT verifiable: {', '.join(res.uncovered_years) or 'no'} "
+                       f"year(s) not covered by the reference",
+                fix="expected for a live feed dated beyond the reference; the "
+                    "bars are unverified, not proven bad")
+
+
+def check_server(rep: Report) -> None:
+    """Is the process actually serving, and which build?"""
+    import urllib.request
+    port = int(os.environ.get("GOLD_BOT_PORT", "8080"))
+    url = f"http://127.0.0.1:{port}/health"
+    try:
+        with urllib.request.urlopen(url, timeout=4) as r:
+            body = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception as exc:                          # noqa: BLE001
+        rep.add("server responding", ok=False, fatal=False,
+                detail=f"{url}: {type(exc).__name__}",
+                fix="is the bot running? scripts/restart_engine.sh")
+        return
+    rep.add("server responding", ok=True,
+            detail=f"build {body.get('build', {}).get('commit', '?')}, "
+                   f"{body.get('bars', '?')} bars")
+    try:
+        head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
+                              capture_output=True, text=True, timeout=5).stdout.strip()
+        running = body.get("build", {}).get("commit")
+        if head and running and running != "unknown":
+            rep.add("server runs this checkout", ok=(running == head),
+                    detail=f"server {running} / checkout {head}",
+                    fix="restart it: scripts/restart_engine.sh")
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def check_tests(rep: Report) -> None:
+    """Run the suite in a subprocess so a hang cannot wedge the check."""
+    try:
+        out = subprocess.run([sys.executable, "-m", "pytest", "-q", "--no-header"],
+                             cwd=str(ROOT), capture_output=True, text=True,
+                             timeout=300)
+    except FileNotFoundError:
+        rep.add("test suite", ok=True, fatal=False, detail="pytest not installed",
+                fix="only needed for development: pip install pytest")
+        return
+    except subprocess.TimeoutExpired:
+        rep.add("test suite", ok=False, detail="timed out after 300s")
+        return
+    tail = (out.stdout or "").strip().splitlines()[-1:] or ["(no output)"]
+    rep.add("test suite", ok=(out.returncode == 0), detail=tail[0],
+            fix="do not deploy on a red suite")
+
+
+def check_network(rep: Report, enabled: bool) -> None:
+    if not enabled:
+        rep.add("feed reachable", ok=True, fatal=False,
+                detail="skipped (pass --network to probe)")
+        return
+    from . import sources
+    targets = [
+        ("yahoo", "https://query1.finance.yahoo.com/v8/finance/chart/"
+                  "GC%3DF?interval=1d&range=5d"),
+        ("stooq", "https://stooq.com/q/d/l/?s=xauusd&i=d"),
+    ]
+    lines, any_ok = [], False
+    for name, url in targets:
+        res = sources.probe(url, timeout=6.0)
+        lines.append(f"{name}: {'OK' if res['ok'] else res['error']}")
+        any_ok = any_ok or res["ok"]
+    rep.add("feed reachable", ok=any_ok, detail="\n".join(lines),
+            fix="no feed reachable: `--check` on sources will diagnose; the bot "
+                "keeps running on existing bars", fatal=False)
+
+
+# ---------------------------------------------------------------- main
+
+def run(network: bool = False, with_tests: bool = True) -> Report:
+    rep = Report()
+    check_python(rep)
+    check_files(rep)
+    check_compiles(rep)
+    check_imports(rep)
+    check_git(rep)
+    check_live_data(rep)
+    check_reference(rep)
+    check_network(rep, network)
+    if with_tests:
+        check_tests(rep)
+    check_server(rep)
+    return rep
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="python -m gold_bot.selfcheck")
+    ap.add_argument("--json", action="store_true", help="machine-readable output")
+    ap.add_argument("--network", action="store_true",
+                    help="also probe the data feeds (needs outbound access)")
+    ap.add_argument("--no-tests", action="store_true",
+                    help="skip the pytest run (faster on a small box)")
+    a = ap.parse_args()
+
+    rep = run(network=a.network, with_tests=not a.no_tests)
+
+    if a.json:
+        print(json.dumps({
+            "ok": rep.ok,
+            "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "checks": [{"name": c.name, "ok": c.ok, "fatal": c.fatal,
+                        "detail": c.detail, "fix": c.fix}
+                       for c in rep.checks],
+        }, indent=1))
+    else:
+        print(f"sanity check — {ROOT}")
+        print(f"python {sys.version.split()[0]}  ·  "
+              f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S} UTC\n")
+        print(rep.text())
+        print()
+        if rep.ok:
+            n_warn = len(rep.failed)
+            print(f"RESULT: SANE{'  (' + str(n_warn) + ' warning(s))' if n_warn else ''}")
+            print("This says the install is consistent. It says nothing about "
+                  "whether the strategy works —")
+            print("that is `python3 -m gold_bot.evaluate`.")
+        else:
+            print(f"RESULT: {len(rep.broken)} BLOCKING PROBLEM(S)")
+            print("Fix these before trusting any result from this machine.")
+
+    raise SystemExit(0 if rep.ok else 1)
+
+
+if __name__ == "__main__":
+    main()
