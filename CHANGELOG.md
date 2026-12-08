@@ -13,6 +13,43 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · First real backtest: 120 trades, and the answer is no
+
+Two years of real hourly gold (11,310 bars, 2024-12-18 → 2026-12-08) through
+the full harness:
+
+| metric | value |
+|---|---|
+| trades | **120** |
+| expectancy | **−0.079 R** |
+| 95% CI | **[−0.29, +0.13]** (p = 0.46) |
+| win rate | 39.2% (CI 30.9–48.1%) |
+| profit factor | **0.84** |
+| split sample | **−0.235 R** then **+0.078 R** — sign flip |
+| bootstrap P(profitable) | **19%** |
+| median drawdown | 13.6% (p95: 25.9%) |
+
+This is the first genuinely informative result in the project, and it is
+negative on every axis. The sample is large enough that the failures are not
+noise artifacts: 120 trades, and the *expectation itself* is negative.
+
+The bootstrap is the clearest number — resampling these trades gives a **19%**
+chance of finishing profitable and a median outcome of −$16 on a $200 account.
+
+**Two defects fixed in the reference checker** (the data was fine):
+
+1. Violations printed `b["low"]` unconditionally, so a bar that breached the
+   annual **high** reported a price *below* that high — e.g. `4534.80 outside
+   [2615.26, 4549.81]`, a "violation" that visibly was not one. It now names
+   the breaching side and the overshoot (`4560.00 ... by +10.19 (+0.22%)`).
+2. No relative tolerance. The reference is **spot XAU**; the intraday feed is
+   **COMEX GC=F**, and futures basis near a high is a few dollars. The 15
+   flags were all ≤0.22% — a feed difference, not bad data. A 1% default
+   absorbs that and is still far too tight to hide a real error (1% of $4,500
+   is $45).
+
+**Tests:** 221 total.
+
 ## 2026-12-08 · Hourly is the real target: 724 days served
 
 The depth probe, now that it works, answered the question that decides this

@@ -581,8 +581,16 @@ def test_reference_check_reports_uncovered_years():
 
 
 def test_reference_check_tolerance_allows_spot_vs_futures():
+    """A few dollars of futures basis near a high is a feed difference.
+
+    Updated 2026-12-08: the default relative tolerance (1%) now absorbs this
+    automatically — 1% of 2,790 is 27.90 — so the explicit absolute tolerance
+    is only needed for larger excursions.
+    """
     b = _bar(2024, 10, 30, 2780, 2800)      # 10 above the verified high
-    assert not V.check_against_reference([b], _REF).ok
+    assert V.check_against_reference([b], _REF).ok, (
+        "10 dollars at 2,790 is 0.36% — inside the 1% basis allowance")
+    assert V.check_against_reference([b], _REF, rel_tolerance=0).ok is False
     assert V.check_against_reference([b], _REF, tolerance=15.0).ok
 
 
@@ -611,3 +619,58 @@ def test_load_reference_handles_bad_rows(tmp_path):
                  "2024-12-31,2063.76,2790.08,1984.39,2624.585\n"
                  ",,,,,,\n")
     assert set(V.load_reference(p)) == {"2024"}
+
+
+# ------------------------------------- reference: tolerance + reporting
+
+_REF25 = {"2025": (2615.265, 4549.815)}
+
+
+def test_violation_report_names_the_side_that_breached():
+    """REGRESSION: reporting always printed b['low'], so a bar that breached
+    on the HIGH printed e.g. 4534.80 next to a 4549.81 ceiling — a
+    'violation' that visibly was not one."""
+    b = {"time": datetime(2025, 12, 26, 8, 0), "open": 4540, "high": 4560,
+         "low": 4538, "close": 4542}
+    r = V.check_against_reference([b], _REF25, rel_tolerance=0)
+    assert len(r.violations) == 1
+    assert r.violations[0][3] == 4560, "must report the breaching high"
+    assert "4560.00" in r.summary()
+
+
+def test_violation_report_names_the_low_when_the_low_breached():
+    b = {"time": datetime(2025, 6, 1, 8, 0), "open": 2600, "high": 2620,
+         "low": 2601, "close": 2610}
+    r = V.check_against_reference([b], _REF25, rel_tolerance=0)
+    assert r.violations[0][3] == 2601
+
+
+def test_violation_summary_quantifies_the_overshoot():
+    b = {"time": datetime(2025, 12, 26, 8, 0), "open": 4540, "high": 4560,
+         "low": 4538, "close": 4542}
+    txt = V.check_against_reference([b], _REF25, rel_tolerance=0).summary()
+    assert "by +10.19" in txt and "%" in txt
+
+
+def test_relative_tolerance_absorbs_spot_vs_futures_basis():
+    """COMEX GC=F vs spot XAU differ by a few dollars near a high; a fraction
+    of a percent is a feed discrepancy, not bad data."""
+    b = {"time": datetime(2025, 12, 26, 8, 0), "open": 4540, "high": 4550.5,
+         "low": 4538, "close": 4542}
+    assert V.check_against_reference([b], _REF25, rel_tolerance=0.01).ok
+    assert not V.check_against_reference([b], _REF25, rel_tolerance=0).ok
+
+
+def test_relative_tolerance_still_catches_real_errors():
+    """1% of $4,500 is $45 — far too narrow to hide a genuine bad bar."""
+    b = {"time": datetime(2025, 12, 26, 8, 0), "open": 4540, "high": 4650,
+         "low": 4538, "close": 4542}
+    assert not V.check_against_reference([b], _REF25).ok
+
+
+def test_relative_tolerance_scales_with_price_level():
+    low_ref = {"2025": (2600.0, 2700.0)}
+    b = {"time": datetime(2025, 6, 1, 8, 0), "open": 2690, "high": 2705,
+         "low": 2688, "close": 2695}
+    # 2705 vs 2700 = +0.19% -> inside a 1% pad at this level too
+    assert V.check_against_reference([b], low_ref).ok
