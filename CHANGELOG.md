@@ -1,4 +1,4 @@
-# Changelog — gold scalping bot
+# Changelog — GOLD live trade guide
 
 The one place to look for what changed. Newest first. Every merged PR adds
 an entry here; the running server shows this file at `/changelog` and the
@@ -40,38 +40,44 @@ returned a no — which is the tool working, not failing.
 
 ## Unreleased
 
+### Simplified to one live-MT5-only trade guide
+
+Replaced the main page, `/guide`, and `/consensus` with one read-only dashboard
+focused on live GOLD M5 entry timing, quote-based entry references,
+ATR/structure-informed SL/TP guide levels, and M5/M15/H1 context. Added a
+closed-bar candlestick chart and current-session high/low context. The live
+checklist calls out stale feeds/quotes, spread, candle confirmation, VWAP
+extension, and opposing H1 trend. Missing or stale MT5 data now produces a
+waiting state; the dashboard never substitutes replay/CSV data. Removed the
+simulated order/control API from the server's HTTP routes, and disabled legacy
+CSV simulator autorun by default. No MT5 installation or service configuration
+is changed by these code updates.
+
 ### Authenticated read-only MT5 live-bar bridge
 
-Added a GOLD M5 Expert Advisor that publishes only completed bars to a
-bearer-token-protected local endpoint. The server validates symbol, timeframe,
-time alignment, OHLC, spread, and closed-bar status; consensus prefers the live
-snapshot and exposes connection/freshness without changing the simulated bot
-or adding any order-placement path. EA source and host deployment guidance are
+Added a GOLD M5 Expert Advisor that publishes completed bars and a current
+bid/ask quote to a bearer-token-protected local endpoint. The server validates
+symbol, timeframe, time alignment, OHLC, spread, quote, and closed-bar status.
+The EA and dashboard do not place orders. The bridge and host setup notes are
 in `mt5/GoldReadOnlyBridge.mq5` and `docs/mt5-live-bridge.md`.
 
-### MT5 CSV import with validation and reversible replay switch
+### MT5 CSV import with validation and reversible replay switch (legacy tool)
 
-The consensus page can now preview common MT5 bar exports, require explicit
-broker timestamp timezone and spread point size, normalize timestamps to UTC,
-and validate OHLC, duplicates, and closed-bar warmup before activation. The
-common headerless eight-column MetaQuotes layout is supported with its schema
-shown for confirmation. The normalized copy is git-ignored at `data/mt5_import.csv`; the bundled source is
-not overwritten. Activation switches the entire replay and resets only the
-dummy ledger; a restore action switches back. This is file import, not a live
-MT5 terminal connection. Ambiguous/nonexistent DST wall times are rejected
-instead of guessed.
+This legacy developer workflow can preview common MT5 bar exports, require
+explicit timestamp timezone and spread-point-size inputs, normalize timestamps
+to UTC, and validate OHLC, duplicates, and warmup before switching a replay
+source. It is not exposed by the live-only dashboard and is not a data fallback
+for live guidance. Ambiguous/nonexistent DST wall times are rejected instead
+of guessed.
 
-### Gold consensus tab — seven-rule voting with transparent planning levels
+### Gold consensus analysis (now presented inside the single live guide)
 
-Added `/consensus` (linked from the dashboard) and `GET /api/consensus`. EMA
-trend, RSI, MACD, session VWAP, volume profile, 20-bar structure, and volume
-impulse each cast BUY / SELL / NEUTRAL on the current closed replay bar. A
-strict 4-of-7 majority is required for BUY or SELL; otherwise the indication
-is HOLD while the directional lean remains visible. The page shows the vote
-breakdown and ATR/swing-referenced SL plus TP1/TP2/TP3 (1R/1.5R/2R). When
-there is no majority, levels are labeled indicative only. This is explicitly
-not an order system or a probability estimate: the rule groups are correlated
-technical heuristics and require independent validation.
+The analysis uses seven rule groups: EMA trend, RSI, MACD, session VWAP,
+volume profile, 20-bar structure, and volume impulse. Each casts BUY / SELL /
+NEUTRAL; a strict 4-of-7 majority is required for a directional indication.
+The single dashboard shows the vote breakdown and ATR/swing-referenced SL and
+TP levels. Without a majority, levels are labeled provisional. These are
+correlated technical heuristics, not a probability estimate or guarantee.
 
 ## 2026-12-08 · The gate cried wolf on a healthy server
 

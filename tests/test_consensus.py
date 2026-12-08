@@ -37,6 +37,48 @@ def test_consensus_aggregates_seven_votes_and_emits_three_targets():
     assert result["levels"]["stop"] < result["levels"]["entry"]
     assert result["levels"]["targets"] == sorted(result["levels"]["targets"])
     assert result["levels"]["status"] == "consensus"
+    assert result["facts"]["ema20"] > result["facts"]["ema50"]
+    assert result["facts"]["relative_volume"] > 0
+
+
+def test_live_quote_is_used_as_directional_entry_reference():
+    bars = _bars()
+    close = bars[-1]["close"]
+    result = consensus.analyze(bars, len(bars) - 1,
+                               quote={"bid": close - .02, "ask": close + .02})
+    assert result["levels"]["side"] == "long"
+    assert result["levels"]["entry"] == round(close + .02, 2)
+    assert result["quote"]["ask"] == close + .02
+
+
+def test_entry_timing_never_opens_window_without_live_data():
+    result = {"ready": True, "indication": "BUY", "buy_votes": 5,
+              "sell_votes": 1, "atr": 1, "facts": {},
+              "last_candle": {}, "quote": {}}
+    timing = consensus.entry_timing(result, [],
+                                    {"active": False, "connected": False})
+    assert timing["status"] == "NO TRADE"
+
+
+def test_entry_timing_requires_confirmation_spread_and_fresh_feed():
+    result = {"ready": True, "indication": "BUY", "buy_votes": 5,
+              "sell_votes": 1, "atr": 1,
+              "facts": {"vwap": 100, "candle_close_position": .8},
+              "last_candle": {"open": 99.7, "close": 100},
+              "quote": {"bid": 100, "ask": 100.05}}
+    live = {"active": True, "connected": True, "quote_fresh": True,
+            "market_data_stale": False}
+    timing = consensus.entry_timing(result, [], live)
+    assert timing["status"] == "BUY ENTRY WINDOW"
+
+    result["quote"]["ask"] = 100.5
+    timing = consensus.entry_timing(result, [], live)
+    assert timing["status"] == "WAIT — SPREAD"
+
+    result["quote"]["ask"] = 100.05
+    result["facts"]["candle_close_position"] = .4
+    timing = consensus.entry_timing(result, [], live)
+    assert timing["status"] == "WAIT — BUY CONFIRMATION"
 
 
 def test_consensus_is_anchored_to_requested_bar_not_future_data():
