@@ -138,12 +138,38 @@ def parse_yahoo(payload: str) -> list[dict]:
     return bars
 
 
-def fetch_yahoo(symbol: str = "GC=F", interval: str = "5m") -> list[dict]:
+def yahoo_url(symbol: str = "GC=F", interval: str = "5m",
+              d1=None, d2=None) -> str:
+    """Build a Yahoo chart URL.
+
+    Yahoo's documented `range=5d` cap is not the only way to ask. The chart
+    endpoint also accepts explicit **period1/period2** Unix timestamps, and
+    those are not subject to the relative-range window -- which is the only
+    reason a multi-year 5m archive might be obtainable from a host that is
+    reachable when Stooq is not. Whether it *actually* returns years of 5m is
+    an empirical question: see `yahoo_depth.py`, which measures it instead of
+    assuming.
+    """
     if interval not in YAHOO_INTERVALS:
         raise FeedError(f"Yahoo interval must be one of {sorted(YAHOO_INTERVALS)}")
-    url = YAHOO_URL.format(symbol=urllib.parse.quote(symbol),
-                           interval=interval, range=YAHOO_RANGE[interval])
-    return parse_yahoo(_get(url))
+    base = ("https://query1.finance.yahoo.com/v8/finance/chart/"
+            f"{urllib.parse.quote(symbol)}?interval={interval}")
+    if d1 is not None or d2 is not None:
+        if d1 is None or d2 is None:
+            raise FeedError("d1 and d2 must be given together")
+        import calendar as _cal
+        p1 = _cal.timegm(d1.timetuple()) if hasattr(d1, "timetuple") else int(d1)
+        p2 = _cal.timegm(d2.timetuple()) if hasattr(d2, "timetuple") else int(d2)
+        if p1 >= p2:
+            raise FeedError(f"d1 {d1} is not before d2 {d2}")
+        return f"{base}&period1={p1}&period2={p2}"
+    return f"{base}&range={YAHOO_RANGE[interval]}"
+
+
+def fetch_yahoo(symbol: str = "GC=F", interval: str = "5m",
+                d1=None, d2=None, timeout: float = DEFAULT_TIMEOUT) -> list[dict]:
+    url = yahoo_url(symbol=symbol, interval=interval, d1=d1, d2=d2)
+    return parse_yahoo(_get(url, timeout=timeout))
 
 
 # -------------------------------------------------------------- Stooq
