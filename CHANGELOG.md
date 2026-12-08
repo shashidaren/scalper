@@ -9,6 +9,35 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-08 · Parked on evidence: the strategy does not work
+
+Decision: **stop**, recorded here so the conclusion is not quietly
+re-litigated by a later round of parameter fiddling.
+
+The two-year hourly test (`gold_bot.evaluate`, 11,310 real `GC=F` bars):
+
+```
+trades 120 · expectancy -0.079R · 95% CI [-0.29, +0.13] (p=0.46)
+win rate 39.2% · profit factor 0.84 · split sample -0.235R then +0.078R
+bootstrap P(profitable) 19% · median drawdown 13.6%
+```
+
+A 39% win rate against 1.5R/2.5R targets needs ~40% before costs; the spread
+puts it under. The halves disagree on sign, so there is no regime being waited
+out. Drawdown trips the daily limit before any edge could express itself.
+
+**What this is not.** It is not a bug report, and it is not an invitation to
+tune. The parameter neighbourhood was already shown uniformly negative across
+15 cells (`0 of 15` profitable), and 20+ configurations have been searched —
+a cost the deflated Sharpe now charges every future claim. Reopening this
+needs a different thesis and data the repo has never seen, not a better dial.
+
+**What survives.** The apparatus, which is the part that generalises: honest
+fills, verified data, a harness with CIs / walk-forward / bootstrap /
+deflated Sharpe / trial ledger, and `selfcheck` + `selftest` that run on the
+trading box with no dependencies. That tooling measured its own strategy and
+returned a no — which is the tool working, not failing.
+
 ## Unreleased
 
 _(nothing yet — add the next change here)_
