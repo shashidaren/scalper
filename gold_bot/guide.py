@@ -1,6 +1,6 @@
 """Manual-trading guide: where to buy, where to sell, and when to stand aside.
 
-Built on the previous Regular-Trading-Hours (09:30–16:00 ET) volume profile
+Built on the previous Regular-Trading-Hours (09:30–17:00 ET) volume profile
 and the developing session, following the market-profile playbook:
 
 Phase 1 — features
@@ -167,6 +167,15 @@ def _zone(side: str, kind: str, lo: float, hi: float, stop: float,
     t3 = t3 if t3 is not None else round(entry + sgn * T3_R * risk, 2)
     size = entries.position_size(balance, risk_pct, risk)
     size = min(size, 2.0)
+    # a zone whose 0.1 oz venue floor would over-risk is not tradeable as a
+    # guide entry on this account — say so instead of printing a size that
+    # silently breaks the risk rule (CORRECTED 2026-12-08)
+    risk_cap = balance * risk_pct / 100.0
+    size_note = None
+    if size <= 0.0:
+        size_note = (f"no trade: a {risk:.2f} stop needs less than the 0.1 oz "
+                     f"minimum (0.1 oz would risk ${0.1 * risk:.2f} vs the "
+                     f"${risk_cap:.2f} cap)")
     return {
         "side": side, "kind": kind, "status": status, "level": round(level, 2),
         "lo": round(lo, 2), "hi": round(hi, 2), "entry": round(entry, 2),
@@ -177,6 +186,7 @@ def _zone(side: str, kind: str, lo: float, hi: float, stop: float,
         "rr2": round(sgn * (t2 - entry) / risk, 2),
         "rr3": round(sgn * (t3 - entry) / risk, 2),
         "size_oz": size, "risk_usd": round(size * risk, 2),
+        "tradeable": size > 0.0, "size_note": size_note,
         "why": why,
     }
 
@@ -203,7 +213,7 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
         pass
     if not rth_keys:
         return {"ok": False, "reason": "no completed RTH session yet — "
-                                       "need at least one prior 09:30–16:00 ET day",
+                                       "need at least one prior 09:30–17:00 ET day",
                 "price": price, "atr": round(atr, 2),
                 "time": b["time"].isoformat()}
     prev_key = rth_keys[-1]
@@ -435,6 +445,14 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
         z["order"] = (("Buy" if long else "Sell") + " Limit on pullback"
                       if not inside else ("Buy" if long else "Sell") + " on trigger")
 
+    # CORRECTED 2026-12-08: this used to be four facts and three hardcoded
+    # {"ok": True} lines — a "checklist" that could never fail. It now checks
+    # the actual armed zones; with no tradeable zone the last three are false.
+    armed = [z for z in zones if "invalid" not in z["status"] and z.get("tradeable")]
+    buf_ok = all(abs(abs(z["entry"] - z["stop"]) - z["risk"]) < 0.02
+                 and z["risk"] >= STOP_BUFFER_ATR * atr - 1e-6 for z in armed)
+    lvl_ok = any(z["rr1"] >= 0.8 for z in armed)
+    size_ok = all(z["risk_usd"] <= balance * risk_pct / 100.0 + 1e-6 for z in armed)
     checklist = [
         {"ok": not nofly, "text": "Price is NOT within 0.25 ATR of a POC (no-fly zone)"},
         {"ok": open_loc != "inside" or mode == "mean-reversion",
@@ -442,12 +460,19 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
                  "outside value = trend only after 30-min hold"},
         {"ok": regime != "balance", "text": "Not a balance day (value overlap "
                                            f"{overlap:.0%}) — if it is, target the POC and size down"},
-        {"ok": True, "text": "Stop sits beyond an HVN / value edge with ≥ 0.5 ATR buffer"},
-        {"ok": True, "text": "First target is a real level (untouched POC or opposite edge) paying ≥ 0.8R"},
-        {"ok": True, "text": f"Size = {risk_pct:.1f}% of ${balance:.0f} / stop distance, max 2 oz"},
+        {"ok": bool(armed) and buf_ok,
+         "text": "Stop sits beyond an HVN / value edge with ≥ 0.5 ATR buffer"},
+        {"ok": bool(armed) and lvl_ok,
+         "text": "First target is a real level (untouched POC or opposite edge) paying ≥ 0.8R"},
+        {"ok": bool(armed) and size_ok,
+         "text": f"Size = {risk_pct:.1f}% of ${balance:.0f} / stop distance, max 2 oz "
+                 f"(0.1 oz floor respected)"},
         {"ok": b["time"].weekday() < 4 or b["time"].hour < 20,
          "text": "Not Friday after 20:00 UTC (weekend gap risk)"},
     ]
+    for z in zones:
+        if not z.get("tradeable") and z.get("size_note"):
+            z["missing"] = list(z.get("missing") or []) + [z["size_note"]]
 
     return {
         "ok": True,

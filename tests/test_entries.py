@@ -62,4 +62,8 @@ def test_warmup_is_silent():
 def test_position_size():
     assert entries.position_size(10_000, 1.0, 5.0) == 20.0   # $100 / $5
     assert entries.position_size(10_000, 1.0, 0.0) == 0.0
-    assert entries.position_size(100, 1.0, 90.0) == 0.1      # never below min
+    # CORRECTED 2026-12-08: $100 x 1% / $90 = 0.011 oz. The old code returned
+    # the 0.1 oz venue floor here, which risks $9 = 9% — 9x the plan. The
+    # honest answer is no position (0.0); the engine then refuses to trade.
+    assert entries.position_size(100, 1.0, 90.0) == 0.0
+    assert entries.position_size(200, 1.0, 20.0) == 0.1      # just reachable

@@ -57,13 +57,14 @@
           <div><span>target 1</span>${f(z.t1)} <small class="muted">(${f(z.rr1, 1)}R)</small></div>
           <div><span>target 2</span>${f(z.t2)} <small class="muted">(${f(z.rr2, 1)}R)</small></div>
           <div><span>target 3</span>${f(z.t3)} <small class="muted">(${f(z.rr3, 1)}R)</small></div>
-          <div><span>size</span>${f(z.size_oz, 1)} oz</div>
-          <div><span>$ at risk</span>${f(z.risk_usd)}</div>
+          <div><span>size</span>${z.tradeable === false ? "—" : f(z.size_oz, 1) + " oz"}</div>
+          <div><span>$ at risk</span>${z.tradeable === false ? "—" : f(z.risk_usd)}</div>
         </div>
         <div class="muted" style="margin-top:4px"><b style="color:var(--text)">${esc(z.order || "")}</b>
           ${z.ready ? '<span class="status go">trigger conditions met</span>' : ""}</div>
         <ul class="muted">${z.why.map(w => `<li>${esc(w)}</li>`).join("")}</ul>
         ${(z.missing && z.missing.length) ? `<div style="margin-top:4px"><b>Missing:</b> ${z.missing.map(esc).join(" · ")}</div>` : ""}
+        ${z.size_note ? `<div class="muted" style="margin-top:4px"><b>Size:</b> ${esc(z.size_note)}</div>` : ""}
       </div>`;
     }).join("") : `<div class="muted">No zones in this mode — stand aside.</div>`;
 

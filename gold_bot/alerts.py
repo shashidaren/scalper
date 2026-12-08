@@ -153,7 +153,9 @@ class Alerter:
         self.mode = g["mode"]
 
         epoch = f"{g['session']['kind']} {g['session']['date']}"
-        current = {zone_key(z): z for z in g["zones"]}
+        # a zone the account cannot size at the 0.1 oz floor is not an entry:
+        # never announce it (CORRECTED 2026-12-08 — it used to say "Size 0.0 oz")
+        current = {zone_key(z): z for z in g["zones"] if z.get("tradeable", True)}
 
         # -- zones we already track ------------------------------------------
         for key, st in list(self.zones.items()):

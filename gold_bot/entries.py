@@ -319,9 +319,16 @@ def evaluate_window(bars: list[dict], start: int | None = None,
 
 
 def position_size(balance: float, risk_pct: float, stop_distance: float) -> float:
-    """Ounces of gold to risk `risk_pct`% of `balance` across `stop_distance`."""
+    """Ounces of gold to risk `risk_pct`% of `balance` across `stop_distance`.
+
+    Floored to 0.1 oz so the size never *exceeds* the plan when the plan is
+    reachable. When the ideal size is under the 0.1 oz venue minimum the
+    0.1 oz floor would risk more than allowed — so the honest answer there
+    is 0.0 (no trade), not 0.1. Callers that want the venue minimum anyway
+    must ask for it explicitly; the engine refuses over-risk trades.
+    """
     if stop_distance <= 0 or balance <= 0:
         return 0.0
     qty = (balance * risk_pct / 100.0) / stop_distance
     floored = int(qty * 10 + 1e-9) / 10.0      # round DOWN to 0.1 oz
-    return max(0.1, floored)
+    return floored if floored >= 0.1 else 0.0

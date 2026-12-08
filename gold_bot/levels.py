@@ -1,7 +1,14 @@
 """Volume profile levels per session: POC, Value Area (VAH/VAL), HVN, LVN.
 
-Sessions (New York time): RTH 09:30-16:00 ET; overnight 18:00-09:30 ET.
+Sessions (New York time): RTH 09:30-17:00 ET; overnight 18:00-09:30 ET.
 The overnight session that comes before RTH day D is labelled with D.
+
+CORRECTED 2026-12-08: the RTH close was modelled as 16:00 ET, with
+16:00-18:00 ET called "no session". The bundled feed keeps printing bars
+through 16:55 ET (17:00 ET is the COMEX halt; the session resumes 18:00 ET),
+so those 48 bars a day fell into a fake gap: the session VWAP restarted every
+bar inside it and the guide looked at 2-day-old value. The feed, not the
+textbook, is the contract here — see README "Assumptions".
 """
 from __future__ import annotations
 
@@ -12,21 +19,30 @@ NY = ZoneInfo("America/New_York")
 # ASSUMPTION: source/export times are UTC. If the feed clock differs, change this.
 SOURCE_TZ = timezone.utc
 
+RTH_OPEN = 9 * 60 + 30      # 09:30 ET
+RTH_CLOSE = 17 * 60         # 17:00 ET — the last bar of the feed's day session
+ON_OPEN = 18 * 60           # 18:00 ET — overnight session
+
 BIN = 0.50          # USD per price bin
 VALUE_PCT = 0.70    # value area share of volume
 
 
 def session_of(ts: datetime) -> tuple[str, date] | None:
-    """Return ('RTH'|'ON', session_date) or None for the 16:00-18:00 gap."""
+    """Return ('RTH'|'ON', session_date). Never None for tradeable clocks:
+    the 17:00-18:00 ET hourly halt is the only hole and the feed has no bars
+    there. (Bars wedged in it anyway are treated as RTH continuation — data
+    wins over the calendar.)"""
     t = ts.replace(tzinfo=SOURCE_TZ).astimezone(NY)
     tod = t.hour * 60 + t.minute
-    if 9 * 60 + 30 <= tod < 16 * 60:
+    if RTH_OPEN <= tod < RTH_CLOSE:
         return "RTH", t.date()
-    if tod >= 18 * 60:
+    if tod >= ON_OPEN:
         return "ON", t.date() + timedelta(days=1)
-    if tod < 9 * 60 + 30:
+    if tod < RTH_OPEN:
         return "ON", t.date()
-    return None
+    # 17:00-18:00 ET: the halt. A bar here can only be a data quirk; keep it
+    # with the RTH that just ended rather than inventing a session-less key.
+    return "RTH", t.date()
 
 
 def profile(bars: list[dict]) -> dict | None:
