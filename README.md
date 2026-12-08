@@ -320,8 +320,16 @@ a refusal bounds the answer. An `HTTP 422` is reported as a *refusal*, not a
 network failure — it means "that interval does not go back that far", which is
 information, not an outage.
 
-Measured on the reference host: **1d serves 3 years** (753 bars,
-2023-12-11 → 2026-12-08), while 5m/1h return 422 for a 3-year window.
+Measured on the reference host:
+
+| interval | longest window served | bars | note |
+|---|---|---|---|
+| 5m | ~5 days | ~1.9k | API cap; no free archive exists |
+| **1h** | **~724 days** | **~11.4k** | **the practical backtest target** |
+| 1d | ~3650 days | ~2.5k | multi-regime, but too coarse for the ruleset |
+
+Hourly is the sweet spot: two years of real intraday structure from a source
+that is reachable when Stooq is not.
 
 Once the limit is known, write it out:
 

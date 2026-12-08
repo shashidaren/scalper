@@ -13,6 +13,42 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · Hourly is the real target: 724 days served
+
+The depth probe, now that it works, answered the question that decides this
+project:
+
+```
+1h    longest window served: ~724 days -> 11,368 bars spanning 722 days
+1d    longest window served: ~3650 days -> 2,513 bars spanning 3648 days
+```
+
+**Yahoo serves ~724 days of hourly gold** where 5-minute is capped at 5 days.
+Two years of hourly bars is a genuine intraday sample — real sessions, real
+value areas, real relative-volume baselines — and it is obtainable from a host
+that cannot reach Stooq at all.
+
+Verified the engine actually handles that shape rather than assuming:
+
+| check | result |
+|---|---|
+| dominant interval detected | 3600 s |
+| gap threshold derived | 180 min (3 bar-widths) |
+| weekend closures found | 103 of 103, all exactly 50 h |
+| weekday false positives | 0 |
+| signals on 12,288 bars | 1,738 (291 above threshold) |
+| trades executed | 74 across all three signal kinds |
+
+That last row is the point: before the gap-rule fix, a coarse feed produced
+**zero** trades. Now hourly and daily both trade.
+
+Noted for honesty: 1h still refuses a *3-year* window (HTTP 422). The limit is
+~724 days, not unlimited — the bisection finds where it actually is instead of
+guessing.
+
+**Tests:** 4 new (hourly recognition, weekend-only gaps, hourly trades, M5
+invariants); 215 total.
+
 ## 2026-12-08 · Daily data was structurally untradeable (tz crash + gap rule)
 
 Two defects surfaced by running against real daily bars.
