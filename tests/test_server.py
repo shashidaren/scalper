@@ -44,6 +44,22 @@ def test_health_and_changelog_endpoints(tmp_path):
         httpd.shutdown()
 
 
+def test_consensus_page_and_endpoint(tmp_path):
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        server.Handler.desk.broker.i = 59
+        code, ctype, body = _get(base + "/api/consensus")
+        result = json.loads(body)
+        assert code == 200 and "application/json" in ctype
+        assert result["ready"] is True and len(result["votes"]) == 7
+        assert result["majority_required"] == 4
+        code, ctype, body = _get(base + "/consensus")
+        assert code == 200 and "text/html" in ctype
+        assert "Gold consensus &amp; voting" in body
+    finally:
+        httpd.shutdown()
+
+
 def test_autorun_replays_whole_dataset_without_clicks(tmp_path):
     import time
     httpd, base = _serve(tmp_path, autorun=True)

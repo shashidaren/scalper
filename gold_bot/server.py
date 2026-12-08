@@ -7,6 +7,8 @@
   GET  /api/changelog    CHANGELOG.md as text (what changed, when)
   GET  /guide            manual-trading guide page (buy/sell zones)
   GET  /api/guide        the guide payload (guide.compute at the current bar)
+  GET  /consensus        multi-indicator gold consensus page
+  GET  /api/consensus    current-bar technical vote + indicative levels
   GET  /api/alerts       alert feed + Telegram status (zone STALK/TRIGGER/...)
   POST /api/telegram/test  send a test message to the configured chat
   POST /api/control      {action: step|play|pause|speed|reset|auto|risk|
@@ -34,7 +36,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import alerts, entries, guide, levels
+from . import alerts, consensus, entries, guide, levels
 from . import engine
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -271,6 +273,15 @@ class Desk:
             g["total"] = len(self.bars)
             return g
 
+    def consensus(self) -> dict:
+        """Seven-rule vote evaluated only through the current replay bar."""
+        with self.lock:
+            result = consensus.analyze(self.bars, self.broker.i)
+            result["idx"] = self.broker.i
+            result["total"] = len(self.bars)
+            result["build"] = self.info
+            return result
+
     def health(self) -> dict:
         b = self.broker
         return {"ok": True, "build": self.info, "bars": len(self.bars),
@@ -389,6 +400,11 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/guide":
             self._json(self.desk.guide())
             return
+        if path == "/api/consensus":
+            self._json(self.desk.consensus())
+            return
+        if path == "/consensus":
+            self.path = "/consensus.html"
         if path == "/api/alerts":
             self._json(self.desk.alerter.status())
             return

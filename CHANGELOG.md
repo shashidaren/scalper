@@ -40,7 +40,17 @@ returned a no — which is the tool working, not failing.
 
 ## Unreleased
 
-_(nothing yet — add the next change here)_
+### Gold consensus tab — seven-rule voting with transparent planning levels
+
+Added `/consensus` (linked from the dashboard) and `GET /api/consensus`. EMA
+trend, RSI, MACD, session VWAP, volume profile, 20-bar structure, and volume
+impulse each cast BUY / SELL / NEUTRAL on the current closed replay bar. A
+strict 4-of-7 majority is required for BUY or SELL; otherwise the indication
+is HOLD while the directional lean remains visible. The page shows the vote
+breakdown and ATR/swing-referenced SL plus TP1/TP2/TP3 (1R/1.5R/2R). When
+there is no majority, levels are labeled indicative only. This is explicitly
+not an order system or a probability estimate: the rule groups are correlated
+technical heuristics and require independent validation.
 
 ## 2026-12-08 · The gate cried wolf on a healthy server
 
