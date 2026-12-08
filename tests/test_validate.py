@@ -539,3 +539,75 @@ def test_cli_never_claims_a_pass_on_the_shipped_sample():
     e = V.edge_report(rs)
     s = V.split_sample(rs)
     assert not V.verdict(a, e, s).ok
+
+
+# ------------------------------------------------ external reference check
+
+_REF = {"2023": (1805.10, 2144.83),
+        "2024": (1984.39, 2790.08),
+        "2025": (2615.265, 4549.815)}
+
+
+def _bar(y, m, d, lo, hi, hh=12):
+    from datetime import datetime as _dt
+    return {"time": _dt(y, m, d, hh, 0), "open": lo, "high": hi,
+            "low": lo, "close": hi}
+
+
+def test_reference_check_accepts_a_valid_bar():
+    r = V.check_against_reference([_bar(2025, 6, 10, 3350, 3355)], _REF)
+    assert r.ok
+    assert r.bars_checked == 1
+
+
+def test_reference_check_catches_an_impossible_year():
+    """$3,700 in 2024 is provably not gold: that year topped out at 2,790."""
+    r = V.check_against_reference([_bar(2024, 3, 4, 3690, 3720)], _REF)
+    assert not r.ok
+    assert len(r.violations) == 1
+
+
+def test_reference_check_catches_a_breach_of_the_high():
+    r = V.check_against_reference([_bar(2024, 10, 30, 2780, 2900)], _REF)
+    assert not r.ok
+
+
+def test_reference_check_reports_uncovered_years():
+    """The bundled file is 2026; the reference stops at 2025."""
+    r = V.check_against_reference([_bar(2026, 1, 5, 3600, 3700)], _REF)
+    assert r.uncovered_years == ["2026"]
+    assert not r.years_checked
+    assert "cannot be validated" in r.summary()
+
+
+def test_reference_check_tolerance_allows_spot_vs_futures():
+    b = _bar(2024, 10, 30, 2780, 2800)      # 10 above the verified high
+    assert not V.check_against_reference([b], _REF).ok
+    assert V.check_against_reference([b], _REF, tolerance=15.0).ok
+
+
+def test_reference_check_mixed_file_flags_only_the_bad_bars():
+    bars = [_bar(2025, 2, 3, 2800, 2820), _bar(2025, 2, 4, 2800, 2820),
+            _bar(2025, 2, 5, 2600, 4610)]     # one bar above the year high
+    r = V.check_against_reference(bars, _REF)
+    assert r.bars_checked == 3
+    assert len(r.violations) == 1
+
+
+def test_load_reference_reads_yahoo_annual_csv(tmp_path):
+    p = tmp_path / "annual.csv"
+    p.write_text("Date,Open,High,Low,Close\n"
+                 "2024-12-31,2063.76,2790.08,1984.39,2624.585\n"
+                 "2025-12-31,2624.835,4549.815,2615.265,4318.59\n")
+    ref = V.load_reference(p)
+    assert set(ref) == {"2024", "2025"}
+    assert ref["2024"] == (1984.39, 2790.08)
+
+
+def test_load_reference_handles_bad_rows(tmp_path):
+    p = tmp_path / "annual.csv"
+    p.write_text("Date,Open,High,Low,Close\n"
+                 "not-a-date,1,2,3,4\n"
+                 "2024-12-31,2063.76,2790.08,1984.39,2624.585\n"
+                 ",,,,,,\n")
+    assert set(V.load_reference(p)) == {"2024"}
