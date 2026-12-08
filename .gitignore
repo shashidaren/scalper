@@ -6,3 +6,4 @@ out/
 data/trades.json
 .env
 data/alerts_state.json
+data/trials.json
