@@ -5,7 +5,7 @@
 input string InpSymbol = "GOLD";
 input string InpEndpoint = "http://127.0.0.1:8080/api/mt5/ingest";
 input string InpBearerToken = "";          // Set privately in EA inputs; never commit it.
-input int    InpBarsToSend = 180;             // Closed bars only; capped by the server at 800.
+input int    InpBarsToSend = 1200;            // Closed bars only; capped by the server at 1500.
 input int    InpPollSeconds = 30;
 input int    InpTimeoutMs = 5000;
 
@@ -56,7 +56,7 @@ void OnTimer()
 
 void PublishClosedBars()
 {
-   int count = MathMax(60, MathMin(InpBarsToSend, 800));
+   int count = MathMax(60, MathMin(InpBarsToSend, 1500));
    MqlRates rates[];
    ArraySetAsSeries(rates, false);
 
@@ -72,6 +72,12 @@ void PublishClosedBars()
    int offset_minutes = (int)MathRound((double)offset_seconds / 60.0);
    double point_size = SymbolInfoDouble(InpSymbol, SYMBOL_POINT);
    int digits = (int)SymbolInfoInteger(InpSymbol, SYMBOL_DIGITS);
+   MqlTick tick;
+   if(!SymbolInfoTick(InpSymbol, tick) || tick.bid <= 0.0 || tick.ask < tick.bid)
+   {
+      Print("GoldReadOnlyBridge: no valid current bid/ask quote for ", InpSymbol);
+      return;
+   }
    if(point_size <= 0.0 || digits < 0 || digits > 10)
    {
       Print("GoldReadOnlyBridge: invalid symbol point/digits for ", InpSymbol);
@@ -79,8 +85,9 @@ void PublishClosedBars()
    }
 
    string body = StringFormat(
-      "{\"symbol\":\"%s\",\"timeframe\":\"M5\",\"point_size\":%s,\"utc_offset_minutes\":%d,\"bars\":[",
-      JsonEscape(InpSymbol), DoubleToString(point_size, 8), offset_minutes);
+      "{\"symbol\":\"%s\",\"timeframe\":\"M5\",\"point_size\":%s,\"utc_offset_minutes\":%d,\"quote_server_epoch\":%I64d,\"bid\":%s,\"ask\":%s,\"bars\":[",
+      JsonEscape(InpSymbol), DoubleToString(point_size, 8), offset_minutes,
+      (long)tick.time, DoubleToString(tick.bid, digits), DoubleToString(tick.ask, digits));
 
    // CopyRates stores the oldest copied bar first when the array is not series.
    for(int i = 0; i < copied; i++)

@@ -1,5 +1,6 @@
 import json
 import threading
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from functools import partial
@@ -59,8 +60,12 @@ def _live_mt5_payload(n=80, offset_minutes=120):
         rows.append({"time_server_epoch": server_epoch, "open": close - .05,
                      "high": close + .25, "low": close - .2, "close": close,
                      "tick_volume": 100 + i, "spread_points": 15})
+    now = datetime.now(timezone.utc)
+    quote_server_epoch = int((now + timedelta(minutes=offset_minutes)).timestamp())
     return {"symbol": "GOLD", "timeframe": "M5", "point_size": .01,
-            "utc_offset_minutes": offset_minutes, "bars": rows}
+            "utc_offset_minutes": offset_minutes,
+            "quote_server_epoch": quote_server_epoch,
+            "bid": close - .1, "ask": close + .1, "bars": rows}
 
 
 def test_health_and_changelog_endpoints(tmp_path):
@@ -68,13 +73,11 @@ def test_health_and_changelog_endpoints(tmp_path):
     try:
         code, ctype, body = _get(base + "/health")
         h = json.loads(body)
-        assert code == 200 and h["ok"] is True and h["bars"] == 60
-        assert "commit" in h["build"]
+        assert code == 200 and h["ok"] is True
+        assert "commit" in h["build"] and "live_mt5" in h
+        assert "bars" not in h  # no replay state is exposed as live health
         code, ctype, body = _get(base + "/api/changelog")
         assert code == 200 and "markdown" in ctype and body.startswith("# ")
-        code, _, body = _get(base + "/api/state")
-        s = json.loads(body)
-        assert s["build"]["commit"] and s["cfg"]["autorun"] is False
     finally:
         httpd.shutdown()
 
@@ -82,15 +85,48 @@ def test_health_and_changelog_endpoints(tmp_path):
 def test_consensus_page_and_endpoint(tmp_path):
     httpd, base = _serve(tmp_path, autorun=False)
     try:
-        server.Handler.desk.broker.i = 59
         code, ctype, body = _get(base + "/api/consensus")
         result = json.loads(body)
         assert code == 200 and "application/json" in ctype
-        assert result["ready"] is True and len(result["votes"]) == 7
-        assert result["majority_required"] == 4
+        assert result["ready"] is False and result["feed"]["kind"] == "live_mt5"
         code, ctype, body = _get(base + "/consensus")
         assert code == 200 and "text/html" in ctype
-        assert "Gold consensus &amp; voting" in body
+        assert "Entry timing &amp; risk guide" in body
+    finally:
+        httpd.shutdown()
+
+
+def test_legacy_scalping_routes_are_not_exposed(tmp_path):
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        for path in ("/api/state", "/api/guide", "/api/alerts", "/api/export"):
+            try:
+                urllib.request.urlopen(base + path, timeout=5)
+                assert False, f"{path} should not be exposed"
+            except urllib.error.HTTPError as error:
+                assert error.code == 404
+        for path in ("/api/order", "/api/control", "/api/mt5/import", "/api/mt5/preview"):
+            request = urllib.request.Request(base + path, data=b"{}",
+                                             headers={"Content-Type": "application/json"})
+            try:
+                urllib.request.urlopen(request, timeout=5)
+                assert False, f"{path} should not be exposed"
+            except urllib.error.HTTPError as error:
+                assert error.code == 404
+    finally:
+        httpd.shutdown()
+
+
+def test_consensus_is_live_only_until_mt5_snapshot_arrives(tmp_path):
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        code, _, body = _get(base + "/api/consensus")
+        result = json.loads(body)
+        assert code == 200
+        assert result["ready"] is False
+        assert result["feed"]["kind"] == "live_mt5"
+        assert result["timing"]["status"] == "NO TRADE"
+        assert "Replay data is disabled" in result["reason"]
     finally:
         httpd.shutdown()
 
@@ -148,43 +184,19 @@ def test_live_mt5_ingest_rejects_wrong_symbol_and_unclosed_bars(tmp_path, monkey
         httpd.shutdown()
 
 
-def test_mt5_preview_activate_and_restore_are_explicit(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "ROOT", tmp_path)
+def test_csv_import_routes_are_not_available_to_live_dashboard(tmp_path):
     httpd, base = _serve(tmp_path, autorun=False)
-    source_path = server.Handler.desk.csv_path
-    payload = {"csv": _mt5_export(), "symbol": "XAUUSD.test",
+    payload = {"csv": _mt5_export(), "symbol": "GOLD",
                "timezone": "UTC", "point_size": 0.01}
     try:
-        code, preview = _post(base + "/api/mt5/preview", payload)
-        assert code == 200 and preview["ok"] is True
-        assert preview["report"]["closed_bars"] == 65
-        assert preview["report"]["consensus_ready"] is True
-        assert server.Handler.desk.csv_path == source_path  # preview is non-mutating
-
-        code, imported = _post(base + "/api/mt5/import", payload)
-        assert code == 200 and imported["feed"]["kind"] == "mt5"
-        assert imported["feed"]["symbol"] == "XAUUSD.test"
-        assert len(server.Handler.desk.bars) == 65
-        saved = tmp_path / "data" / "mt5_import.csv"
-        assert saved.exists() and saved.read_text().startswith("time,open,high,low,close,tick_volume,spread")
-
-        code, restored = _post(base + "/api/mt5/restore", {})
-        assert code == 200 and restored["feed"]["kind"] == "csv"
-        assert server.Handler.desk.csv_path == source_path
-    finally:
-        httpd.shutdown()
-
-
-def test_mt5_import_rejects_insufficient_closed_bars(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "ROOT", tmp_path)
-    httpd, base = _serve(tmp_path, autorun=False)
-    payload = {"csv": _mt5_export(20), "symbol": "XAUUSD",
-               "timezone": "UTC", "point_size": 0.01}
-    try:
-        code, result = _post(base + "/api/mt5/import", payload)
-        assert code == 200 and "Need at least 60 closed bars" in result["error"]
-        assert server.Handler.desk.feed["kind"] == "csv"
-        assert not (tmp_path / "data" / "mt5_import.csv").exists()
+        for path in ("/api/mt5/preview", "/api/mt5/import", "/api/mt5/restore"):
+            request = urllib.request.Request(base + path, data=json.dumps(payload).encode(),
+                                             headers={"Content-Type": "application/json"})
+            try:
+                urllib.request.urlopen(request, timeout=5)
+                assert False, f"{path} should not be exposed"
+            except urllib.error.HTTPError as error:
+                assert error.code == 404
     finally:
         httpd.shutdown()
 
@@ -194,11 +206,11 @@ def test_autorun_replays_whole_dataset_without_clicks(tmp_path):
     httpd, base = _serve(tmp_path, autorun=True)
     try:
         for _ in range(50):
-            h = json.loads(_get(base + "/health")[2])
-            if not h["backtesting"] and h["idx"] == h["bars"] - 1:
+            desk = server.Handler.desk
+            if not desk.backtesting and desk.broker.i == len(desk.bars) - 1:
                 break
             time.sleep(0.1)
-        assert h["idx"] == h["bars"] - 1
+        assert desk.broker.i == len(desk.bars) - 1
     finally:
         httpd.shutdown()
 
