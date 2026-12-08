@@ -211,9 +211,12 @@ bar export, enter the symbol, the timezone used for its timestamps (`UTC`, a
 fixed offset such as `+02:00`, or an IANA timezone), and the dollar price per
 spread point (often `0.01` for XAUUSD; verify your broker's contract). Click
 **Validate CSV** first. The importer recognizes common Date/Time or timestamp
-columns, OHLC, Tick Volume/Volume, and optional Spread; it checks duplicate
-bars, malformed OHLC, timezone/DST ambiguity, and closed-bar count before
-activation. At least 60 closed bars are needed for consensus.
+columns, OHLC, Tick Volume/Volume, and optional Spread; headerless 8-column
+exports are interpreted as `Date,Time,Open,High,Low,Close,Tick Volume,Spread`
+in exactly that order. It checks duplicate bars, malformed OHLC, timezone/DST
+ambiguity, and closed-bar count before activation. At least 60 closed bars are
+needed for consensus. Confirm the inferred schema for headerless files in the
+preview before activating.
 
 Activation saves a normalized copy as `data/mt5_import.csv` (git-ignored),
 switches the whole replay to it, and resets the **dummy** trade ledger. The
@@ -223,6 +226,17 @@ MT5 terminal or place orders. The symbol name is a user-provided label, not
 verified from the file. Incorrect symbol, timezone, or point-size assumptions
 can still make the comparison misleading, so verify the preview before
 activating.
+
+### Read-only live MT5 bridge
+
+For a terminal running on the same host, `mt5/GoldReadOnlyBridge.mq5` sends
+closed GOLD M5 bars to an authenticated loopback endpoint. Set
+`GOLD_MT5_INGEST_TOKEN` on the dashboard service and the same private token in
+the EA inputs; the expected symbol defaults to `GOLD`. The consensus tab uses
+the live snapshot after the first accepted batch and displays its connection
+and freshness. It keeps the CSV replay as fallback until then. The bridge sends
+market data only—there are no MT5 order functions. Install and security
+instructions are in [`docs/mt5-live-bridge.md`](docs/mt5-live-bridge.md).
 
 ## Layout
 
@@ -241,11 +255,13 @@ activating.
 - `gold_bot/guide.py` — the manual trade guide (regime, gates, zones).
 - `gold_bot/consensus.py` — the seven-rule majority vote and indicative SL/TP levels.
 - `gold_bot/mt5_import.py` — strict MT5 CSV validation and UTC normalization.
+- `mt5/GoldReadOnlyBridge.mq5` — read-only GOLD M5 publisher; deployment notes in `docs/mt5-live-bridge.md`.
 - `gold_bot/alerts.py` + `notify.py` — zone state machine and Telegram.
 - `gold_bot/server.py` + `static/` — the dashboard, guide, and consensus tabs
   (`/guide`, `/api/guide`, `/consensus`, `/api/consensus`,
-  `/api/mt5/preview`, `/api/mt5/import`, `/api/mt5/restore`, `/health`,
-  `/changelog`, `/api/state`, `/api/export`).
+  `/api/mt5/preview`, `/api/mt5/import`, `/api/mt5/restore`,
+  authenticated `/api/mt5/ingest`, `/api/mt5/status`, `/health`, `/changelog`,
+  `/api/state`, `/api/export`).
 - `scripts/` — `install_autosync.sh` (cron), `autosync.sh`,
   `refresh_data.sh`, `restart_engine.sh`.
 - `CHANGELOG.md` — every update, newest first.

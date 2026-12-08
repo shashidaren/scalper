@@ -11,8 +11,17 @@
     const feed = data.feed || {};
     $("active-feed").textContent = feed.kind === "mt5"
       ? `ACTIVE · ${feed.symbol || "MT5"} · ${feed.rows || ""} bars`
+      : feed.kind === "live_mt5" ? `ACTIVE · LIVE ${feed.symbol} ${feed.timeframe}`
       : `ACTIVE · ${feed.label || "original CSV"}`;
     $("mt5-restore").hidden = feed.kind !== "mt5";
+    const live = data.live_status || {};
+    let bridgeText = !live.configured
+      ? "Bridge disabled · configure GOLD_MT5_INGEST_TOKEN on the dashboard server."
+      : !live.active ? `Token configured · waiting for an authenticated ${live.expected_symbol || "GOLD"} M5 snapshot from the EA.`
+      : !live.connected ? `EA disconnected · last snapshot ${live.received_age_seconds}s ago; consensus still displays the most recently received bars.`
+      : `EA connected · ${live.symbol} ${live.timeframe} · ${live.bars} bars · last closed ${live.last_bar_utc} UTC · offset ${live.utc_offset_minutes} min · point ${live.point_size}.`;
+    if (live.active && live.market_data_stale) bridgeText += " Market bars are stale; check whether the market is closed or the feed stopped.";
+    $("bridge-status").textContent = bridgeText;
     if (!data.ready) {
       $("summary").innerHTML = `<div class="none"><b>Consensus not ready</b>${esc(data.reason || "Waiting for closed gold bars")}</div>`;
       $("plan").innerHTML = `<h2>Trade plan · SL &amp; targets</h2><div class="none"><b>Not available yet</b>Wait for the minimum history required by the indicators.</div>`;
@@ -101,8 +110,11 @@
       const r = result.report;
       pending = payload;
       const mins = r.interval_seconds ? `${Math.round(r.interval_seconds / 60)} min` : "unknown cadence";
-      const sorted = r.out_of_order_rows_sorted ? ` · sorted ${r.out_of_order_rows_sorted} out-of-order rows` : "";
-      const summary = `Valid MT5 export · ${r.symbol}\n${r.closed_bars} closed bars usable (${r.rows} parsed) · cadence ${mins}${sorted}\n${r.from.replace("T", " ")} → ${(r.last_closed || r.to).replace("T", " ")} · normalized as UTC\nTimezone: ${r.timezone} · spread: ${r.spread_assumption}`;
+      const sorted = r.source_order === "reverse chronological (sorted for replay)"
+        ? " · reverse ordered (normalized)"
+        : r.source_order === "mixed order (sorted for replay)"
+          ? ` · sorted ${r.out_of_order_rows_sorted} out-of-order rows` : "";
+      const summary = `Valid MT5 export · ${r.symbol}\n${r.closed_bars} closed bars usable (${r.rows} parsed) · cadence ${mins}${sorted}\nSchema: ${r.header_mode}\n${r.from.replace("T", " ")} → ${(r.last_closed || r.to).replace("T", " ")} · normalized as UTC\nTimezone: ${r.timezone} · ${r.spread_assumption}\nSpread median / p99 / max: $${Number(r.spread_median_price).toFixed(3)} / $${Number(r.spread_p99_price).toFixed(3)} / $${Number(r.spread_max_price).toFixed(3)} · tick volume median / max: ${Number(r.volume_median).toFixed(0)} / ${Number(r.volume_max).toFixed(0)}`;
       setResult(summary + (r.warning ? `\n⚠ ${r.warning}` : "\nReady to activate. Activation resets the dummy ledger and switches the replay source."));
       $("mt5-activate").disabled = !r.consensus_ready;
     } catch (error) {

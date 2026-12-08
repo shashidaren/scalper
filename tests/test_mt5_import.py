@@ -5,6 +5,23 @@ import pytest
 from gold_bot import mt5_import
 
 
+def test_parses_headerless_reverse_order_metaquotes_layout():
+    text = """2025-01-02,12:10,2651.50,2652.50,2651.00,2652.00,150,15
+2025-01-02,12:05,2650.50,2652.00,2650.00,2651.50,140,15
+2025-01-02,12:00,2650.00,2651.00,2649.50,2650.50,123,15
+"""
+    result = mt5_import.parse_export(text, timezone_name="UTC", point_size=0.01)
+    assert result["report"]["header_mode"] == "inferred 8-column MT5 order"
+    assert result["report"]["out_of_order_rows_sorted"] == 2
+    assert result["report"]["source_order"] == "reverse chronological (sorted for replay)"
+    assert result["bars"][0]["time"] == datetime(2025, 1, 2, 12, 0)
+    assert result["bars"][-1]["time"] == datetime(2025, 1, 2, 12, 10)
+    assert result["bars"][0]["volume"] == 123
+    assert result["bars"][0]["spread"] == pytest.approx(0.15)
+    assert result["report"]["spread_median_price"] == pytest.approx(0.15)
+    assert result["report"]["volume_median"] == 140
+
+
 def test_parses_common_mt5_date_time_export_and_normalizes_timezone():
     text = """Date,Time,Open,High,Low,Close,Tick Volume,Spread
 2025.01.02,12:00,2650.00,2651.00,2649.50,2650.50,123,30

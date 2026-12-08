@@ -106,14 +106,30 @@ def parse_export(text: str, *, timezone_name: str = "", point_size: float = 0.01
     if not 0 < point_size <= 10:
         raise ImportError("Point size must be greater than zero and no more than 10")
     zone = _zone(timezone_name)
-    sample = text[:8192]
+    clean_text = text.lstrip("\ufeff")
+    sample = clean_text[:8192]
     try:
         dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
     except csv.Error:
         dialect = csv.excel
-    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")), dialect=dialect)
-    if not reader.fieldnames:
-        raise ImportError("Could not find a header row in the MT5 export")
+    first_row = next(csv.reader(io.StringIO(clean_text), dialect=dialect), None)
+    if not first_row:
+        raise ImportError("Could not find rows in the MT5 export")
+    first_headers = {_header(name) for name in first_row if name}
+    headerless = not ({"open", "high", "low", "close"} <= first_headers)
+    if headerless:
+        # Common MetaTrader history dump without a header line:
+        # Date,Time,Open,High,Low,Close,Tick Volume,Spread.
+        if len(first_row) != 8:
+            raise ImportError("Headerless MT5 CSV must have 8 columns: Date, Time, Open, High, Low, Close, Tick Volume, Spread. Re-export with headers if the column order differs")
+        fieldnames = ["Date", "Time", "Open", "High", "Low", "Close", "Tick Volume", "Spread"]
+        reader = csv.DictReader(io.StringIO(clean_text), fieldnames=fieldnames, dialect=dialect)
+        first_line = 1
+    else:
+        reader = csv.DictReader(io.StringIO(clean_text), dialect=dialect)
+        if not reader.fieldnames:
+            raise ImportError("Could not find a header row in the MT5 export")
+        first_line = 2
     headers = {_header(name): name for name in reader.fieldnames if name}
 
     def find(*names):
@@ -153,7 +169,7 @@ def parse_export(text: str, *, timezone_name: str = "", point_size: float = 0.01
     source_times: list[datetime] = []
     errors: list[str] = []
     data_rows = 0
-    for line_no, row in enumerate(reader, start=2):
+    for line_no, row in enumerate(reader, start=first_line):
         if not row or not any((v or "").strip() for v in row.values()):
             continue
         data_rows += 1
@@ -204,6 +220,15 @@ def parse_export(text: str, *, timezone_name: str = "", point_size: float = 0.01
                          f"{b['open']:.8f}", f"{b['high']:.8f}",
                          f"{b['low']:.8f}", f"{b['close']:.8f}",
                          f"{b['volume']:.8f}", spread])
+    if len(source_times) < 2 or all(source_times[i] > source_times[i - 1]
+                                     for i in range(1, len(source_times))):
+        source_order = "chronological"
+    elif all(source_times[i] < source_times[i - 1]
+             for i in range(1, len(source_times))):
+        source_order = "reverse chronological (sorted for replay)"
+    else:
+        source_order = "mixed order (sorted for replay)"
+
     interval = 0.0
     if len(bars) >= 3:
         gaps = [(bars[i]["time"] - bars[i - 1]["time"]).total_seconds()
@@ -211,16 +236,28 @@ def parse_export(text: str, *, timezone_name: str = "", point_size: float = 0.01
         gaps = [g for g in gaps if g > 0]
         if gaps:
             interval = float(max(set(gaps), key=gaps.count))
+    volumes = sorted(b["volume"] for b in bars)
+    spreads = sorted(b["spread"] for b in bars)
+    def quantile(values: list[float], p: float) -> float:
+        return values[min(len(values) - 1, int((len(values) - 1) * p))]
+
     return {
         "bars": bars, "csv_text": out.getvalue(),
         "report": {"rows": len(bars), "from": bars[0]["time"].isoformat(),
                    "to": bars[-1]["time"].isoformat(),
                    "interval_seconds": interval,
                    "timezone": timezone_name.strip(),
+                   "header_mode": ("inferred 8-column MT5 order" if headerless else "named columns"),
                    "point_size": point_size,
                    "spread_column": bool(cols["spread"]),
                    "spread_assumption": (f"spread points × ${point_size:g} per point"
                                          if cols["spread"] else "no spread column; engine default $0.30"),
+                   "spread_median_price": quantile(spreads, 0.5),
+                   "spread_p99_price": quantile(spreads, 0.99),
+                   "spread_max_price": spreads[-1],
+                   "volume_median": quantile(volumes, 0.5),
+                   "volume_max": volumes[-1],
+                   "source_order": source_order,
                    "out_of_order_rows_sorted": sum(
                        1 for i in range(1, len(source_times))
                        if source_times[i] < source_times[i - 1])}
