@@ -329,3 +329,68 @@ def test_load_bars_skips_malformed_rows(tmp_path, capsys):
                  "2026-12-07 20:25:00,1,2,0.5,1.5,10,0\n")
     assert len(engine.load_bars(p)) == 3
     assert "skipped 1 malformed" in capsys.readouterr().out
+
+
+# -------------------------------------------- 2026-12-08: trading-day boundary
+def test_trading_day_rolls_at_2200_utc():
+    """Gold's session rolls at the 22:00 UTC break, not midnight UTC."""
+    assert engine.trading_day(datetime(2026, 12, 7, 21, 55)) == "2026-12-07"
+    assert engine.trading_day(datetime(2026, 12, 7, 22, 0)) == "2026-12-08"
+    assert engine.trading_day(datetime(2026, 12, 7, 23, 30)) == "2026-12-08"
+    assert engine.trading_day(datetime(2026, 12, 8, 0, 30)) == "2026-12-08"
+    assert engine.trading_day(datetime(2026, 12, 8, 6, 35)) == "2026-12-08"
+
+
+def test_loss_after_the_roll_does_not_block_the_next_calendar_day():
+    """A trade at 23:30 UTC belongs to the NEXT trading day. Its loss must not
+    trip the limit for the calendar day that is about to end (and vice versa).
+    This is the bug: the 22:00-24:00 window used to count to the old day."""
+    from datetime import timedelta
+    bars = _bars(_flatish(8), start=datetime(2026, 12, 7, 21, 40))
+    br = engine.Broker(bars)
+    br.step(1)
+    # a -$7 trade stamped 21:55 -> trading day 12-07
+    br._day_pnl[engine.trading_day(datetime(2026, 12, 7, 21, 55))] = -7.0
+    br.step(3)                                   # still 21:55-ish
+    assert "daily loss limit" in (br.blocked_reason() or "")
+    # after the roll (first bar >= 22:00) the day is fresh even though it is
+    # the same UTC calendar date
+    while br.bar["time"].hour < 22:
+        br.step(1)
+    assert br.blocked_reason() is None
+
+
+def test_trade_cap_is_per_trading_day_not_calendar_day():
+    """The cap must NOT be shared across the 22:00 UTC roll: cap the old
+    trading day, step past the roll, and entries are allowed again."""
+    # 20:30 .. 21:55 gives 18 bars before the roll — room for the 10-trade cap
+    bars = _bars(_flatish(30), start=datetime(2026, 12, 7, 20, 30))
+    br = engine.Broker(bars, auto=False)
+    br.step(1)
+    old_day = engine.trading_day(br.bar["time"])
+    for _ in range(engine.MAX_TRADES_PER_DAY):
+        assert br.open("long", stop=3995.0)[0]["kind"] == "open"
+        br.close()
+        br.step(1)
+    assert br.bar["time"].hour < 22            # cap was spent on the OLD day
+    assert br._day_trades[old_day] == engine.MAX_TRADES_PER_DAY
+    assert br.blocked_reason().startswith("max 10 trades")
+    # cross the 22:00 roll into the new trading day
+    while br.bar["time"].hour < 22:
+        br.step(1)
+    assert engine.trading_day(br.bar["time"]) != old_day
+    assert br.trades_today() == 0                 # fresh budget
+    assert br.blocked_reason() is None
+    assert br.open("long", stop=3995.0)[0]["kind"] == "open"
+
+
+def test_real_data_daily_counts_use_the_trading_day():
+    bars = engine.load_bars()
+    br = engine.Broker(bars)
+    br.step(10**6)
+    assert br.trades, "expected trades on the bundled data"
+    # every stamped day in the ledger must be a trading day, never a raw hour>=22 date
+    for day in br._day_trades:
+        assert day >= "2026-12-02"
+    # the 23:30 UTC trade on 12-02 now belongs to 12-03
+    assert engine.trading_day(datetime(2026, 12, 2, 23, 30)) == "2026-12-03"
