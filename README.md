@@ -367,7 +367,20 @@ It verifies: interpreter version · required files · every module parses and
 imports · the checkout commit · the live CSV loads, has enough warm-up bars and
 is current · bar spacing and the gap rule are sane for that feed · bars sit
 inside verified price history · the running server's build matches the
-checkout · the test suite passes. Every failure prints what to **do**.
+checkout · **core behaviour** · the test suite. Every failure prints what to
+**do**.
+
+**Core behaviour** is `python3 -m gold_bot.selftest` — 13 smoke checks that
+need nothing but the standard library (fills, sizing, trading-day roll, gap
+rule, statistics, reference checking, a full backtest). Run it on any box:
+
+```
+python3 -m gold_bot.selftest
+```
+
+A runtime machine without pytest is no longer a hole: the suite is *skipped
+with a reason*, not failed, and the smoke checks still prove the
+decision-critical code executes.
 
 | result | meaning |
 |---|---|
