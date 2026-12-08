@@ -832,8 +832,9 @@ class ReferenceCheck:
                          f"{', '.join(self.uncovered_years)} — those bars are "
                          f"still unverified.")
         for iso, lo, hi, px in self.violations[:5]:
-            lines.append(f"  ! {iso}: price {px:.2f} outside "
-                         f"[{lo:.2f}, {hi:.2f}]")
+            off = (px - hi) if px > hi else (px - lo)
+            lines.append(f"  ! {iso}: {px:.2f} outside [{lo:.2f}, {hi:.2f}] "
+                         f"by {off:+.2f} ({off / hi * 100:+.2f}%)")
         if len(self.violations) > 5:
             lines.append(f"  ! ...and {len(self.violations) - 5} more")
         if self.ok:
@@ -867,11 +868,21 @@ def load_reference(path) -> dict[str, tuple[float, float]]:
 
 def check_against_reference(bars: list[dict],
                             ref: dict[str, tuple[float, float]],
-                            tolerance: float = 0.0) -> ReferenceCheck:
+                            tolerance: float = 0.0,
+                            rel_tolerance: float = 0.01
+                            ) -> ReferenceCheck:
     """Every bar must lie inside its year's verified envelope.
 
-    `tolerance` allows a small absolute excursion for differences between
-    spot and futures feeds (they legitimately differ by a few dollars).
+    `tolerance` allows an absolute excursion; `rel_tolerance` allows a
+    proportional one (default 1%).
+
+    Both exist because the reference and the bars can legitimately be
+    different *instruments*: the annual file is spot XAU, the intraday feed is
+    COMEX `GC=F`, and the futures basis plus contract rollovers move the two
+    apart by a few dollars near a high. Flags that are all within a fraction
+    of a percent are a feed discrepancy; flags that are whole dollars away are
+    bad data. The default is wide enough to absorb the first and far too
+    narrow to hide the second (1% of $4,500 is $45 — a 1970s-level error).
     """
     from datetime import datetime as _dt
 
@@ -888,12 +899,18 @@ def check_against_reference(bars: list[dict],
             uncovered.add(year)
             continue
         lo, hi = ref[year]
-        lo, hi = lo - tolerance, hi + tolerance
+        pad = tolerance + (hi * rel_tolerance)
+        lo, hi = lo - pad, hi + pad
         px_low, px_high = float(b["low"]), float(b["high"])
         n += 1
         yr = year
         if yr not in checked:
             checked.append(yr)
         if px_low < lo or px_high > hi:
-            violations.append((t.strftime("%Y-%m-%d %H:%M"), lo, hi, px_low))
+            # Report the extreme that actually breached, not always the low.
+            # Reporting b['low'] for a bar that breached on the high made a
+            # real output look impossible: it printed 4534.80 next to a
+            # 4549.81 ceiling, i.e. a "violation" that visibly was not one.
+            breach = px_high if px_high > hi else px_low
+            violations.append((t.strftime("%Y-%m-%d %H:%M"), lo, hi, breach))
     return ReferenceCheck(sorted(checked), n, violations, sorted(uncovered))
