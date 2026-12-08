@@ -104,6 +104,9 @@ class Desk:
         History must be unchanged (same bars up to our last one); otherwise
         we refuse and say so, and a restart is needed."""
         try:
+            # `now` makes the loader drop a whole-minute candle that is still
+            # forming (a pre-fix refresh could have written one). CORRECTED
+            # 2026-12-08: this was the only path into a live trade.
             fresh = engine.load_bars(self.csv_path)
         except (OSError, ValueError) as e:
             self.data["warning"] = f"could not read {self.csv_path}: {e}"

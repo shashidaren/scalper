@@ -99,3 +99,27 @@ def test_hot_load_refuses_rewritten_history(tmp_path):
     r = desk.reload_bars()
     assert r["added"] == 0 and "history changed" in r["warning"]
     assert len(desk.bars) == 20
+
+
+# ---------------------------------------------- 2026-12-08: forming-candle guard
+def test_hot_load_never_trades_the_forming_candle(tmp_path):
+    """The live path: refresh writes a CSV whose last row is the candle still
+    forming (an old refresh did exactly that). Loading/hot-loading it must
+    not make the bot decide on an unfinished bar. Anchored to the wall clock,
+    because "forming" is a statement about now."""
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0, tzinfo=None)
+    this_bar = now - timedelta(minutes=now.minute % 5)   # the candle open now
+    p = tmp_path / "bars.csv"
+    rows = ["time,open,high,low,close,tick_volume,spread"]
+    for k in range(6, 0, -1):                            # 6 closed bars before it
+        t = this_bar - timedelta(minutes=5 * k)
+        rows.append(f"{t:%Y-%m-%d %H:%M:%S},4000,4001,3999,4000,100,30")
+    p.write_text("\n".join(rows) + "\n")
+    desk = server.Desk(str(p), 200.0, 1.0, autorun=False)
+    assert len(desk.bars) == 6 and desk.bars[-1]["time"] == this_bar - timedelta(minutes=5)
+    with open(p, "a") as f:                               # the forming candle
+        f.write(f"{this_bar:%Y-%m-%d %H:%M:%S},4000,4001,3999,4000,10,30\n")
+    r = desk.reload_bars()
+    assert r["added"] == 0 and len(desk.bars) == 6
+    assert desk.bars[-1]["time"] == this_bar - timedelta(minutes=5)

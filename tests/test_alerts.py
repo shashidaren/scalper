@@ -120,3 +120,22 @@ def test_real_data_dry_run_is_not_spammy(tmp_path):
     from collections import Counter
     c = Counter(r["event"] for r in a.feed)
     assert c["MODE"] <= 4
+
+
+def test_untradeable_zone_is_never_announced(tmp_path):
+    """A zone the account cannot size at the 0.1 oz floor must not be stalked:
+    the old code announced it with 'Size 0.0 oz · $0.00 at risk'."""
+    from gold_bot import guide
+    z = guide._zone("long", "wide stop", 4000.0, 4001.0, stop=3900.0,
+                    targets=[4010.0, 4020.0], atr=2.2, balance=200.0,
+                    risk_pct=1.0, why=["a", "b"])
+    assert z["tradeable"] is False and z["size_oz"] == 0.0
+    a = _alerter(tmp_path)
+    fake_g = {"ok": True, "session": {"kind": "RTH", "date": "2026-12-08"},
+              "price": 4000.0, "atr": 2.2, "ema20": 4000.0, "stretch_atr": 0.0,
+              "mode": "mean-reversion", "regime": {"name": "bullish", "overlap": 0.1},
+              "nofly": [], "time": "2026-12-08T15:00:00", "zones": [z]}
+    out = a.observe([{"time": datetime(2026, 12, 8, 15, 0), "open": 4000, "high": 4001,
+                      "low": 3999, "close": 4000, "volume": 100, "spread": 0.3}],
+                    0, g=fake_g)
+    assert not [r for r in out if r["event"] == "STALK"]
