@@ -13,6 +13,42 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · Depth probe: stop guessing how much history exists
+
+`--check` on the real server settled the network question:
+
+```
+OK        yahoo GC=F  5m     79,010 bytes
+OK        yahoo GC=F  1h    130,658 bytes
+OK        yahoo GC=F  1d     23,733 bytes
+BLOCKED   stooq xauusd m5    host did not answer before the timeout
+```
+
+Yahoo reachable, Stooq blocked. So the free multi-year M5 route via Stooq is
+closed on that host, and the question becomes: **how far back can Yahoo
+actually go?** The documented `range=5d` cap for 5m is only one way to ask —
+the chart endpoint also accepts explicit `period1`/`period2` epoch windows.
+
+Rather than assume either way, `gold_bot/depth.py` **measures** it. For each
+interval it requests a long explicit window and reports the earliest bar
+actually returned plus a **retention ratio** (`bars / expected`).
+
+That ratio is the whole point. Two outcomes are indistinguishable from the
+outside unless you compute it:
+
+| what Yahoo does | bars returned | retention | verdict |
+|---|---|---|---|
+| honours the window | ~87,000 | 97% | REAL HISTORY |
+| accepts it, keeps the last 5 days | ~1,900 | 2.1% | NO ARCHIVE |
+
+The second is the trap: the request *succeeds*, so a naive check reports
+"works" and you build a backfill on five days.
+
+Also added `sources.yahoo_url()` with explicit period support, so the long
+window can be requested at all.
+
+**Tests:** 13 new; 184 total.
+
 ## 2026-12-08 · Backfill diagnosed the wrong thing; now it diagnoses the network
 
 A real run on the server produced **24/24 failed windows**, eight minutes of
