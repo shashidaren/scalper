@@ -198,6 +198,8 @@ message; the local CSV keeps working regardless.
   parameter surface, bootstrap and the deflated Sharpe ratio.
 - `gold_bot/evaluate.py` — `python -m gold_bot.evaluate`; prints the whole
   case for and against the strategy and exits non-zero when it fails.
+- `gold_bot/backfill.py` — `python -m gold_bot.backfill`; downloads a
+  multi-year M5 archive into the bot's CSV format (Stooq only — see below).
 - `gold_bot/guide.py` — the manual trade guide (regime, gates, zones).
 - `gold_bot/alerts.py` + `notify.py` — zone state machine and Telegram.
 - `gold_bot/server.py` + `static/` — the dashboard and the guide tab
@@ -261,6 +263,37 @@ rather than merely unverified — an honest "I cannot tell", not a pass.
 (N). That number is not bookkeeping: the deflated Sharpe ratio is meaningless
 without it, and every grid run without a ledger underestimates how much of the
 best result is luck.
+
+## Getting real history (`python -m gold_bot.backfill`)
+
+The bot already downloads data by itself: `scripts/refresh_data.sh` runs every
+15 minutes from autosync and appends new bars, so **live top-up needs nothing
+from you**. What it cannot do is produce *years* of history in one go, because
+Yahoo's 5-minute range is capped by the API at 5 days.
+
+| source | explicit date window | usable 5m history | role |
+|---|---|---|---|
+| Yahoo `GC=F` | no (`range` is relative to now) | 5 days | live top-up |
+| Stooq `xauusd` | **yes** (`d1`/`d2`) | multi-year | **backfill** |
+
+```
+python -m gold_bot.backfill --source stooq --interval m5 \
+    --start 2024-01-01 --end 2025-12-31 --out data/GOLD_M5_real.csv
+```
+
+It fetches month by month, de-duplicates, sorts, and reports **empty and
+failed windows explicitly** — a backfill that quietly returns less history than
+you asked for is worse than one that errors. Then verify it:
+
+```
+python -m gold_bot.evaluate --csv data/GOLD_M5_real.csv \
+    --provenance "stooq backfill 2024-01-01..2025-12-31" \
+    --reference data/xauusd_annual.csv
+```
+
+Archives are written to their **own** file. Mixing years of broker data into
+the live `data/GOLD_M5.csv` would rewrite bars the running bot already
+replayed and make every past result irreproducible.
 
 ## Assumptions (checked 2026-12-08, see CHANGELOG)
 
