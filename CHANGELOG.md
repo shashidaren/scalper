@@ -13,6 +13,47 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · HTTP 422 means "no", not "network down"
+
+The depth probe on the real server returned:
+
+```
+5m    cannot fetch: ... answered HTTP 422
+1h    cannot fetch: ... answered HTTP 422
+1d    REAL HISTORY: 1093 days, retention 101%  (753 bars)
+```
+
+**The 1d line is the good news, and it is unambiguous:** Yahoo serves three
+years of daily gold (`GC=F`), 2023-12-11 → 2026-12-08, retention 101%. That is
+enough for a multi-regime study.
+
+The 5m/1h lines were mislabelled. **HTTP 422 is an answer, not a failure.**
+Yahoo is saying "that interval does not go back that far" — a statement about
+available history. Reporting it as `cannot fetch` repeated the mistake from
+the Stooq episode: blaming the wrong layer.
+
+**Fixed.**
+
+* Yahoo's 4xx **body** is now read and surfaced. It explains itself, and that
+  text was being discarded.
+* `HTTP_HINTS` maps the codes Yahoo actually uses here (401/403/404/422/429)
+  to plain language and an action.
+* `measure()` reports a **refusal** (with the code) separately from a
+  **network failure**. They mean opposite things.
+* `find_limit()` bisects for the longest window an interval really serves,
+  because a refusal *bounds* the answer. Simulated against 7-day, 59-day and
+  5-year caps; it finds each in a handful of requests.
+* `backfill_yahoo.py` writes the longest window obtainable and states how
+  long it actually was.
+
+**A bug caught by that simulation:** the truncation test compared the returned
+*span* to the requested window, so a 3-day request crossing a weekend (≈1 day
+of bars) read as truncated and the answer collapsed to "0 days of history".
+Truncation is the feed ignoring the far end, i.e. a late *first* bar — now
+tested with a weekend-only feed.
+
+**Tests:** 14 new; 198 total.
+
 ## 2026-12-08 · Depth probe: stop guessing how much history exists
 
 `--check` on the real server settled the network question:

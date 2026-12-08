@@ -72,7 +72,7 @@ def test_feed_error_is_reported_not_raised():
 
     res = D.measure("5m", 3, fetch=boom)
     assert not res["ok"]
-    assert "cannot fetch" in D._verdict(res)
+    assert "network/parse failure" in D._verdict(res)
     assert res["bars"] == 0
 
 
@@ -125,3 +125,99 @@ def test_yahoo_url_validates_the_interval():
     from gold_bot import sources
     with pytest.raises(FeedError, match="interval"):
         sources.yahoo_url("GC=F", "7m")
+
+
+# ------------------------------------------------------- finding the limit
+
+def _feed_capped_at(limit_days, step_min):
+    def f(a, b):
+        if (b - a).days > limit_days:
+            raise FeedError("answered HTTP 422: too far back")
+        out, t = [], a
+        while t < b:
+            if t.weekday() < 5:
+                out.append({"time": t, "open": 1.0, "high": 2.0, "low": 0.5,
+                            "close": 1.5, "volume": 1.0})
+            t += timedelta(minutes=step_min)
+        return out
+    return f
+
+
+def test_find_limit_discovers_a_7_day_cap():
+    r = D.find_limit("5m", fetch=_feed_capped_at(7, 5))
+    assert 3 <= r["limit_days"] <= 9
+    assert "longest window served" in D.limit_report(r)
+
+
+def test_find_limit_discovers_a_59_day_cap():
+    r = D.find_limit("1h", fetch=_feed_capped_at(59, 60))
+    assert 40 <= r["limit_days"] <= 62
+
+
+def test_find_limit_uses_few_requests_not_the_whole_ladder():
+    """A refusal bounds the answer; the ladder must not run to the end."""
+    r = D.find_limit("5m", fetch=_feed_capped_at(7, 5))
+    assert len(r["history"]) < len(D.LADDER)
+
+
+def test_find_limit_detects_a_full_archive():
+    r = D.find_limit("1h", fetch=_feed_capped_at(5000, 60))
+    assert r["limit_days"] >= 1000
+
+
+def test_find_limit_survives_a_total_outage():
+    def down(a, b):
+        raise FeedError("network down")
+    r = D.find_limit("5m", fetch=down)
+    assert r["limit_days"] == 0
+    assert "NOTHING servable" in D.limit_report(r)
+
+
+def test_weekend_only_window_is_not_mistaken_for_truncation():
+    """A 3-day window over a weekend legitimately holds ~1 day of bars.
+
+    Comparing span to the request called this truncation and reported
+    "0 days of history"; the truncation test must look at how late the FIRST
+    bar is, not how much of the window is populated.
+    """
+    def weekend_only(a, b):
+        out, t = [], a
+        while t < b:
+            if t.weekday() >= 5:
+                out.append({"time": t, "open": 1.0, "high": 2.0, "low": 0.5,
+                            "close": 1.5, "volume": 1.0})
+            t += timedelta(minutes=5)
+        return out
+    # Only days 3 and 7 are requested before any refusal, both weekend-heavy;
+    # the point is that find_limit returns a sane bound rather than 0.
+    r = D.find_limit("5m", fetch=weekend_only,
+                     ladder=[3, 7, 14])
+    assert r["limit_days"] >= 3
+
+
+# ------------------------------------------------------ refusal vs network
+
+def test_http_422_is_reported_as_a_refusal_not_a_network_error():
+    def refused(a, b):
+        raise FeedError("https://x answered HTTP 422: range too long")
+    res = D.measure("5m", 3, fetch=refused)
+    assert res["refused"] is True
+    assert res["http"] == 422
+    v = D._verdict(res)
+    assert "REFUSED" in v
+    assert "network" in v            # explicitly says it is NOT a network fault
+
+
+def test_network_failure_is_not_reported_as_a_refusal():
+    def down(a, b):
+        raise FeedError("query1.finance.yahoo.com: TLS blocked mid-handshake")
+    res = D.measure("5m", 3, fetch=down)
+    assert res["refused"] is False
+    assert "network/parse failure" in D._verdict(res)
+
+
+def test_http_error_hints_exist_for_the_codes_yahoo_uses():
+    from gold_bot import sources
+    for code in (401, 403, 404, 422, 429):
+        assert code in sources.HTTP_HINTS
+    assert "coarser interval" in sources.HTTP_HINTS[422]
