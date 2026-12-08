@@ -70,9 +70,11 @@ see CHANGELOG #129 for what to do if that happens.
   the day. Max 10 trades/trading day. Gold's day rolls at **22:00 UTC**
   (17:00 ET), not midnight — a 23:30 trade counts to the next day, so the
   22:00–24:00 window cannot double the daily budget.
-- **Conservative fills**: half the spread on entry, plus 0.10 on stop fills,
-  gaps filled at the open. (`MKT_SLIP = 0.05` is declared but *not* applied —
-  the earlier "spread/2 + 0.05 on entries" claim overstated the model.)
+- **Conservative fills**: you buy the **ask** and sell the **bid**, so a
+  round trip pays the **full spread**, plus **0.05 adverse slippage** on
+  every market fill and **0.10** on stops; gaps fill at the open. Corrected
+  2026-12-08 — exits used to fill at the raw price, so only half the spread
+  was ever charged and `MKT_SLIP` was declared but never applied.
 - **Win/lose record**: every closed position is one trade (partial fills are
   legs of the same trade, so a T1-then-breakeven is one win, not a win plus
   a scratch). The dashboard shows W/L count, win rate, profit factor,
@@ -217,9 +219,11 @@ message; the local CSV keeps working regardless.
   2026-12-08 — the dashboard shows which trading day is being counted.
 - **Partial exits:** a 0.1 oz position cannot take half — it is closed whole
   at T1 (round(0.05, 1) = 0.1). 0.2 oz and larger take a real partial.
-- **1% risk is a cap, not a promise:** the 0.1 oz floor means small accounts
-  will often trade below 1% (0.53%–1.00% on the bundled data) — and refuse
-  the trade entirely when even 0.1 oz would exceed it.
+- **1% risk is a cap, not a promise:** risk is 1% of the balance *at entry*,
+  and the 0.1 oz floor means small accounts usually trade below it
+  (0.53%–1.00% of the balance on the bundled data). The bot refuses the
+  trade entirely when even 0.1 oz would exceed the cap. Verified: **zero**
+  trades in the record breach the cap of the balance at their entry.
 
 ## Not yet
 
