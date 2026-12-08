@@ -193,6 +193,11 @@ message; the local CSV keeps working regardless.
 - `gold_bot/levels.py` — sessions (**RTH 09:30–17:00 ET**, overnight
   18:00–09:30 ET), volume profiles (POC/VAH/VAL/HVN/LVN), bias.
 - `gold_bot/sources.py` — Yahoo/Stooq fetchers + CSV normaliser.
+- `gold_bot/validate.py` — the statistics that decide whether any of this is
+  real: data audit, confidence intervals, split-sample, walk-forward,
+  parameter surface, bootstrap and the deflated Sharpe ratio.
+- `gold_bot/evaluate.py` — `python -m gold_bot.evaluate`; prints the whole
+  case for and against the strategy and exits non-zero when it fails.
 - `gold_bot/guide.py` — the manual trade guide (regime, gates, zones).
 - `gold_bot/alerts.py` + `notify.py` — zone state machine and Telegram.
 - `gold_bot/server.py` + `static/` — the dashboard and the guide tab
@@ -202,6 +207,41 @@ message; the local CSV keeps working regardless.
 - `CHANGELOG.md` — every update, newest first.
 - `data/GOLD_M5.csv` — sample M5 bars (tick volume).
 - `data/trades.json` — the recorded trades (written by the bot).
+
+## Is the strategy actually any good? (`python -m gold_bot.evaluate`)
+
+The dashboard reports P&L. It does not report whether that P&L means anything.
+These are different questions, and on this repo the honest answer to the second
+one is **no** — see `CHANGELOG.md` for the entry that says so.
+
+```
+python -m gold_bot.evaluate --provenance "IC Markets MT5 export, 2023-2025"
+```
+
+Prints, in order: what the data can support, the edge with a confidence
+interval, a split-sample check, a bootstrap, the parameter surface, an anchored
+walk-forward, and the deflated Sharpe ratio. Exit code **0** only if every
+check passes; **1** if the evidence falls short; **2** on bad input.
+
+What it reports today on the bundled sample:
+
+| check | result |
+|---|---|
+| data | 7 days, no provenance, contains weekend bars |
+| expectancy | −0.010 R, 95% CI **[−0.58, +0.56]** (p = 0.97) |
+| split sample | first half **+0.41 R**, second half **−0.39 R** — sign flip |
+| parameter surface | **0 of 15** cells profitable |
+| walk-forward | pooled out-of-sample **−0.38 R** |
+| deflated Sharpe | **3%** — indistinguishable from the best of 15 lucky trials |
+
+**Read this as: the strategy is unproven, not disproven.** 19 trades cannot
+distinguish a real edge from noise. What the harness establishes is that no
+claim in this repo's dashboard is currently supported by its data.
+
+`--ledger data/trials.json` accumulates the number of configurations tried
+(N). That number is not bookkeeping: the deflated Sharpe ratio is meaningless
+without it, and every grid run without a ledger underestimates how much of the
+best result is luck.
 
 ## Assumptions (checked 2026-12-08, see CHANGELOG)
 

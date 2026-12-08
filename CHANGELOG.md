@@ -13,6 +13,59 @@ corrected, when there was one).
 
 _(nothing yet — add the next change here)_
 
+## 2026-12-08 · Validation harness — measure whether any of this is real
+
+The fixes in #131–#133 made the *accounting* honest. They did not, and could
+not, make the *conclusions* supportable, and a review of the merged state
+found the gap:
+
+* 19 trades gave an expectancy 95% CI of **[−0.58R, +0.56R]** — compatible
+  with ruin and with an excellent edge at the same time.
+* First half **+$6.83** (PF 2.84), second half **−$4.95** (PF 0.52). A sign
+  flip between halves is the signature of noise, not of a decaying edge.
+* A 15-cell grid (EMA 8–18 × threshold 65–75) was negative in **every** cell;
+  the shipped config was merely the least-bad.
+* The number of configurations tried was nowhere recorded, so the
+  multiple-testing correction could not be computed at all.
+
+None of that is a code defect. It is the absence of a test that could have
+said "stop" — so this adds one.
+
+**New.** `gold_bot/validate.py` + `python -m gold_bot.evaluate`.
+
+| check | question it answers | why it is here |
+|---|---|---|
+| data audit | can this sample support any claim? | 7 days and unnamed provenance invalidate everything downstream |
+| expectancy CI | how much could the edge be? | a point estimate without an interval invites false confidence |
+| split sample | do the two halves agree? | a sign flip is strong counter-evidence |
+| parameter surface | plateau or spike? | an isolated winner among losses is noise |
+| walk-forward | does it work on unseen bars? | the only check that mirrors reality |
+| bootstrap | how lucky was the drawdown? | separates skill from sequencing |
+| deflated Sharpe | does it beat best-of-N luck? | corrects for the search that produced it |
+| trial ledger | what is N? | Bailey et al. call an unreported N a form of fraud |
+
+**Exit codes:** 0 only when every check passes, 1 when the evidence falls
+short, 2 on bad input — so it can gate a deploy.
+
+**A bug in the harness, caught by its own sanity check.** The first deflated
+Sharpe implementation compared a per-trade Sharpe against a benchmark but
+never divided by the standard error, so a genuine 0.30R edge over 300 trades
+scored 56% instead of 99%. The fix is `Psi = Phi((SR − SR0)/SE)`; the
+regression test (`test_deflated_sharpe_passes_a_genuine_strong_edge`) exists
+because a statistic that rejects everything is as useless as one that accepts
+everything.
+
+**Verdict on the shipped sample: FAIL**, for six independent reasons, now
+printed rather than argued. The strategy is *unproven*, not disproven — but
+nothing in the dashboard is currently supported by the data behind it.
+
+Not fixed here, and deliberately: the data itself. `data/GOLD_M5.csv` spans
+2026-12-02 to 2026-12-08, is not verified against any broker, contradicts
+known December 2025 gold levels (~$4,530/oz) by ~20%, and its first commit in
+this repo is an autosync commit that predates its own first bar. No amount of
+statistics rescues an unverified input; `--provenance` now forces that fact
+into the report instead of letting it go unmentioned.
+
 ## 2026-12-08 · PR #133 — Honest fills: full spread both ways and the slippage the docs promised
 
 The fill model quietly flattered the record. Two defects, both in `engine.py`:
