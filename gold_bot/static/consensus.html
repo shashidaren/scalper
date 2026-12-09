@@ -15,6 +15,7 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
 @media(max-width:480px){header{height:56px}.tag{display:none}main{padding-top:15px}.card{padding:13px}.chart-card{padding:0}#chart{height:280px}.vote{grid-template-columns:105px 60px minmax(0,1fr)}.levelgrid{grid-template-columns:repeat(2,1fr)}.level.entry{grid-column:1/-1}.footer{display:block}.footer span{display:block;margin-top:4px}}
 .zone-guide{grid-column:1/-1}.zone-wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px}.zone-card{background:#0d131a;border:1px solid var(--line);border-left:3px solid var(--blue);border-radius:9px;padding:12px}.zone-card.long{border-left-color:var(--up)}.zone-card.short{border-left-color:var(--down)}.zone-action{color:var(--gold2);font-weight:700;margin:8px 0}.zone-card .zone-meta,.zone-note{color:var(--muted);font-size:12px}.zone-track{height:9px;background:#364350;position:relative;border-radius:9px;margin:15px 4px 9px}.zone-band{position:absolute;height:100%;background:var(--cyan);border-radius:5px;min-width:3px}.zone-mark{position:absolute;width:3px;height:17px;top:-4px;transform:translateX(-50%)}.zone-legend{display:flex;gap:5px 12px;flex-wrap:wrap;font-size:11px}.zone-missing{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:12px}.live-alerts{grid-column:1/-1}.alert-line{border-top:1px solid var(--line);padding:8px 0;white-space:pre-wrap;font-size:12px;color:var(--muted)}
 .combined{grid-column:1/-1;border-left:4px solid var(--gold);padding:13px 17px}.combined.aligned{border-left-color:var(--up)}.combined-title{font-weight:850;letter-spacing:.04em;color:var(--gold2);font-size:17px}.combined.aligned .combined-title{color:var(--up)}.combined-reason{color:var(--muted);margin-top:4px}.zone-legend-list{padding:0 16px 10px;display:flex;gap:5px 15px;flex-wrap:wrap;font-size:11px;color:var(--muted)}.zone-legend-list b{color:var(--text)}
+.timeframe-controls{display:flex;gap:5px}.timeframe-controls button{background:#0b1118;border:1px solid var(--line);border-radius:6px;color:var(--muted);padding:5px 11px;font:inherit;font-size:11px;cursor:pointer}.timeframe-controls button[aria-pressed="true"]{color:var(--gold2);border-color:var(--gold)}.timeframe-note{padding:0 16px 8px;color:var(--muted);font-size:11px}
 </style>
 </head>
 <body>
@@ -60,8 +61,9 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
       <div id="live-alert-feed"></div>
     </section>
     <section class="card chart-card">
-      <div class="chart-head"><b>GOLD · M5</b><span class="hint" id="chart-asof">Closed candles · live quote</span><div class="legend"><span>Entry</span><span class="stop">Stop</span><span class="target">Targets</span><span style="color:var(--up)">Buy zone</span><span style="color:var(--down)">Sell zone</span></div></div>
+      <div class="chart-head"><b id="chart-title">GOLD · M5</b><div class="timeframe-controls" role="group" aria-label="Chart timeframe"><button type="button" id="chart-m5" aria-pressed="true">5 min</button><button type="button" id="chart-m1" aria-pressed="false">1 min</button></div><span class="hint" id="chart-asof">Closed candles · live quote</span><div class="legend"><span>Entry</span><span class="stop">Stop</span><span class="target">Targets</span><span style="color:var(--up)">Buy zone</span><span style="color:var(--down)">Sell zone</span></div></div>
       <canvas id="chart" aria-label="Live GOLD M5 price chart with shaded prior-value zones"></canvas>
+      <div class="timeframe-note" id="chart-timeframe-note">Chart and checklist use closed 5-minute bars.</div>
       <div class="zone-legend-list" id="chart-zones">Waiting for live zones.</div>
     </section>
     <section class="card evidence">

@@ -73,6 +73,9 @@ class Desk:
         self.feed = {"kind": "csv", "label": Path(csv_path).name,
                      "symbol": None, "timezone": None, "rows": len(self.bars)}
         self.live_bars: list[dict] = []
+        self.live_m1_bars: list[dict] = []
+        self.live_m1_error: str | None = None
+        self.live_m1_watermark: datetime | None = None
         self.live_meta: dict | None = None
         self.lock = threading.Lock()
         self.speed = 4
@@ -304,6 +307,47 @@ class Desk:
         with self.lock:
             return self._live_status_unlocked()
 
+    @staticmethod
+    def _parse_m1(rows, offset: int, point_size: float, now: datetime) -> list[dict]:
+        """Validate optional closed M1 candles; never derive them from M5."""
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 500:
+            raise ValueError("M1 snapshot must contain 1–500 bars")
+        by_time = {}
+        for row in rows:
+            try:
+                stamp = (datetime.fromtimestamp(int(row["time_server_epoch"]), timezone.utc)
+                         - timedelta(minutes=offset)).replace(tzinfo=None)
+                o, h, l, c = (float(row[k]) for k in ("open", "high", "low", "close"))
+                volume, spread = float(row["tick_volume"]), float(row.get("spread_points", 0))
+            except (TypeError, KeyError, ValueError, OverflowError, OSError):
+                raise ValueError("M1 snapshot contains invalid fields") from None
+            if not all(math.isfinite(x) for x in (o, h, l, c, volume, spread)) or min(o, h, l, c) <= 0:
+                raise ValueError("M1 snapshot has non-finite or invalid prices")
+            if h < max(o, c, l) or l > min(o, c, h) or volume < 0 or spread < 0:
+                raise ValueError("M1 snapshot has inconsistent OHLC, volume or spread")
+            if stamp.second or stamp.microsecond or stamp.replace(tzinfo=timezone.utc) + timedelta(minutes=1) > now:
+                raise ValueError("M1 candle is unaligned or still forming")
+            if stamp in by_time:
+                raise ValueError("M1 snapshot contains duplicate timestamps")
+            by_time[stamp] = {"time": stamp, "open": o, "high": h, "low": l,
+                              "close": c, "volume": volume, "spread": spread * point_size}
+        return [by_time[t] for t in sorted(by_time)]
+
+    def _m1_status_unlocked(self, live_status: dict) -> dict:
+        bars = self.live_m1_bars
+        if not bars:
+            return {"ready": False, "reason": self.live_m1_error or
+                    "Waiting for M1 bars from the updated MT5 bridge."}
+        last = bars[-1]["time"].replace(tzinfo=timezone.utc)
+        age = int((datetime.now(timezone.utc) - (last + timedelta(minutes=1))).total_seconds())
+        if not live_status.get("connected") or not live_status.get("quote_fresh") or age < 0 or age > 180:
+            return {"ready": False, "reason": "M1 bars or quote are stale; waiting for a fresh snapshot.",
+                    "last_bar_utc": bars[-1]["time"].isoformat(), "bar_age_seconds": age}
+        recent = bars[-90:]
+        gaps = sum(1 for a, b in zip(recent, recent[1:]) if b["time"] - a["time"] != timedelta(minutes=1))
+        return {"ready": True, "bars": len(bars), "last_bar_utc": bars[-1]["time"].isoformat(),
+                "bar_age_seconds": age, "gaps": gaps}
+
     def ingest_live_mt5(self, body: dict) -> dict:
         symbol = str(body.get("symbol") or "").strip()
         expected = os.environ.get("GOLD_MT5_SYMBOL", "GOLD").strip()
@@ -363,12 +407,24 @@ class Desk:
                               "spread": spread_points * point_size}
 
         normalized = [by_time[t] for t in sorted(by_time)]
+        m1, m1_error = [], None
+        if "m1_bars" in body:
+            try:
+                m1 = self._parse_m1(body["m1_bars"], offset, point_size, now)
+            except ValueError as exc:
+                # An optional chart must never interrupt the established M5 feed.
+                m1_error = str(exc)
         received = datetime.now(timezone.utc).isoformat(timespec="seconds")
         last_bar_utc = normalized[-1]["time"].isoformat()
         with self.lock:
             if self.live_bars and normalized[-1]["time"] < self.live_bars[-1]["time"]:
                 raise ValueError("Older MT5 snapshot rejected; latest closed bar moved backwards")
             self.live_bars = normalized
+            if m1 and self.live_m1_watermark and m1[-1]["time"] < self.live_m1_watermark:
+                m1, m1_error = [], "M1 snapshot moved backwards; waiting for a fresh snapshot."
+            if m1:
+                self.live_m1_watermark = m1[-1]["time"]
+            self.live_m1_bars, self.live_m1_error = m1, m1_error
             self.live_meta = {"symbol": symbol, "timeframe": timeframe,
                               "point_size": point_size,
                               "utc_offset_minutes": offset,
@@ -409,6 +465,11 @@ class Desk:
             result["timing"] = consensus.entry_timing(result, bars, live_status)
             result["zone_guide"] = live_guide.compute(bars, live_status,
                                                        self.broker.balance0, self.broker.risk_pct)
+            m1_status = self._m1_status_unlocked(live_status)
+            result["m1_status"] = m1_status
+            result["chart_m1"] = [{"time": b["time"].isoformat(), "open": b["open"],
+                                   "high": b["high"], "low": b["low"], "close": b["close"]}
+                                  for b in self.live_m1_bars[-90:]] if m1_status["ready"] else []
             result["chart"] = [{"time": b["time"].isoformat(), "open": b["open"],
                                  "high": b["high"], "low": b["low"],
                                  "close": b["close"]} for b in bars[-90:]]

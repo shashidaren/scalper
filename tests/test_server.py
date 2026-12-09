@@ -379,3 +379,88 @@ def test_live_alert_worker_uses_new_mt5_bar_not_replay(tmp_path, monkeypatch):
 def datetime_from_epoch(epoch):
     from datetime import datetime, timezone
     return datetime.fromtimestamp(epoch, timezone.utc).replace(tzinfo=None).isoformat()
+
+
+def _m1_rows(n=90, age_minutes=0):
+    from datetime import datetime, timedelta, timezone
+    end = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=1 + age_minutes)
+    return [{'time_server_epoch': int((end - timedelta(minutes=n-i-1)).timestamp()),
+             'open': 4000, 'high': 4001, 'low': 3999, 'close': 4000,
+             'tick_volume': 42, 'spread_points': 20} for i in range(n)]
+
+
+def test_optional_m1_chart_uses_real_closed_bars_without_changing_m5(tmp_path, monkeypatch):
+    monkeypatch.setenv('GOLD_MT5_INGEST_TOKEN', 'x' * 40)
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        headers = {'Authorization': 'Bearer ' + 'x' * 40}
+        p = _fresh_snapshot()
+        _post(base + '/api/mt5/ingest', p, headers)
+        old = json.loads(_get(base + '/api/consensus')[2])
+        assert not old['m1_status']['ready'] and old['chart_m1'] == []
+        p['m1_bars'] = _m1_rows()
+        _post(base + '/api/mt5/ingest', p, headers)
+        both = json.loads(_get(base + '/api/consensus')[2])
+        assert both['m1_status']['ready'] and len(both['chart_m1']) == 90
+        assert both['chart_m1'][-1]['close'] == 4000
+        assert both['chart'] == old['chart'] and both['timing'] == old['timing']
+        assert both['zone_guide'] == old['zone_guide']
+        assert both['m1_status']['gaps'] == 0
+        # A stale M1 snapshot is withheld rather than substituted with M5.
+        p['m1_bars'] = _m1_rows(age_minutes=10)
+        _post(base + '/api/mt5/ingest', p, headers)
+        stale = json.loads(_get(base + '/api/consensus')[2])
+        assert not stale['m1_status']['ready'] and stale['chart_m1'] == []
+        assert stale['chart'] == old['chart']
+    finally:
+        httpd.shutdown()
+
+
+def test_bad_or_forming_m1_does_not_break_m5(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setenv('GOLD_MT5_INGEST_TOKEN', 'x' * 40)
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        p = _fresh_snapshot()
+        headers = {'Authorization': 'Bearer ' + 'x' * 40}
+        # Duplicate M1 stamps and forming candles are both refused for M1,
+        # while the independent M5 snapshot is accepted.
+        for mode in ('duplicate', 'forming', 'missing', 'oversized'):
+            rows = _m1_rows(3)
+            if mode == 'duplicate': rows.append(rows[-1].copy())
+            if mode == 'forming': rows[-1]['time_server_epoch'] = int(datetime.now(timezone.utc).replace(second=0, microsecond=0).timestamp())
+            if mode == 'missing': rows[-1].pop('high')
+            if mode == 'oversized': rows = _m1_rows(501)
+            p['m1_bars'] = rows
+            code, _ = _post(base + '/api/mt5/ingest', p, headers)
+            assert code == 200
+            result = json.loads(_get(base + '/api/consensus')[2])
+            assert not result['m1_status']['ready'] and result['chart_m1'] == []
+            assert result['price'] == p['bars'][-1]['close']
+    finally:
+        httpd.shutdown()
+
+
+def test_m1_timezone_normalization_and_gaps(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setenv('GOLD_MT5_INGEST_TOKEN', 'x' * 40)
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        p = _fresh_snapshot()
+        p['utc_offset_minutes'] = 120
+        p['quote_server_epoch'] += 7200
+        for r in p['bars']:
+            r['time_server_epoch'] += 7200
+        rows = _m1_rows(10)
+        expected = datetime.fromtimestamp(rows[-1]['time_server_epoch'], timezone.utc).replace(tzinfo=None).isoformat()
+        del rows[4]
+        for r in rows:
+            r['time_server_epoch'] += 7200
+        p['m1_bars'] = rows
+        _post(base + '/api/mt5/ingest', p, {'Authorization': 'Bearer ' + 'x' * 40})
+        result = json.loads(_get(base + '/api/consensus')[2])
+        assert result['m1_status']['ready'] and result['m1_status']['gaps'] == 1
+        assert result['m1_status']['last_bar_utc'] == expected
+    finally:
+        httpd.shutdown()

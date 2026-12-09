@@ -45,7 +45,8 @@ Never publish or share that token.
 - Live ask/bid entry reference with structural/ATR-based SL and three
   illustrative target levels. A directional lean without a majority is
   explicitly provisional.
-- A closed-bar candlestick chart, session range, volatility, momentum, volume
+- A closed-bar M5 chart with an optional live M1 view (requires the updated MT5 EA); the decision checklist and alerts remain M5-based.
+- Session range, volatility, momentum, volume
   profile, and M15/H1 context.
 
 These are decision-support heuristics, not financial advice or a promise of

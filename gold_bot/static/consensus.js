@@ -1,6 +1,6 @@
 (() => {
   const $ = id => document.getElementById(id);
-  let state = null, fetching = false;
+  let state = null, fetching = false, chartTimeframe = "M5";
   const esc = v => String(v ?? "—").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
   const number = (v, d = 2) => v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(d);
   const priceDigits = () => {
@@ -122,17 +122,29 @@
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0,0,width,height);
-    const bars = data?.chart || [];
+    const m1 = chartTimeframe === "M1";
+    const bars = (m1 ? data?.chart_m1 : data?.chart) || [];
+    const status = data?.m1_status;
+    $("chart-title").textContent = "GOLD · " + chartTimeframe;
+    $("chart-m5").setAttribute("aria-pressed", String(!m1));
+    $("chart-m1").setAttribute("aria-pressed", String(m1));
+    $("chart-timeframe-note").textContent = m1
+      ? "1-minute closed candles for context only. The decision checklist, zones, levels and alerts remain based on 5-minute bars." + (status?.gaps ? " Gaps in M1 history: " + status.gaps + "." : "")
+      : "Chart and checklist use closed 5-minute bars.";
     if (!bars.length) {
       $("chart-zones").textContent = "No live zones to display.";
-      ctx.fillStyle = "#93a1b2";ctx.font="13px system-ui";ctx.fillText("Waiting for live MT5 closed bars…",18,32);return;
+      $("chart-asof").textContent = m1 ? (status?.reason || "Waiting for M1 from the updated MT5 bridge.") : "Waiting for closed M5 candles.";
+      ctx.fillStyle = "#93a1b2";ctx.font="13px system-ui";ctx.fillText(m1 ? "M1 data unavailable — no replay substitute." : "Waiting for live MT5 closed bars…",18,32);return;
     }
+    $("chart-asof").textContent = `Last ${chartTimeframe} closed · ${timeText(bars[bars.length-1].time)} UTC`;
     const pad={l:18,r:92,t:18,b:22}, plotW=width-pad.l-pad.r, plotH=height-pad.t-pad.b;
     let hi=Math.max(...bars.map(b=>b.high)), lo=Math.min(...bars.map(b=>b.low));
     const levels=[];
-    if(data.levels){levels.push({p:data.levels.entry,n:"ENTRY",c:"#f0b429"},{p:data.levels.stop,n:"SL",c:"#ff657a"},
+    const live = data.live_status || {};
+    const m5Fresh = live.active === true && live.connected === true && live.quote_fresh === true && live.market_data_stale === false;
+    if(data.levels && m5Fresh){levels.push({p:data.levels.entry,n:"ENTRY",c:"#f0b429"},{p:data.levels.stop,n:"SL",c:"#ff657a"},
       ...data.levels.targets.map((p,i)=>({p,n:`TP${i+1}`,c:"#36d39a"})));}
-    const q=data.live_status||{}; if(q.bid!=null&&q.ask!=null) levels.push({p:(q.bid+q.ask)/2,n:"MID",c:"#69a8ff"});
+    const q=data.live_status||{}; if(q.quote_fresh === true && q.connected === true && q.bid!=null&&q.ask!=null) levels.push({p:(q.bid+q.ask)/2,n:"MID",c:"#69a8ff"});
     for(const item of levels){hi=Math.max(hi,item.p);lo=Math.min(lo,item.p);}
     // Do not stretch the price axis to distant zones: keep candles readable.
     const padP=(hi-lo)*.08||1;hi+=padP;lo-=padP;
@@ -245,6 +257,8 @@
       drawChart({chart: []});
     }finally{fetching=false;}
   }
+  $("chart-m5").onclick = () => { chartTimeframe = "M5"; drawChart(state || {}); };
+  $("chart-m1").onclick = () => { chartTimeframe = "M1"; drawChart(state || {}); };
   window.addEventListener("resize",()=>state&&drawChart(state));
   update();setInterval(update,2000); updateAlerts();setInterval(updateAlerts,10000);
 })();
