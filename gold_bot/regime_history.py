@@ -61,6 +61,10 @@ class RegimeHistory:
             state = result.get('state')
             if state not in ('FAVORABLE', 'UNFAVORABLE'):
                 return False
+            # A startup or reconnecting snapshot has no data to observe; recording
+            # it would report an outage as if it were a market condition.
+            if result.get('live') is False:
+                return False
             rows = self._load()
             try:
                 previous = json.loads(json.dumps(rows[-1])) if rows else None

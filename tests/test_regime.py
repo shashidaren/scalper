@@ -167,3 +167,10 @@ def test_data_quality_key_does_not_collide_with_scoreboard_history():
     bars, status, news = market()
     result = regime.evaluate(bars, status, news, 'trend-long', NOW)
     assert 'data_quality' in result and 'history' not in result
+
+
+def test_result_reports_whether_the_feed_was_live():
+    bars, status, news = market()
+    assert regime.evaluate(bars, status, news, 'trend-long', NOW)['live'] is True
+    status['connected'] = False
+    assert regime.evaluate(bars, status, news, 'trend-long', NOW)['live'] is False

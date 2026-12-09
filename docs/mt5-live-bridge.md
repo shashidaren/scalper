@@ -227,7 +227,8 @@ risk. `mt5/GoldSessionDiagnostic.mq5` reports the same schedule read-only.
 
 The scoreboard (`data/regime_history.jsonl`, mode 600, read-only) stores one
 compact sample when the state changes or every 15 minutes, capped at 4,000
-records. Each line holds only the time, the state, the names of failing checks
+records. Snapshots taken without a live feed — startup, reconnects, outages —
+are never recorded, so an outage is not counted as a market condition. Each line holds only the time, the state, the names of failing checks
 and the current spread in points: no prices, account data or tokens. The
 dashboard shows the 24-hour green percentage, the last green time and which
 checks caused stand-downs. A corrupt or unwritable file is reported in the

@@ -9,6 +9,13 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-09 · Scoreboard ignores snapshots without data
+
+- Record scoreboard samples only when the feed was live, and expose `live` on
+  each evaluation. *Why:* the first sample after a restart was captured before
+  the bridge reconnected, so every check "failed" and a data outage appeared in
+  the 24-hour record as an unhealthy market.
+
 ## 2026-12-09 · Fix scoreboard key collision
 
 - Rename the evaluation's gap diagnostics from `history` to `data_quality` so

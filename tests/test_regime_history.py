@@ -6,11 +6,11 @@ from gold_bot.regime_history import RegimeHistory
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 
 
-def result(state='UNFAVORABLE', failed=('regime',), spread=55.0):
+def result(state='UNFAVORABLE', failed=('regime',), spread=55.0, live=True):
     checks = {'spread': {'ok': 'spread' not in failed, 'points': spread},
               'news': {'ok': 'news' not in failed}, 'session': {'ok': 'session' not in failed},
               'volatility': {'ok': 'volatility' not in failed}, 'regime': {'ok': 'regime' not in failed}}
-    return {'state': state, 'checks': checks, 'asof_utc': NOW.isoformat()}
+    return {'state': state, 'checks': checks, 'live': live, 'asof_utc': NOW.isoformat()}
 
 
 def test_records_only_changes_and_interval_samples(tmp_path):
@@ -54,3 +54,12 @@ def test_history_is_excluded_from_git():
     out = subprocess.run(['git', 'check-ignore', '-q', 'data/regime_history.jsonl'],
                          capture_output=True).returncode
     assert out == 0
+
+
+def test_startup_snapshot_without_data_is_not_recorded(tmp_path):
+    store = RegimeHistory(tmp_path / 'h.jsonl', sample_minutes=15)
+    dead = result('UNFAVORABLE', failed=('spread', 'news', 'session', 'volatility', 'regime'), live=False)
+    assert store.record(dead, NOW) is False
+    assert not (tmp_path / 'h.jsonl').exists()
+    assert store.record(result(), NOW) is True
+    assert store.summary(NOW)['samples'] == 1

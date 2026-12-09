@@ -273,6 +273,7 @@ def evaluate(bars, status, news, mode, now=None, max_spread_points=75.0,
                                   + ('history contains gaps the broker did not report as closures.' if clock else
                                      'missing or gapped history and no broker session metadata.'))
     return {'state': 'FAVORABLE' if all(c['ok'] for c in checks.values()) else 'UNFAVORABLE',
+            'live': live,
             'checks': checks, 'broker_sessions': clock is not None,
             'data_quality': history_diagnostics(bars, clock), 'asof_utc': now.isoformat(),
             'disclaimer': 'Heuristic filters only; not trade approval, risk verification or a profitability guarantee.'}
