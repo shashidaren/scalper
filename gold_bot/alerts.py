@@ -7,8 +7,8 @@ and emits a message on each transition:
   STALK    a new, armed zone within ALERT_REACH ATR of price — "stalk the
            pullback into lo–hi", with what is still missing (stretch vs
            EMA-20, distance, no-fly)
-  TRIGGER  price traded into the zone and the bar closed back in the trade
-           direction (rejection) — the entry is live now
+  TRIGGER  a previously stalked zone meets the guide’s closed-bar rejection
+           and safety gates; the subsequent target/stop tracking is hypothetical
   STOP     a triggered zone's stop was traded through
   TARGET   a triggered zone reached TP1 (one message, then TP2 / TP3)
   INVALID  an armed zone lost its basis (price closed through the stop side,
@@ -56,7 +56,7 @@ def zone_key(z: dict) -> str:
 
 def format_zone(z: dict, g: dict, event: str, tg_stamp: str) -> str:
     long = z["side"] == "long"
-    head = {"STALK": "👀 STALK", "TRIGGER": "🚨 ENTRY TRIGGERED",
+    head = {"STALK": "👀 STALK", "TRIGGER": "🚨 REJECTION OBSERVED",
             "STOP": "🛑 STOPPED", "TARGET": "🎯 TARGET HIT",
             "INVALID": "❌ INVALID", "CANCEL": "⚪ CANCELLED"}[event]
     side = "🟢 BUY" if long else "🔴 SELL"
@@ -72,8 +72,8 @@ def format_zone(z: dict, g: dict, event: str, tg_stamp: str) -> str:
     if event == "STALK" and z.get("missing"):
         lines.append("Missing: " + " | ".join(z["missing"]))
     if event == "TRIGGER":
-        lines.append(f"Size {z['size_oz']:.1f} oz · {_money(z['risk_usd'])} at risk · "
-                     f"risk/oz {z['risk']:.2f}")
+        lines.append(f"Illustrative midpoint size {z['size_oz']:.1f} oz · {_money(z['risk_usd'])} at risk · "
+                     f"risk/oz {z['risk']:.2f}; reassess at actual fill. No order placed.")
     if event == "INVALID":
         lines.append("Reason: " + (z.get("reason") or z["status"]))
     if event == "CANCEL":
@@ -81,7 +81,7 @@ def format_zone(z: dict, g: dict, event: str, tg_stamp: str) -> str:
     if event == "TARGET":
         lines.append(z.get("reason") or "")
     if event == "STOP":
-        lines.append("Reason: stop traded through — flat, wait for the next zone")
+        lines.append("Reason: hypothetical stop traded through; check your actual position separately")
     lines.append(f"<i>{tg_stamp}</i>")
     return "\n".join(x for x in lines if x)
 
@@ -178,13 +178,6 @@ class Alerter:
                 self.zones[key]["zone"] = z
                 invalid = ("invalid" in z["status"] or "burned" in z["status"]
                            or (b["close"] < z["stop"] if long else b["close"] > z["stop"]))
-                touched = (b["low"] <= z["hi"]) if long else (b["high"] >= z["lo"])
-                # rejection: closes back in the trade direction AT the zone —
-                # not already half an ATR through it (that is chasing)
-                rejected = (b["close"] > b["open"] and z["lo"] - 0.5 * atr <= b["close"]
-                            <= z["hi"] + 0.5 * atr) if long else \
-                           (b["close"] < b["open"] and z["lo"] - 0.5 * atr <= b["close"]
-                            <= z["hi"] + 0.5 * atr)
                 if invalid:
                     z = dict(z, reason=("closed through the stop" if
                                         ((b["close"] < z["stop"]) if long else (b["close"] > z["stop"]))
@@ -192,7 +185,7 @@ class Alerter:
                     out.append(self._emit("INVALID", format_zone(z, g, "INVALID", stamp), z, g))
                     self.zones[key] = {"state": "burned", "zone": z, "epoch": epoch,
                                        "since": g["time"]}
-                elif touched and rejected and not g["nofly"]:
+                elif z.get("ready", False):
                     out.append(self._emit("TRIGGER", format_zone(z, g, "TRIGGER", stamp), z, g))
                     st.update(state="live", zone=z, hit=0, since=g["time"])
             elif state == "live":
@@ -207,9 +200,9 @@ class Alerter:
                 while hit < 3 and ((b["high"] >= tps[hit]) if long else (b["low"] <= tps[hit])):
                     hit += 1
                     zz = dict(z, reason=f"TP{hit} {_money(tps[hit - 1])} reached — "
-                                        + ("take half, stop to breakeven" if hit == 1
-                                           else "trail the runner" if hit == 2
-                                           else "final target — flat"))
+                                        + ("first hypothetical target" if hit == 1
+                                           else "second hypothetical target" if hit == 2
+                                           else "final hypothetical target"))
                     out.append(self._emit("TARGET", format_zone(zz, g, "TARGET", stamp), zz, g))
                 st["hit"] = hit
                 if hit >= 3:

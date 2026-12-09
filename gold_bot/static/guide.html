@@ -41,6 +41,14 @@
   .zone .head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
   .zone .head b{font-size:15px}
   .range{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+  .action{margin:10px 0;padding:9px 10px;border-radius:7px;background:#302718;border-left:3px solid var(--gold);color:var(--gold2)}
+  .action.confirmed{background:rgba(61,220,132,.09);border-color:var(--up);color:var(--up)}
+  .action.blocked{background:rgba(255,92,122,.08);border-color:var(--down);color:var(--text)}
+  .price-map{padding:8px 4px 2px}.map-track{height:10px;position:relative;background:#39332a;border-radius:8px;margin:3px 5px 8px}
+  .map-zone{position:absolute;top:0;height:100%;background:var(--cyan);opacity:.7;border-radius:4px;min-width:3px}
+  .map-marker{position:absolute;top:-4px;height:18px;width:3px;transform:translateX(-50%);background:var(--text)}
+  .stop-marker{background:var(--down)} .target-marker{background:var(--up)} .now-marker{background:var(--gold2);width:4px}
+  .map-legend{display:flex;gap:4px 12px;flex-wrap:wrap;font-size:11px;color:var(--cyan)} .now-label{color:var(--gold2)}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px 12px;margin:8px 0 4px}
   .grid div{font-variant-numeric:tabular-nums} .grid span{display:block;color:var(--muted);font-size:11px}
   .status{font-size:11px;padding:2px 8px;border-radius:999px;background:#221e18;border:1px solid var(--line)}
@@ -75,12 +83,12 @@
       <div class="card" style="margin-top:14px">
         <h2>Alerts <span id="tgpill" class="pill">Telegram: …</span>
           <button id="tgtest" style="font-size:11px;padding:2px 8px;margin-left:6px">send test</button></h2>
-        <div class="muted" style="margin-bottom:6px">STALK → ENTRY TRIGGERED → TARGET / STOPPED · INVALID / CANCELLED · MODE. Fires on new bars only; a stopped level is burned for the session.</div>
+        <div class="muted" style="margin-bottom:6px">STALK → REJECTION OBSERVED → TARGET / STOPPED · INVALID / CANCELLED · MODE. Alerts use the guide’s confirmation gates for previously stalked zones and fire on new bars only. Target / stop tracking is hypothetical, not your actual position; reassess risk at your fill. A stopped level is burned for the session.</div>
         <div id="alerts" class="ladder"></div>
       </div>
       <div class="card" style="margin-top:14px">
         <h2>Buy / sell zones — nearest first</h2>
-        <div class="muted" style="margin-bottom:6px">Entry range · trigger · stop · targets · size for your account. A zone is a place to <i>look</i> for the trigger, not a resting order.</div>
+        <div class="muted" style="margin-bottom:6px">Follow the next step in each card. The price map increases left to right and shows the latest close, zone, stop and first target. A zone is a place to <i>look</i> for confirmation, not a resting order. Levels and sizing use the zone midpoint; reassess risk at your actual fill. Informational only, not financial advice.</div>
         <div id="zones"></div>
       </div>
     </section>
@@ -100,7 +108,7 @@
       <div class="card" style="margin-top:14px">
         <h2>How to read this</h2>
         <ul class="muted">
-          <li><b>Prev VAH / VAL / POC</b>: yesterday's RTH (09:30–16:00 ET) value — 70 % of volume around the POC. Price <i>inside</i> it = rotation; <i>outside and holding</i> = trend.</li>
+          <li><b>Prev VAH / VAL / POC</b>: yesterday's RTH (09:30–17:00 ET) value — 70 % of volume around the POC. Price <i>inside</i> it = rotation; <i>outside and holding</i> = trend.</li>
           <li><b>Open inside value</b> → only fade the edges (short VAH, long VAL) on a rejection candle; first target the POC.</li>
           <li><b>Open outside value</b> → wait 30 min; if it holds, trade pullbacks with the gap. If it fails back in, the gap trade is over.</li>
           <li><b>No-fly zone</b>: within 0.25 ATR of a POC — price chops there. Stand aside.</li>

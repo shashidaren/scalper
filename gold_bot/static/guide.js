@@ -22,6 +22,10 @@
       $("mode").textContent = "Not enough history";
       $("mode").className = "mode wait";
       $("reasons").innerHTML = `<li>${esc(g.reason || "")}</li>`;
+      $("zones").innerHTML = '<div class="muted">Guide unavailable — stand aside.</div>';
+      $("pills").innerHTML = $("nofly").innerHTML = "";
+      ["levels", "lvns"].forEach(id => $(id).querySelector("tbody").innerHTML = "");
+      $("check").innerHTML = "";
       return;
     }
     $("meta").textContent = `bar ${g.idx + 1}/${g.total} · ATR ${f(g.atr)} · spread ${f(g.spread)} · session ${g.session.kind} ${g.session.date} · VWAP ${f(g.vwap)} · EMA20 ${f(g.ema20)} (${g.stretch_atr >= 0 ? "+" : ""}${f(g.stretch_atr, 2)}×ATR)`;
@@ -44,12 +48,28 @@
       const dim = /invalid|weaker/.test(z.status);
       const go = /armed|first test/.test(z.status);
       const dist = z.entry - g.price;
+      // A bounded, proportional price map; numerical labels remain visible even
+      // when markers overlap. This is not a chart or an execution ladder.
+      const points = [z.stop, z.lo, z.hi, z.t1, g.price];
+      const min = Math.min(...points), max = Math.max(...points), span = max - min || 1;
+      const pct = x => ((x - min) / span * 100).toFixed(2);
+      const labels = {approach: "WAIT FOR PRICE", trigger: "WAIT FOR REJECTION", confirmed: "REJECTION OBSERVED", blocked: "STAND ASIDE"};
       return `<div class="zone ${z.side} ${dim ? "dim" : ""}">
         <div class="head">
           <div><b>${z.side === "long" ? "BUY" : "SELL"}</b> · ${esc(z.kind)}
             <span class="status ${go && !dim ? "go" : ""}">${esc(z.status)}</span></div>
           <div class="range">${f(z.lo)} – ${f(z.hi)}
             <span class="muted" style="font-size:11px">(${dist >= 0 ? "+" : ""}${f(dist)} from here)</span></div>
+        </div>
+        <div class="action ${esc(z.guidance_state || "blocked")}">
+          <b>${esc(labels[z.guidance_state] || "WAIT")}</b> · ${esc(z.action || "Review the setup")}
+        </div>
+        <div class="price-map" aria-label="Price map, increasing left to right">
+          <div class="map-track"><div class="map-zone" style="left:${pct(z.lo)}%;width:${pct(z.hi) - pct(z.lo)}%"></div>
+            <i class="map-marker stop-marker" style="left:${pct(z.stop)}%"></i>
+            <i class="map-marker target-marker" style="left:${pct(z.t1)}%"></i>
+            <i class="map-marker now-marker" style="left:${pct(g.price)}%"></i></div>
+          <div class="map-legend"><span>■ Zone ${f(z.lo)}–${f(z.hi)}</span><span class="neg">│ Stop ${f(z.stop)}</span><span class="pos">│ T1 ${f(z.t1)}</span><span class="now-label">│ Now ${f(g.price)}</span></div>
         </div>
         <div class="grid">
           <div><span>stop</span>${f(z.stop)}</div>
@@ -61,9 +81,9 @@
           <div><span>$ at risk</span>${z.tradeable === false ? "—" : f(z.risk_usd)}</div>
         </div>
         <div class="muted" style="margin-top:4px"><b style="color:var(--text)">${esc(z.order || "")}</b>
-          ${z.ready ? '<span class="status go">trigger conditions met</span>' : ""}</div>
+          ${z.ready ? '<span class="status go">rejection observed</span>' : ""}</div>
         <ul class="muted">${z.why.map(w => `<li>${esc(w)}</li>`).join("")}</ul>
-        ${(z.missing && z.missing.length) ? `<div style="margin-top:4px"><b>Missing:</b> ${z.missing.map(esc).join(" · ")}</div>` : ""}
+        ${(z.missing && z.missing.length) ? `<div style="margin-top:4px"><b>Still to check:</b> ${z.missing.map(esc).join(" · ")}</div>` : ""}
         ${z.size_note ? `<div class="muted" style="margin-top:4px"><b>Size:</b> ${esc(z.size_note)}</div>` : ""}
       </div>`;
     }).join("") : `<div class="muted">No zones in this mode — stand aside.</div>`;

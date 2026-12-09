@@ -126,3 +126,36 @@ def test_real_dataset_guide_is_sane():
     assert g["mode"] in ("mean-reversion", "trend-long", "trend-short",
                          "trend-failed", "failed-breakout", "wait", "pre-market")
     assert all(len(z["why"]) >= 2 for z in g["zones"])
+
+
+def test_position_guidance_waits_for_pullback_and_rejection():
+    z = guide._zone('long', 'test', 99, 101, 97, [105], 2, 1000, 1, ['test'], level=100)
+    bar = {'open': 104, 'high': 105, 'low': 103, 'close': 104}
+    guide._position_guidance(z, bar, 2, 0, [], 'trend-long')
+    assert z['guidance_state'] == 'approach' and 'pullback' in z['action']
+    assert '3.00' in z['action'] and not z['ready']
+    bar.update(open=100.5, high=101, low=100.2, close=100.8)
+    guide._position_guidance(z, bar, 2, 0, [], 'trend-long')
+    assert z['guidance_state'] == 'trigger' and not z['ready']
+    bar.update(open=100.5, high=102, low=99.5, close=101.5)
+    guide._position_guidance(z, bar, 2, 0, [], 'trend-long')
+    assert z['ready'] and z['guidance_state'] == 'confirmed'
+    guide._position_guidance(z, bar, 2, 0, ['POC'], 'trend-long')
+    assert not z['ready'] and z['guidance_state'] == 'blocked'
+    guide._position_guidance(z, bar, 2, 0, [], 'wait')
+    assert not z['ready'] and z['guidance_state'] == 'blocked'
+    z['tradeable'] = False
+    guide._position_guidance(z, bar, 2, 0, [], 'trend-long')
+    assert not z['ready'] and z['guidance_state'] == 'blocked'
+
+
+def test_position_guidance_short_waits_for_rally():
+    z = guide._zone('short', 'test', 99, 101, 103, [95], 2, 1000, 1, ['test'], level=100)
+    bar = {'open': 96, 'high': 97, 'low': 95, 'close': 96}
+    guide._position_guidance(z, bar, 2, 0, [], 'trend-short')
+    assert z['guidance_state'] == 'approach' and 'rally' in z['action']
+    bar.update(open=100, high=101, low=98, close=99.5)
+    guide._position_guidance(z, bar, 2, 0, [], 'trend-short')
+    assert z['ready']
+    guide._position_guidance(z, bar, 2, -1.5, [], 'trend-short')
+    assert not z['ready'] and any('stretched' in x for x in z['missing'])
