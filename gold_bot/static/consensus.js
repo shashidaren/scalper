@@ -157,10 +157,44 @@
     ctx.fillText(bars[bars.length-1].time.replace("T"," ").slice(5,16),Math.max(pad.l,width-pad.r-95),height-5);
   }
 
+  function renderZones(data) {
+    const g = data.zone_guide;
+    if (!g || !g.ok) {
+      $("zone-guide").innerHTML = `<div class="empty">${esc(g?.reason || "Waiting for connected, fresh MT5 history.")}</div>`;
+      return;
+    }
+    const zones = (g.zones || []).map(z => {
+      const vals = [g.price, z.lo, z.hi, z.stop, z.t1];
+      const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+      const pct = v => Math.max(0, Math.min(100, (v - lo) / span * 100));
+      const labels = {approach:"WAIT FOR PRICE", trigger:"WAIT FOR REJECTION", confirmed:"REJECTION OBSERVED", blocked:"STAND ASIDE"};
+      return `<div class="zone-card ${z.side === "long" ? "long" : "short"}">
+        <b>${z.side === "long" ? "BUY" : "SELL"} · ${esc(z.kind)}</b><div class="zone-meta">${esc(z.status)} · ${price(z.lo)}–${price(z.hi)}</div>
+        <div class="zone-action">${esc(labels[z.guidance_state] || "WAIT")} · ${esc(z.action)}</div>
+        <div class="zone-track" aria-label="Price scale, increasing left to right"><div class="zone-band" style="left:${pct(z.lo)}%;width:${pct(z.hi)-pct(z.lo)}%"></div><i class="zone-mark" style="left:${pct(z.stop)}%;background:var(--down)"></i><i class="zone-mark" style="left:${pct(z.t1)}%;background:var(--up)"></i><i class="zone-mark" style="left:${pct(g.price)}%;background:var(--gold2)"></i></div>
+        <div class="zone-legend"><span>Zone ${price(z.lo)}–${price(z.hi)}</span><span>Stop ${price(z.stop)}</span><span>T1 ${price(z.t1)} (${number(z.rr1,1)}R)</span><span>Close ${price(g.price)}</span></div>
+        <p class="zone-meta">T2 ${price(z.t2)} · T3 ${price(z.t3)} · Midpoint ${price(z.entry)} · ${z.tradeable ? `${number(z.size_oz,1)} oz / $${number(z.risk_usd)} risk at midpoint` : "not tradeable at account risk"}</p>
+        <ul class="zone-missing">${(z.missing || []).map(m => `<li>${esc(m)}</li>`).join("")}</ul>
+      </div>`;
+    }).join("");
+    $("zone-guide").innerHTML = `<div class="zone-note">Mode: ${esc(g.mode)} · value: ${esc(g.regime.name)} · last M5 close ${esc(g.time)} UTC${g.nofly.length ? " · NO-FLY: " + g.nofly.map(esc).join("; ") : ""}</div><div class="zone-wrap">${zones || '<div class="empty">No zones — stand aside.</div>'}</div>`;
+  }
+
+  async function updateAlerts() {
+    try {
+      const r = await fetch("/api/live-alerts", {cache:"no-store"});
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const a = await r.json();
+      $("alert-status").textContent = `${a.telegram_enabled ? "Telegram enabled" : a.telegram_opt_in ? "Telegram not configured" : "Telegram off (opt-in required)"} · ${a.feed_fresh ? "feed fresh" : "feed unavailable or stale"} · last processed ${a.last_processed || "none"}${a.warning ? " · " + a.warning : ""}`;
+      $("live-alert-feed").innerHTML = (a.feed || []).slice(0, 5).map(e => `<div class="alert-line">${esc(e.time)} UTC · ${esc(e.text.replace(/<[^>]+>/g, ""))}${e.sent ? " · sent" : " · not sent"}</div>`).join("") || '<div class="zone-note">No live alerts yet.</div>';
+    } catch (_) { $("alert-status").textContent = "Alert status unavailable"; }
+  }
+
   function render(data) {
     state = data;
     renderStatus(data);
     renderDecision(data);
+    renderZones(data);
     drawChart(data);
   }
 
@@ -174,8 +208,9 @@
       console.error("Live consensus dashboard update failed:", error);
       $("status").className="status bad";$("status-text").textContent="DASHBOARD ERROR";
       $("timing-state").textContent="NO TRADE";$("timing-reason").textContent=error.message;
+      $("zone-guide").innerHTML = '<div class="empty">Dashboard unavailable — stand aside.</div>';
     }finally{fetching=false;}
   }
   window.addEventListener("resize",()=>state&&drawChart(state));
-  update();setInterval(update,2000);
+  update();setInterval(update,2000); updateAlerts();setInterval(updateAlerts,10000);
 })();
