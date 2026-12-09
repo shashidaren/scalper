@@ -89,3 +89,50 @@ from `TimeTradeServer() - TimeGMT()` and applies it to recent snapshots;
 broker DST changes or an incorrect host clock can still affect conversion.
 After a seasonal offset change, verify the reported offset and latest bar time
 against MT5.
+
+## Optional private indicative sizing
+
+This feature is **off by default**. The optional EA input
+`InpShareRiskSnapshot` sends currency, balance, equity, credit and broker
+volume/tick details to authenticated ingestion; it never sends an account
+number and the EA places no orders. `OrderCalcProfit` supplies read-only
+one-tick loss estimates. Account data is held only in server memory and is
+cleared when a later accepted snapshot omits it or is invalid. Do not enable
+sharing on an untrusted host or unencrypted remote connection.
+
+To enable the separate private endpoint, configure all of the following in the
+server's protected environment file; otherwise it fails closed:
+
+```ini
+GOLD_RISK_ACCESS_TOKEN=<a-separately-generated-random-secret-of-at-least-32-ASCII-characters>
+GOLD_RISK_BASIS=equity
+GOLD_RISK_PERCENT=0.5
+```
+
+Generate the access secret privately with `openssl rand -hex 32`; it must be
+**different** from the MT5 ingest token. Never put either secret in Git, URLs,
+logs, chat, or screen sharing. Restrict the environment file and server access.
+The dashboard's private estimate form accepts only this separate risk-access
+secret, over HTTPS or a same-device loopback connection; the secret stays in
+the form, not in browser storage, and is sent as a bearer header. Protect the
+entire dashboard host from untrusted users, scripts and browser extensions.
+The endpoint itself requires the token regardless of how the dashboard is
+accessed. Remote access must use HTTPS (or a properly secured private tunnel),
+not plain HTTP. No account amounts are returned by the public consensus API.
+
+For estimates, the server requires a snapshot and quote no older than 45
+seconds, a fresh M5 feed, an available directional stop and explicitly
+configured settings. It uses the current ask for a buy or bid for a sell, the
+broker's directional one-tick loss at minimum lot, and rounds volume **down**
+to the broker step. If the minimum lot exceeds the budget, it gives no size.
+The estimate on the page expires after ten seconds; request a fresh one rather
+than relying on an old display. After any restart an updated opt-in EA snapshot
+is required. The normal risk-verification checklist remains closed; the
+estimate is not a trade recommendation or authorization.
+
+The calculation extrapolates a one-tick estimate to the stop and assumes it
+scales linearly with price and lot size. Actual broker calculations, currency
+conversion, commissions, financing, spread changes, slippage, gaps, margin and
+fills may differ, and losses can exceed the budget. Independently verify the
+symbol contract and loss at the actual stop with the broker before trading.
+The EA must be compiled and tested with the actual MT5 terminal before use.
