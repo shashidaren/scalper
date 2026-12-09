@@ -199,3 +199,10 @@ not test the web dashboard or Telegram alert pipeline. It cannot prove that
 calendar data is complete or up to date; compare its results with an
 independent reliable calendar. MT5 supports one script and one EA on a chart,
 but do not replace the currently running EA or interrupt other scripts.
+
+`mt5/GoldSessionDiagnostic.mq5` is another optional one-shot read-only script
+that reports the broker's weekly GOLD trade and quote session metadata (server
+clock). It writes `MQL5/Files/GoldSessionDiagnostic.txt`; it does not read or
+print account identifiers or credentials, make orders, or contact Telegram.
+Weekly session metadata may not account for holidays, exceptional closures,
+or historical broker clock changes, and quote and trade sessions may differ.
