@@ -1,11 +1,12 @@
 #property strict
-#property version   "1.01"
-#property description "Read-only GOLD M5 closed-bar publisher for the Gold Consensus dashboard. No trade functions."
+#property version   "1.02"
+#property description "Read-only GOLD M5 closed-bar publisher for the Gold Consensus dashboard. No order execution."
 
 input string InpSymbol = "GOLD";
 input string InpEndpoint = "http://127.0.0.1:8080/api/mt5/ingest";
 input string InpBearerToken = "";          // Set privately in EA inputs; never commit it.
 input int    InpBarsToSend = 1200;            // Closed bars only; capped by the server at 1500.
+input bool   InpShareRiskSnapshot = false;  // Explicit opt-in: account amounts and broker sizing specs.
 input int    InpM1BarsToSend = 180;           // Optional closed M1 chart candles; 0 disables.
 input int    InpPollSeconds = 30;
 input int    InpTimeoutMs = 5000;
@@ -127,6 +128,42 @@ void PublishClosedBars()
                DoubleToString(m1_rates[i].close, digits), m1_rates[i].tick_volume, m1_rates[i].spread);
          }
          body += "]";
+      }
+   }
+   // Optional account and broker data. No account identifier, password,
+   // token or trading operation is included. OrderCalcProfit is a read-only
+   // broker calculation; a one-tick estimate is not a guaranteed stop loss.
+   if(InpShareRiskSnapshot)
+   {
+      double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+      double equity = AccountInfoDouble(ACCOUNT_EQUITY);
+      double credit = AccountInfoDouble(ACCOUNT_CREDIT);
+      string currency = AccountInfoString(ACCOUNT_CURRENCY);
+      double lot_min = SymbolInfoDouble(InpSymbol, SYMBOL_VOLUME_MIN);
+      double lot_max = SymbolInfoDouble(InpSymbol, SYMBOL_VOLUME_MAX);
+      double lot_step = SymbolInfoDouble(InpSymbol, SYMBOL_VOLUME_STEP);
+      double tick_size = SymbolInfoDouble(InpSymbol, SYMBOL_TRADE_TICK_SIZE);
+      double buy_profit = 0.0, sell_profit = 0.0;
+      bool buy_ok = false, sell_ok = false;
+      if(lot_min > 0 && tick_size > 0 && tick.ask > tick_size)
+      {
+         buy_ok = OrderCalcProfit(ORDER_TYPE_BUY, InpSymbol, lot_min,
+                                  tick.ask, tick.ask - tick_size, buy_profit);
+         sell_ok = OrderCalcProfit(ORDER_TYPE_SELL, InpSymbol, lot_min,
+                                   tick.bid, tick.bid + tick_size, sell_profit);
+      }
+      if(buy_ok && sell_ok && buy_profit < 0 && sell_profit < 0 &&
+         balance > 0 && equity > 0 && lot_max >= lot_min && lot_step > 0 &&
+         StringLen(currency) > 0 && MathIsValidNumber(balance) && MathIsValidNumber(equity) &&
+         MathIsValidNumber(credit) && MathIsValidNumber(lot_min) && MathIsValidNumber(lot_max) &&
+         MathIsValidNumber(lot_step) && MathIsValidNumber(tick_size) &&
+         MathIsValidNumber(buy_profit) && MathIsValidNumber(sell_profit))
+      {
+         body += StringFormat(
+            ",\"account_risk\":{\"currency\":\"%s\",\"balance\":%s,\"equity\":%s,\"credit\":%s,\"volume_min\":%s,\"volume_max\":%s,\"volume_step\":%s,\"tick_size\":%s,\"buy_loss_per_tick_min_lot\":%s,\"sell_loss_per_tick_min_lot\":%s}",
+            JsonEscape(currency), DoubleToString(balance, 8), DoubleToString(equity, 8), DoubleToString(credit, 8),
+            DoubleToString(lot_min, 8), DoubleToString(lot_max, 8), DoubleToString(lot_step, 8),
+            DoubleToString(tick_size, 8), DoubleToString(-buy_profit, 8), DoubleToString(-sell_profit, 8));
       }
    }
    body += "}";
