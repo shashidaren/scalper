@@ -9,6 +9,18 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-09 · Broker-aware history for the regime gate
+
+- The regime gate can now use the broker's own weekly GOLD quote sessions, so
+  the regular daily break and weekend closure no longer look like missing
+  candles. Every other gap still fails, unreadable timeframes still fail, and
+  absent or malformed session data keeps the previous strict rules. *Why:* the
+  first shadow run showed 1,500 bars, but the gate could never pass because it
+  treated reported closures as data loss. Session metadata can still omit
+  holidays and exceptional closures, so this narrows the risk, not removes it.
+- `InpShareSessions` remains opt-in; `mt5/GoldSessionDiagnostic.mq5` reports the
+  same schedule read-only for checking before enabling it.
+
 ## 2026-12-09 · Experimental two-stage regime gate
 
 - Add an opt-in five-check gate using MT5 USD calendar, spread, ATR,

@@ -28,7 +28,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import alerts, consensus, entries, guide, levels, mt5_import, live_guide, live_alerts
-from . import engine, risk_estimate, regime_alerts
+from . import engine, regime, risk_estimate, regime_alerts
 
 STATIC = Path(__file__).resolve().parent / "static"
 ROOT = STATIC.parent.parent
@@ -79,6 +79,7 @@ class Desk:
         self.live_meta: dict | None = None
         self.live_risk_snapshot: dict | None = None
         self.live_calendar: dict | None = None
+        self.live_sessions: dict | None = None
         self.lock = threading.Lock()
         self.speed = 4
         self.playing = False
@@ -392,6 +393,18 @@ class Desk:
             raise ValueError("Invalid or incomplete USD calendar snapshot") from None
 
     @staticmethod
+    def _parse_broker_sessions(value: object, offset: int) -> dict:
+        """Validate optional broker weekly quote sessions; no closures are guessed."""
+        if not isinstance(value, dict) or not isinstance(value.get('sessions'), list):
+            raise ValueError("Invalid broker sessions")
+        if isinstance(offset, bool) or not isinstance(offset, int) or not -840 <= offset <= 840:
+            raise ValueError("Invalid broker sessions offset")
+        rows = value['sessions']
+        if not 1 <= len(rows) <= 50 or regime._norm_sessions(rows) is None:
+            raise ValueError("Invalid broker session rows")
+        return {'utc_offset_minutes': offset, 'sessions': rows}
+
+    @staticmethod
     def _parse_risk_snapshot(value: object) -> dict:
         """Validate optional read-only account/spec data; never accept identifiers."""
         if not isinstance(value, dict):
@@ -501,6 +514,12 @@ class Desk:
                 calendar = self._parse_usd_calendar(body["usd_calendar"], offset)
             except ValueError:
                 pass  # Optional data cannot interrupt M5; omit, do not reuse stale news.
+        sessions = None
+        if "broker_sessions" in body:
+            try:
+                sessions = self._parse_broker_sessions(body["broker_sessions"], offset)
+            except ValueError:
+                pass  # Invalid optional schedule means strict history rules.
         account_risk = None
         if "account_risk" in body:
             try:
@@ -517,6 +536,7 @@ class Desk:
             # Clear old account data on every snapshot when omitted or invalid.
             self.live_risk_snapshot = account_risk
             self.live_calendar = calendar
+            self.live_sessions = sessions
             if m1 and self.live_m1_watermark and m1[-1]["time"] < self.live_m1_watermark:
                 m1, m1_error = [], "M1 snapshot moved backwards; waiting for a fresh snapshot."
             if m1:
@@ -567,7 +587,7 @@ class Desk:
             if regime_status.get("enabled"):
                 # Recheck the current snapshot, not just the background worker's
                 # potentially outdated result. Either unfavorable result wins.
-                current = self.regime_alerts.evaluate_current(bars, live_status, self.live_calendar, result["zone_guide"])
+                current = self.regime_alerts.evaluate_current(bars, live_status, self.live_calendar, result["zone_guide"], self.live_sessions)
                 if current["state"] != "FAVORABLE":
                     regime_status.update(current)
                 if regime_status.get("state") != "FAVORABLE":

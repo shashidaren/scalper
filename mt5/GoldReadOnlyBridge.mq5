@@ -1,5 +1,5 @@
 #property strict
-#property version   "1.03"
+#property version   "1.04"
 #property description "Read-only GOLD M5 closed-bar publisher for the Gold Consensus dashboard. No order execution."
 
 input string InpSymbol = "GOLD";
@@ -7,6 +7,7 @@ input string InpEndpoint = "http://127.0.0.1:8080/api/mt5/ingest";
 input string InpBearerToken = "";          // Set privately in EA inputs; never commit it.
 input int    InpBarsToSend = 1200;            // Closed bars only; capped by the server at 1500.
 input bool   InpShareCalendar = false;      // Optional automatic USD calendar; failures withhold it.
+input bool   InpShareSessions = false;      // Optional read-only broker GOLD week hours; closures only.
 input bool   InpShareRiskSnapshot = false;  // Explicit opt-in: account amounts and broker sizing specs.
 input int    InpM1BarsToSend = 180;           // Optional closed M1 chart candles; 0 disables.
 input int    InpPollSeconds = 30;
@@ -59,6 +60,35 @@ void RefreshCalendar()
    if(event_count == 0) return;
    calendar_json = StringFormat(",\"usd_calendar\":{\"fetched_server_epoch\":%I64d,\"start_server_epoch\":%I64d,\"end_server_epoch\":%I64d,\"events\":[%s]}",
                                  (long)now, (long)start, (long)end, events);
+}
+
+// Broker-published weekly quote sessions (server clock), read-only. Only the
+// reported windows are sent; the dashboard still fails closed when absent.
+string SessionsJson()
+{
+   string rows = "";
+   int count = 0;
+   for(int d = 0; d < 7; ++d)
+   {
+      for(uint i = 0; i < 10; ++i)
+      {
+         datetime from, to;
+         ResetLastError();
+         if(!SymbolInfoSessionQuote(InpSymbol, (ENUM_DAY_OF_WEEK)d, i, from, to))
+            break;
+         long start = (long)from, finish = (long)to;
+         if(start < 0 || start >= 86400 || finish < 0 || finish > 86400 || start == finish)
+            return "";
+         if(count >= 40)
+            return "";
+         if(count++ > 0) rows += ",";
+         rows += StringFormat("{\"day_of_week\":%d,\"from_seconds\":%I64d,\"to_seconds\":%I64d}",
+                              d, start, finish);
+      }
+   }
+   if(count == 0)
+      return "";
+   return StringFormat(",%s", "\"broker_sessions\":{\"sessions\":[" + rows + "]}");
 }
 
 int OnInit()
@@ -176,6 +206,8 @@ void PublishClosedBars()
       RefreshCalendar();
       body += calendar_json; // omission means unavailable, never an empty/clear calendar
    }
+   if(InpShareSessions)
+      body += SessionsJson(); // omission keeps the strict contiguous-history rules
    // Optional account and broker data. No account identifier, password,
    // token or trading operation is included. OrderCalcProfit is a read-only
    // broker calculation; a one-tick estimate is not a guaranteed stop loss.

@@ -25,7 +25,7 @@ class RegimeAlerts:
             threading.Thread(target=self._run, daemon=True, name='regime-gate').start()
 
     @staticmethod
-    def evaluate_current(bars, status, news, guide):
+    def evaluate_current(bars, status, news, guide, sessions=None):
         try:
             max_spread = float(os.environ.get('GOLD_REGIME_MAX_SPREAD_POINTS', '30'))
             if not math.isfinite(max_spread) or max_spread <= 0:
@@ -33,15 +33,16 @@ class RegimeAlerts:
         except (ValueError, OverflowError):
             max_spread = float('nan')
         return regime.evaluate(bars, status, news, guide.get('mode') if guide.get('ok') else None,
-                               max_spread_points=max_spread)
+                               max_spread_points=max_spread, sessions=sessions)
 
     def _sample(self):
         with self.desk.lock:
             status = self.desk._live_status_unlocked()
             bars = self.desk.live_bars
             news = self.desk.live_calendar
+            sessions = self.desk.live_sessions
             g = live_guide.compute(bars, status, self.desk.broker.balance0, self.desk.broker.risk_pct)
-            result = self.evaluate_current(bars, status, news, g)
+            result = self.evaluate_current(bars, status, news, g, sessions)
             setup = None
             if result['state'] == 'FAVORABLE' and bars and self.desk.live_meta:
                 quote = {k: self.desk.live_meta[k] for k in ('bid', 'ask', 'point_size')}

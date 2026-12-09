@@ -14,7 +14,10 @@ def _check(ok, detail, **values):
     return {'ok': bool(ok), 'detail': detail, **values}
 
 
-def _recent_buckets(bars, minutes, count):
+def _recent_buckets(bars, minutes, count, clock=None):
+    """Latest complete buckets; without broker sessions strict contiguity wins."""
+    if clock is not None:
+        return _session_buckets(bars, minutes, count, clock)
     grouped = consensus._aggregate(bars, minutes)
     if len(grouped) < count:
         return None
@@ -29,8 +32,92 @@ def _recent_buckets(bars, minutes, count):
     return recent
 
 
-def history_diagnostics(bars):
-    """Report recent UTC gaps and complete-bucket runs; do not change the gate."""
+def _norm_sessions(rows):
+    """Validate broker weekly quote sessions (MQL day numbers); None if unusable."""
+    windows = {}
+    for entry in rows:
+        if not isinstance(entry, dict):
+            return None
+        day, start, end = entry.get('day_of_week'), entry.get('from_seconds'), entry.get('to_seconds')
+        if any(isinstance(x, bool) or not isinstance(x, int) for x in (day, start, end)):
+            return None
+        if not 0 <= day <= 6 or not 0 <= start < 86400 or not 0 <= end <= 86400 or start == end:
+            return None
+        spans = [(start, end)] if start < end else [(start, 86400), (0, end)]
+        weekday = (day - 1) % 7  # MQL Sunday=0, Python Monday=0
+        for a, b in spans:
+            a, b = a // 300 * 300, min(86400, -(-b // 300) * 300)
+            if a < b:
+                windows.setdefault(weekday, []).append((a, b))
+    return windows or None
+
+
+def _session_clock(sessions):
+    """Return (windows, offset) only when broker metadata is complete and sane."""
+    if not isinstance(sessions, dict):
+        return None
+    offset, rows = sessions.get('utc_offset_minutes'), sessions.get('sessions')
+    if isinstance(offset, bool) or not isinstance(offset, int) or not -840 <= offset <= 840:
+        return None
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 50:
+        return None
+    windows = _norm_sessions(rows)
+    return None if windows is None else (windows, offset)
+
+
+def _slot_open(clock, start):
+    """True only when the broker reports quotes for this UTC 5-minute slot."""
+    windows, offset = clock
+    server = start + timedelta(minutes=offset)
+    seconds = server.hour * 3600 + server.minute * 60 + server.second
+    if server.second or seconds % 300:
+        return False
+    return any(a <= seconds and seconds + 300 <= b
+               for a, b in windows.get(server.weekday(), ()))
+
+
+def _bucket_open(clock, start, minutes):
+    return all(_slot_open(clock, start + timedelta(minutes=step))
+               for step in range(0, minutes, 5))
+
+
+def _slot_explained(clock, slot, minutes):
+    """A gap slot is acceptable if the broker closed it or its bucket is partial."""
+    if not _slot_open(clock, slot):
+        return True
+    minute = (slot.hour * 60 + slot.minute) // minutes * minutes
+    start = slot.replace(hour=minute // 60, minute=minute % 60)
+    return not _bucket_open(clock, start, minutes)
+
+
+def _session_buckets(bars, minutes, count, clock):
+    """Latest buckets where every gap is a broker-reported market closure."""
+    grouped = consensus._aggregate(bars, minutes)
+    if len(grouped) < count:
+        return None
+    recent = grouped[-count:]
+    asof = bars[-1]['time'] + timedelta(minutes=5)
+    minute = (asof.hour * 60 + asof.minute) // minutes * minutes
+    end = asof.replace(hour=minute // 60, minute=minute % 60, second=0, microsecond=0)
+    for _ in range(200):
+        if _bucket_open(clock, end - timedelta(minutes=minutes), minutes):
+            break
+        end -= timedelta(minutes=minutes)
+    else:
+        return None
+    if recent[-1]['time'] != end - timedelta(minutes=minutes):
+        return None
+    for earlier, later in zip(recent, recent[1:]):
+        slot = earlier['time'] + timedelta(minutes=minutes)
+        while slot < later['time']:
+            if not _slot_explained(clock, slot, minutes):
+                return None
+            slot += timedelta(minutes=5)
+    return recent
+
+
+def history_diagnostics(bars, clock=None):
+    """Report recent UTC gaps and complete-bucket runs; diagnostics only."""
     gaps = []
     for previous, current in zip(bars, bars[1:]):
         delta = current['time'] - previous['time']
@@ -46,14 +133,26 @@ def history_diagnostics(bars):
             asof = bars[-1]['time'] + timedelta(minutes=5)
             minute = (asof.hour * 60 + asof.minute) // minutes * minutes
             end = asof.replace(hour=minute // 60, minute=minute % 60, second=0, microsecond=0)
+            for _ in range(200):
+                if clock is None or _bucket_open(clock, end - timedelta(minutes=minutes), minutes):
+                    break
+                end -= timedelta(minutes=minutes)
             expected = end - timedelta(minutes=minutes)
             for b in reversed(grouped):
                 if b['time'] != expected:
                     break
                 run += 1
                 expected -= timedelta(minutes=minutes)
-        runs[label] = {'complete_buckets': len(grouped), 'latest_contiguous': run}
-    return {'m5_bars': len(bars), 'recent_gaps': gaps[-8:], 'timeframes': runs}
+                if clock is not None:
+                    while not _bucket_open(clock, expected, minutes) and run < 200:
+                        expected -= timedelta(minutes=minutes)
+        closed = 0
+        if clock is not None and grouped:
+            closed = sum(1 for b in grouped if _bucket_open(clock, b['time'], minutes))
+        runs[label] = {'complete_buckets': len(grouped), 'broker_open_buckets': closed,
+                       'latest_contiguous': run}
+    return {'m5_bars': len(bars), 'broker_sessions': clock is not None,
+            'recent_gaps': gaps[-8:], 'timeframes': runs}
 
 
 def _atr_ratio(bars):
@@ -93,16 +192,19 @@ def _adx(bars, period=14):
     return adx
 
 
-def evaluate(bars, status, news, mode, now=None, max_spread_points=30.0):
+def evaluate(bars, status, news, mode, now=None, max_spread_points=30.0, sessions=None):
     """Return five explicit checks, defaulting to UNFAVORABLE on uncertainty.
 
     news is a separately validated calendar snapshot with UTC-aware timestamps
     and declared coverage; it is never assumed clear merely because absent.
+    sessions is optional broker weekly quote metadata; when absent or malformed
+    the strict contiguous-history rules apply instead of any guessed closure.
     """
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError('now must be timezone-aware')
     now = now.astimezone(timezone.utc)
+    clock = _session_clock(sessions)
     checks = {}
     live = bool(bars and status.get('active') and status.get('connected') and
                 status.get('quote_fresh') and not status.get('market_data_stale') and
@@ -133,7 +235,7 @@ def evaluate(bars, status, news, mode, now=None, max_spread_points=30.0):
     checks['session'] = _check(window, f'{now:%a %H:%M} UTC; permitted Monday–Friday 07:00–17:00 UTC (fixed, not DST-adjusted).')
     values = []
     for minutes in (15, 60):
-        bucket = _recent_buckets(bars, minutes, 34) if live else None
+        bucket = _recent_buckets(bars, minutes, 34, clock) if live else None
         ratio = _atr_ratio(bucket) if bucket else None
         values.append(ratio)
     if all(v is not None for v in values):
@@ -141,10 +243,13 @@ def evaluate(bars, status, news, mode, now=None, max_spread_points=30.0):
             f'M15 ATR {values[0][0]:.3f}, ratio {values[0][2]:.2f}; H1 ATR {values[1][0]:.3f}, ratio {values[1][2]:.2f}; allowed 0.60–2.20.',
             m15_atr=values[0][0], m15_ratio=values[0][2], h1_atr=values[1][0], h1_ratio=values[1][2])
     else:
-        checks['volatility'] = _check(False, 'Need 34 current contiguous closed M15 and H1 candles with nonzero ATR.')
+        reason = ('Need 34 current closed M15 and H1 candles with nonzero ATR; '
+                  + ('broker gaps were not all reported as closures.' if clock else
+                     'broker session metadata is unavailable, so history must be strictly contiguous.'))
+        checks['volatility'] = _check(False, reason)
 
-    h1 = _recent_buckets(bars, 60, 50) if live else None
-    h4 = _recent_buckets(bars, 240, 20) if live else None
+    h1 = _recent_buckets(bars, 60, 50, clock) if live else None
+    h4 = _recent_buckets(bars, 240, 20, clock) if live else None
     if h1 and h4:
         adx = _adx(h1)
         h1c, h4c = [b['close'] for b in h1], [b['close'] for b in h4]
@@ -158,9 +263,12 @@ def evaluate(bars, status, news, mode, now=None, max_spread_points=30.0):
         checks['regime'] = _check(trend_ok or range_ok, f'Mode {mode or "unknown"}; H1 {trend1}, H4 {trend4}; H1 ADX {adx:.1f}.' if adx is not None else 'H1 ADX unavailable.',
                                   h1_bias=trend1, h4_bias=trend4, h1_adx=adx, mode=mode)
     else:
-        checks['regime'] = _check(False, 'Need 50 current contiguous H1 and 20 current contiguous H4 candles; missing or gapped history.')
+        checks['regime'] = _check(False, 'Need 50 current H1 and 20 current H4 candles; '
+                                  + ('history contains gaps the broker did not report as closures.' if clock else
+                                     'missing or gapped history and no broker session metadata.'))
     return {'state': 'FAVORABLE' if all(c['ok'] for c in checks.values()) else 'UNFAVORABLE',
-            'checks': checks, 'history': history_diagnostics(bars), 'asof_utc': now.isoformat(),
+            'checks': checks, 'broker_sessions': clock is not None,
+            'history': history_diagnostics(bars, clock), 'asof_utc': now.isoformat(),
             'disclaimer': 'Heuristic filters only; not trade approval, risk verification or a profitability guarantee.'}
 
 

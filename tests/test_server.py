@@ -626,3 +626,25 @@ def test_regime_gate_blocks_dashboard_timing_and_does_not_override_risk(tmp_path
         assert result['zone_guide']['risk_verified'] is False
     finally:
         httpd.shutdown()
+
+
+def test_broker_session_metadata_is_optional_and_fail_closed(monkeypatch, tmp_path):
+    monkeypatch.setenv('GOLD_MT5_INGEST_TOKEN', 'x' * 40)
+    httpd, base = _serve(tmp_path, autorun=False)
+    headers = {'Authorization': 'Bearer ' + 'x' * 40}
+    try:
+        p = _fresh_snapshot()
+        rows = [{'day_of_week': d, 'from_seconds': 3600, 'to_seconds': 86340} for d in range(1, 6)]
+        p['broker_sessions'] = {'sessions': rows}
+        _post(base + '/api/mt5/ingest', p, headers)
+        assert server.Handler.desk.live_sessions['sessions'] == rows
+        for broken in ({'sessions': []}, {'sessions': [{'day_of_week': 9, 'from_seconds': 0, 'to_seconds': 60}]},
+                       {'sessions': 'nope'}, {'sessions': rows * 20}):
+            p['broker_sessions'] = broken
+            _post(base + '/api/mt5/ingest', p, headers)
+            assert server.Handler.desk.live_sessions is None, broken
+        del p['broker_sessions']
+        _post(base + '/api/mt5/ingest', p, headers)
+        assert server.Handler.desk.live_sessions is None
+    finally:
+        httpd.shutdown()

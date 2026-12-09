@@ -206,3 +206,12 @@ clock). It writes `MQL5/Files/GoldSessionDiagnostic.txt`; it does not read or
 print account identifiers or credentials, make orders, or contact Telegram.
 Weekly session metadata may not account for holidays, exceptional closures,
 or historical broker clock changes, and quote and trade sessions may differ.
+
+Broker session sharing (`InpShareSessions`) is a separate opt-in. When enabled,
+the bridge sends only GOLD's weekly quote windows from `SymbolInfoSessionQuote`
+on the trade-server clock. The regime gate then accepts missing M5 history only
+where those windows report the market closed, and only for readable
+timeframes; absent, malformed or unexpected schedules revert to the strict
+contiguous-history rules. Broker metadata can omit holidays, exceptional
+closures and historical clock changes, so this narrows rather than removes that
+risk. `mt5/GoldSessionDiagnostic.mq5` reports the same schedule read-only.

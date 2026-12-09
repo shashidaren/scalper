@@ -81,3 +81,53 @@ def test_history_diagnostics_reports_gaps_without_relaxing_gate():
     assert diag['m5_bars'] == 1199 and diag['recent_gaps'][-1]['missing_minutes'] == 5
     assert diag['timeframes']['H1']['latest_contiguous'] < 50
     assert result['state'] == 'UNFAVORABLE'
+
+
+SESSIONS = {'utc_offset_minutes': 120,
+            'sessions': [{'day_of_week': d, 'from_seconds': 3600, 'to_seconds': 86340}
+                         for d in range(1, 6)]}
+
+
+def _is_open(moment):
+    server = moment + timedelta(minutes=120)
+    seconds = server.hour * 3600 + server.minute * 60
+    return server.weekday() < 5 and 3600 <= seconds < 86340
+
+
+def market_with_broker_hours(count=1400):
+    """Weekly 01:00-23:59 server quotes like the reported GOLD schedule."""
+    bars, stamp = [], NOW - timedelta(minutes=5)
+    while len(bars) < count:
+        if _is_open(stamp):
+            price = 2000 + (count - len(bars)) * .01
+            bars.append({'time': stamp, 'open': price, 'high': price + .2,
+                         'low': price - .2, 'close': price + .01,
+                         'volume': 100, 'spread': .1})
+        stamp -= timedelta(minutes=5)
+    _, status, news = market()
+    return list(reversed(bars)), status, news
+
+
+def test_reported_broker_closures_restore_history_otherwise_strict():
+    bars, status, news = market_with_broker_hours()
+    strict = regime.evaluate(bars, status, news, 'trend-long', NOW)
+    assert strict['broker_sessions'] is False
+    assert not strict['checks']['volatility']['ok'] and not strict['checks']['regime']['ok']
+    relaxed = regime.evaluate(bars, status, news, 'trend-long', NOW, sessions=SESSIONS)
+    assert relaxed['broker_sessions'] is True
+    assert relaxed['checks']['volatility']['ok'], relaxed['checks']['volatility']
+    assert relaxed['checks']['regime']['ok'], relaxed['checks']['regime']
+    # Session metadata only excuses slots the broker reports closed.
+    del bars[-40]
+    gap = regime.evaluate(bars, status, news, 'trend-long', NOW, sessions=SESSIONS)
+    assert not gap['checks']['volatility']['ok'] or not gap['checks']['regime']['ok']
+
+
+def test_malformed_or_missing_broker_sessions_fall_back_to_strict_history():
+    bars, status, news = market_with_broker_hours()
+    for broken in ({'utc_offset_minutes': 120, 'sessions': [{'day_of_week': 9, 'from_seconds': 1, 'to_seconds': 2}]},
+                   {'utc_offset_minutes': 120, 'sessions': []},
+                   {'utc_offset_minutes': 120, 'sessions': [{'day_of_week': 1, 'from_seconds': 0, 'to_seconds': 86400}] * 60}):
+        result = regime.evaluate(bars, status, news, 'trend-long', NOW, sessions=broken)
+        assert result['broker_sessions'] is False, broken
+        assert not result['checks']['regime']['ok']
