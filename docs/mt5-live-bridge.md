@@ -175,10 +175,12 @@ when the median is itself inflated. Neither default is derived from a tested
 edge, and a spread normal for one broker can be extreme for another, so measure
 your own broker's GOLD point size and spread distribution before trusting them.
 The calendar blackout is a fresh USD calendar with a 30-minute before / 20-minute
-after window around events the provider labels high importance, plus the named
-majors (CPI, PPI, NFP, FOMC/rate decisions, retail sales, Fed Chair) whatever
-their label. Unknown or `none` importance is blocked conservatively, and low
-importance events such as wholesale inventories are ignored, M15 and H1 simple ATR(14) each within 0.6–2.2 times its
+after window around the named majors only: CPI, PPI, NFP, FOMC/rate decisions,
+retail sales and Fed Chair speeches. Matching uses provider event names, so a
+renamed release can be missed; other releases such as EIA crude inventories or
+Existing Home Sales are ignored regardless of their importance label. The bridge
+still sends each event's importance for diagnostics, but the gate does not use
+it, M15 and H1 simple ATR(14) each within 0.6–2.2 times its
 20-ATR average, and weekdays 07:00–17:00 UTC. These fixed UTC hours do not
 adjust for daylight saving and are only a rough liquidity proxy.
 

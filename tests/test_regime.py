@@ -145,22 +145,19 @@ def test_spread_uses_median_with_wider_absolute_cap():
     assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['spread']['ok']
 
 
-def test_news_ignores_low_importance_but_blocks_high_and_named():
+def test_news_blocks_only_named_majors_whatever_the_importance_label():
     bars, status, news = market()
     def event(name, importance, delta=0, exact=True):
         return {'name': name, 'importance': importance, 'exact': exact,
                 'time': (NOW + timedelta(minutes=delta)).isoformat()}
-    news['events'] = [event('Wholesale Inventories m/m', 1)]
-    assert regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok']
-    news['events'] = [event('Wholesale Inventories m/m', 3)]
-    assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok']
-    news['events'] = [event('ADP Employment Change', 3)]
-    assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok']
-    # A named major release blocks even when the provider labels it low.
-    news['events'] = [event('CPI m/m', 1)]
-    assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok']
-    news['events'] = [event('FOMC Statement', 1)]
-    assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok']
-    # Unknown importance is treated conservatively.
-    news['events'] = [event('Some Release', None)]
+    for name in ('Wholesale Inventories m/m', 'EIA Crude Oil Stocks Change',
+                 'Existing Home Sales', 'ADP Employment Change'):
+        news['events'] = [event(name, 3)]
+        assert regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok'], name
+    for name in ('CPI m/m', 'Core PPI y/y', 'Non-Farm Payrolls', 'FOMC Statement',
+                 'Federal Funds Rate', 'Retail Sales m/m', 'Fed Chair Powell Speaks'):
+        news['events'] = [event(name, 1)]
+        assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok'], name
+    # An uncertain time for a named major still blocks around that day.
+    news['events'] = [event('CPI y/y', 2, exact=False)]
     assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok']

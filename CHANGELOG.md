@@ -9,6 +9,15 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-09 · News blackout limited to named majors
+
+- The blackout now matches only CPI, PPI, NFP, FOMC/rate decisions, retail sales
+  and Fed Chair speeches by provider event name. Provider importance labels are
+  no longer used. *Why:* the provider labels EIA crude inventories and Existing
+  Home Sales as high importance, which held the gate shut on a gold setup for
+  irrelevant releases. The trade-off is that a renamed major release could be
+  missed, so check the dashboard calendar around major announcements.
+
 ## 2026-12-09 · Calibrate spread and news against real data
 
 - Spread now needs both `GOLD_REGIME_MAX_SPREAD_POINTS` (default 75) and

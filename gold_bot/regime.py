@@ -284,13 +284,11 @@ NAMED_EVENTS = ('cpi', 'consumer price', 'non-farm', 'nonfarm', 'nfp', 'fomc',
 
 
 def _event_blocks(event):
-    """Block high/unknown importance or the named releases, whatever the label.
+    """Block only the named major USD releases, by provider event name.
 
-    importance is the provider's calendar label, where 0 means none.
+    Provider importance labels and names are not guaranteed consistent, so a
+    renamed release can be missed; this is a heuristic filter, not a guarantee.
     """
-    importance = event.get('importance')
-    if importance is None or importance >= 3 or importance == 0:
-        return True
     name = event['name'].lower()
     return any(term in name for term in NAMED_EVENTS)
 
@@ -308,6 +306,7 @@ def _news_check(news, now):
         if not isinstance(events, list):
             raise ValueError
         blocked = []
+        # Importance labels are recorded but not used: only names are matched.
         for event in events:
             if not isinstance(event, dict) or not isinstance(event.get('name'), str) or not event['name'].strip():
                 raise ValueError
@@ -324,7 +323,7 @@ def _news_check(news, now):
                 blocked.append(f"{event['name']} at {t.astimezone(timezone.utc):%H:%M UTC}")
         if blocked:
             return _check(False, 'USD news blackout: ' + '; '.join(blocked))
-        return _check(True, 'No high-importance or named USD event in the blackout window; '
-                            'calendar coverage is not guaranteed.')
+        return _check(True, 'No named major USD event in the blackout window; '
+                            'other releases are ignored and coverage is not guaranteed.')
     except (KeyError, TypeError, ValueError, OverflowError):
         return _check(False, 'Automatic USD calendar unavailable, stale or incomplete.')
