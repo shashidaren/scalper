@@ -71,3 +71,13 @@ def test_atr_ratio_detects_abnormal_volatility():
         b['low'] -= 10
     check = regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['volatility']
     assert not check['ok'] and check['h1_ratio'] > 2.2
+
+
+def test_history_diagnostics_reports_gaps_without_relaxing_gate():
+    bars, status, news = market()
+    del bars[-100]
+    result = regime.evaluate(bars, status, news, 'trend-long', NOW)
+    diag = result['history']
+    assert diag['m5_bars'] == 1199 and diag['recent_gaps'][-1]['missing_minutes'] == 5
+    assert diag['timeframes']['H1']['latest_contiguous'] < 50
+    assert result['state'] == 'UNFAVORABLE'

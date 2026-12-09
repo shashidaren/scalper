@@ -1,7 +1,7 @@
 """Experimental, fail-closed market regime evaluation; no order execution.
 
-Uses completed contiguous M5-derived buckets. This module is not yet wired to
-live alerts; thresholds are heuristics, not a tested edge or safety guarantee.
+Uses completed contiguous M5-derived buckets. Thresholds are heuristics,
+not a tested edge or safety guarantee.
 """
 from datetime import datetime, timedelta, timezone
 from math import isfinite
@@ -27,6 +27,33 @@ def _recent_buckets(bars, minutes, count):
     if any(b['time'] - a['time'] != timedelta(minutes=minutes) for a, b in zip(recent, recent[1:])):
         return None
     return recent
+
+
+def history_diagnostics(bars):
+    """Report recent UTC gaps and complete-bucket runs; do not change the gate."""
+    gaps = []
+    for previous, current in zip(bars, bars[1:]):
+        delta = current['time'] - previous['time']
+        if delta != timedelta(minutes=5):
+            gaps.append({'after_utc': previous['time'].isoformat(),
+                         'next_utc': current['time'].isoformat(),
+                         'missing_minutes': int((delta - timedelta(minutes=5)).total_seconds() / 60)})
+    runs = {}
+    for minutes, label in ((15, 'M15'), (60, 'H1'), (240, 'H4')):
+        grouped = consensus._aggregate(bars, minutes) if bars else []
+        run = 0
+        if grouped:
+            asof = bars[-1]['time'] + timedelta(minutes=5)
+            minute = (asof.hour * 60 + asof.minute) // minutes * minutes
+            end = asof.replace(hour=minute // 60, minute=minute % 60, second=0, microsecond=0)
+            expected = end - timedelta(minutes=minutes)
+            for b in reversed(grouped):
+                if b['time'] != expected:
+                    break
+                run += 1
+                expected -= timedelta(minutes=minutes)
+        runs[label] = {'complete_buckets': len(grouped), 'latest_contiguous': run}
+    return {'m5_bars': len(bars), 'recent_gaps': gaps[-8:], 'timeframes': runs}
 
 
 def _atr_ratio(bars):
@@ -133,7 +160,7 @@ def evaluate(bars, status, news, mode, now=None, max_spread_points=30.0):
     else:
         checks['regime'] = _check(False, 'Need 50 current contiguous H1 and 20 current contiguous H4 candles; missing or gapped history.')
     return {'state': 'FAVORABLE' if all(c['ok'] for c in checks.values()) else 'UNFAVORABLE',
-            'checks': checks, 'asof_utc': now.isoformat(),
+            'checks': checks, 'history': history_diagnostics(bars), 'asof_utc': now.isoformat(),
             'disclaimer': 'Heuristic filters only; not trade approval, risk verification or a profitability guarantee.'}
 
 
