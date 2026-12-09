@@ -191,6 +191,70 @@ def _zone(side: str, kind: str, lo: float, hi: float, stop: float,
     }
 
 
+def _position_guidance(z: dict, bar: dict, atr: float, stretch: float,
+                       nofly: list, mode: str) -> None:
+    """Describe the next step for a zone, based only on the closed bar.
+
+    A rejection is a zone touch, a wick through its reference level, and a
+    close back across that level. This is a heuristic, not an execution signal.
+    """
+    price = bar["close"]
+    long = z["side"] == "long"
+    level = z["level"]
+    touch = bar["low"] <= z["hi"] and bar["high"] >= z["lo"]
+    rejection = touch and ((bar["low"] < level < price and bar["low"] < min(bar["open"], price))
+                           if long else
+                           (bar["high"] > level > price and bar["high"] > max(bar["open"], price)))
+    approaching = price > z["hi"] if long else price < z["lo"]
+    inside = z["lo"] <= price <= z["hi"]
+    invalid = "invalid" in z["status"] or "burned" in z["status"]
+    stretched = stretch > STRETCH_ATR if long else stretch < -STRETCH_ATR
+    stop_touched = bar["low"] <= z["stop"] if long else bar["high"] >= z["stop"]
+    too_far = price > z["hi"] + 0.5 * atr if long else price < z["lo"] - 0.5 * atr
+    missing = []
+    if stop_touched:
+        missing.append("The latest bar touched the stop; the intrabar sequence is unknown")
+    if rejection and too_far:
+        missing.append("The close is over 0.5 ATR beyond the zone; do not chase")
+    if invalid:
+        missing.append("Zone invalid: " + z["status"])
+    if not z.get("tradeable"):
+        missing.append(z.get("size_note") or "Position exceeds the risk cap")
+    if mode in ("wait", "pre-market"):
+        missing.append("Wait for the RTH open and any required 30-minute confirmation")
+    if nofly:
+        missing.append("Price is in a POC no-fly zone; stand aside")
+    if stretched:
+        missing.append(f"Price is stretched {stretch:+.2f} ATR from EMA20; do not chase")
+    if not rejection:
+        missing.append(f"Wait for a 5m zone touch and rejection wick through {level:.2f}, "
+                       f"closing back {'above' if long else 'below'} that level")
+    blocked = invalid or not z.get("tradeable") or mode in ("wait", "pre-market") or bool(nofly) or stretched or stop_touched or too_far
+    if invalid or not z.get("tradeable"):
+        state, action = "blocked", "Stand aside — this setup is not tradeable"
+    elif mode in ("wait", "pre-market") or nofly:
+        state, action = "blocked", "Stand aside — wait for the market gate to clear"
+    elif stop_touched:
+        state, action = "blocked", "Stand aside — the latest bar touched the stop"
+    elif rejection and too_far:
+        state, action = "blocked", "Rejection closed too far beyond the zone — do not chase"
+    elif rejection and not stretched:
+        state, action = "confirmed", "Rejection seen on the latest closed 5m bar — review risk before acting"
+    elif approaching:
+        distance = price - z["hi"] if long else z["lo"] - price
+        state = "approach"
+        action = (f"Wait for a {'pullback' if long else 'rally'} into {z['lo']:.2f}–{z['hi']:.2f} "
+                  f"({distance:.2f} / {distance / atr:.2f} ATR away); do not chase")
+    elif inside:
+        state, action = "trigger", "Price is in the zone — wait for a 5m rejection close"
+    else:
+        state, action = "blocked", "Price is past the zone — wait for a reclaim; do not chase"
+    z.update({"guidance_state": state, "action": action, "missing": missing,
+              "ready": state == "confirmed" and not blocked,
+              "order": ("Review the closed-bar setup; no order placed" if state == "confirmed"
+                        else "Wait for confirmation; no resting order")})
+
+
 # ------------------------------------------------------------------ main
 
 def compute(bars: list[dict], i: int, balance: float = 200.0,
@@ -401,7 +465,7 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
                     f"({z['share']:.0%} of mean bin volume): price should bounce fast",
                     "bullish value migration: buy the first dip into it",
                     f"tested {z['tests']}x today — invalid at {LVN_MAX_TESTS}"],
-                status="first test — take it" if z["tests"] <= 1 else
+                status="first test — watch" if z["tests"] <= 1 else
                        f"tested {z['tests']}x — weaker", **k))
         if regime == "bearish" and z["position"] == "above" and not nofly:
             zones.append(_zone(
@@ -412,38 +476,16 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
                     f"({z['share']:.0%} of mean bin volume): price should reject fast",
                     "bearish value migration: sell the first rally into it",
                     f"tested {z['tests']}x today — invalid at {LVN_MAX_TESTS}"],
-                status="first test — take it" if z["tests"] <= 1 else
+                status="first test — watch" if z["tests"] <= 1 else
                        f"tested {z['tests']}x — weaker", **k))
 
     # nearest zones first
     zones.sort(key=lambda z: abs(z["entry"] - price))
 
-    # what is still missing for each zone to be a valid entry right now
+    # Explain what to wait for using the latest closed bar, not just the
+    # location of its close. A zone is never a recommendation to rest an order.
     for z in zones:
-        long = z["side"] == "long"
-        miss: list[str] = []
-        inside = z["lo"] <= price <= z["hi"]
-        if long and price > z["hi"]:
-            miss.append(f"price {price - z['hi']:+.2f} above the zone — do not "
-                        f"chase; stalk the pullback into {z['lo']:.2f}–{z['hi']:.2f}")
-        elif not long and price < z["lo"]:
-            miss.append(f"price {price - z['lo']:+.2f} below the zone — do not "
-                        f"chase; stalk the rally into {z['lo']:.2f}–{z['hi']:.2f}")
-        if (long and stretch > STRETCH_ATR) or (not long and stretch < -STRETCH_ATR):
-            miss.append(f"5m close {price:.2f} is {stretch:+.2f}×ATR from "
-                        f"EMA(20) {ema20:.2f} — stretched, wait for it to come back")
-        if nofly:
-            miss.append("inside the no-fly zone (POC chop)")
-        if inside:
-            miss.append("trigger: a 5m close back " + ("above" if long else "below")
-                        + f" {(z['lo'] if long else z['hi']):.2f} with a rejection wick")
-        if "invalid" in z["status"] or "burned" in z["status"]:
-            miss.append("zone invalid: " + z["status"])
-        z["missing"] = miss
-        z["ready"] = inside and not nofly and not any(
-            "invalid" in m or "stretched" in m for m in miss)
-        z["order"] = (("Buy" if long else "Sell") + " Limit on pullback"
-                      if not inside else ("Buy" if long else "Sell") + " on trigger")
+        _position_guidance(z, b, atr, stretch, nofly, mode)
 
     # CORRECTED 2026-12-08: this used to be four facts and three hardcoded
     # {"ok": True} lines — a "checklist" that could never fail. It now checks
@@ -470,10 +512,6 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
         {"ok": b["time"].weekday() < 4 or b["time"].hour < 20,
          "text": "Not Friday after 20:00 UTC (weekend gap risk)"},
     ]
-    for z in zones:
-        if not z.get("tradeable") and z.get("size_note"):
-            z["missing"] = list(z.get("missing") or []) + [z["size_note"]]
-
     return {
         "ok": True,
         "time": b["time"].isoformat(),

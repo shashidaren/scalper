@@ -66,7 +66,7 @@ def test_stalk_then_trigger_then_target_then_burned(tmp_path):
     out = a.observe(bars2, len(bars2) - 1)
     trig = [r for r in out if r["side"] == "short"]
     assert [r["event"] for r in trig] == ["TRIGGER"]
-    assert "Size" in trig[0]["text"] and "at risk" in trig[0]["text"]
+    assert "size" in trig[0]["text"] and "at risk" in trig[0]["text"] and "No order placed" in trig[0]["text"]
     assert tg.msgs[-1][1] is False                      # TRIGGER is not silent
     # 3) drop through TP1 and TP2 -> two TARGET alerts
     t2 = t + timedelta(minutes=5)
@@ -115,11 +115,22 @@ def test_zone_key_ignores_atr_wobble():
 def test_real_data_dry_run_is_not_spammy(tmp_path):
     bars = engine.load_bars()
     a = _alerter(tmp_path)
-    n = sum(len(a.observe(bars, i)) for i in range(700, len(bars)))
-    assert n < 40                               # ~26 market hours
-    from collections import Counter
-    c = Counter(r["event"] for r in a.feed)
-    assert c["MODE"] <= 4
+    from gold_bot import guide
+    modes = []
+    emitted = []
+    for i in range(700, len(bars)):
+        g = guide.compute(bars, i)
+        if g.get("ok"):
+            modes.append((g["time"], g["mode"]))
+        emitted.extend(a.observe(bars, i, g=g))
+    expected = [t for (t, mode), (_, previous) in zip(modes[1:], modes)
+                if mode != previous]
+    actual = [r["time"] for r in emitted if r["event"] == "MODE"]
+    # The recorded fixture spans multiple sessions: session boundaries and
+    # opening confirmation are genuine transitions, not duplicate alerts.
+    assert actual == expected
+    assert len(emitted) < 40  # broad dry-run spam guard for this fixture
+
 
 
 def test_untradeable_zone_is_never_announced(tmp_path):
@@ -139,3 +150,37 @@ def test_untradeable_zone_is_never_announced(tmp_path):
                       "low": 3999, "close": 4000, "volume": 100, "spread": 0.3}],
                     0, g=fake_g)
     assert not [r for r in out if r["event"] == "STALK"]
+
+
+def test_trigger_uses_guide_confirmation_gates(tmp_path):
+    from gold_bot import guide
+    from copy import deepcopy
+    t = datetime(2026, 12, 4, 15, 0)
+    bar = {"time": t, "open": 100.5, "high": 102, "low": 99.5,
+           "close": 101, "volume": 100, "spread": .3}
+    base = guide._zone("long", "test", 99, 101, 97, [105], 2, 1000, 1, ["test"], level=100)
+    for name, changes in [
+        ("confirmed", {}),
+        ("no_rejection", {"bar": dict(bar, low=100.1)}),
+        ("no_fly", {"nofly": ["POC"]}),
+        ("stretch", {"stretch": 1.5}),
+        ("pending", {"mode": "wait"}),
+        ("premarket", {"mode": "pre-market"}),
+        ("stop_hit", {"bar": dict(bar, low=96)}),
+        ("chase", {"bar": dict(bar, high=104, close=103)}),
+    ]:
+        z = deepcopy(base)
+        b = changes.get("bar", bar)
+        nofly = changes.get("nofly", [])
+        mode = changes.get("mode", "mean-reversion")
+        guide._position_guidance(z, b, 2, changes.get("stretch", 0), nofly, mode)
+        g = {"ok": True, "session": {"kind": "RTH", "date": "2026-12-04"},
+             "price": b["close"], "atr": 2, "ema20": 100, "stretch_atr": 0,
+             "mode": mode, "regime": {"name": "balance"}, "reasons": [],
+             "nofly": nofly, "time": t.isoformat(), "zones": [z]}
+        a = _alerter(tmp_path / name)
+        key = alerts.zone_key(z)
+        a.zones[key] = {"state": "stalk", "zone": z, "epoch": "RTH 2026-12-04"}
+        out = a.observe([b], 0, g=g)
+        assert bool([r for r in out if r["event"] == "TRIGGER"]) == (name == "confirmed"), name
+        assert z["ready"] == (name == "confirmed"), name
