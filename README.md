@@ -62,3 +62,24 @@ node --check gold_bot/static/consensus.js
 Recent changes are recorded in [`CHANGELOG.md`](CHANGELOG.md). The API liveness
 probe is `/health`; the live guide data is `/api/consensus`, and bridge status
 is `/api/mt5/status`.
+
+## Live prior-value zones and alerts
+
+The live dashboard shows a separate prior-value zone guide based only on the
+MT5 M5 snapshot. It requires fresh quotes and bars, two complete prior RTH
+sessions (09:30–17:00 New York time), and an uninterrupted current session.
+If history is missing, it stands aside rather than falling back to CSV. The
+profile uses MT5 tick volume, not centralized exchange volume. Its zone
+confirmation is independent of the consensus timing checklist; check both,
+as well as the current bid/ask and spread. Midpoint sizing is illustrative,
+not the risk at an actual fill.
+
+A live alert monitor evaluates new, consecutive closed bars after its first
+snapshot. It does not replay historical alerts; tracking is reset on restart,
+missing bars, stale data, or errors. Its feed is visible on the dashboard.
+Telegram delivery is **off by default**, even if Telegram is configured; to opt
+in, add `GOLD_LIVE_ALERTS=1` to the server's existing environment and restart
+the service. The Telegram credentials remain in the existing private env file;
+do not put them in the repository or share them. A rejection alert concerns a
+previously stalked prior-value zone, not an order or actual position. Any
+subsequent target/stop alerts are hypothetical and cannot track your fills.
