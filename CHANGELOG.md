@@ -9,6 +9,20 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-09 · Live guide safety review
+
+- Keep zone targets strictly ordered, and mark market levels separately from
+  illustrative R projections. Hypothetical target tracking follows that order.
+- Hide unverified model position quantities and explicitly flag the planning
+  balance and broker-contract assumptions. The combined checklist stands
+  aside until account risk can actually be verified; no such verification is
+  currently implemented.
+- Mark an overdue or missing latest M5 candle stale, with a one-minute delivery
+  grace after its expected close. M15/H1 context uses complete, closed M5
+  buckets, and the entry window waits for adequate, current closed H1 history.
+- These are safety and presentation corrections, not evidence of a profitable
+  strategy. The prior negative strategy evaluation below still stands.
+
 ## 2026-12-08 · Parked on evidence: the strategy does not work
 
 Decision: **stop**, recorded here so the conclusion is not quietly

@@ -6,7 +6,7 @@ function base() {
   return {live_status: {active:true, connected:true, quote_fresh:true, market_data_stale:false,
       bid:100, ask:100.2, last_bar_utc:'2026-12-09T09:00:00'},
     timing:{status:'BUY ENTRY WINDOW', side:'BUY', reason:'Consensus passes'},
-    zone_guide:{ok:true, time:'2026-12-09T09:00:00', mode:'trend-long', nofly:[], zones:[
+    zone_guide:{ok:true, risk_verified:true, time:'2026-12-09T09:00:00', mode:'trend-long', nofly:[], zones:[
       {side:'long', kind:'VAL', lo:99, hi:101, status:'armed', tradeable:true, ready:true}]}};
 }
 test('requires agreement and current executable-side quote in confirmed zone', () => {
@@ -22,6 +22,8 @@ test('consensus, session, feed, no-fly and risk gates all fail closed', () => {
   d=base();d.timing.side='SELL'; assert.match(summary(d).title,/DIRECTION/);
   d=base();d.zone_guide.mode='pre-market'; assert.match(summary(d).title,/SESSION/);
   d=base();d.zone_guide.nofly=['POC']; assert.match(summary(d).title,/NO-FLY/);
+  d=base();d.zone_guide.risk_verified=false;assert.match(summary(d).title,/RISK NOT VERIFIED/);
+  d=base();delete d.zone_guide.risk_verified;assert.match(summary(d).title,/RISK NOT VERIFIED/);
   d=base();d.zone_guide.zones[0].tradeable=false; assert.match(summary(d).title,/ZONE CONFIRMATION/);
   d=base();d.live_status.market_data_stale=true;assert.match(summary(d).title,/FEED/); assert.deepEqual(chartZones(d),[]);
   d=base();delete d.live_status.market_data_stale;assert.match(summary(d).title,/FEED/);

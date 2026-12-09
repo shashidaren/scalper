@@ -14,6 +14,8 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
 @media(max-width:850px){.grid{grid-template-columns:1fr}.chart-card,.evidence,.votes,.method{grid-column:auto}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.heading{display:block}.stamp{text-align:left;margin-top:8px}.hero{flex-wrap:wrap}.midprice{width:100%;text-align:left;margin-left:0}.vote-list{grid-template-columns:1fr}}
 @media(max-width:480px){header{height:56px}.tag{display:none}main{padding-top:15px}.card{padding:13px}.chart-card{padding:0}#chart{height:280px}.vote{grid-template-columns:105px 60px minmax(0,1fr)}.levelgrid{grid-template-columns:repeat(2,1fr)}.level.entry{grid-column:1/-1}.footer{display:block}.footer span{display:block;margin-top:4px}}
 .zone-guide{grid-column:1/-1}.zone-wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px}.zone-card{background:#0d131a;border:1px solid var(--line);border-left:3px solid var(--blue);border-radius:9px;padding:12px}.zone-card.long{border-left-color:var(--up)}.zone-card.short{border-left-color:var(--down)}.zone-action{color:var(--gold2);font-weight:700;margin:8px 0}.zone-card .zone-meta,.zone-note{color:var(--muted);font-size:12px}.zone-track{height:9px;background:#364350;position:relative;border-radius:9px;margin:15px 4px 9px}.zone-band{position:absolute;height:100%;background:var(--cyan);border-radius:5px;min-width:3px}.zone-mark{position:absolute;width:3px;height:17px;top:-4px;transform:translateX(-50%)}.zone-legend{display:flex;gap:5px 12px;flex-wrap:wrap;font-size:11px}.zone-missing{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:12px}.live-alerts{grid-column:1/-1}.alert-line{border-top:1px solid var(--line);padding:8px 0;white-space:pre-wrap;font-size:12px;color:var(--muted)}
+.legend .buy-zone{color:var(--up)}.legend .buy-zone:before{background:var(--up)}.legend .sell-zone{color:var(--down)}.legend .sell-zone:before{background:var(--down)}
+.risk-warning{grid-column:1/-1;border:1px solid var(--down);background:rgba(255,101,122,.09);border-radius:10px;padding:12px 16px;color:var(--text)}.risk-warning b{color:var(--down)}
 .combined{grid-column:1/-1;border-left:4px solid var(--gold);padding:13px 17px}.combined.aligned{border-left-color:var(--up)}.combined-title{font-weight:850;letter-spacing:.04em;color:var(--gold2);font-size:17px}.combined.aligned .combined-title{color:var(--up)}.combined-reason{color:var(--muted);margin-top:4px}.zone-legend-list{padding:0 16px 10px;display:flex;gap:5px 15px;flex-wrap:wrap;font-size:11px;color:var(--muted)}.zone-legend-list b{color:var(--text)}
 .timeframe-controls{display:flex;gap:5px}.timeframe-controls button{background:#0b1118;border:1px solid var(--line);border-radius:6px;color:var(--muted);padding:5px 11px;font:inherit;font-size:11px;cursor:pointer}.timeframe-controls button[aria-pressed="true"]{color:var(--gold2);border-color:var(--gold)}.timeframe-note{padding:0 16px 8px;color:var(--muted);font-size:11px}
 </style>
@@ -30,11 +32,12 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
     <div class="stamp"><div id="last-bar">Waiting for live MT5…</div><div id="freshness">—</div></div>
   </div>
   <div class="grid">
+    <section class="risk-warning" role="status"><b>ACCOUNT RISK NOT VERIFIED</b> · The bridge does not provide account balance or broker contract and lot rules. Zone sizing uses a planning balance, not your live account. Do not use it as an order size; check actual-fill risk, spread, fees and slippage with your broker.</section>
     <section class="card combined" id="combined-card" aria-live="polite">
       <h2>Combined checklist · consensus + prior-value zones</h2>
       <div class="combined-title" id="combined-title">WAIT · LIVE FEED</div>
       <div class="combined-reason" id="combined-reason">Waiting for fresh MT5 data and both checklists.</div>
-      <div class="zone-note">Alignment requires the same-side consensus entry window, a tradeable zone rejection on the latest closed bar, and the current bid or ask inside that zone. Informational only; not an order.</div>
+      <div class="zone-note">Alignment requires the same-side consensus entry window, a tradeable zone rejection on the latest closed bar, and the current bid or ask inside that zone. Account and broker sizing must also be verified; currently it is not. Informational only; not an order.</div>
     </section>
     <section class="card" id="decision">
       <h2>Entry timing · closed-bar checklist</h2>
@@ -52,7 +55,7 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
     </section>
     <section class="card zone-guide">
       <h2>Prior-value zones · live MT5 closed bars</h2>
-      <p class="zone-note">Separate from the consensus timing checklist above. Wait if either disagrees. Prices use tick-volume profiles and the last closed bar, not the live bid/ask. Illustrative midpoint sizing; reassess risk at your actual fill. No orders are placed.</p>
+      <p class="zone-note">Separate from the consensus timing checklist above. Wait if either disagrees. Prices use tick-volume profiles and the last closed bar, not the live bid/ask. The sizing filter uses an unverified planning model; check actual broker risk independently. No orders are placed.</p>
       <div id="zone-guide"><div class="empty">Waiting for live MT5 history.</div></div>
     </section>
     <section class="card live-alerts">
@@ -61,7 +64,7 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
       <div id="live-alert-feed"></div>
     </section>
     <section class="card chart-card">
-      <div class="chart-head"><b id="chart-title">GOLD · M5</b><div class="timeframe-controls" role="group" aria-label="Chart timeframe"><button type="button" id="chart-m5" aria-pressed="true">5 min</button><button type="button" id="chart-m1" aria-pressed="false">1 min</button></div><span class="hint" id="chart-asof">Closed candles · live quote</span><div class="legend"><span>Entry</span><span class="stop">Stop</span><span class="target">Targets</span><span style="color:var(--up)">Buy zone</span><span style="color:var(--down)">Sell zone</span></div></div>
+      <div class="chart-head"><b id="chart-title">GOLD · M5</b><div class="timeframe-controls" role="group" aria-label="Chart timeframe"><button type="button" id="chart-m5" aria-pressed="true">5 min</button><button type="button" id="chart-m1" aria-pressed="false">1 min</button></div><span class="hint" id="chart-asof">Closed candles · live quote</span><div class="legend"><span>Entry</span><span class="stop">Stop</span><span class="target">Targets</span><span class="buy-zone">Buy zone</span><span class="sell-zone">Sell zone</span></div></div>
       <canvas id="chart" aria-label="Live GOLD M5 price chart with shaded prior-value zones"></canvas>
       <div class="timeframe-note" id="chart-timeframe-note">Chart and checklist use closed 5-minute bars.</div>
       <div class="zone-legend-list" id="chart-zones">Waiting for live zones.</div>
@@ -76,12 +79,12 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
     </section>
     <section class="card method">
       <h2>How to read this guide</h2>
-      <p><b style="color:var(--text)">ENTRY WINDOW</b> means a 4-of-7 majority, an aligned strong close on the latest completed M5 candle, a fresh quote, acceptable spread (≤ 0.25 ATR), and price not extended beyond 1.5 ATR from session VWAP. Otherwise it waits or says NO TRADE. Stops use a recent swing with a 1.2–2.5 ATR bound; targets are 1R, 1.5R and 2R. These are transparent technical heuristics, not expert judgment, a probability, a promise, or an instruction to trade.</p>
+      <p><b style="color:var(--text)">ENTRY WINDOW</b> means a 4-of-7 majority, an aligned strong close on the latest completed M5 candle, a fresh quote, 50 complete closed H1 buckets with no opposing trend, acceptable spread (≤ 0.25 ATR), and price not extended beyond 1.5 ATR from session VWAP. Otherwise it waits or says NO TRADE. Stops use a recent swing with a 1.2–2.5 ATR bound; targets are 1R, 1.5R and 2R. These are transparent technical heuristics, not expert judgment, a probability, a promise, or an instruction to trade.</p>
     </section>
   </div>
   <div class="footer"><span id="feed-note">Read-only feed · no trade execution</span><span id="build">Build —</span></div>
 </main>
-<script src="zone_visuals.js"></script>
-<script src="consensus.js"></script>
+<script src="zone_visuals.js?v=20261209-safety1"></script>
+<script src="consensus.js?v=20261209-safety1"></script>
 </body>
 </html>

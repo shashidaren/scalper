@@ -5,6 +5,8 @@ This module produces analysis and planning levels only; it never places orders.
 """
 from __future__ import annotations
 
+from datetime import timedelta
+
 from . import entries, levels
 
 VOTE_COUNT = 7
@@ -56,30 +58,44 @@ def _vote(name: str, direction: str, detail: str) -> dict:
 
 
 def _aggregate(bars: list[dict], minutes: int) -> list[dict]:
-    groups: dict[tuple, dict] = {}
+    """Aggregate only complete, closed buckets with every expected M5 bar.
+
+    The latest constituent is itself a closed M5 bar; a bucket is complete
+    only when all of its aligned M5 timestamps are present. This excludes a
+    developing higher timeframe candle and gaps within a bucket.
+    """
+    groups: dict[object, list[dict]] = {}
     for bar in bars:
         t = bar["time"]
         minute_of_day = t.hour * 60 + t.minute
         start = (minute_of_day // minutes) * minutes
-        key = (t.date(), start)
-        if key not in groups:
-            groups[key] = {"time": t, "open": bar["open"], "high": bar["high"],
-                           "low": bar["low"], "close": bar["close"],
-                           "volume": bar["volume"]}
-        else:
-            group = groups[key]
-            group["high"] = max(group["high"], bar["high"])
-            group["low"] = min(group["low"], bar["low"])
-            group["close"] = bar["close"]
-            group["volume"] += bar["volume"]
-    return [groups[k] for k in sorted(groups)]
+        bucket = t.replace(hour=start // 60, minute=start % 60, second=0, microsecond=0)
+        groups.setdefault(bucket, []).append(bar)
+    out = []
+    for start, group in sorted(groups.items()):
+        group = sorted(group, key=lambda b: b["time"])
+        expected = [start + timedelta(minutes=step) for step in range(0, minutes, 5)]
+        if [b["time"] for b in group] != expected:
+            continue
+        out.append({"time": start, "open": group[0]["open"],
+                    "high": max(b["high"] for b in group),
+                    "low": min(b["low"] for b in group),
+                    "close": group[-1]["close"],
+                    "volume": sum(b["volume"] for b in group)})
+    return out
 
 
 def _timeframe_trend(bars: list[dict], minutes: int) -> dict:
     grouped = _aggregate(bars, minutes)
     if len(grouped) < 50:
         return {"direction": "unknown", "bars": len(grouped),
-                "ema20": None, "ema50": None}
+                "ema20": None, "ema50": None, "reason": "Need 50 complete closed buckets"}
+    asof = bars[-1]["time"] + timedelta(minutes=5)
+    minute = (asof.hour * 60 + asof.minute) // minutes * minutes
+    bucket_end = asof.replace(hour=minute // 60, minute=minute % 60, second=0, microsecond=0)
+    if grouped[-1]["time"] != bucket_end - timedelta(minutes=minutes):
+        return {"direction": "unknown", "bars": len(grouped), "ema20": None, "ema50": None,
+                "reason": "Most recent closed bucket is incomplete or missing"}
     closes = [b["close"] for b in grouped]
     fast, slow, close = _ema(closes, 20), _ema(closes, 50), closes[-1]
     direction = ("bullish" if close > fast and fast > slow else
@@ -262,7 +278,10 @@ def entry_timing(result: dict, bars: list[dict], live: dict) -> dict:
     direction = "long" if side == "BUY" else "short"
     higher = result["facts"].get("trend_1h", {})
     opposing = "bearish" if direction == "long" else "bullish"
-    if higher.get("bars", 0) >= 50 and higher.get("direction") == opposing:
+    if higher.get("bars", 0) < 50 or higher.get("direction") not in ("bullish", "bearish", "neutral"):
+        return {"status": "WAIT — 1H HISTORY", "side": side,
+                "reason": "Completed 1H context is unavailable or incomplete; wait for reliable higher-timeframe data."}
+    if higher.get("direction") == opposing:
         return {"status": "WAIT — 1H CONFLICT", "side": side,
                 "reason": f"M5 majority conflicts with the {higher['direction']} 1H trend; wait for alignment or a clear reversal."}
     quote = result.get("quote") or {}

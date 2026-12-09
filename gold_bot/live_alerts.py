@@ -59,7 +59,7 @@ class LiveAlerts:
                     now = datetime.now(timezone.utc)
                     quote = datetime.fromisoformat(status["quote_time_utc"]).replace(tzinfo=timezone.utc)
                     bar_end = bars[-1]["time"].replace(tzinfo=timezone.utc) + timedelta(minutes=5)
-                    if reset or not -60 <= (now - quote).total_seconds() <= 120 or not 0 <= (now - bar_end).total_seconds() <= 900:
+                    if reset or not -60 <= (now - quote).total_seconds() <= 120 or not 0 <= (now - bar_end).total_seconds() <= live_guide.M5_MAX_CLOSED_AGE:
                         self.alerter.zones.clear()
                         self.alerter.mode = None
                         self.error = "Tracking reset after a gap or stale feed; waiting for a new bar."
