@@ -42,6 +42,8 @@
       return {state: 'wait', title: 'WAIT · LIVE QUOTE', reason: 'A valid executable-side quote is unavailable.'};
     const inZone = confirmed.find(z => quote >= z.lo && quote <= z.hi);
     if (!inZone) return {state: 'wait', title: 'WAIT · PRICE OUTSIDE ZONE', reason: 'The current executable-side quote is outside the confirmed zone; do not chase.'};
+    if (g.risk_verified !== true)
+      return {state: 'wait', title: 'WAIT · RISK NOT VERIFIED', reason: 'Technical conditions align, but account balance, broker contract and position sizing have not been verified. Do not use the model size as an order size.'};
     return {state: 'aligned', title: 'CHECKLISTS ALIGNED · ' + (side === 'long' ? 'BUY' : 'SELL'),
       reason: 'Consensus and a same-side zone rejection agree, with the current quote inside the zone. Review spread, stop and actual-fill risk; this is not an order or guarantee.'};
   }

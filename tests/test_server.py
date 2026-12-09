@@ -310,6 +310,9 @@ def test_live_zone_guide_is_gated_and_uses_only_mt5(tmp_path, monkeypatch):
         assert g['price'] == p['bars'][-1]['close']
         assert g['time'] == result['live_status']['last_bar_utc']
         assert all('guidance_state' in z for z in g['zones'])
+        assert g['risk_verified'] is False
+        assert g['risk_model']['planning_balance_usd'] == 200
+        assert all(z['size_oz'] is None and z['risk_usd'] is None for z in g['zones'])
         assert json.loads(_get(base + '/api/live-alerts')[2])['telegram_opt_in'] is False
         # Losing freshness immediately withholds zones rather than using CSV.
         server.Handler.desk.live_meta['quote_time_utc'] = '2020-01-01T00:00:00'
@@ -464,3 +467,36 @@ def test_m1_timezone_normalization_and_gaps(tmp_path, monkeypatch):
         assert result['m1_status']['last_bar_utc'] == expected
     finally:
         httpd.shutdown()
+
+
+def test_m5_stale_after_expected_close_grace_and_on_gap(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import threading
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 9, 15, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(server, 'datetime', FixedDateTime)
+    monkeypatch.setenv('GOLD_MT5_INGEST_TOKEN', 'x' * 40)
+    desk = server.Desk.__new__(server.Desk)
+    desk.lock = threading.Lock()
+    desk.live_meta = {'received_at': '2026-12-09T15:01:00+00:00',
+                      'last_bar_utc': '2026-12-09T14:50:00',
+                      'quote_time_utc': '2026-12-09T15:01:00', 'symbol': 'GOLD',
+                      'timeframe': 'M5', 'point_size': .01, 'utc_offset_minutes': 0,
+                      'bid': 100, 'ask': 100.1}
+    desk.live_bars = [{'time': datetime(2026, 12, 9, 14, 45)},
+                      {'time': datetime(2026, 12, 9, 14, 50)}]
+    status = desk.live_status()
+    assert status['bar_age_seconds'] == 360 and not status['market_data_stale']
+    desk.live_meta['last_bar_utc'] = '2026-12-09T14:45:00'
+    assert desk.live_status()['market_data_stale']
+    desk.live_meta['last_bar_utc'] = '2026-12-09T14:55:00'
+    desk.live_bars = [{'time': datetime(2026, 12, 9, 14, 45)},
+                      {'time': datetime(2026, 12, 9, 14, 55)}]
+    status = desk.live_status()
+    assert status['recent_bar_gap'] and status['market_data_stale']
+    desk.live_meta['last_bar_utc'] = '2026-12-09T15:00:00'
+    desk.live_bars = [{'time': datetime(2026, 12, 9, 14, 55)},
+                      {'time': datetime(2026, 12, 9, 15, 0)}]
+    assert desk.live_status()['market_data_stale']  # still forming

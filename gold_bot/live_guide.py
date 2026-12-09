@@ -7,6 +7,9 @@ from datetime import datetime, timedelta, timezone
 
 from . import guide, levels
 
+# Expected next M5 close after 5 minutes, plus 60 seconds delivery grace.
+M5_MAX_CLOSED_AGE = 360
+
 
 def compute(bars: list[dict], status: dict, balance: float, risk_pct: float) -> dict:
     if not status.get("active") or not status.get("connected"):
@@ -45,4 +48,26 @@ def compute(bars: list[dict], status: dict, balance: float, risk_pct: float) -> 
     if first_local.hour * 60 + first_local.minute != expected_start or any(
             b - a != timedelta(minutes=5) for a, b in zip(current, current[1:])):
         return {"ok": False, "reason": "Current session history is incomplete; zone tests and open cannot be verified."}
-    return guide.compute(bars, len(bars) - 1, balance=balance, risk_pct=risk_pct)
+    result = guide.compute(bars, len(bars) - 1, balance=balance, risk_pct=risk_pct)
+    if result.get("ok"):
+        # The bridge has no authenticated account balance, contract size,
+        # tick value, minimum lot, or lot step. Never expose model quantities
+        # as if they were broker-verified position sizes.
+        result["risk_verified"] = False
+        result["risk_model"] = {"planning_balance_usd": balance, "risk_pct": risk_pct,
+                                "ounce_step": 0.1, "max_oz": 2.0}
+        for item in result.get("checklist", []):
+            if item["text"].startswith("Size ="):
+                item.update(ok=False, text="Account and broker sizing have not been verified; model size is not an order size.")
+        for z in result["zones"]:
+            old_note = z.get("size_note")
+            z["model_sizing_passed"] = bool(z["tradeable"])
+            z["size_oz"] = None
+            z["risk_usd"] = None
+            if old_note:
+                note = "Illustrative model size is below its assumed minimum; broker sizing is unverified."
+                z["missing"] = [note if item == old_note else item for item in z.get("missing", [])]
+                z["size_note"] = note
+                if "invalid" not in z["status"]:
+                    z["action"] = "Stand aside — illustrative sizing failed; actual broker risk is unverified"
+    return result

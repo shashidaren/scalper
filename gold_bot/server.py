@@ -285,7 +285,11 @@ class Desk:
         received = datetime.fromisoformat(meta["received_at"])
         received_age = max(0, int((now - received).total_seconds()))
         last_bar = datetime.fromisoformat(meta["last_bar_utc"]).replace(tzinfo=timezone.utc)
-        bar_age = max(0, int((now - (last_bar + timedelta(minutes=5))).total_seconds()))
+        raw_bar_age = (now - (last_bar + timedelta(minutes=5))).total_seconds()
+        bar_age = max(0, int(raw_bar_age))
+        recent_gap = (len(self.live_bars) >= 2 and
+                      levels.session_of(self.live_bars[-1]["time"]) == levels.session_of(self.live_bars[-2]["time"]) and
+                      self.live_bars[-1]["time"] - self.live_bars[-2]["time"] != timedelta(minutes=5))
         quote_time = datetime.fromisoformat(meta["quote_time_utc"]).replace(tzinfo=timezone.utc)
         quote_age = int((now - quote_time).total_seconds())
         return {"configured": configured, "connected": received_age <= 120,
@@ -294,7 +298,9 @@ class Desk:
                 "last_bar_utc": meta["last_bar_utc"],
                 "received_at": meta["received_at"],
                 "received_age_seconds": received_age,
-                "bar_age_seconds": bar_age, "market_data_stale": bar_age > 900,
+                "bar_age_seconds": bar_age,
+                "market_data_stale": raw_bar_age < 0 or raw_bar_age > live_guide.M5_MAX_CLOSED_AGE or recent_gap,
+                "recent_bar_gap": recent_gap, "m5_max_closed_age_seconds": live_guide.M5_MAX_CLOSED_AGE,
                 "point_size": meta["point_size"],
                 "utc_offset_minutes": meta["utc_offset_minutes"],
                 "quote_time_utc": meta["quote_time_utc"],

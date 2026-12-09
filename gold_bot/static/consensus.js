@@ -99,8 +99,8 @@
     const sessionTxt = session.name ? `${session.name} · ${session.date}` : "—";
     $("metrics").innerHTML = [
       metric("M5 trend", `${f.trend || "—"} · EMA20/50`, `${price(f.ema20)} / ${price(f.ema50)}`),
-      metric("M15 context", trendName(f.trend_15m)),
-      metric("H1 context", trendName(f.trend_1h), f.trend_1h?.direction === "unknown" ? "More MT5 bars needed" : "Higher-timeframe filter"),
+      metric("M15 context", trendName(f.trend_15m), f.trend_15m?.reason || "Completed, gap-free M15 buckets"),
+      metric("H1 context", trendName(f.trend_1h), f.trend_1h?.direction === "unknown" ? (f.trend_1h?.reason || "More complete closed H1 bars needed") : "Completed, gap-free H1 buckets"),
       metric("RSI · momentum", f.rsi14 == null ? "—" : number(f.rsi14, 1), "14-bar relative strength"),
       metric("MACD · momentum", f.macd_histogram == null ? "—" : number(f.macd_histogram, 3), `line ${number(f.macd_line, 3)}`),
       metric("Session VWAP", price(f.vwap), f.vwap == null ? "unavailable" : `Δ price ${price(Number(data.price) - Number(f.vwap))}`),
@@ -194,6 +194,8 @@
       $("zone-guide").innerHTML = `<div class="empty">${esc(g?.reason || "Waiting for connected, fresh MT5 history.")}</div>`;
       return;
     }
+    const model = g.risk_model || {};
+    const targetType = key => key === "level" ? "market level" : key === "projection" ? "projection" : "unverified";
     const zones = (g.zones || []).map(z => {
       const vals = [g.price, z.lo, z.hi, z.stop, z.t1];
       const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
@@ -203,12 +205,12 @@
         <b>${z.side === "long" ? "BUY" : "SELL"} · ${esc(z.kind)}</b><div class="zone-meta">${esc(z.status)} · ${price(z.lo)}–${price(z.hi)}</div>
         <div class="zone-action">${esc(labels[z.guidance_state] || "WAIT")} · ${esc(z.action)}</div>
         <div class="zone-track" aria-label="Price scale, increasing left to right"><div class="zone-band" style="left:${pct(z.lo)}%;width:${pct(z.hi)-pct(z.lo)}%"></div><i class="zone-mark" style="left:${pct(z.stop)}%;background:var(--down)"></i><i class="zone-mark" style="left:${pct(z.t1)}%;background:var(--up)"></i><i class="zone-mark" style="left:${pct(g.price)}%;background:var(--gold2)"></i></div>
-        <div class="zone-legend"><span>Zone ${price(z.lo)}–${price(z.hi)}</span><span>Stop ${price(z.stop)}</span><span>T1 ${price(z.t1)} (${number(z.rr1,1)}R)</span><span>Close ${price(g.price)}</span></div>
-        <p class="zone-meta">T2 ${price(z.t2)} · T3 ${price(z.t3)} · Midpoint ${price(z.entry)} · ${z.tradeable ? `${number(z.size_oz,1)} oz / $${number(z.risk_usd)} risk at midpoint` : "not tradeable at account risk"}</p>
+        <div class="zone-legend"><span>Zone ${price(z.lo)}–${price(z.hi)}</span><span>Stop ${price(z.stop)}</span><span>T1 ${price(z.t1)} (${number(z.rr1,1)}R · ${targetType(z.t1_source)})</span><span>Close ${price(g.price)}</span></div>
+        <p class="zone-meta">T2 ${price(z.t2)} (${targetType(z.t2_source)}) · T3 ${price(z.t3)} (${targetType(z.t3_source)}) · Midpoint ${price(z.entry)} · ${z.tradeable ? "model sizing filter passed; actual risk unverified" : "model sizing filter blocked; actual risk unverified"}</p>
         <ul class="zone-missing">${(z.missing || []).map(m => `<li>${esc(m)}</li>`).join("")}</ul>
       </div>`;
     }).join("");
-    $("zone-guide").innerHTML = `<div class="zone-note">Mode: ${esc(g.mode)} · value: ${esc(g.regime.name)} · last M5 close ${esc(g.time)} UTC${g.nofly.length ? " · NO-FLY: " + g.nofly.map(esc).join("; ") : ""}</div><div class="zone-wrap">${zones || '<div class="empty">No zones — stand aside.</div>'}</div>`;
+    $("zone-guide").innerHTML = `<div class="zone-note">Mode: ${esc(g.mode)} · value: ${esc(g.regime.name)} · last M5 close ${esc(g.time)} UTC${g.nofly.length ? " · NO-FLY: " + g.nofly.map(esc).join("; ") : ""} · planning model $${number(model.planning_balance_usd)} / ${number(model.risk_pct, 1)}% (not live account)</div><div class="zone-wrap">${zones || '<div class="empty">No zones — stand aside.</div>'}</div>`;
   }
 
   async function updateAlerts() {
