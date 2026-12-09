@@ -9,6 +9,15 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-09 · Read-only regime scoreboard
+
+- Record a compact state sample on every change and every 15 minutes, and show
+  the 24-hour green percentage, last green time and per-check stand-down counts
+  on the dashboard. *Why:* this broker's thresholds were being judged from
+  single snapshots; we need to see how often the filters actually agree.
+- The file is bounded, mode 600, git-ignored and holds no prices or account
+  data. Failures are reported and can never change a gate decision.
+
 ## 2026-12-09 · News blackout limited to named majors
 
 - The blackout now matches only CPI, PPI, NFP, FOMC/rate decisions, retail sales

@@ -8,18 +8,23 @@ from pathlib import Path
 
 from . import consensus, live_guide, regime
 from .notify import Telegram
+from .regime_history import RegimeHistory
 from .regime_state import StateStore
 
 
 class RegimeAlerts:
-    def __init__(self, desk, state_path=None, telegram=None, start=True):
+    def __init__(self, desk, state_path=None, telegram=None, start=True, history_path=None):
         self.desk = desk
         self.telegram = telegram or Telegram()
-        self.store = StateStore(state_path or Path(__file__).resolve().parent.parent / 'data' / 'regime_state.json')
+        base = Path(__file__).resolve().parent.parent / 'data'
+        self.store = StateStore(state_path or base / 'regime_state.json')
+        # Scoreboard only: failures here never change the gate decision.
+        self.history = RegimeHistory(history_path or base / 'regime_history.jsonl')
         self.lock = threading.Lock()
         self.last = None
         self.error = None
         self.last_delivery = None
+        self.history_summary = None
         self.enabled = os.environ.get('GOLD_REGIME_ALERTS', '0') == '1'
         if self.enabled and start:
             threading.Thread(target=self._run, daemon=True, name='regime-gate').start()
@@ -69,8 +74,14 @@ class RegimeAlerts:
         if not self.store.durable:
             result['state'] = 'UNFAVORABLE'
             result['checks']['state_storage'] = {'ok': False, 'detail': 'Alert state could not be saved; stand aside.'}
+        try:
+            self.history.record(result)
+            history = self.history.summary()
+        except Exception:
+            history = None
         with self.lock:
             self.last = result
+            self.history_summary = history
             self.error = None if self.store.durable else 'Alert state persistence unavailable.'
         for event in events:
             if event == 'FAVORABLE' or event.startswith('SETUP:'):
@@ -140,5 +151,6 @@ class RegimeAlerts:
                     result['state'] = 'UNFAVORABLE'
             except (KeyError, ValueError, TypeError):
                 result['state'] = 'UNFAVORABLE'
-            result.update(enabled=True, warning=self.error, last_delivery=self.last_delivery)
+            result.update(enabled=True, warning=self.error, last_delivery=self.last_delivery,
+                          history=getattr(self, 'history_summary', None))
             return result

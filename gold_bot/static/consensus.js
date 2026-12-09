@@ -231,6 +231,14 @@
     $("combined-reason").textContent = combined.reason;
     const regime = data.market_regime || {};
     const checks = Object.values(regime.checks || {});
+    const score = regime.history || {};
+    if ($("regime-history")) {
+      $("regime-history").textContent = !score.samples ? "Regime scoreboard: collecting samples." :
+        `Regime scoreboard (${number(score.window_hours, 0)}h): green ${number(score.favorable_pct, 1)}% of ${number(score.samples, 0)} samples` +
+        `${score.last_favorable_utc ? ` · last green ${esc(score.last_favorable_utc.replace("T", " "))} UTC` : " · no green sample yet"}` +
+        `${Object.keys(score.failed_samples || {}).length ? " · stand-downs by check: " + Object.entries(score.failed_samples).map(([k, v]) => `${esc(k)} ${number(v, 0)}`).join(", ") : ""}` +
+        `${score.error ? " · " + esc(score.error) : ""}`;
+    }
     $("regime-status").textContent = !regime.enabled ? "Regime gate is disabled." :
       `${regime.state === "FAVORABLE" ? "GREEN LIGHT" : "STAND DOWN"} · ${checks.map(c => `${c.ok ? "PASS" : "FAIL"}: ${c.detail}`).join(" · ") || "Waiting for current checks."}${regime.broker_sessions ? "" : " · Broker session hours not shared; strict history rules apply."}${regime.warning ? " · " + regime.warning : ""}`;
     renderStatus(data);

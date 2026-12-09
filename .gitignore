@@ -10,3 +10,4 @@ data/alerts_state.json
 data/trials.json
 
 data/regime_state.json
+data/regime_history.jsonl
