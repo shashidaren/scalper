@@ -170,11 +170,10 @@
       const response=await fetch("/api/consensus",{cache:"no-store"});
       if(!response.ok)throw new Error(`HTTP ${response.status}`);
       render(await response.json());
-      $("refresh").classList.remove("error");
     }catch(error){
+      console.error("Live consensus dashboard update failed:", error);
       $("status").className="status bad";$("status-text").textContent="DASHBOARD ERROR";
       $("timing-state").textContent="NO TRADE";$("timing-reason").textContent=error.message;
-      $("refresh").textContent="Cannot read live consensus";$("refresh").classList.add("error");
     }finally{fetching=false;}
   }
   window.addEventListener("resize",()=>state&&drawChart(state));
