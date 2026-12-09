@@ -124,6 +124,7 @@
     ctx.clearRect(0,0,width,height);
     const bars = data?.chart || [];
     if (!bars.length) {
+      $("chart-zones").textContent = "No live zones to display.";
       ctx.fillStyle = "#93a1b2";ctx.font="13px system-ui";ctx.fillText("Waiting for live MT5 closed bars…",18,32);return;
     }
     const pad={l:18,r:92,t:18,b:22}, plotW=width-pad.l-pad.r, plotH=height-pad.t-pad.b;
@@ -133,6 +134,7 @@
       ...data.levels.targets.map((p,i)=>({p,n:`TP${i+1}`,c:"#36d39a"})));}
     const q=data.live_status||{}; if(q.bid!=null&&q.ask!=null) levels.push({p:(q.bid+q.ask)/2,n:"MID",c:"#69a8ff"});
     for(const item of levels){hi=Math.max(hi,item.p);lo=Math.min(lo,item.p);}
+    // Do not stretch the price axis to distant zones: keep candles readable.
     const padP=(hi-lo)*.08||1;hi+=padP;lo-=padP;
     const y=p=>pad.t+(hi-p)/(hi-lo)*plotH, step=plotW/bars.length, candleW=Math.max(2,Math.min(9,step*.62));
     ctx.font="10px system-ui";ctx.textBaseline="middle";
@@ -141,6 +143,23 @@
       ctx.strokeStyle="rgba(255,255,255,.07)";ctx.beginPath();ctx.moveTo(pad.l,yy);ctx.lineTo(width-pad.r,yy);ctx.stroke();
       ctx.fillStyle="#93a1b2";ctx.fillText(v.toFixed(priceDigits()),width-pad.r+7,yy);
     }
+    const chartZones = ZoneVisuals.chartZones(data);
+    $("chart-zones").innerHTML = chartZones.length ? chartZones.map(z =>
+      `<span><b style="color:${z.side === "long" ? "var(--up)" : "var(--down)"}">${z.side === "long" ? "BUY" : "SELL"}</b> ${esc(z.kind)} · ${price(z.lo)}–${price(z.hi)}${z.hi < lo || z.lo > hi ? " · outside chart view" : ""}</span>`
+    ).join("") : '<span>No valid live zones to display.</span>';
+    // Zones are drawn behind candles and clipped to the visible price range.
+    ctx.save();ctx.beginPath();ctx.rect(pad.l,pad.t,plotW,plotH);ctx.clip();
+    for (const z of chartZones) {
+      if (z.hi < lo || z.lo > hi) continue;
+      const top = y(Math.min(z.hi,hi)), bottom = y(Math.max(z.lo,lo));
+      ctx.fillStyle = z.side === "long" ? "rgba(54,211,154,.14)" : "rgba(255,101,122,.14)";
+      ctx.fillRect(pad.l,top,plotW,Math.max(1,bottom-top));
+      ctx.strokeStyle = z.side === "long" ? "rgba(54,211,154,.55)" : "rgba(255,101,122,.55)";
+      ctx.setLineDash([3,4]);
+      for (const edge of [top,bottom]) { ctx.beginPath();ctx.moveTo(pad.l,edge);ctx.lineTo(pad.l+plotW,edge);ctx.stroke(); }
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
     bars.forEach((b,i)=>{
       const x=pad.l+i*step+step/2, up=b.close>=b.open, color=up?"#36d39a":"#ff657a";
       ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x,y(b.high));ctx.lineTo(x,y(b.low));ctx.stroke();
@@ -192,6 +211,10 @@
 
   function render(data) {
     state = data;
+    const combined = ZoneVisuals.summary(data);
+    $("combined-card").className = "card combined " + combined.state;
+    $("combined-title").textContent = combined.title;
+    $("combined-reason").textContent = combined.reason;
     renderStatus(data);
     renderDecision(data);
     renderZones(data);
@@ -201,14 +224,25 @@
   async function update() {
     if(fetching)return;fetching=true;
     try{
-      const response=await fetch("/api/consensus",{cache:"no-store"});
-      if(!response.ok)throw new Error(`HTTP ${response.status}`);
-      render(await response.json());
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      let data;
+      try {
+        const response = await fetch("/api/consensus",{cache:"no-store",signal:controller.signal});
+        if(!response.ok)throw new Error(`HTTP ${response.status}`);
+        data = await response.json();
+      } finally { clearTimeout(timeout); }
+      render(data);
     }catch(error){
       console.error("Live consensus dashboard update failed:", error);
       $("status").className="status bad";$("status-text").textContent="DASHBOARD ERROR";
       $("timing-state").textContent="NO TRADE";$("timing-reason").textContent=error.message;
       $("zone-guide").innerHTML = '<div class="empty">Dashboard unavailable — stand aside.</div>';
+      $("combined-card").className = "card combined wait";
+      $("combined-title").textContent = "WAIT · DASHBOARD UNAVAILABLE";
+      $("combined-reason").textContent = "Cannot verify fresh data or either checklist.";
+      state = null;
+      drawChart({chart: []});
     }finally{fetching=false;}
   }
   window.addEventListener("resize",()=>state&&drawChart(state));

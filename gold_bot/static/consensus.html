@@ -14,6 +14,7 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
 @media(max-width:850px){.grid{grid-template-columns:1fr}.chart-card,.evidence,.votes,.method{grid-column:auto}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.heading{display:block}.stamp{text-align:left;margin-top:8px}.hero{flex-wrap:wrap}.midprice{width:100%;text-align:left;margin-left:0}.vote-list{grid-template-columns:1fr}}
 @media(max-width:480px){header{height:56px}.tag{display:none}main{padding-top:15px}.card{padding:13px}.chart-card{padding:0}#chart{height:280px}.vote{grid-template-columns:105px 60px minmax(0,1fr)}.levelgrid{grid-template-columns:repeat(2,1fr)}.level.entry{grid-column:1/-1}.footer{display:block}.footer span{display:block;margin-top:4px}}
 .zone-guide{grid-column:1/-1}.zone-wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px}.zone-card{background:#0d131a;border:1px solid var(--line);border-left:3px solid var(--blue);border-radius:9px;padding:12px}.zone-card.long{border-left-color:var(--up)}.zone-card.short{border-left-color:var(--down)}.zone-action{color:var(--gold2);font-weight:700;margin:8px 0}.zone-card .zone-meta,.zone-note{color:var(--muted);font-size:12px}.zone-track{height:9px;background:#364350;position:relative;border-radius:9px;margin:15px 4px 9px}.zone-band{position:absolute;height:100%;background:var(--cyan);border-radius:5px;min-width:3px}.zone-mark{position:absolute;width:3px;height:17px;top:-4px;transform:translateX(-50%)}.zone-legend{display:flex;gap:5px 12px;flex-wrap:wrap;font-size:11px}.zone-missing{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:12px}.live-alerts{grid-column:1/-1}.alert-line{border-top:1px solid var(--line);padding:8px 0;white-space:pre-wrap;font-size:12px;color:var(--muted)}
+.combined{grid-column:1/-1;border-left:4px solid var(--gold);padding:13px 17px}.combined.aligned{border-left-color:var(--up)}.combined-title{font-weight:850;letter-spacing:.04em;color:var(--gold2);font-size:17px}.combined.aligned .combined-title{color:var(--up)}.combined-reason{color:var(--muted);margin-top:4px}.zone-legend-list{padding:0 16px 10px;display:flex;gap:5px 15px;flex-wrap:wrap;font-size:11px;color:var(--muted)}.zone-legend-list b{color:var(--text)}
 </style>
 </head>
 <body>
@@ -28,6 +29,12 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
     <div class="stamp"><div id="last-bar">Waiting for live MT5…</div><div id="freshness">—</div></div>
   </div>
   <div class="grid">
+    <section class="card combined" id="combined-card" aria-live="polite">
+      <h2>Combined checklist · consensus + prior-value zones</h2>
+      <div class="combined-title" id="combined-title">WAIT · LIVE FEED</div>
+      <div class="combined-reason" id="combined-reason">Waiting for fresh MT5 data and both checklists.</div>
+      <div class="zone-note">Alignment requires the same-side consensus entry window, a tradeable zone rejection on the latest closed bar, and the current bid or ask inside that zone. Informational only; not an order.</div>
+    </section>
     <section class="card" id="decision">
       <h2>Entry timing · closed-bar checklist</h2>
       <div class="hero"><div>
@@ -53,8 +60,9 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
       <div id="live-alert-feed"></div>
     </section>
     <section class="card chart-card">
-      <div class="chart-head"><b>GOLD · M5</b><span class="hint" id="chart-asof">Closed candles · live quote</span><div class="legend"><span>Entry</span><span class="stop">Stop</span><span class="target">Targets</span></div></div>
-      <canvas id="chart" aria-label="Live GOLD M5 price chart"></canvas>
+      <div class="chart-head"><b>GOLD · M5</b><span class="hint" id="chart-asof">Closed candles · live quote</span><div class="legend"><span>Entry</span><span class="stop">Stop</span><span class="target">Targets</span><span style="color:var(--up)">Buy zone</span><span style="color:var(--down)">Sell zone</span></div></div>
+      <canvas id="chart" aria-label="Live GOLD M5 price chart with shaded prior-value zones"></canvas>
+      <div class="zone-legend-list" id="chart-zones">Waiting for live zones.</div>
     </section>
     <section class="card evidence">
       <h2>Market context · supporting evidence</h2>
@@ -71,6 +79,7 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
   </div>
   <div class="footer"><span id="feed-note">Read-only feed · no trade execution</span><span id="build">Build —</span></div>
 </main>
+<script src="zone_visuals.js"></script>
 <script src="consensus.js"></script>
 </body>
 </html>

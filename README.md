@@ -57,6 +57,7 @@ and market conditions. Nothing on the page sends a trade.
 ```bash
 .venv/bin/python -m pytest -q
 node --check gold_bot/static/consensus.js
+node --test tests/js/zone_visuals.test.js
 ```
 
 Recent changes are recorded in [`CHANGELOG.md`](CHANGELOG.md). The API liveness
