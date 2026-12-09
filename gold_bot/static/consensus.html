@@ -58,6 +58,11 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
       <p class="zone-note">Separate from the consensus timing checklist above. Wait if either disagrees. Prices use tick-volume profiles and the last closed bar, not the live bid/ask. The sizing filter uses an unverified planning model; check actual broker risk independently. No orders are placed.</p>
       <div id="zone-guide"><div class="empty">Waiting for live MT5 history.</div></div>
     </section>
+    <section class="card live-alerts">
+      <h2>Market regime gate</h2>
+      <div id="regime-status" class="zone-note">Regime gate is disabled.</div>
+      <div class="zone-note">Filters are heuristic; a green light is not a trade recommendation or a guarantee. If alerts or the feed stop, stand aside.</div>
+    </section>
     <section class="card live-alerts" id="private-risk">
       <h2>Private indicative risk estimate</h2>
       <p class="zone-note">Requires a separate private risk-access key. Only use over HTTPS or on this device. The estimate is not trade approval and does not verify the risk checklist.</p>
@@ -94,6 +99,6 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
   <div class="footer"><span id="feed-note">Read-only feed · no trade execution</span><span id="build">Build —</span></div>
 </main>
 <script src="zone_visuals.js?v=20261209-safety1"></script>
-<script src="consensus.js?v=20261209-private-risk2"></script>
+<script src="consensus.js?v=20261209-regime1"></script>
 </body>
 </html>

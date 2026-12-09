@@ -138,3 +138,53 @@ conversion, commissions, financing, spread changes, slippage, gaps, margin and
 fills may differ, and losses can exceed the budget. Independently verify the
 symbol contract and loss at the actual stop with the broker before trading.
 The EA must be compiled and tested with the actual MT5 terminal before use.
+
+## Experimental regime and Telegram gate
+
+This pipeline is **off by default** and should not be enabled until the new EA
+has been compiled and the calendar, broker point size, and behavior have been
+checked on the user's terminal. `InpShareCalendar` opts in to the MT5 built-in
+USD calendar; successful queries cover the prior day and following seven days,
+refresh roughly every two minutes, and include **all USD events**, not just high-impact labels, as a deliberately
+conservative safeguard against provider misclassification. This may result in
+many extra blackouts. Empty/unavailable queries and event lookup failures are withheld. MT5
+uses trade-server time; event and query timestamps are converted using the
+bridge's reported UTC offset. MT5 does not provide proof that its upstream
+calendar is complete or current: classifications can differ, times can change,
+and unscheduled news can be missed. Independently verify the news calendar.
+Unknown-time events near the current day block the gate conservatively.
+
+When ready for an intentionally enabled deployment, `GOLD_REGIME_ALERTS=1`
+activates the gate and its Telegram transitions. With it enabled, the previous
+ungated live-zone Telegram sender is disabled to avoid bypassing the gate.
+The existing Telegram `.env` credentials are reused; never share them. No
+account data, token, or order instructions are sent to Telegram. The server
+stores non-secret transition state in `data/regime_state.json`, mode 600.
+Back up the state file if migrating; it is excluded from Git. A missing or
+unwritable state file fails closed. Alerts use at-most-once delivery: state is
+saved before sending, and failed sends are not retried, so messages can be lost.
+A stopped service or lost Telegram connectivity cannot send STAND DOWN. Never
+infer safety from alert silence; check the dashboard and calendar independently.
+
+A snapshot and its quote must both be no more than 45 seconds old.
+The default max spread is 30 broker **points**, configurable with
+`GOLD_REGIME_MAX_SPREAD_POINTS`; the current spread must also be at most 1.5
+of the median of the previous 20 M5 bar spreads. Point/pip conventions vary by
+broker; check the broker's GOLD point size before trusting any threshold. The
+other default checks are a fresh USD calendar with a 30-minute before / 20-minute
+after blackout, M15 and H1 simple ATR(14) each within 0.6–2.2 times its
+20-ATR average, and weekdays 07:00–17:00 UTC. These fixed UTC hours do not
+adjust for daylight saving and are only a rough liquidity proxy.
+
+The strategy-aware H1/H4 check uses H1 Wilder ADX(14) and EMA20/50, plus H4
+EMA8/20. Trend-long/short requires H1 ADX above 20 and the matching H1/H4 EMA
+alignment; mean-reversion requires H1 ADX at most 20 with neutral H1 alignment.
+Other modes wait. It requires 50 contiguous complete H1 and 20 contiguous
+complete H4 buckets; weekends, broker breaks or limited history may keep the
+gate closed for a prolonged period. Setup messages are on new closed M5 bars
+only and require an existing consensus entry window and strategy-mode alignment.
+They are hypothetical, have an ATR-scaled reference stop, and never open orders.
+The risk-verification gate remains separate. None of these filters or the green
+light proves a profitable or safe trade; the prior negative evaluation remains
+relevant. Thresholds have not been validated against a live broker or a
+prospective study and should not be treated as tuned parameters.

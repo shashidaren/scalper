@@ -9,6 +9,18 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-09 · Experimental two-stage regime gate
+
+- Add an opt-in five-check gate using MT5 USD calendar, spread, ATR,
+  fixed-UTC session and strategy-aware H1/H4 conditions. Missing or stale
+  data stands down; all USD events are blocked conservatively regardless of
+  impact label. Calendar completeness cannot be guaranteed.
+- Add persistent state-change Telegram notifications and suppress the old
+  ungated Telegram path when this opt-in gate is enabled. Delivery is at most
+  once, not guaranteed; check the dashboard independently.
+- This is an unvalidated heuristic, disabled by default. The updated EA and
+  live calendar integration still require compilation and broker-side testing.
+
 ## 2026-12-09 · Private sizing and conservative lot cap
 
 - PR #156 added opt-in read-only account/spec snapshots and a separately

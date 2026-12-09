@@ -1,11 +1,12 @@
 #property strict
-#property version   "1.02"
+#property version   "1.03"
 #property description "Read-only GOLD M5 closed-bar publisher for the Gold Consensus dashboard. No order execution."
 
 input string InpSymbol = "GOLD";
 input string InpEndpoint = "http://127.0.0.1:8080/api/mt5/ingest";
 input string InpBearerToken = "";          // Set privately in EA inputs; never commit it.
 input int    InpBarsToSend = 1200;            // Closed bars only; capped by the server at 1500.
+input bool   InpShareCalendar = false;      // Optional automatic USD calendar; failures withhold it.
 input bool   InpShareRiskSnapshot = false;  // Explicit opt-in: account amounts and broker sizing specs.
 input int    InpM1BarsToSend = 180;           // Optional closed M1 chart candles; 0 disables.
 input int    InpPollSeconds = 30;
@@ -17,7 +18,47 @@ string JsonEscape(string value)
    StringReplace(value, "\"", "\\\"");
    StringReplace(value, "\r", "\\r");
    StringReplace(value, "\n", "\\n");
+   StringReplace(value, "\t", "\\t");
    return value;
+}
+
+// Cached briefly so calendar queries cannot block every M5 update. Calendar
+// timestamps use trade-server time, like the candle timestamps.
+string calendar_json = "";
+datetime calendar_refreshed = 0;
+
+void RefreshCalendar()
+{
+   datetime now = TimeTradeServer();
+   if(now <= 0) { calendar_json = ""; return; }
+   if(calendar_refreshed > 0 && now >= calendar_refreshed && now - calendar_refreshed < 120) return;
+   calendar_refreshed = now;
+   calendar_json = "";
+   datetime start = now - 86400, end = now + 7 * 86400;
+   MqlCalendarValue values[];
+   ResetLastError();
+   int count = CalendarValueHistory(values, start, end, NULL, "USD");
+   if(count <= 0 || count > 2000) return;
+   string events = "";
+   int event_count = 0;
+   for(int i = 0; i < count; ++i)
+   {
+      MqlCalendarEvent ev;
+      if(!CalendarEventById(values[i].event_id, ev)) return;
+      // Include every USD calendar item, not only high-importance labels.
+      // Providers can classify CPI, PPI or Fed speeches differently. This
+      // deliberately conservative policy may block many more trading periods.
+      if(values[i].time < start || values[i].time > end || StringLen(ev.name) == 0 || StringLen(ev.name) > 200) return;
+      if(event_count++ >= 500) return;
+      if(StringLen(events) > 0) events += ",";
+      events += StringFormat("{\"name\":\"%s\",\"time_server_epoch\":%I64d,\"exact\":%s}",
+         JsonEscape(ev.name), (long)values[i].time,
+         ev.time_mode == CALENDAR_TIMEMODE_DATETIME ? "true" : "false");
+   }
+   // An empty result cannot distinguish an empty calendar from an unloaded one.
+   if(event_count == 0) return;
+   calendar_json = StringFormat(",\"usd_calendar\":{\"fetched_server_epoch\":%I64d,\"start_server_epoch\":%I64d,\"end_server_epoch\":%I64d,\"events\":[%s]}",
+                                 (long)now, (long)start, (long)end, events);
 }
 
 int OnInit()
@@ -129,6 +170,11 @@ void PublishClosedBars()
          }
          body += "]";
       }
+   }
+   if(InpShareCalendar)
+   {
+      RefreshCalendar();
+      body += calendar_json; // omission means unavailable, never an empty/clear calendar
    }
    // Optional account and broker data. No account identifier, password,
    // token or trading operation is included. OrderCalcProfit is a read-only
