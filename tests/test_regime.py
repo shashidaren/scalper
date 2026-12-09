@@ -77,7 +77,7 @@ def test_history_diagnostics_reports_gaps_without_relaxing_gate():
     bars, status, news = market()
     del bars[-100]
     result = regime.evaluate(bars, status, news, 'trend-long', NOW)
-    diag = result['history']
+    diag = result['data_quality']
     assert diag['m5_bars'] == 1199 and diag['recent_gaps'][-1]['missing_minutes'] == 5
     assert diag['timeframes']['H1']['latest_contiguous'] < 50
     assert result['state'] == 'UNFAVORABLE'
@@ -161,3 +161,9 @@ def test_news_blocks_only_named_majors_whatever_the_importance_label():
     # An uncertain time for a named major still blocks around that day.
     news['events'] = [event('CPI y/y', 2, exact=False)]
     assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok']
+
+
+def test_data_quality_key_does_not_collide_with_scoreboard_history():
+    bars, status, news = market()
+    result = regime.evaluate(bars, status, news, 'trend-long', NOW)
+    assert 'data_quality' in result and 'history' not in result

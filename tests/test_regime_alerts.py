@@ -47,3 +47,15 @@ def test_superseded_green_is_not_sent(tmp_path, monkeypatch):
     m.tick()
     assert len(tg.messages) == 1 and 'STAND DOWN' in tg.messages[0]
     assert m.store.state == 'UNFAVORABLE'
+
+
+def test_status_exposes_scoreboard_history_separately(tmp_path, monkeypatch):
+    """The regime result must not overwrite the scoreboard summary."""
+    monkeypatch.setenv('GOLD_REGIME_ALERTS', '1')
+    m = RegimeAlerts(None, state_path=tmp_path / 'state.json',
+                     history_path=tmp_path / 'history.jsonl', telegram=FakeTelegram(), start=False)
+    monkeypatch.setattr(m, '_sample', lambda: (result('UNFAVORABLE'), '00:00', None))
+    m.tick()
+    info = m.status()
+    assert (info.get('history') or {}).get('samples') == 1, info.get('history')
+    assert 'data_quality' not in info

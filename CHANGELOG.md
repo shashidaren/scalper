@@ -9,6 +9,13 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-09 · Fix scoreboard key collision
+
+- Rename the evaluation's gap diagnostics from `history` to `data_quality` so
+  the scoreboard summary is no longer overwritten in the API response. *Why:*
+  the first live scoreboard check showed `samples: null` although samples were
+  being written; the two payloads used the same key.
+
 ## 2026-12-09 · Read-only regime scoreboard
 
 - Record a compact state sample on every change and every 15 minutes, and show
