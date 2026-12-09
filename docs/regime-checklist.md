@@ -14,16 +14,17 @@ Nothing here is deployed to the live app on port 8080.
 - Test EA compiled 0 errors / 0 warnings, running on a separate GOLD H1 chart.
 - Shadow app on port 8081: four of five checks passed on live data; only ADX
   failed (13.7 vs > 20), which is a real market condition.
-- Read-only scoreboard writing samples and exposed on the dashboard.
-- 315 Python tests and 5 JS tests pass.
+- Read-only scoreboard writing samples, exposed on the dashboard, and verified
+  to record only genuine conditions (startup and reconnect snapshots skipped).
+- 317 Python tests and 5 JS tests pass.
 
 ## Waiting on
 
 - [ ] A green light actually occurring on live data (needs ADX above 20 with
       aligned H1/H4 trend). No action needed; watch the dashboard.
-- [ ] A few sessions of scoreboard data before judging the thresholds. Samples
-      recorded before today's rule fixes are still in the rolling window, so
-      early percentages are not representative.
+- [ ] A few sessions of scoreboard data before judging the thresholds. The
+      history was reset after the fixes, so the record starts clean; the first
+      honest sample showed only `regime` failing (ADX 13.7 vs > 20).
 - [ ] Decide whether the 07:00-17:00 UTC session and ADX 20 are realistic.
 
 ## Not done, deliberately
