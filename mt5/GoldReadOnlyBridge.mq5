@@ -1,5 +1,5 @@
 #property strict
-#property version   "1.04"
+#property version   "1.05"
 #property description "Read-only GOLD M5 closed-bar publisher for the Gold Consensus dashboard. No order execution."
 
 input string InpSymbol = "GOLD";
@@ -46,15 +46,17 @@ void RefreshCalendar()
    {
       MqlCalendarEvent ev;
       if(!CalendarEventById(values[i].event_id, ev)) return;
-      // Include every USD calendar item, not only high-importance labels.
-      // Providers can classify CPI, PPI or Fed speeches differently. This
-      // deliberately conservative policy may block many more trading periods.
+      // Importance is shared so the dashboard can block high-importance items
+      // plus the named major releases without trusting any single label.
+      // Importance 0 (none) is sent as 0 and blocked conservatively.
       if(values[i].time < start || values[i].time > end || StringLen(ev.name) == 0 || StringLen(ev.name) > 200) return;
+      int importance = (int)ev.importance;
+      if(importance < 0 || importance > 4) importance = 0;
       if(event_count++ >= 500) return;
       if(StringLen(events) > 0) events += ",";
-      events += StringFormat("{\"name\":\"%s\",\"time_server_epoch\":%I64d,\"exact\":%s}",
+      events += StringFormat("{\"name\":\"%s\",\"time_server_epoch\":%I64d,\"exact\":%s,\"importance\":%d}",
          JsonEscape(ev.name), (long)values[i].time,
-         ev.time_mode == CALENDAR_TIMEMODE_DATETIME ? "true" : "false");
+         ev.time_mode == CALENDAR_TIMEMODE_DATETIME ? "true" : "false", importance);
    }
    // An empty result cannot distinguish an empty calendar from an unloaded one.
    if(event_count == 0) return;

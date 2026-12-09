@@ -192,7 +192,8 @@ def _adx(bars, period=14):
     return adx
 
 
-def evaluate(bars, status, news, mode, now=None, max_spread_points=30.0, sessions=None):
+def evaluate(bars, status, news, mode, now=None, max_spread_points=75.0,
+             spread_median_multiple=1.5, sessions=None):
     """Return five explicit checks, defaulting to UNFAVORABLE on uncertainty.
 
     news is a separately validated calendar snapshot with UTC-aware timestamps
@@ -213,9 +214,11 @@ def evaluate(bars, status, news, mode, now=None, max_spread_points=30.0, session
                 0 <= status['received_age_seconds'] <= 45 and 0 <= status['quote_age_seconds'] <= 45)
     point, bid, ask = status.get('point_size'), status.get('bid'), status.get('ask')
     try:
-        if not live or not all(isfinite(float(x)) for x in (point, bid, ask, max_spread_points)):
+        if not live or not all(isfinite(float(x)) for x in
+                               (point, bid, ask, max_spread_points, spread_median_multiple)):
             raise ValueError
-        if point <= 0 or bid <= 0 or ask < bid or max_spread_points <= 0 or len(bars) < 21:
+        if (point <= 0 or bid <= 0 or ask < bid or max_spread_points <= 0
+                or spread_median_multiple < 1 or len(bars) < 21):
             raise ValueError
         historical = [float(b['spread']) / point for b in bars[-21:-1]]
         if any(not isfinite(x) or x < 0 for x in historical):
@@ -224,9 +227,12 @@ def evaluate(bars, status, news, mode, now=None, max_spread_points=30.0, session
         if med <= 0:
             raise ValueError
         points = (ask - bid) / point
-        checks['spread'] = _check(points <= max_spread_points and points <= 1.5 * med,
-            f'Spread {points:.2f} points; maximum {max_spread_points:.2f}; 20-bar median {med:.2f} points',
-            points=points, median_points=med, limit_points=max_spread_points)
+        allowance = min(max_spread_points, spread_median_multiple * med)
+        checks['spread'] = _check(points <= allowance,
+            f'Spread {points:.2f} points; absolute cap {max_spread_points:.2f}; '
+            f'20-bar median {med:.2f}; median limit {spread_median_multiple:.2f}x',
+            points=points, median_points=med, limit_points=max_spread_points,
+            median_multiple=spread_median_multiple, allowance_points=allowance)
     except (ValueError, TypeError, KeyError, OverflowError):
         checks['spread'] = _check(False, 'Fresh quote, broker point size or rolling spread history unavailable.')
 
@@ -272,6 +278,23 @@ def evaluate(bars, status, news, mode, now=None, max_spread_points=30.0, session
             'disclaimer': 'Heuristic filters only; not trade approval, risk verification or a profitability guarantee.'}
 
 
+NAMED_EVENTS = ('cpi', 'consumer price', 'non-farm', 'nonfarm', 'nfp', 'fomc',
+                'federal funds rate', 'interest rate decision', 'ppi',
+                'producer price', 'retail sales', 'fed chair', 'powell')
+
+
+def _event_blocks(event):
+    """Block high/unknown importance or the named releases, whatever the label.
+
+    importance is the provider's calendar label, where 0 means none.
+    """
+    importance = event.get('importance')
+    if importance is None or importance >= 3 or importance == 0:
+        return True
+    name = event['name'].lower()
+    return any(term in name for term in NAMED_EVENTS)
+
+
 def _news_check(news, now):
     try:
         if not isinstance(news, dict) or news.get('complete') is not True:
@@ -288,6 +311,8 @@ def _news_check(news, now):
         for event in events:
             if not isinstance(event, dict) or not isinstance(event.get('name'), str) or not event['name'].strip():
                 raise ValueError
+            if not _event_blocks(event):
+                continue
             t = datetime.fromisoformat(event['time'])
             if t.tzinfo is None or t.utcoffset() is None or not start <= t <= end:
                 raise ValueError
@@ -299,6 +324,7 @@ def _news_check(news, now):
                 blocked.append(f"{event['name']} at {t.astimezone(timezone.utc):%H:%M UTC}")
         if blocked:
             return _check(False, 'USD news blackout: ' + '; '.join(blocked))
-        return _check(True, 'No reported USD events within the blackout window; calendar coverage is not guaranteed.')
+        return _check(True, 'No high-importance or named USD event in the blackout window; '
+                            'calendar coverage is not guaranteed.')
     except (KeyError, TypeError, ValueError, OverflowError):
         return _check(False, 'Automatic USD calendar unavailable, stale or incomplete.')

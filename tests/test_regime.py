@@ -131,3 +131,36 @@ def test_malformed_or_missing_broker_sessions_fall_back_to_strict_history():
         result = regime.evaluate(bars, status, news, 'trend-long', NOW, sessions=broken)
         assert result['broker_sessions'] is False, broken
         assert not result['checks']['regime']['ok']
+
+
+def test_spread_uses_median_with_wider_absolute_cap():
+    bars, status, news = market()
+    # Median of the last 20 bar spreads is 10 points.
+    status['ask'] = status['bid'] + .60          # 60 points, but 6x the 10-point median
+    check = regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['spread']
+    assert not check['ok'], check                          # median rule still catches widening
+    status['ask'] = status['bid'] + .14          # 14 points, under 1.5x median
+    assert regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['spread']['ok']
+    status['ask'] = status['bid'] + .80          # over the absolute cap
+    assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['spread']['ok']
+
+
+def test_news_ignores_low_importance_but_blocks_high_and_named():
+    bars, status, news = market()
+    def event(name, importance, delta=0, exact=True):
+        return {'name': name, 'importance': importance, 'exact': exact,
+                'time': (NOW + timedelta(minutes=delta)).isoformat()}
+    news['events'] = [event('Wholesale Inventories m/m', 1)]
+    assert regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok']
+    news['events'] = [event('Wholesale Inventories m/m', 3)]
+    assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok']
+    news['events'] = [event('ADP Employment Change', 3)]
+    assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok']
+    # A named major release blocks even when the provider labels it low.
+    news['events'] = [event('CPI m/m', 1)]
+    assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok']
+    news['events'] = [event('FOMC Statement', 1)]
+    assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok']
+    # Unknown importance is treated conservatively.
+    news['events'] = [event('Some Release', None)]
+    assert not regime.evaluate(bars, status, news, 'trend-long', NOW)['checks']['news']['ok']

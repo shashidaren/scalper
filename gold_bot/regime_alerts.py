@@ -26,14 +26,16 @@ class RegimeAlerts:
 
     @staticmethod
     def evaluate_current(bars, status, news, guide, sessions=None):
-        try:
-            max_spread = float(os.environ.get('GOLD_REGIME_MAX_SPREAD_POINTS', '30'))
-            if not math.isfinite(max_spread) or max_spread <= 0:
-                raise ValueError
-        except (ValueError, OverflowError):
-            max_spread = float('nan')
+        def setting(name, default, low):
+            try:
+                value = float(os.environ.get(name, default))
+                return value if math.isfinite(value) and value > low else float('nan')
+            except (ValueError, OverflowError):
+                return float('nan')
         return regime.evaluate(bars, status, news, guide.get('mode') if guide.get('ok') else None,
-                               max_spread_points=max_spread, sessions=sessions)
+                               max_spread_points=setting('GOLD_REGIME_MAX_SPREAD_POINTS', '75', 0),
+                               spread_median_multiple=setting('GOLD_REGIME_SPREAD_MEDIAN_MULTIPLE', '1.5', 1),
+                               sessions=sessions)
 
     def _sample(self):
         with self.desk.lock:

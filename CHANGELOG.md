@@ -9,6 +9,21 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-09 · Calibrate spread and news against real data
+
+- Spread now needs both `GOLD_REGIME_MAX_SPREAD_POINTS` (default 75) and
+  `GOLD_REGIME_SPREAD_MEDIAN_MULTIPLE` (default 1.5x of the 20-bar median).
+  *Why:* the live test feed sat at 49–55 points against a 30-point cap, so the
+  old default would have blocked every green light on this broker regardless of
+  conditions. The median rule still catches abnormal widening.
+- The news blackout now blocks provider-labelled high importance plus the named
+  majors (CPI, PPI, NFP, FOMC/rate decisions, retail sales, Fed Chair), and
+  treats unknown or `none` importance conservatively. *Why:* blocking every USD
+  item held the gate shut for minor releases such as Wholesale Inventories.
+  Provider labels and names vary, so a missed classification remains possible.
+- **Neither default is calibrated or tested.** Measure your broker's own spread
+  distribution and confirm its calendar labels before relying on the gate.
+
 ## 2026-12-09 · Broker-aware history for the regime gate
 
 - The regime gate can now use the broker's own weekly GOLD quote sessions, so

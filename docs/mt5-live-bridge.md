@@ -167,21 +167,28 @@ A stopped service or lost Telegram connectivity cannot send STAND DOWN. Never
 infer safety from alert silence; check the dashboard and calendar independently.
 
 A snapshot and its quote must both be no more than 45 seconds old.
-The default max spread is 30 broker **points**, configurable with
-`GOLD_REGIME_MAX_SPREAD_POINTS`; the current spread must also be at most 1.5
-of the median of the previous 20 M5 bar spreads. Point/pip conventions vary by
-broker; check the broker's GOLD point size before trusting any threshold. The
-other default checks are a fresh USD calendar with a 30-minute before / 20-minute
-after blackout, M15 and H1 simple ATR(14) each within 0.6–2.2 times its
+The current spread must satisfy both an absolute cap (default 75 broker
+**points**, `GOLD_REGIME_MAX_SPREAD_POINTS`) and a multiple of the median of the
+previous 20 M5 bar spreads (default 1.5x, `GOLD_REGIME_SPREAD_MEDIAN_MULTIPLE`).
+The median rule does the day-to-day work; the cap catches a ceiling breach even
+when the median is itself inflated. Neither default is derived from a tested
+edge, and a spread normal for one broker can be extreme for another, so measure
+your own broker's GOLD point size and spread distribution before trusting them.
+The calendar blackout is a fresh USD calendar with a 30-minute before / 20-minute
+after window around events the provider labels high importance, plus the named
+majors (CPI, PPI, NFP, FOMC/rate decisions, retail sales, Fed Chair) whatever
+their label. Unknown or `none` importance is blocked conservatively, and low
+importance events such as wholesale inventories are ignored, M15 and H1 simple ATR(14) each within 0.6–2.2 times its
 20-ATR average, and weekdays 07:00–17:00 UTC. These fixed UTC hours do not
 adjust for daylight saving and are only a rough liquidity proxy.
 
 The strategy-aware H1/H4 check uses H1 Wilder ADX(14) and EMA20/50, plus H4
 EMA8/20. Trend-long/short requires H1 ADX above 20 and the matching H1/H4 EMA
 alignment; mean-reversion requires H1 ADX at most 20 with neutral H1 alignment.
-Other modes wait. It requires 50 contiguous complete H1 and 20 contiguous
-complete H4 buckets; weekends, broker breaks or limited history may keep the
-gate closed for a prolonged period. Setup messages are on new closed M5 bars
+Other modes wait. It needs 50 complete H1 and 20 complete H4 buckets. Missing
+M5 history is tolerated only where the broker's own reported quote sessions say
+the market was closed (see `InpShareSessions`); without that metadata the buckets
+must be strictly contiguous, so limited history still keeps the gate closed. Setup messages are on new closed M5 bars
 only and require an existing consensus entry window and strategy-mode alignment.
 They are hypothetical, have an ATR-scaled reference stop, and never open orders.
 The risk-verification gate remains separate. None of these filters or the green

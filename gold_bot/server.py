@@ -383,10 +383,16 @@ class Desk:
                 name, exact = row['name'], row['exact']
                 if not isinstance(name, str) or not name.strip() or len(name) > 200 or not isinstance(exact, bool):
                     raise ValueError("Invalid calendar event")
+                importance = row.get('importance')
+                if importance is None:
+                    importance = None  # Unknown labels are blocked conservatively.
+                elif isinstance(importance, bool) or not isinstance(importance, int) or not 0 <= importance <= 4:
+                    raise ValueError("Invalid calendar importance")
                 at = timestamp(row['time_server_epoch'])
                 if not start <= at <= end:
                     raise ValueError("Event outside calendar coverage")
-                events.append({'name': name, 'time': at.isoformat(), 'exact': exact})
+                events.append({'name': name, 'time': at.isoformat(), 'exact': exact,
+                               'importance': importance})
             return {'complete': True, 'fetched_at': fetched.isoformat(),
                     'coverage_start': start.isoformat(), 'coverage_end': end.isoformat(), 'events': events}
         except (KeyError, TypeError, ValueError, OverflowError, OSError):
