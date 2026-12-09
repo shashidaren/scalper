@@ -282,7 +282,7 @@
         output.textContent = data.reason || data.error || "Private estimate unavailable.";
         return;
       }
-      output.textContent = `INDICATIVE ONLY · ${data.side.toUpperCase()} ${data.lots} lots · estimated loss ${data.estimated_loss} ${data.currency} · budget ${data.budget} ${data.currency} (${data.risk_percent}% of equity) · quote ${data.entry_quote}, stop ${data.stop} · quote time ${data.quote_time_utc} UTC. Not an order or risk verification.`;
+      output.textContent = `INDICATIVE ONLY · ${data.side.toUpperCase()} ${data.lots} lots · estimated loss ${data.estimated_loss} ${data.currency} · budget ${data.budget} ${data.currency} (${data.risk_percent}% of equity; max ${data.max_lots} lots) · quote ${data.entry_quote}, stop ${data.stop} · quote time ${data.quote_time_utc} UTC. Not an order or risk verification.`;
       riskClearTimer = setTimeout(() => {
         if (id === riskRequest) output.textContent = "Estimate expired — request a fresh estimate.";
       }, 10000);
