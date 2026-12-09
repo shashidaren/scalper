@@ -1,7 +1,7 @@
 # Read-only MT5 live bridge
 
 The bridge supplies the live GOLD trade-guide dashboard with current quotes
-and completed M5 bars from an existing MetaTrader 5 terminal. It is strictly
+and completed M5 bars, plus optional M1 chart candles, from an existing MetaTrader 5 terminal. It is strictly
 read-only: the EA has no `CTrade`, `OrderSend`, or position-management calls,
 and the dashboard has no order-placement endpoint. Indicators and levels are
 heuristics, not guarantees.
@@ -20,6 +20,13 @@ heuristics, not guarantees.
    closed-bar time, point size, UTC offset, and spread. `/api/consensus` uses
    live MT5 data only. It does not fall back to CSV or replay data when the
    bridge is absent or stale; the dashboard withholds guidance accordingly.
+
+The chart has a 5 min / 1 min toggle. The optional `m1_bars` snapshot is
+validated separately and contains only closed M1 candles. Missing, malformed,
+forming, or stale M1 data is withheld; it never interrupts the M5 feed or
+falls back to M5/replay candles. Gaps in the most recent 90 M1 bars are shown
+on the chart. The consensus, prior-value zones, risk levels and alerts remain
+M5-based, even while viewing M1. M1 is context, not an M1 signal.
 
 The live snapshot is held in memory and is empty after a dashboard restart
 until the EA sends a new one. CSV import/replay is not part of the live
@@ -67,7 +74,12 @@ VPN and HTTPS rather than exposing plain HTTP to the Internet.
 3. Attach **GoldReadOnlyBridge** to the broker's `GOLD` chart on M5. Configure
    the same bearer token, symbol `GOLD`, and endpoint
    `http://127.0.0.1:8080/api/mt5/ingest` in the EA inputs.
-4. Check the dashboard's live-bridge status. The latest closed bar advances
+4. To enable the 1-minute chart on an existing installation, copy this updated
+   EA source into the terminal, recompile it in MetaEditor, and reload/re-attach
+   it using your existing private inputs. `InpM1BarsToSend` defaults to 180;
+   set it to 0 to disable M1. Existing M5-only EAs remain compatible, but the
+   M1 chart will say it is waiting until the updated EA publishes M1 data.
+5. Check the dashboard's live-bridge status. The latest closed bar advances
    after each completed five-minute candle. Independently check the reported
    UTC offset and point size against the broker's symbol specification.
 
