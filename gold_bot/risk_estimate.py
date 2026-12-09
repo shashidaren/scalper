@@ -5,6 +5,9 @@ fresh snapshot. MT5 one-tick estimates may not scale linearly to the stop.
 """
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 
+# Conservative ceiling, independent of the broker maximum and risk budget.
+MAX_LOTS = Decimal("0.01")
+
 
 def estimate(snapshot: dict, side: str, quote: float, stop: float, percent: float) -> dict:
     """Estimate volume at an executable-side quote using an explicit equity %.
@@ -24,17 +27,19 @@ def estimate(snapshot: dict, side: str, quote: float, stop: float, percent: floa
             raise ValueError
         if pct > 5 or minimum > maximum or step > minimum or minimum % step:
             raise ValueError
+        if minimum > MAX_LOTS:
+            return {'ok': False, 'reason': 'Broker minimum lot exceeds the 0.01-lot cap. Stand aside.'}
         distance = quote - stop if side == 'long' else stop - quote
         if distance <= 0:
             raise ValueError
         budget = equity * pct / 100
         loss_per_lot = distance / tick * loss / minimum
-        steps = (min(maximum, budget / loss_per_lot) / step).to_integral_value(rounding=ROUND_FLOOR)
+        steps = (min(maximum, MAX_LOTS, budget / loss_per_lot) / step).to_integral_value(rounding=ROUND_FLOOR)
         lots = steps * step
         if lots < minimum or lots > maximum or lots * loss_per_lot > budget:
             return {'ok': False, 'reason': 'Broker minimum lot exceeds the estimated risk budget.'}
         return {'ok': True, 'lots': str(lots), 'estimated_loss': str(lots * loss_per_lot),
                 'budget': str(budget), 'currency': snapshot['currency'], 'basis': 'equity',
-                'risk_percent': str(pct), 'entry_quote': str(quote), 'stop': str(stop)}
+                'risk_percent': str(pct), 'max_lots': str(MAX_LOTS), 'entry_quote': str(quote), 'stop': str(stop)}
     except (KeyError, TypeError, ValueError, InvalidOperation, ZeroDivisionError, ArithmeticError):
         return {'ok': False, 'reason': 'Account, broker, quote, stop or risk settings are invalid.'}

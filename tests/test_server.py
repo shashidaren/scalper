@@ -561,7 +561,7 @@ def test_private_risk_endpoint_requires_separate_auth_and_current_inputs(tmp_pat
             'levels': {'side': 'long', 'stop': p['ask'] - 1}})
         code, result = private('r' * 40)
         assert code == 200 and result['ok'] and float(result['budget']) == 5.0
-        assert result['entry_quote'] == str(p['ask']) and result['lots'] == '0.05'
+        assert result['entry_quote'] == str(p['ask']) and result['lots'] == '0.01' and result['max_lots'] == '0.01'
         monkeypatch.setenv('GOLD_RISK_PERCENT', 'nan')
         assert not private('r' * 40)[1]['ok']
         monkeypatch.setenv('GOLD_RISK_PERCENT', '0.5')

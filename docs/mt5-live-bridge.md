@@ -124,7 +124,9 @@ For estimates, the server requires a snapshot and quote no older than 45
 seconds, a fresh M5 feed, an available directional stop and explicitly
 configured settings. It uses the current ask for a buy or bid for a sell, the
 broker's directional one-tick loss at minimum lot, and rounds volume **down**
-to the broker step. If the minimum lot exceeds the budget, it gives no size.
+to the broker step, capped at **0.01 lots**. If the broker minimum exceeds
+the cap or the estimated budget, it gives no size; it never rounds up. A smaller
+valid size may be returned when supported by the broker.
 The estimate on the page expires after ten seconds; request a fresh one rather
 than relying on an old display. After any restart an updated opt-in EA snapshot
 is required. The normal risk-verification checklist remains closed; the

@@ -9,6 +9,16 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-09 · Private sizing and conservative lot cap
+
+- PR #156 added opt-in read-only account/spec snapshots and a separately
+  authenticated, indicative equity-risk estimate. The normal risk-verification
+  gate remains closed; actual broker loss and execution can differ. The EA
+  compiled in MetaEditor, but live account integration has not yet been tested.
+- Cap indicative position sizes at **0.01 lots** as well as the configured
+  equity-risk budget. If the broker minimum exceeds either limit, stand aside;
+  never round a size up to the minimum. This is not a guaranteed loss limit.
+
 ## 2026-12-09 · Live guide safety review
 
 - Keep zone targets strictly ordered, and mark market levels separately from
