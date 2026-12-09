@@ -49,8 +49,10 @@ test('chart draws visible bands behind candles and labels distant zones without 
   const ctx={setTransform(){},clearRect(){},fillText(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},
     save(){},restore(){},rect(){},clip(){},setLineDash(){},fillRect(...x){fills.push({args:x,style:this.fillStyle});}};
   const canvas={clientWidth:800,clientHeight:340,width:0,height:0,getContext:()=>ctx};
-  const legend={innerHTML:'',textContent:''};
-  const scope={window:{devicePixelRatio:1}, $:id=>id==='chart'?canvas:legend,
+  const elements={};
+  const $=id=>id==='chart'?canvas:(elements[id] ||= {innerHTML:'',textContent:'', setAttribute(){}});
+  const legend=$('chart-zones');
+  const scope={window:{devicePixelRatio:1}, $, chartTimeframe:'M5', timeText:v=>v,
     ZoneVisuals:{chartZones}, price:v=>Number(v).toFixed(2), priceDigits:()=>2, esc:String};
   vm.createContext(scope); vm.runInContext(draw,scope);
   const d=base(); d.chart=[{time:'2026-12-09T09:00:00',open:100,close:100,low:99,high:101}];
@@ -61,4 +63,11 @@ test('chart draws visible bands behind candles and labels distant zones without 
   assert.match(legend.innerHTML,/Distant.*outside chart view/);
   fills.length=0; d.live_status.quote_fresh=false; scope.drawChart(d);
   assert.ok(!fills.some(f=>String(f.style).includes('.14)')));
+  scope.chartTimeframe='M1'; d.chart_m1=[]; d.m1_status={ready:false,reason:'Waiting for M1'};
+  scope.drawChart(d); assert.equal($('chart-asof').textContent,'Waiting for M1');
+  assert.match($('chart-timeframe-note').textContent,/remain based on 5-minute/);
+  d.chart_m1=[{time:'2026-12-09T09:01:00',open:100,close:100,low:99,high:101}];
+  d.m1_status={ready:true,gaps:1}; scope.drawChart(d);
+  assert.match($('chart-asof').textContent,/M1 closed/);
+  assert.match($('chart-timeframe-note').textContent,/Gaps/);
 });

@@ -1,11 +1,12 @@
 #property strict
-#property version   "1.00"
+#property version   "1.01"
 #property description "Read-only GOLD M5 closed-bar publisher for the Gold Consensus dashboard. No trade functions."
 
 input string InpSymbol = "GOLD";
 input string InpEndpoint = "http://127.0.0.1:8080/api/mt5/ingest";
 input string InpBearerToken = "";          // Set privately in EA inputs; never commit it.
 input int    InpBarsToSend = 1200;            // Closed bars only; capped by the server at 1500.
+input int    InpM1BarsToSend = 180;           // Optional closed M1 chart candles; 0 disables.
 input int    InpPollSeconds = 30;
 input int    InpTimeoutMs = 5000;
 
@@ -104,7 +105,31 @@ void PublishClosedBars()
          rates[i].tick_volume,
          rates[i].spread);
    }
-   body += "]}";
+   body += "]";
+   // M1 is an optional chart-only stream. Missing M1 history must not stop
+   // the existing M5 analysis, and shift 0 is never published.
+   int m1_count = MathMax(0, MathMin(InpM1BarsToSend, 500));
+   if(m1_count > 0)
+   {
+      MqlRates m1_rates[];
+      ArraySetAsSeries(m1_rates, false);
+      int m1_copied = CopyRates(InpSymbol, PERIOD_M1, 1, m1_count, m1_rates);
+      if(m1_copied > 0)
+      {
+         body += ",\"m1_bars\":[";
+         for(int i = 0; i < m1_copied; i++)
+         {
+            if(i > 0) body += ",";
+            body += StringFormat(
+               "{\"time_server_epoch\":%I64d,\"open\":%s,\"high\":%s,\"low\":%s,\"close\":%s,\"tick_volume\":%I64u,\"spread_points\":%d}",
+               (long)m1_rates[i].time, DoubleToString(m1_rates[i].open, digits),
+               DoubleToString(m1_rates[i].high, digits), DoubleToString(m1_rates[i].low, digits),
+               DoubleToString(m1_rates[i].close, digits), m1_rates[i].tick_volume, m1_rates[i].spread);
+         }
+         body += "]";
+      }
+   }
+   body += "}";
 
    char request_data[];
    int byte_count = StringToCharArray(body, request_data, 0, WHOLE_ARRAY, CP_UTF8);
