@@ -62,8 +62,9 @@ def format_zone(z: dict, g: dict, event: str, tg_stamp: str) -> str:
     side = "🟢 BUY" if long else "🔴 SELL"
     lines = [f"<b>{head}</b> · {side} · {z['kind']} · XAU/USD",
              f"Entry zone {_money(z['lo'])}–{_money(z['hi'])} · SL {_money(z['stop'])} "
-             f"· TP1 {_money(z['t1'])} ({z['rr1']:.1f}R) / TP2 {_money(z['t2'])} "
-             f"({z['rr2']:.1f}R) / TP3 {_money(z['t3'])} ({z['rr3']:.1f}R)",
+             f"· TP1 {_money(z['t1'])} ({z['rr1']:.1f}R, {z.get('t1_source', 'unknown')}) / "
+             f"TP2 {_money(z['t2'])} ({z['rr2']:.1f}R, {z.get('t2_source', 'unknown')}) / "
+             f"TP3 {_money(z['t3'])} ({z['rr3']:.1f}R, {z.get('t3_source', 'unknown')})",
              f"Last 5m close {_money(g['price'])} · {z['order']} · ATR {g['atr']:.2f} "
              f"· EMA(20) {g['ema20']:.2f} ({g['stretch_atr']:+.2f}×ATR)",
              f"Mode: {MODE_LABEL.get(g['mode'], g['mode'])} · value {g['regime']['name']}"]
@@ -72,9 +73,14 @@ def format_zone(z: dict, g: dict, event: str, tg_stamp: str) -> str:
     if event == "STALK" and z.get("missing"):
         lines.append("Missing: " + " | ".join(z["missing"]))
     if event == "TRIGGER":
-        lines.append(f"Illustrative midpoint size {z['size_oz']:.1f} oz · {_money(z['risk_usd'])} at risk · "
-                     f"risk/oz {z['risk']:.2f}; reassess at actual fill. No order placed.")
+        if g.get("risk_verified") is False:
+            lines.append("Account and broker position sizing not verified. No order placed; calculate actual-fill risk separately.")
+        else:
+            lines.append(f"Illustrative midpoint size {z['size_oz']:.1f} oz · {_money(z['risk_usd'])} at risk · "
+                         f"risk/oz {z['risk']:.2f}; reassess at actual fill. No order placed.")
         lines.append("Prior-value setup only; check live consensus, spread and quote separately.")
+    elif event == "STALK" and g.get("risk_verified") is False:
+        lines.append("Planning balance and broker position sizing are not verified; do not use as account risk.")
     if event == "INVALID":
         lines.append("Reason: " + (z.get("reason") or z["status"]))
     if event == "CANCEL":

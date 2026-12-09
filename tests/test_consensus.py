@@ -63,7 +63,8 @@ def test_entry_timing_never_opens_window_without_live_data():
 def test_entry_timing_requires_confirmation_spread_and_fresh_feed():
     result = {"ready": True, "indication": "BUY", "buy_votes": 5,
               "sell_votes": 1, "atr": 1,
-              "facts": {"vwap": 100, "candle_close_position": .8},
+              "facts": {"vwap": 100, "candle_close_position": .8,
+                        "trend_1h": {"bars": 50, "direction": "neutral"}},
               "last_candle": {"open": 99.7, "close": 100},
               "quote": {"bid": 100, "ask": 100.05}}
     live = {"active": True, "connected": True, "quote_fresh": True,
@@ -88,3 +89,40 @@ def test_consensus_is_anchored_to_requested_bar_not_future_data():
     bars[76]["high"] = 9001
     later = consensus.analyze(bars, 75)
     assert first == later
+
+
+def test_higher_timeframe_excludes_developing_and_incomplete_buckets():
+    bars = _bars(42)  # 09:30 to 12:55; 09:00 hour is partial
+    full = consensus._aggregate(bars, 60)
+    assert [b['time'].hour for b in full] == [10, 11, 12]
+    assert full[-1]['close'] == bars[-1]['close']
+    # 12:55 constituent is absent: last hour is still forming.
+    developing = consensus._aggregate(bars[:-1], 60)
+    assert [b['time'].hour for b in developing] == [10, 11]
+    # A missing constituent inside a prior hour invalidates that bucket.
+    gap = [b for b in bars if b['time'].hour != 11 or b['time'].minute != 25]
+    assert [b['time'].hour for b in consensus._aggregate(gap, 60)] == [10, 12]
+    assert all(b['time'].minute in (0, 15, 30, 45) for b in consensus._aggregate(bars, 15))
+
+
+def test_entry_timing_waits_for_reliable_closed_h1():
+    result = {'ready': True, 'indication': 'BUY', 'buy_votes': 5, 'sell_votes': 1,
+              'atr': 1, 'facts': {'vwap': 100, 'candle_close_position': .8,
+                                  'trend_1h': {'bars': 49, 'direction': 'unknown'}},
+              'last_candle': {'open': 99.7, 'close': 100},
+              'quote': {'bid': 100, 'ask': 100.05}}
+    live = {'active': True, 'connected': True, 'quote_fresh': True, 'market_data_stale': False}
+    assert consensus.entry_timing(result, [], live)['status'] == 'WAIT — 1H HISTORY'
+    result['facts']['trend_1h'] = {'bars': 50, 'direction': 'bearish'}
+    assert consensus.entry_timing(result, [], live)['status'] == 'WAIT — 1H CONFLICT'
+
+
+def test_most_recent_closed_h1_gap_is_not_silently_replaced_by_old_trend():
+    bars = _bars(12 * 60)
+    trend = consensus._timeframe_trend(bars, 60)
+    assert trend['direction'] != 'unknown'
+    last_hour = (bars[-1]['time'] + timedelta(minutes=5)).replace(minute=0)
+    missing = last_hour - timedelta(minutes=30)
+    bars = [b for b in bars if b['time'] != missing]
+    trend = consensus._timeframe_trend(bars, 60)
+    assert trend['direction'] == 'unknown' and 'incomplete' in trend['reason']

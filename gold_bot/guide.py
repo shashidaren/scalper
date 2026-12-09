@@ -153,18 +153,25 @@ def _zone(side: str, kind: str, lo: float, hi: float, stop: float,
     if risk < MIN_RISK_ATR * atr:            # ATR is the floor, not a suggestion
         risk = MIN_RISK_ATR * atr
         stop = round(entry - sgn * risk, 2)
-    # first target: a real level if it pays >= 0.8R, else 1.5R; t2 = 2.5R or
-    # the next level beyond
-    lv = [t for t in targets if sgn * (t - entry) > 0]
-    lv.sort(key=lambda t: sgn * (t - entry))
-    t1 = next((t for t in lv if sgn * (t - entry) / risk >= 0.8), None)
-    t1 = t1 if t1 is not None else round(entry + sgn * T1_R * risk, 2)
-    t2 = next((t for t in lv if sgn * (t - entry) > sgn * (t1 - entry)
-               and sgn * (t - entry) / risk >= T2_R * 0.8), None)
-    t2 = t2 if t2 is not None else round(entry + sgn * T2_R * risk, 2)
-    t3 = next((t for t in lv if sgn * (t - entry) > sgn * (t2 - entry)
-               and sgn * (t - entry) / risk >= T3_R * 0.8), None)
-    t3 = t3 if t3 is not None else round(entry + sgn * T3_R * risk, 2)
+    # Choose each subsequent level strictly beyond the previous target.
+    # Fallbacks are illustrative R projections, not observed market levels.
+    lv = sorted({round(t, 2) for t in targets if sgn * (t - entry) > 0},
+                key=lambda t: sgn * (t - entry))
+    t1_level = next((t for t in lv if sgn * (t - entry) / risk >= 0.8), None)
+    t1 = t1_level if t1_level is not None else round(entry + sgn * T1_R * risk, 2)
+    t2_level = next((t for t in lv if sgn * (t - t1) > 0 and
+                     sgn * (t - entry) / risk >= T2_R * 0.8), None)
+    t2 = t2_level if t2_level is not None else round(
+        entry + sgn * max(T2_R * risk, sgn * (t1 - entry) + max(risk, 0.01)), 2)
+    # Round-off at very small risk must not create equal targets.
+    if sgn * (t2 - t1) <= 0:
+        t2 = round(t1 + sgn * 0.01, 2)
+    t3_level = next((t for t in lv if sgn * (t - t2) > 0 and
+                     sgn * (t - entry) / risk >= T3_R * 0.8), None)
+    t3 = t3_level if t3_level is not None else round(
+        entry + sgn * max(T3_R * risk, sgn * (t2 - entry) + max(risk, 0.01)), 2)
+    if sgn * (t3 - t2) <= 0:
+        t3 = round(t2 + sgn * 0.01, 2)
     size = entries.position_size(balance, risk_pct, risk)
     size = min(size, 2.0)
     # a zone whose 0.1 oz venue floor would over-risk is not tradeable as a
@@ -181,6 +188,9 @@ def _zone(side: str, kind: str, lo: float, hi: float, stop: float,
         "lo": round(lo, 2), "hi": round(hi, 2), "entry": round(entry, 2),
         "stop": round(stop, 2), "t1": round(t1, 2), "t2": round(t2, 2),
         "t3": round(t3, 2),
+        "t1_source": "level" if t1_level is not None else "projection",
+        "t2_source": "level" if t2_level is not None else "projection",
+        "t3_source": "level" if t3_level is not None else "projection",
         "risk": round(risk, 2),
         "rr1": round(sgn * (t1 - entry) / risk, 2),
         "rr2": round(sgn * (t2 - entry) / risk, 2),
@@ -421,7 +431,7 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
             why=["prev VAL = lower edge of yesterday's value",
                  "trigger: rejection candle closing back above VAL "
                  "(wick below, close above)",
-                 "first target the POC" + (" (untouched today)" if poc_untouched else "")],
+                 "POC is a possible target" + (" (untouched today)" if poc_untouched else "")],
             status="armed" if price > prev["val"] - buf else "price below — invalid until reclaimed",
             **k))
     if allow_fade or mode == "trend-short":
@@ -432,7 +442,7 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
             why=["prev VAH = upper edge of yesterday's value",
                  "trigger: rejection candle closing back below VAH "
                  "(wick above, close below)",
-                 "first target the POC" + (" (untouched today)" if poc_untouched else "")],
+                 "POC is a possible target" + (" (untouched today)" if poc_untouched else "")],
             status="armed" if price < prev["vah"] + buf else "price above — invalid until lost",
             **k))
     if allow_trend and mode == "trend-long":
@@ -440,7 +450,7 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
         zones.append(_zone(
             "long", "VAH retest (acceptance)", prev["vah"] - buf, prev["vah"] + buf,
             _stop_long(prev["vah"] - buf, hvn, atr),
-            [prev_hi, prev_hi + 1.5 * atr], level=prev["vah"], why=[
+            [prev_hi], level=prev["vah"], why=[
                 "price accepted above yesterday's value; old VAH = new support",
                 "trigger: pullback holds VAH and closes back up",
                 "invalid if a 5-min close back inside value"], **k))
@@ -448,7 +458,7 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
         zones.append(_zone(
             "short", "VAL retest (acceptance)", prev["val"] - buf, prev["val"] + buf,
             _stop_short(prev["val"] + buf, hvn, atr),
-            [prev_lo, prev_lo - 1.5 * atr], level=prev["val"], why=[
+            [prev_lo], level=prev["val"], why=[
                 "price accepted below yesterday's value; old VAL = new resistance",
                 "trigger: pullback holds VAL and closes back down",
                 "invalid if a 5-min close back inside value"], **k))
@@ -493,7 +503,7 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
     armed = [z for z in zones if "invalid" not in z["status"] and z.get("tradeable")]
     buf_ok = all(abs(abs(z["entry"] - z["stop"]) - z["risk"]) < 0.02
                  and z["risk"] >= STOP_BUFFER_ATR * atr - 1e-6 for z in armed)
-    lvl_ok = any(z["rr1"] >= 0.8 for z in armed)
+    lvl_ok = any(z["rr1"] >= 0.8 and z["t1_source"] == "level" for z in armed)
     size_ok = all(z["risk_usd"] <= balance * risk_pct / 100.0 + 1e-6 for z in armed)
     checklist = [
         {"ok": not nofly, "text": "Price is NOT within 0.25 ATR of a POC (no-fly zone)"},

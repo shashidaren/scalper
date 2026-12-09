@@ -184,3 +184,14 @@ def test_trigger_uses_guide_confirmation_gates(tmp_path):
         out = a.observe([b], 0, g=g)
         assert bool([r for r in out if r["event"] == "TRIGGER"]) == (name == "confirmed"), name
         assert z["ready"] == (name == "confirmed"), name
+
+
+def test_live_alert_with_unverified_sizing_never_formats_dummy_quantity():
+    from gold_bot import guide
+    z = guide._zone('long', 'test', 99, 101, 97, [105], 2, 200, 1, ['test'])
+    z.update(size_oz=None, risk_usd=None, order='No order')
+    g = {'risk_verified': False, 'price': 100, 'atr': 2, 'ema20': 100,
+         'stretch_atr': 0, 'mode': 'trend-long', 'regime': {'name': 'bullish'}}
+    message = alerts.format_zone(z, g, 'TRIGGER', 'UTC')
+    assert 'position sizing not verified' in message
+    assert 'midpoint size' not in message and 'No order placed' in message

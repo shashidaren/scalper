@@ -159,3 +159,25 @@ def test_position_guidance_short_waits_for_rally():
     assert z['ready']
     guide._position_guidance(z, bar, 2, -1.5, [], 'trend-short')
     assert not z['ready'] and any('stretched' in x for x in z['missing'])
+
+
+def test_targets_are_ordered_and_projections_are_marked_for_both_sides():
+    for side, targets in [('long', [120]), ('short', [80])]:
+        z = guide._zone(side, 'test', 99.5, 100.5, 99 if side == 'long' else 101,
+                        targets, 1, 200, 1, ['test'])
+        sign = 1 if side == 'long' else -1
+        assert sign * (z['t1'] - z['entry']) > 0
+        assert sign * (z['t2'] - z['t1']) > 0
+        assert sign * (z['t3'] - z['t2']) > 0
+        assert z['t1_source'] == 'level'
+        assert z['t2_source'] == z['t3_source'] == 'projection'
+        assert z['rr1'] < z['rr2'] < z['rr3']
+
+
+def test_target_sources_distinguish_levels_and_fallbacks():
+    z = guide._zone('long', 'test', 99.5, 100.5, 99, [100.1], 1, 200, 1, ['test'])
+    assert [z[f't{i}_source'] for i in range(1, 4)] == ['projection'] * 3
+    assert z['entry'] < z['t1'] < z['t2'] < z['t3']
+    z = guide._zone('short', 'test', 99.5, 100.5, 101, [99, 97, 95], 1, 200, 1, ['test'])
+    assert [z[f't{i}_source'] for i in range(1, 4)] == ['level'] * 3
+    assert z['entry'] > z['t1'] > z['t2'] > z['t3']
