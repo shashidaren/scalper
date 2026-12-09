@@ -229,6 +229,10 @@
     $("combined-card").className = "card combined " + combined.state;
     $("combined-title").textContent = combined.title;
     $("combined-reason").textContent = combined.reason;
+    const regime = data.market_regime || {};
+    const checks = Object.values(regime.checks || {});
+    $("regime-status").textContent = !regime.enabled ? "Regime gate is disabled." :
+      `${regime.state === "FAVORABLE" ? "GREEN LIGHT" : "STAND DOWN"} · ${checks.map(c => `${c.ok ? "PASS" : "FAIL"}: ${c.detail}`).join(" · ") || "Waiting for current checks."}${regime.warning ? " · " + regime.warning : ""}`;
     renderStatus(data);
     renderDecision(data);
     renderZones(data);

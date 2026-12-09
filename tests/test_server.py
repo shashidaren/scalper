@@ -571,3 +571,58 @@ def test_private_risk_endpoint_requires_separate_auth_and_current_inputs(tmp_pat
         assert private('x' * 40)[0] == 503
     finally:
         httpd.shutdown()
+
+
+def test_optional_calendar_conversion_and_fail_closed(monkeypatch, tmp_path):
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setenv('GOLD_MT5_INGEST_TOKEN', 'x' * 40)
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        p = _fresh_snapshot()
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        offset = 120
+        # Shift all bars and quote together into the broker's server time.
+        p['utc_offset_minutes'] = offset
+        p['quote_server_epoch'] += offset * 60
+        for b in p['bars']:
+            b['time_server_epoch'] += offset * 60
+        stamp = lambda dt: int(dt.timestamp()) + offset * 60
+        p['usd_calendar'] = {'fetched_server_epoch': stamp(now),
+            'start_server_epoch': stamp(now - timedelta(days=1)),
+            'end_server_epoch': stamp(now + timedelta(days=7)),
+            'events': [{'name': 'CPI', 'time_server_epoch': stamp(now + timedelta(minutes=10)), 'exact': True}]}
+        headers = {'Authorization': 'Bearer ' + 'x' * 40}
+        _post(base + '/api/mt5/ingest', p, headers)
+        assert server.Handler.desk.live_calendar['events'][0]['time'] == (now + timedelta(minutes=10)).isoformat()
+        p['usd_calendar']['events'][0]['exact'] = 'true'
+        _post(base + '/api/mt5/ingest', p, headers)
+        assert server.Handler.desk.live_calendar is None
+        p['usd_calendar']['events'] = []
+        _post(base + '/api/mt5/ingest', p, headers)
+        assert server.Handler.desk.live_calendar is None
+        del p['usd_calendar']
+        _post(base + '/api/mt5/ingest', p, headers)
+        assert server.Handler.desk.live_calendar is None
+    finally:
+        httpd.shutdown()
+
+
+def test_regime_gate_blocks_dashboard_timing_and_does_not_override_risk(tmp_path, monkeypatch):
+    monkeypatch.setenv('GOLD_MT5_INGEST_TOKEN', 'x' * 40)
+    monkeypatch.setenv('GOLD_REGIME_ALERTS', '0')
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        p = _fresh_snapshot()
+        _post(base + '/api/mt5/ingest', p, {'Authorization': 'Bearer ' + 'x' * 40})
+        class FakeGate:
+            def status(self):
+                return {'enabled': True, 'state': 'FAVORABLE', 'checks': {}}
+            def evaluate_current(self, *args):
+                return {'state': 'UNFAVORABLE', 'checks': {'news': {'ok': False, 'detail': 'calendar unavailable'}}}
+        server.Handler.desk.regime_alerts = FakeGate()
+        result = json.loads(_get(base + '/api/consensus')[2])
+        assert result['market_regime']['state'] == 'UNFAVORABLE'
+        assert result['timing']['status'] == 'WAIT — REGIME GATE'
+        assert result['zone_guide']['risk_verified'] is False
+    finally:
+        httpd.shutdown()

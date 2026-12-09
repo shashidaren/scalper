@@ -20,7 +20,10 @@ class _MemoryAlerter(alerts.Alerter):
 class LiveAlerts:
     def __init__(self, balance, risk_pct):
         self.balance, self.risk_pct = balance, risk_pct
-        self.send_enabled = os.environ.get("GOLD_LIVE_ALERTS", "0") == "1"
+        # The new pipeline owns all Telegram sends when enabled. The older
+        # zone-alert path is not gate-aware and must not bypass it.
+        self.send_enabled = (os.environ.get("GOLD_LIVE_ALERTS", "0") == "1"
+                             and os.environ.get("GOLD_REGIME_ALERTS", "0") != "1")
         self.alerter = _MemoryAlerter(send=self.send_enabled)
         self.lock = threading.Lock()
         self.jobs = queue.Queue(maxsize=4)

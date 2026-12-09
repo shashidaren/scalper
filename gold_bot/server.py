@@ -28,7 +28,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import alerts, consensus, entries, guide, levels, mt5_import, live_guide, live_alerts
-from . import engine, risk_estimate
+from . import engine, risk_estimate, regime_alerts
 
 STATIC = Path(__file__).resolve().parent / "static"
 ROOT = STATIC.parent.parent
@@ -78,6 +78,7 @@ class Desk:
         self.live_m1_watermark: datetime | None = None
         self.live_meta: dict | None = None
         self.live_risk_snapshot: dict | None = None
+        self.live_calendar: dict | None = None
         self.lock = threading.Lock()
         self.speed = 4
         self.playing = False
@@ -87,8 +88,11 @@ class Desk:
         self.data = {"mtime": self._mtime(), "last_reload": None,
                      "reloads": 0, "added": 0, "warning": None}
         self.alerter = alerts.Alerter()
+        if os.environ.get("GOLD_REGIME_ALERTS", "0") == "1":
+            self.alerter.send_enabled = False
         self.live_alerts = live_alerts.LiveAlerts(balance, risk_pct)
         self.build(balance, risk_pct)
+        self.regime_alerts = regime_alerts.RegimeAlerts(self)
         if autorun:
             self.control({"action": "backtest"})
             threading.Thread(target=self._watch_csv, daemon=True).start()
@@ -356,6 +360,38 @@ class Desk:
                 "bar_age_seconds": age, "gaps": gaps}
 
     @staticmethod
+    def _parse_usd_calendar(value: object, offset: int) -> dict:
+        """Normalize an optional USD calendar; malformed or partial means unavailable."""
+        if not isinstance(value, dict):
+            raise ValueError("Invalid calendar")
+        def timestamp(epoch):
+            if isinstance(epoch, bool) or not isinstance(epoch, int):
+                raise ValueError("Invalid calendar timestamp")
+            return datetime.fromtimestamp(epoch, timezone.utc) - timedelta(minutes=offset)
+        try:
+            fetched = timestamp(value['fetched_server_epoch'])
+            start = timestamp(value['start_server_epoch'])
+            end = timestamp(value['end_server_epoch'])
+            rows = value['events']
+            if not isinstance(rows, list) or not 1 <= len(rows) <= 501:
+                raise ValueError("Empty or excessive calendar")
+            if not start < fetched < end or end - start > timedelta(days=9):
+                raise ValueError("Invalid calendar coverage")
+            events = []
+            for row in rows:
+                name, exact = row['name'], row['exact']
+                if not isinstance(name, str) or not name.strip() or len(name) > 200 or not isinstance(exact, bool):
+                    raise ValueError("Invalid calendar event")
+                at = timestamp(row['time_server_epoch'])
+                if not start <= at <= end:
+                    raise ValueError("Event outside calendar coverage")
+                events.append({'name': name, 'time': at.isoformat(), 'exact': exact})
+            return {'complete': True, 'fetched_at': fetched.isoformat(),
+                    'coverage_start': start.isoformat(), 'coverage_end': end.isoformat(), 'events': events}
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            raise ValueError("Invalid or incomplete USD calendar snapshot") from None
+
+    @staticmethod
     def _parse_risk_snapshot(value: object) -> dict:
         """Validate optional read-only account/spec data; never accept identifiers."""
         if not isinstance(value, dict):
@@ -459,6 +495,12 @@ class Desk:
             except ValueError as exc:
                 # An optional chart must never interrupt the established M5 feed.
                 m1_error = str(exc)
+        calendar = None
+        if "usd_calendar" in body:
+            try:
+                calendar = self._parse_usd_calendar(body["usd_calendar"], offset)
+            except ValueError:
+                pass  # Optional data cannot interrupt M5; omit, do not reuse stale news.
         account_risk = None
         if "account_risk" in body:
             try:
@@ -474,6 +516,7 @@ class Desk:
             self.live_bars = normalized
             # Clear old account data on every snapshot when omitted or invalid.
             self.live_risk_snapshot = account_risk
+            self.live_calendar = calendar
             if m1 and self.live_m1_watermark and m1[-1]["time"] < self.live_m1_watermark:
                 m1, m1_error = [], "M1 snapshot moved backwards; waiting for a fresh snapshot."
             if m1:
@@ -500,7 +543,7 @@ class Desk:
                         "reason": "Waiting for authenticated live MT5 GOLD M5 data. Replay data is disabled on this dashboard.",
                         "votes": [], "feed": {"kind": "live_mt5", "label": "Live MT5",
                                                 **live_status},
-                        "live_status": live_status, "timing": {
+                        "live_status": live_status, "market_regime": self.regime_alerts.status(), "timing": {
                             "status": "NO TRADE", "side": None,
                             "reason": "Live MT5 feed is not connected."},
                         "idx": None, "total": 0, "chart": [], "build": self.info}
@@ -517,9 +560,25 @@ class Desk:
                               **live_status}
             result["live_status"] = live_status
             result["account_risk"] = self._account_risk_unlocked(live_status)
+            regime_status = self.regime_alerts.status()
             result["timing"] = consensus.entry_timing(result, bars, live_status)
             result["zone_guide"] = live_guide.compute(bars, live_status,
                                                        self.broker.balance0, self.broker.risk_pct)
+            if regime_status.get("enabled"):
+                # Recheck the current snapshot, not just the background worker's
+                # potentially outdated result. Either unfavorable result wins.
+                current = self.regime_alerts.evaluate_current(bars, live_status, self.live_calendar, result["zone_guide"])
+                if current["state"] != "FAVORABLE":
+                    regime_status.update(current)
+                if regime_status.get("state") != "FAVORABLE":
+                    result["timing"] = {"status": "WAIT — REGIME GATE", "side": None,
+                                        "reason": "Market regime is unfavorable or unavailable; stand aside."}
+                else:
+                    mode, side = result["zone_guide"].get("mode"), result["timing"].get("side")
+                    if (mode == "trend-long" and side == "SELL") or (mode == "trend-short" and side == "BUY"):
+                        result["timing"] = {"status": "WAIT — REGIME DIRECTION", "side": None,
+                                            "reason": "Entry timing conflicts with the current strategy regime."}
+            result["market_regime"] = regime_status
             m1_status = self._m1_status_unlocked(live_status)
             result["m1_status"] = m1_status
             result["chart_m1"] = [{"time": b["time"].isoformat(), "open": b["open"],
@@ -625,6 +684,8 @@ class Desk:
                 self.broker.auto = old.auto
                 self.broker.threshold = old.threshold
                 self.alerter = alerts.Alerter()
+                if os.environ.get("GOLD_REGIME_ALERTS", "0") == "1":
+                    self.alerter.send_enabled = False
                 self.feed = {"kind": "mt5", "label": target.name,
                              "symbol": report["symbol"],
                              "timezone": report["timezone"],
@@ -658,6 +719,8 @@ class Desk:
             self.broker.auto = old.auto
             self.broker.threshold = old.threshold
             self.alerter = alerts.Alerter()
+            if os.environ.get("GOLD_REGIME_ALERTS", "0") == "1":
+                self.alerter.send_enabled = False
             self.feed = {"kind": "csv", "label": Path(self.sample_csv_path).name,
                          "symbol": None, "timezone": None, "rows": len(bars)}
             self.data.update(mtime=self._mtime(), last_reload=None,

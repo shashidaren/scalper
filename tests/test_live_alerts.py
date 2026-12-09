@@ -66,3 +66,10 @@ def test_overdue_closed_m5_bar_never_emits(monkeypatch):
     monitor.submit([first, second], status)
     monitor.jobs.join()
     assert not calls and 'stale' in monitor.status()['warning']
+
+
+def test_regime_pipeline_disables_legacy_telegram_sends(monkeypatch):
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '1')
+    monkeypatch.setenv('GOLD_REGIME_ALERTS', '1')
+    monitor = live_alerts.LiveAlerts(200, 1)
+    assert not monitor.send_enabled and not monitor.alerter.send_enabled
