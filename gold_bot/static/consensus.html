@@ -13,6 +13,7 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
 .evidence{grid-column:1/-1}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.metric{border:1px solid var(--line);background:#0d131a;border-radius:10px;padding:10px;min-width:0}.metric label{display:block;color:var(--muted);font-size:9px;letter-spacing:.12em;text-transform:uppercase}.metric strong{display:block;font-size:16px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.metric small{display:block;color:var(--muted);font-size:10px;margin-top:2px}.votes{grid-column:1/-1}.vote-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.vote{display:grid;grid-template-columns:130px 68px minmax(0,1fr);gap:9px;align-items:center;background:#0c1219;border:1px solid var(--line);border-radius:9px;padding:9px 11px}.vote .name{font-size:12px;font-weight:700}.vote .detail{font-size:11px;color:var(--muted);overflow-wrap:anywhere}.badge{font-size:9px;letter-spacing:.08em;font-weight:800;text-align:center;padding:3px 5px;border-radius:5px}.badge.BUY{color:var(--up);background:rgba(54,211,154,.12)}.badge.SELL{color:var(--down);background:rgba(255,101,122,.12)}.badge.NEUTRAL{color:var(--muted);background:rgba(147,161,178,.12)}.method{grid-column:1/-1}.method p{margin:0;color:var(--muted);font-size:11px}.footer{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:10px;margin-top:14px}.error{color:var(--down)}
 @media(max-width:850px){.grid{grid-template-columns:1fr}.chart-card,.evidence,.votes,.method{grid-column:auto}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.heading{display:block}.stamp{text-align:left;margin-top:8px}.hero{flex-wrap:wrap}.midprice{width:100%;text-align:left;margin-left:0}.vote-list{grid-template-columns:1fr}}
 @media(max-width:480px){header{height:56px}.tag{display:none}main{padding-top:15px}.card{padding:13px}.chart-card{padding:0}#chart{height:280px}.vote{grid-template-columns:105px 60px minmax(0,1fr)}.levelgrid{grid-template-columns:repeat(2,1fr)}.level.entry{grid-column:1/-1}.footer{display:block}.footer span{display:block;margin-top:4px}}
+.zone-guide{grid-column:1/-1}.zone-wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px}.zone-card{background:#0d131a;border:1px solid var(--line);border-left:3px solid var(--blue);border-radius:9px;padding:12px}.zone-card.long{border-left-color:var(--up)}.zone-card.short{border-left-color:var(--down)}.zone-action{color:var(--gold2);font-weight:700;margin:8px 0}.zone-card .zone-meta,.zone-note{color:var(--muted);font-size:12px}.zone-track{height:9px;background:#364350;position:relative;border-radius:9px;margin:15px 4px 9px}.zone-band{position:absolute;height:100%;background:var(--cyan);border-radius:5px;min-width:3px}.zone-mark{position:absolute;width:3px;height:17px;top:-4px;transform:translateX(-50%)}.zone-legend{display:flex;gap:5px 12px;flex-wrap:wrap;font-size:11px}.zone-missing{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:12px}.live-alerts{grid-column:1/-1}.alert-line{border-top:1px solid var(--line);padding:8px 0;white-space:pre-wrap;font-size:12px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -40,6 +41,16 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
     <section class="card levels" id="plan-card">
       <h2>Trade plan · reference levels</h2>
       <div id="plan"><div class="empty"><b>Waiting for a valid live setup</b>Entry, stop and targets will be based on current quote, ATR and recent swing structure.</div></div>
+    </section>
+    <section class="card zone-guide">
+      <h2>Prior-value zones · live MT5 closed bars</h2>
+      <p class="zone-note">Separate from the consensus timing checklist above. Wait if either disagrees. Prices use tick-volume profiles and the last closed bar, not the live bid/ask. Illustrative midpoint sizing; reassess risk at your actual fill. No orders are placed.</p>
+      <div id="zone-guide"><div class="empty">Waiting for live MT5 history.</div></div>
+    </section>
+    <section class="card live-alerts">
+      <h2>Live zone alerts</h2><div class="zone-note" id="alert-status">Waiting for alerts.</div>
+      <div class="zone-note">Previously stalked zones only; alerts reset after restarts or gaps. Target/stop tracking is hypothetical, not your actual position.</div>
+      <div id="live-alert-feed"></div>
     </section>
     <section class="card chart-card">
       <div class="chart-head"><b>GOLD · M5</b><span class="hint" id="chart-asof">Closed candles · live quote</span><div class="legend"><span>Entry</span><span class="stop">Stop</span><span class="target">Targets</span></div></div>

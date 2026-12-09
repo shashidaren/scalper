@@ -27,7 +27,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import alerts, consensus, entries, guide, levels, mt5_import
+from . import alerts, consensus, entries, guide, levels, mt5_import, live_guide, live_alerts
 from . import engine
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -83,6 +83,7 @@ class Desk:
         self.data = {"mtime": self._mtime(), "last_reload": None,
                      "reloads": 0, "added": 0, "warning": None}
         self.alerter = alerts.Alerter()
+        self.live_alerts = live_alerts.LiveAlerts(balance, risk_pct)
         self.build(balance, risk_pct)
         if autorun:
             self.control({"action": "backtest"})
@@ -365,6 +366,8 @@ class Desk:
         received = datetime.now(timezone.utc).isoformat(timespec="seconds")
         last_bar_utc = normalized[-1]["time"].isoformat()
         with self.lock:
+            if self.live_bars and normalized[-1]["time"] < self.live_bars[-1]["time"]:
+                raise ValueError("Older MT5 snapshot rejected; latest closed bar moved backwards")
             self.live_bars = normalized
             self.live_meta = {"symbol": symbol, "timeframe": timeframe,
                               "point_size": point_size,
@@ -373,6 +376,7 @@ class Desk:
                               "last_bar_utc": last_bar_utc,
                               "quote_time_utc": quote_time.replace(tzinfo=None).isoformat(),
                               "bid": bid, "ask": ask}
+            self.live_alerts.submit(normalized, self._live_status_unlocked())
             return {"ok": True, "symbol": symbol, "timeframe": timeframe,
                     "bars": len(normalized), "last_bar_utc": last_bar_utc,
                     "received_at": received}
@@ -403,6 +407,8 @@ class Desk:
                               **live_status}
             result["live_status"] = live_status
             result["timing"] = consensus.entry_timing(result, bars, live_status)
+            result["zone_guide"] = live_guide.compute(bars, live_status,
+                                                       self.broker.balance0, self.broker.risk_pct)
             result["chart"] = [{"time": b["time"].isoformat(), "open": b["open"],
                                  "high": b["high"], "low": b["low"],
                                  "close": b["close"]} for b in bars[-90:]]
@@ -622,6 +628,13 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path == "/api/consensus":
             self._json(self.desk.consensus())
+            return
+        if path == "/api/live-alerts":
+            live = self.desk.live_status()
+            status = self.desk.live_alerts.status()
+            status["feed_fresh"] = bool(live.get("active") and live.get("connected")
+                                        and live.get("quote_fresh") and not live.get("market_data_stale"))
+            self._json(status)
             return
         if path == "/api/mt5/status":
             self._json(self.desk.live_status())

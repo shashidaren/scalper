@@ -280,3 +280,102 @@ def test_hot_load_never_trades_the_forming_candle(tmp_path):
     r = desk.reload_bars()
     assert r["added"] == 0 and len(desk.bars) == 6
     assert desk.bars[-1]["time"] == this_bar - timedelta(minutes=5)
+
+
+def _fresh_snapshot(n=1200):
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    end = now.replace(second=0, microsecond=0) - timedelta(minutes=now.minute % 5 + 5)
+    p = _live_mt5_payload(n=n, offset_minutes=0)
+    for i, row in enumerate(p['bars']):
+        row['time_server_epoch'] = int((end - timedelta(minutes=5 * (n - i - 1))).timestamp())
+        # Keep ranges realistic and volume nonzero across several RTH sessions.
+        close = 4000 + (i % 80) * .05
+        row.update(open=close, high=close + .4, low=close - .4, close=close)
+    return p
+
+
+def test_live_zone_guide_is_gated_and_uses_only_mt5(tmp_path, monkeypatch):
+    monkeypatch.setenv('GOLD_MT5_INGEST_TOKEN', 'x' * 40)
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        code, _, body = _get(base + '/api/consensus')
+        assert not json.loads(body)['ready']
+        p = _fresh_snapshot()
+        _post(base + '/api/mt5/ingest', p, {'Authorization': 'Bearer ' + 'x' * 40})
+        result = json.loads(_get(base + '/api/consensus')[2])
+        g = result['zone_guide']
+        assert g['ok'], g
+        assert g['price'] == p['bars'][-1]['close']
+        assert g['time'] == result['live_status']['last_bar_utc']
+        assert all('guidance_state' in z for z in g['zones'])
+        assert json.loads(_get(base + '/api/live-alerts')[2])['telegram_opt_in'] is False
+        # Losing freshness immediately withholds zones rather than using CSV.
+        server.Handler.desk.live_meta['quote_time_utc'] = '2020-01-01T00:00:00'
+        stale = json.loads(_get(base + '/api/consensus')[2])
+        assert not stale['zone_guide']['ok'] and 'stale' in stale['zone_guide']['reason']
+        assert 'zones' not in stale['zone_guide']
+    finally:
+        httpd.shutdown()
+
+
+def test_live_guide_rejects_incomplete_history(tmp_path, monkeypatch):
+    monkeypatch.setenv('GOLD_MT5_INGEST_TOKEN', 'x' * 40)
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        p = _fresh_snapshot()
+        # Delete one bar from each of several sessions; latest snapshot stays fresh.
+        del p['bars'][400]
+        _post(base + '/api/mt5/ingest', p, {'Authorization': 'Bearer ' + 'x' * 40})
+        g = json.loads(_get(base + '/api/consensus')[2])['zone_guide']
+        # Depending on current session time, the removed bar can precede the
+        # two most recent RTHs. Explicitly remove a bar from last prior RTH.
+        from datetime import datetime, timezone
+        from gold_bot import levels
+        current = levels.session_of(datetime.fromtimestamp(p['bars'][-1]['time_server_epoch'], timezone.utc).replace(tzinfo=None))
+        previous = [r for r in p['bars'] if (k := levels.session_of(datetime.fromtimestamp(r['time_server_epoch'], timezone.utc).replace(tzinfo=None))) and k[0] == 'RTH' and k[1] < current[1]]
+        last_date = levels.session_of(datetime.fromtimestamp(previous[-1]['time_server_epoch'], timezone.utc).replace(tzinfo=None))[1]
+        for i, r in enumerate(p['bars']):
+            stamp = datetime.fromtimestamp(r['time_server_epoch'], timezone.utc).replace(tzinfo=None)
+            local = stamp.replace(tzinfo=timezone.utc).astimezone(levels.NY)
+            if levels.session_of(stamp) == ('RTH', last_date) and local.hour == 12:
+                del p['bars'][i]
+                break
+        _post(base + '/api/mt5/ingest', p, {'Authorization': 'Bearer ' + 'x' * 40})
+        g = json.loads(_get(base + '/api/consensus')[2])['zone_guide']
+        assert not g['ok'] and 'incomplete' in g['reason']
+    finally:
+        httpd.shutdown()
+
+
+def test_live_alert_worker_uses_new_mt5_bar_not_replay(tmp_path, monkeypatch):
+    monkeypatch.setenv('GOLD_MT5_INGEST_TOKEN', 'x' * 40)
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        p = _fresh_snapshot()
+        headers = {'Authorization': 'Bearer ' + 'x' * 40}
+        initial = {**p, 'bars': p['bars'][:-1]}
+        _post(base + '/api/mt5/ingest', initial, headers)
+        monitor = server.Handler.desk.live_alerts
+        monitor.jobs.join()
+        assert monitor.status()['last_processed'] is None
+        _post(base + '/api/mt5/ingest', p, headers)
+        monitor.jobs.join()
+        expected = datetime_from_epoch(p['bars'][-1]['time_server_epoch'])
+        state = json.loads(_get(base + '/api/live-alerts')[2])
+        assert state['last_processed'] == expected
+        assert state['feed_fresh'] and not state['warning']
+        assert not state['telegram_enabled']
+        _post(base + '/api/mt5/ingest', p, headers)
+        monitor.jobs.join()
+        assert monitor.jobs.empty()
+        assert monitor.status()['last_processed'] == expected
+    finally:
+        httpd.shutdown()
+
+
+def datetime_from_epoch(epoch):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(epoch, timezone.utc).replace(tzinfo=None).isoformat()

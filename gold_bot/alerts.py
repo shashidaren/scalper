@@ -74,6 +74,7 @@ def format_zone(z: dict, g: dict, event: str, tg_stamp: str) -> str:
     if event == "TRIGGER":
         lines.append(f"Illustrative midpoint size {z['size_oz']:.1f} oz · {_money(z['risk_usd'])} at risk · "
                      f"risk/oz {z['risk']:.2f}; reassess at actual fill. No order placed.")
+        lines.append("Prior-value setup only; check live consensus, spread and quote separately.")
     if event == "INVALID":
         lines.append("Reason: " + (z.get("reason") or z["status"]))
     if event == "CANCEL":
