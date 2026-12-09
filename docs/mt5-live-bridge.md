@@ -188,3 +188,14 @@ The risk-verification gate remains separate. None of these filters or the green
 light proves a profitable or safe trade; the prior negative evaluation remains
 relevant. Thresholds have not been validated against a live broker or a
 prospective study and should not be treated as tuned parameters.
+
+### Isolated calendar diagnostic
+
+`mt5/GoldCalendarDiagnostic.mq5` is a one-shot MT5 **script**, not an EA. It
+reads the automatic USD calendar and GOLD point/spread data and writes a report
+under `MQL5/Files/GoldCalendarDiagnostic.txt`. It does not read account
+identifiers or credentials, contact Telegram, or place orders. Running it does
+not test the web dashboard or Telegram alert pipeline. It cannot prove that
+calendar data is complete or up to date; compare its results with an
+independent reliable calendar. MT5 supports one script and one EA on a chart,
+but do not replace the currently running EA or interrupt other scripts.
