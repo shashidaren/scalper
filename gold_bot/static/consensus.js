@@ -259,6 +259,38 @@
       drawChart({chart: []});
     }finally{fetching=false;}
   }
+  let riskRequest = 0, riskClearTimer;
+  $("risk-refresh").onclick = async () => {
+    const id = ++riskRequest, output = $("risk-result");
+    clearTimeout(riskClearTimer);
+    output.textContent = "Checking current private estimate…";
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+    if (location.protocol !== "https:" && !local) {
+      output.textContent = "Private access requires HTTPS (or a local browser connection).";
+      return;
+    }
+    const key = $("risk-key").value;
+    if (!key) { output.textContent = "Enter the separate private risk-access key."; return; }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch("/api/private-risk-estimate", {cache:"no-store", credentials:"omit",
+        headers:{Authorization: `Bearer ${key}`}, signal:controller.signal});
+      const data = await response.json();
+      if (id !== riskRequest) return;
+      if (!response.ok || !data.ok) {
+        output.textContent = data.reason || data.error || "Private estimate unavailable.";
+        return;
+      }
+      output.textContent = `INDICATIVE ONLY · ${data.side.toUpperCase()} ${data.lots} lots · estimated loss ${data.estimated_loss} ${data.currency} · budget ${data.budget} ${data.currency} (${data.risk_percent}% of equity) · quote ${data.entry_quote}, stop ${data.stop} · quote time ${data.quote_time_utc} UTC. Not an order or risk verification.`;
+      riskClearTimer = setTimeout(() => {
+        if (id === riskRequest) output.textContent = "Estimate expired — request a fresh estimate.";
+      }, 10000);
+    } catch (_) {
+      if (id === riskRequest) output.textContent = "Private estimate unavailable — stand aside.";
+    } finally { clearTimeout(timeout); }
+  };
+
   $("chart-m5").onclick = () => { chartTimeframe = "M5"; drawChart(state || {}); };
   $("chart-m1").onclick = () => { chartTimeframe = "M1"; drawChart(state || {}); };
   window.addEventListener("resize",()=>state&&drawChart(state));

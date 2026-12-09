@@ -500,3 +500,74 @@ def test_m5_stale_after_expected_close_grace_and_on_gap(monkeypatch):
     desk.live_bars = [{'time': datetime(2026, 12, 9, 14, 55)},
                       {'time': datetime(2026, 12, 9, 15, 0)}]
     assert desk.live_status()['market_data_stale']  # still forming
+
+
+def test_optional_risk_snapshot_is_private_and_fail_closed(tmp_path, monkeypatch):
+    monkeypatch.setenv('GOLD_MT5_INGEST_TOKEN', 'x' * 40)
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        headers = {'Authorization': 'Bearer ' + 'x' * 40}
+        p = _fresh_snapshot()
+        p['account_risk'] = {'currency': 'USD', 'balance': 12345.67, 'equity': 12001,
+            'credit': 0, 'volume_min': .01, 'volume_max': 100, 'volume_step': .01,
+            'tick_size': .01, 'buy_loss_per_tick_min_lot': .01,
+            'sell_loss_per_tick_min_lot': .01, 'account_number': 'SECRET'}
+        _post(base + '/api/mt5/ingest', p, headers)
+        result = json.loads(_get(base + '/api/consensus')[2])
+        assert result['account_risk']['available']
+        assert result['account_risk']['sizing_enabled'] is False
+        assert '12345.67' not in json.dumps(result) and 'SECRET' not in json.dumps(result)
+        assert 'account_number' not in server.Handler.desk.live_risk_snapshot
+        assert result['zone_guide']['risk_verified'] is False
+        server.Handler.desk.live_meta['quote_time_utc'] = '2020-01-01T00:00:00'
+        assert not json.loads(_get(base + '/api/consensus')[2])['account_risk']['available']
+        p['account_risk']['tick_size'] = 0
+        _post(base + '/api/mt5/ingest', p, headers)
+        assert server.Handler.desk.live_risk_snapshot is None
+        assert not json.loads(_get(base + '/api/consensus')[2])['account_risk']['available']
+        del p['account_risk']
+        _post(base + '/api/mt5/ingest', p, headers)
+        assert server.Handler.desk.live_risk_snapshot is None
+    finally:
+        httpd.shutdown()
+
+
+def test_private_risk_endpoint_requires_separate_auth_and_current_inputs(tmp_path, monkeypatch):
+    monkeypatch.setenv('GOLD_MT5_INGEST_TOKEN', 'x' * 40)
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    monkeypatch.setenv('GOLD_RISK_ACCESS_TOKEN', 'r' * 40)
+    monkeypatch.setenv('GOLD_RISK_BASIS', 'equity')
+    monkeypatch.setenv('GOLD_RISK_PERCENT', '0.5')
+    httpd, base = _serve(tmp_path, autorun=False)
+    def private(token=None):
+        headers = {'Authorization': 'Bearer ' + token} if token else {}
+        req = urllib.request.Request(base + '/api/private-risk-estimate', headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+    try:
+        p = _fresh_snapshot()
+        p['account_risk'] = {'currency': 'USD', 'balance': 12345, 'equity': 1000,
+            'credit': 0, 'volume_min': .01, 'volume_max': 100, 'volume_step': .01,
+            'tick_size': .01, 'buy_loss_per_tick_min_lot': .01,
+            'sell_loss_per_tick_min_lot': .01}
+        _post(base + '/api/mt5/ingest', p, {'Authorization': 'Bearer ' + 'x' * 40})
+        assert private()[0] == 401
+        assert private('x' * 40)[0] == 401
+        monkeypatch.setattr(server.consensus, 'analyze', lambda *a, **kw: {
+            'levels': {'side': 'long', 'stop': p['ask'] - 1}})
+        code, result = private('r' * 40)
+        assert code == 200 and result['ok'] and float(result['budget']) == 5.0
+        assert result['entry_quote'] == str(p['ask']) and result['lots'] == '0.05'
+        monkeypatch.setenv('GOLD_RISK_PERCENT', 'nan')
+        assert not private('r' * 40)[1]['ok']
+        monkeypatch.setenv('GOLD_RISK_PERCENT', '0.5')
+        server.Handler.desk.live_meta['quote_time_utc'] = '2020-01-01T00:00:00'
+        assert not private('r' * 40)[1]['ok']
+        monkeypatch.setenv('GOLD_RISK_ACCESS_TOKEN', 'x' * 40)
+        assert private('x' * 40)[0] == 503
+    finally:
+        httpd.shutdown()

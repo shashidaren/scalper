@@ -28,7 +28,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import alerts, consensus, entries, guide, levels, mt5_import, live_guide, live_alerts
-from . import engine
+from . import engine, risk_estimate
 
 STATIC = Path(__file__).resolve().parent / "static"
 ROOT = STATIC.parent.parent
@@ -77,6 +77,7 @@ class Desk:
         self.live_m1_error: str | None = None
         self.live_m1_watermark: datetime | None = None
         self.live_meta: dict | None = None
+        self.live_risk_snapshot: dict | None = None
         self.lock = threading.Lock()
         self.speed = 4
         self.playing = False
@@ -354,6 +355,44 @@ class Desk:
         return {"ready": True, "bars": len(bars), "last_bar_utc": bars[-1]["time"].isoformat(),
                 "bar_age_seconds": age, "gaps": gaps}
 
+    @staticmethod
+    def _parse_risk_snapshot(value: object) -> dict:
+        """Validate optional read-only account/spec data; never accept identifiers."""
+        if not isinstance(value, dict):
+            raise ValueError("Invalid account/spec snapshot")
+        try:
+            currency = value["currency"]
+            names = ("balance", "equity", "credit", "volume_min", "volume_max",
+                     "volume_step", "tick_size", "buy_loss_per_tick_min_lot",
+                     "sell_loss_per_tick_min_lot")
+            data = {name: float(value[name]) for name in names}
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise ValueError("Incomplete account/spec snapshot") from None
+        if not isinstance(currency, str) or not currency.isascii() or not currency.isalnum() or not 1 <= len(currency) <= 12:
+            raise ValueError("Invalid account currency")
+        if not all(math.isfinite(v) and abs(v) <= 1e12 for v in data.values()):
+            raise ValueError("Invalid account/spec values")
+        if data["balance"] <= 0 or data["equity"] <= 0 or data["credit"] < 0:
+            raise ValueError("Account funds unavailable")
+        if not 0 < data["volume_min"] <= data["volume_max"] or not 0 < data["volume_step"] <= data["volume_min"]:
+            raise ValueError("Invalid broker lot limits")
+        if not 0 < data["tick_size"] <= 1000 or data["buy_loss_per_tick_min_lot"] <= 0 or data["sell_loss_per_tick_min_lot"] <= 0:
+            raise ValueError("Broker loss calculation unavailable")
+        return {"currency": currency, **data}
+
+    def _account_risk_unlocked(self, live_status: dict) -> dict:
+        if not self.live_risk_snapshot:
+            return {"available": False, "reason": "Waiting for opt-in account and broker data from the updated MT5 bridge."}
+        if (not live_status.get("connected") or not live_status.get("quote_fresh")
+                or live_status.get("market_data_stale")
+                or not 0 <= live_status.get("received_age_seconds", -1) <= 45
+                or not 0 <= live_status.get("quote_age_seconds", -1) <= 45):
+            return {"available": False, "reason": "Live account, quote or M5 feed is stale; estimates withheld."}
+        # The dashboard GET API has no account authentication. Never expose
+        # private account values here, even on a nominally private network.
+        return {"available": True, "sizing_enabled": False,
+                "reason": "Account data received; the public risk-verification gate remains closed."}
+
     def ingest_live_mt5(self, body: dict) -> dict:
         symbol = str(body.get("symbol") or "").strip()
         expected = os.environ.get("GOLD_MT5_SYMBOL", "GOLD").strip()
@@ -420,12 +459,21 @@ class Desk:
             except ValueError as exc:
                 # An optional chart must never interrupt the established M5 feed.
                 m1_error = str(exc)
+        account_risk = None
+        if "account_risk" in body:
+            try:
+                account_risk = self._parse_risk_snapshot(body["account_risk"])
+            except ValueError:
+                # An invalid optional risk snapshot must never interrupt M5.
+                pass
         received = datetime.now(timezone.utc).isoformat(timespec="seconds")
         last_bar_utc = normalized[-1]["time"].isoformat()
         with self.lock:
             if self.live_bars and normalized[-1]["time"] < self.live_bars[-1]["time"]:
                 raise ValueError("Older MT5 snapshot rejected; latest closed bar moved backwards")
             self.live_bars = normalized
+            # Clear old account data on every snapshot when omitted or invalid.
+            self.live_risk_snapshot = account_risk
             if m1 and self.live_m1_watermark and m1[-1]["time"] < self.live_m1_watermark:
                 m1, m1_error = [], "M1 snapshot moved backwards; waiting for a fresh snapshot."
             if m1:
@@ -468,6 +516,7 @@ class Desk:
             result["feed"] = {"kind": "live_mt5", "label": "Live MT5",
                               **live_status}
             result["live_status"] = live_status
+            result["account_risk"] = self._account_risk_unlocked(live_status)
             result["timing"] = consensus.entry_timing(result, bars, live_status)
             result["zone_guide"] = live_guide.compute(bars, live_status,
                                                        self.broker.balance0, self.broker.risk_pct)
@@ -488,6 +537,37 @@ class Desk:
                                      "bars": len(session_bars),
                                      "high": round(max(b["high"] for b in session_bars), price_digits),
                                      "low": round(min(b["low"] for b in session_bars), price_digits)}
+            return result
+
+    def private_risk_estimate(self) -> dict:
+        """Compute from one locked snapshot; never expose account values publicly."""
+        if os.environ.get("GOLD_RISK_BASIS") != "equity":
+            return {"ok": False, "reason": "Explicit equity risk settings are not configured."}
+        try:
+            pct = float(os.environ["GOLD_RISK_PERCENT"])
+        except (KeyError, ValueError, OverflowError):
+            return {"ok": False, "reason": "Explicit risk percentage is not configured."}
+        if not math.isfinite(pct) or not 0 < pct <= 5:
+            return {"ok": False, "reason": "Risk percentage must be above 0 and at most 5."}
+        with self.lock:
+            status = self._live_status_unlocked()
+            availability = self._account_risk_unlocked(status)
+            if not availability.get("available"):
+                return {"ok": False, "reason": availability["reason"]}
+            quote = {"bid": self.live_meta["bid"], "ask": self.live_meta["ask"],
+                     "point_size": self.live_meta["point_size"],
+                     "time_utc": self.live_meta["quote_time_utc"]}
+            analysis = consensus.analyze(self.live_bars, len(self.live_bars) - 1, quote=quote)
+            plan = analysis.get("levels")
+            if not plan or plan.get("side") not in ("long", "short"):
+                return {"ok": False, "reason": "No directional reference stop is available."}
+            side = plan["side"]
+            entry = quote["ask"] if side == "long" else quote["bid"]
+            result = risk_estimate.estimate(self.live_risk_snapshot, side, entry, plan["stop"], pct)
+            if result.get("ok"):
+                result.update(side=side, quote_time_utc=quote["time_utc"],
+                              received_at=self.live_meta["received_at"],
+                              disclaimer="Indicative only: one-tick broker estimate extrapolated to the stop; actual loss can exceed budget. Not trade approval.")
             return result
 
     @staticmethod
@@ -695,6 +775,18 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path == "/api/consensus":
             self._json(self.desk.consensus())
+            return
+        if path == "/api/private-risk-estimate":
+            expected = os.environ.get("GOLD_RISK_ACCESS_TOKEN", "")
+            bridge_token = os.environ.get("GOLD_MT5_INGEST_TOKEN", "")
+            if len(expected) < 32 or expected == bridge_token or not expected.isascii():
+                self._json({"error": "Private risk access is not configured."}, 503)
+                return
+            scheme, _, supplied = self.headers.get("Authorization", "").partition(" ")
+            if scheme.lower() != "bearer" or not supplied.isascii() or not hmac.compare_digest(supplied, expected):
+                self._json({"error": "Unauthorized private risk access."}, 401)
+                return
+            self._json(self.desk.private_risk_estimate())
             return
         if path == "/api/live-alerts":
             live = self.desk.live_status()
