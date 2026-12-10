@@ -278,9 +278,28 @@ def check_server(rep: Report) -> None:
                               capture_output=True, text=True, timeout=5).stdout.strip()
         running = body.get("build", {}).get("commit")
         if head and running and running != "unknown":
-            rep.add("server runs this checkout", ok=(running == head),
-                    detail=f"server {running} / checkout {head}",
-                    fix="restart it: scripts/restart_engine.sh")
+            if running == head:
+                rep.add("server runs this checkout", ok=True,
+                        detail=f"server {running} / checkout {head}")
+            else:
+                # A stale process is common and NOT a reason to distrust the
+                # box: autosync restarts the engine when bot CODE changes, so
+                # a checkout that only gained data/CSV/doc commits (autosync
+                # commits every 15 min) is legitimately still served by the
+                # previous build. Only code drift is a warning.
+                code = subprocess.run(
+                    ["git", "-C", str(ROOT), "diff", "--name-only",
+                     f"{running}..{head}", "--", "gold_bot", "scripts"],
+                    capture_output=True, text=True, timeout=5).stdout.split()
+                rep.add("server runs this checkout", ok=not code, fatal=False,
+                        detail=f"server {running} / checkout {head}"
+                               + ("" if not code else
+                                  f"; code changed since: {', '.join(code[:6])}"),
+                        fix=("scripts/restart_engine.sh — the running process "
+                             "predates these code changes" if code else
+                             "nothing to do: no code change since that build; "
+                             "autosync restarts on code changes only. To pick up "
+                             "data/doc commits too: scripts/restart_engine.sh"))
     except (OSError, subprocess.SubprocessError):
         pass
 
