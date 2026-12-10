@@ -43,6 +43,18 @@ sudo grep -q . /etc/gold-scalper/mt5-bridge.env && sudo bash scripts/restart_eng
 which is now read *before* the opt-in. `scripts/install_autosync.sh` does not
 bake `GOLD_LIVE_ALERTS` into the cron line, so exporting it there does nothing.
 
+### Second instance in another checkout
+
+`scripts/restart_engine.sh` matches every `python* -m gold_bot` process, kills
+all of them, then starts **one** engine in the checkout it was run from. So a
+second instance started from another directory (a shadow/side checkout on
+another port) is stopped by any autosync restart, and the survivor is whatever
+checkout you ran the script in. Check with
+`python3 -m gold_bot.selfcheck --no-tests` → `engine instances`: it lists every
+running engine with its port and working directory. Opting in Telegram in one
+checkout does not opt in the other, and the dashboard you are looking at may
+be served by the one you did not configure.
+
 Confirm it took effect — the flag is read **at process start**:
 
 ```bash

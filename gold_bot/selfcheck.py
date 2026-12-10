@@ -33,6 +33,7 @@ import argparse
 import json
 import os
 import py_compile
+import re
 import subprocess
 import sys
 import tempfile
@@ -354,6 +355,58 @@ def check_tests(rep: Report) -> None:
             fix="do not deploy on a red suite")
 
 
+def check_engine_instances(rep: Report) -> None:
+    """Every gold_bot on this box restarts as one process.
+
+    ``scripts/restart_engine.sh`` kills every ``python* -m gold_bot`` and then
+    starts a single engine in ITS OWN checkout. A second instance started from
+    a different directory (a shadow/side checkout, a hand-run on another port)
+    is therefore silently stopped by any autosync restart, and the surviving
+    engine is the one this script was run from. That is worth a loud WARN.
+    """
+    me = os.getpid()
+    try:
+        out = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True,
+                             text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as exc:      # noqa: BLE001
+        rep.add("engine instances", ok=True, fatal=False,
+                detail=f"could not list processes: {exc}")
+        return
+
+    found = []
+    for line in out.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        pid, _, args = line.partition(" ")
+        argv = args.split()
+        # Only a real interpreter running the module: argv[0] must be python*.
+        # Matching the raw command line would also hit a shell running this
+        # very selfcheck, or a `tail -f` of a log.
+        if not argv or not re.fullmatch(r"\S*python[0-9.]*", argv[0]):
+            continue
+        if argv[1:3] != ["-m", "gold_bot"]:
+            continue
+        try:
+            if int(pid) == me:
+                continue
+            cwd = os.readlink(f"/proc/{pid.strip()}/cwd")
+        except OSError:
+            cwd = "?"
+        port = re.search(r"--port\s+(\d+)", args)
+        found.append(f"pid {pid} :{port.group(1) if port else '8080'} in {cwd}")
+
+    if len(found) <= 1:
+        rep.add("engine instances", ok=True,
+                detail="\n".join(found) or "none running (start: scripts/restart_engine.sh)")
+        return
+    rep.add("engine instances", ok=False, fatal=False,
+            detail=f"{len(found)} engines running:\n" + "\n".join(found),
+            fix="scripts/restart_engine.sh stops ALL of them and starts one in "
+                "the checkout it is run from. Run it from the checkout you "
+                "actually run, or move the other instance to its own host/user.")
+
+
 def check_telegram(rep: Report) -> None:
     """Is Telegram actually wired up, and would it send if it were?"""
     from . import notify
@@ -412,6 +465,7 @@ def run(network: bool = False, with_tests: bool = True) -> Report:
     check_reference(rep)
     check_network(rep, network)
     check_core(rep)
+    check_engine_instances(rep)
     check_telegram(rep)
     if with_tests:
         check_tests(rep)
