@@ -92,3 +92,19 @@ def test_status_reports_why_sending_is_off(monkeypatch, tmp_path):
     assert status['telegram_opt_in'] is False
     assert status['telegram']['enabled'] is False
     assert status['telegram']['last_error'] is None
+
+
+def test_environment_opt_in_beats_dotenv_off(monkeypatch, tmp_path):
+    """An explicit environment value is not overridden by .env (setdefault)."""
+    env = tmp_path / '.env'
+    env.write_text('GOLD_LIVE_ALERTS=0\n')
+    monkeypatch.setattr(live_alerts.notify, 'ENV_FILE', env)
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '1')
+    assert live_alerts.LiveAlerts(200, 1).status()['telegram_opt_in'] is True
+
+
+def test_any_non_one_value_keeps_alerts_off(monkeypatch, tmp_path):
+    monkeypatch.setattr(live_alerts.notify, 'ENV_FILE', tmp_path / 'missing.env')
+    for value in ('true', 'yes', '2', ''):
+        monkeypatch.setenv('GOLD_LIVE_ALERTS', value)
+        assert live_alerts.LiveAlerts(200, 1).status()['telegram_opt_in'] is False

@@ -26,6 +26,32 @@ Look for the two Telegram lines:
 
 A WARN here is not a broken install — it means "this box will never send".
 
+### Where to put the flag so it survives restarts
+
+The engine is restarted by cron — `scripts/autosync.sh` every 15 minutes
+whenever bot code changes, and `@reboot`. Anything you `export` in an
+interactive shell is therefore lost. Put the flag somewhere the launcher
+reads:
+
+```bash
+# the file scripts/restart_engine.sh sources before starting the engine
+echo 'GOLD_LIVE_ALERTS=1' | sudo tee -a /etc/gold-scalper/mt5-bridge.env
+sudo grep -q . /etc/gold-scalper/mt5-bridge.env && sudo bash scripts/restart_engine.sh
+```
+
+...or, with the 2026-12-10 change, in `.env` at the repo root (gitignored),
+which is now read *before* the opt-in. `scripts/install_autosync.sh` does not
+bake `GOLD_LIVE_ALERTS` into the cron line, so exporting it there does nothing.
+
+Confirm it took effect — the flag is read **at process start**:
+
+```bash
+curl -s localhost:8080/api/live-alerts | python3 -c \
+  'import json,sys; d=json.load(sys.stdin); print(d["telegram_opt_in"], d["telegram_enabled"], d.get("telegram"))'
+```
+
+`True True {...}` means the next zone event will be delivered.
+
 ## 2. Can Telegram itself deliver?
 
 ```bash
