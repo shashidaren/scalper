@@ -33,6 +33,7 @@ import argparse
 import json
 import os
 import py_compile
+import re
 import subprocess
 import sys
 import tempfile
@@ -277,9 +278,28 @@ def check_server(rep: Report) -> None:
                               capture_output=True, text=True, timeout=5).stdout.strip()
         running = body.get("build", {}).get("commit")
         if head and running and running != "unknown":
-            rep.add("server runs this checkout", ok=(running == head),
-                    detail=f"server {running} / checkout {head}",
-                    fix="restart it: scripts/restart_engine.sh")
+            if running == head:
+                rep.add("server runs this checkout", ok=True,
+                        detail=f"server {running} / checkout {head}")
+            else:
+                # A stale process is common and NOT a reason to distrust the
+                # box: autosync restarts the engine when bot CODE changes, so
+                # a checkout that only gained data/CSV/doc commits (autosync
+                # commits every 15 min) is legitimately still served by the
+                # previous build. Only code drift is a warning.
+                code = subprocess.run(
+                    ["git", "-C", str(ROOT), "diff", "--name-only",
+                     f"{running}..{head}", "--", "gold_bot", "scripts"],
+                    capture_output=True, text=True, timeout=5).stdout.split()
+                rep.add("server runs this checkout", ok=not code, fatal=False,
+                        detail=f"server {running} / checkout {head}"
+                               + ("" if not code else
+                                  f"; code changed since: {', '.join(code[:6])}"),
+                        fix=("scripts/restart_engine.sh — the running process "
+                             "predates these code changes" if code else
+                             "nothing to do: no code change since that build; "
+                             "autosync restarts on code changes only. To pick up "
+                             "data/doc commits too: scripts/restart_engine.sh"))
     except (OSError, subprocess.SubprocessError):
         pass
 
@@ -354,6 +374,82 @@ def check_tests(rep: Report) -> None:
             fix="do not deploy on a red suite")
 
 
+def check_engine_instances(rep: Report) -> None:
+    """Every gold_bot on this box restarts as one process.
+
+    ``scripts/restart_engine.sh`` kills every ``python* -m gold_bot`` and then
+    starts a single engine in ITS OWN checkout. A second instance started from
+    a different directory (a shadow/side checkout, a hand-run on another port)
+    is therefore silently stopped by any autosync restart, and the surviving
+    engine is the one this script was run from. That is worth a loud WARN.
+    """
+    me = os.getpid()
+    try:
+        out = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True,
+                             text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as exc:      # noqa: BLE001
+        rep.add("engine instances", ok=True, fatal=False,
+                detail=f"could not list processes: {exc}")
+        return
+
+    found = []
+    for line in out.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        pid, _, args = line.partition(" ")
+        argv = args.split()
+        # Only a real interpreter running the module: argv[0] must be python*.
+        # Matching the raw command line would also hit a shell running this
+        # very selfcheck, or a `tail -f` of a log.
+        if not argv or not re.fullmatch(r"\S*python[0-9.]*", argv[0]):
+            continue
+        if argv[1:3] != ["-m", "gold_bot"]:
+            continue
+        try:
+            if int(pid) == me:
+                continue
+            cwd = os.readlink(f"/proc/{pid.strip()}/cwd")
+        except OSError:
+            cwd = "?"
+        port = re.search(r"--port\s+(\d+)", args)
+        found.append(f"pid {pid} :{port.group(1) if port else '8080'} in {cwd}")
+
+    if len(found) <= 1:
+        rep.add("engine instances", ok=True,
+                detail="\n".join(found) or "none running (start: scripts/restart_engine.sh)")
+        return
+    rep.add("engine instances", ok=False, fatal=False,
+            detail=f"{len(found)} engines running:\n" + "\n".join(found),
+            fix="scripts/restart_engine.sh stops ALL of them and starts one in "
+                "the checkout it is run from. Run it from the checkout you "
+                "actually run, or move the other instance to its own host/user.")
+
+
+def check_telegram(rep: Report) -> None:
+    """Is Telegram actually wired up, and would it send if it were?"""
+    from . import notify
+    tg = notify.Telegram()
+    opt_in = os.environ.get("GOLD_LIVE_ALERTS", "0") == "1"
+    env_note = "in the environment or .env at the repo root"
+    if tg.enabled:
+        rep.add("telegram credentials", ok=True,
+                detail=f"token and chat id present; timezone {tg.tzname}")
+    else:
+        # Not fatal: the dashboard is the primary output and a read-only
+        # install with no phone alerts is a legitimate setup.
+        rep.add("telegram credentials", ok=False, fatal=False,
+                detail="TELEGRAM_BOT_TOKEN and/or TELEGRAM_CHAT_ID not set "
+                       f"({env_note})",
+                fix="set both in the service environment or .env at the repo "
+                    "root, then `python3 -m gold_bot.notify --test`")
+    rep.add("telegram alerts opted in", ok=opt_in, fatal=False,
+            detail="GOLD_LIVE_ALERTS=1" if opt_in else
+                   "GOLD_LIVE_ALERTS is unset or not 1 — live alerts never send",
+            fix="set GOLD_LIVE_ALERTS=1 in the same environment the service "
+                "runs in, then restart the engine (scripts/restart_engine.sh)")
+
+
 def check_network(rep: Report, enabled: bool) -> None:
     if not enabled:
         rep.add("feed reachable", ok=True, fatal=False,
@@ -388,6 +484,8 @@ def run(network: bool = False, with_tests: bool = True) -> Report:
     check_reference(rep)
     check_network(rep, network)
     check_core(rep)
+    check_engine_instances(rep)
+    check_telegram(rep)
     if with_tests:
         check_tests(rep)
     check_server(rep)
