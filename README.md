@@ -81,7 +81,11 @@ snapshot. It does not replay historical alerts; tracking is reset on restart,
 missing bars, stale data, or errors. Its feed is visible on the dashboard.
 Telegram delivery is **off by default**, even if Telegram is configured; to opt
 in, add `GOLD_LIVE_ALERTS=1` to the server's existing environment and restart
-the service. The Telegram credentials remain in the existing private env file;
+the service (a `.env` value is honoured too — it is read before the opt-in).
+Verify with `python3 -m gold_bot.notify --test` and
+`python3 -m gold_bot.selfcheck --no-tests` (two `telegram` lines). If no
+message arrived, `docs/telegram-checklist.md` names the gate that blocked it.
+The Telegram credentials remain in the existing private env file;
 do not put them in the repository or share them. A rejection alert concerns a
 previously stalked prior-value zone, not an order or actual position. Any
 subsequent target/stop alerts are hypothetical and cannot track your fills.
