@@ -66,3 +66,29 @@ def test_overdue_closed_m5_bar_never_emits(monkeypatch):
     monitor.submit([first, second], status)
     monitor.jobs.join()
     assert not calls and 'stale' in monitor.status()['warning']
+
+
+def test_opt_in_is_read_after_dotenv(monkeypatch, tmp_path):
+    """GOLD_LIVE_ALERTS=1 in .env must work like the service environment."""
+    env = tmp_path / '.env'
+    env.write_text('GOLD_LIVE_ALERTS=1\nTELEGRAM_BOT_TOKEN=t\nTELEGRAM_CHAT_ID=c\n')
+    monkeypatch.delenv('GOLD_LIVE_ALERTS', raising=False)
+    monkeypatch.delenv('TELEGRAM_BOT_TOKEN', raising=False)
+    monkeypatch.delenv('TELEGRAM_CHAT_ID', raising=False)
+    monkeypatch.setattr(live_alerts.notify, 'ENV_FILE', env)
+    monitor = live_alerts.LiveAlerts(200, 1)
+    status = monitor.status()
+    assert status['telegram_opt_in'] is True
+    assert status['telegram_enabled'] is True
+    assert status['telegram']['token_set'] and status['telegram']['chat_id_set']
+
+
+def test_status_reports_why_sending_is_off(monkeypatch, tmp_path):
+    monkeypatch.setattr(live_alerts.notify, 'ENV_FILE', tmp_path / 'missing.env')
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    monkeypatch.delenv('TELEGRAM_BOT_TOKEN', raising=False)
+    monkeypatch.delenv('TELEGRAM_CHAT_ID', raising=False)
+    status = live_alerts.LiveAlerts(200, 1).status()
+    assert status['telegram_opt_in'] is False
+    assert status['telegram']['enabled'] is False
+    assert status['telegram']['last_error'] is None

@@ -4,7 +4,7 @@ import queue
 import threading
 from datetime import datetime, timedelta, timezone
 
-from . import alerts, live_guide
+from . import alerts, live_guide, notify
 
 
 class _MemoryAlerter(alerts.Alerter):
@@ -20,6 +20,11 @@ class _MemoryAlerter(alerts.Alerter):
 class LiveAlerts:
     def __init__(self, balance, risk_pct):
         self.balance, self.risk_pct = balance, risk_pct
+        # Load the private .env BEFORE reading the opt-in, so
+        # GOLD_LIVE_ALERTS=1 in .env works the same as in the service
+        # environment. Previously the opt-in was read first and a .env
+        # value was silently ignored (Telegram() loads .env later).
+        notify.load_env(notify.ENV_FILE)
         self.send_enabled = os.environ.get("GOLD_LIVE_ALERTS", "0") == "1"
         self.alerter = _MemoryAlerter(send=self.send_enabled)
         self.lock = threading.Lock()
@@ -86,5 +91,9 @@ class LiveAlerts:
         with self.lock:
             return {"telegram_enabled": self.send_enabled and self.alerter.tg.enabled,
                     "telegram_opt_in": self.send_enabled,
+                    # Full Telegram status (token/chat presence, last error)
+                    # so a failed send is diagnosable from the API instead
+                    # of showing only "not sent" in the feed.
+                    "telegram": self.alerter.tg.status(),
                     "last_processed": self.last_processed, "warning": self.error,
                     "feed": list(reversed(self.alerter.feed[-15:]))}

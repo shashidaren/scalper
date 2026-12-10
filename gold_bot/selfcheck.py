@@ -354,6 +354,30 @@ def check_tests(rep: Report) -> None:
             fix="do not deploy on a red suite")
 
 
+def check_telegram(rep: Report) -> None:
+    """Is Telegram actually wired up, and would it send if it were?"""
+    from . import notify
+    tg = notify.Telegram()
+    opt_in = os.environ.get("GOLD_LIVE_ALERTS", "0") == "1"
+    env_note = "in the environment or .env at the repo root"
+    if tg.enabled:
+        rep.add("telegram credentials", ok=True,
+                detail=f"token and chat id present; timezone {tg.tzname}")
+    else:
+        # Not fatal: the dashboard is the primary output and a read-only
+        # install with no phone alerts is a legitimate setup.
+        rep.add("telegram credentials", ok=False, fatal=False,
+                detail="TELEGRAM_BOT_TOKEN and/or TELEGRAM_CHAT_ID not set "
+                       f"({env_note})",
+                fix="set both in the service environment or .env at the repo "
+                    "root, then `python3 -m gold_bot.notify --test`")
+    rep.add("telegram alerts opted in", ok=opt_in, fatal=False,
+            detail="GOLD_LIVE_ALERTS=1" if opt_in else
+                   "GOLD_LIVE_ALERTS is unset or not 1 — live alerts never send",
+            fix="set GOLD_LIVE_ALERTS=1 in the same environment the service "
+                "runs in, then restart the engine (scripts/restart_engine.sh)")
+
+
 def check_network(rep: Report, enabled: bool) -> None:
     if not enabled:
         rep.add("feed reachable", ok=True, fatal=False,
@@ -388,6 +412,7 @@ def run(network: bool = False, with_tests: bool = True) -> Report:
     check_reference(rep)
     check_network(rep, network)
     check_core(rep)
+    check_telegram(rep)
     if with_tests:
         check_tests(rep)
     check_server(rep)
