@@ -18,6 +18,23 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
 .risk-warning{grid-column:1/-1;border:1px solid var(--down);background:rgba(255,101,122,.09);border-radius:10px;padding:12px 16px;color:var(--text)}.risk-warning b{color:var(--down)}
 .combined{grid-column:1/-1;border-left:4px solid var(--gold);padding:13px 17px}.combined.aligned{border-left-color:var(--up)}.combined-title{font-weight:850;letter-spacing:.04em;color:var(--gold2);font-size:17px}.combined.aligned .combined-title{color:var(--up)}.combined-reason{color:var(--muted);margin-top:4px}.zone-legend-list{padding:0 16px 10px;display:flex;gap:5px 15px;flex-wrap:wrap;font-size:11px;color:var(--muted)}.zone-legend-list b{color:var(--text)}
 .timeframe-controls{display:flex;gap:5px}.timeframe-controls button{background:#0b1118;border:1px solid var(--line);border-radius:6px;color:var(--muted);padding:5px 11px;font:inherit;font-size:11px;cursor:pointer}.timeframe-controls button[aria-pressed="true"]{color:var(--gold2);border-color:var(--gold)}.timeframe-note{padding:0 16px 8px;color:var(--muted);font-size:11px}
+.gate-list{margin-top:12px;border-top:1px solid var(--line);padding-top:10px;display:grid;gap:6px}
+.gate{display:grid;grid-template-columns:18px minmax(0,1fr);gap:8px;align-items:start;font-size:11px;color:var(--muted)}
+.gate .mark{width:16px;height:16px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:900;border:1px solid var(--line);background:#0b1118;color:var(--muted)}
+.gate.pass .mark{color:var(--up);border-color:rgba(54,211,154,.35);background:rgba(54,211,154,.08)}
+.gate.fail .mark{color:var(--down);border-color:rgba(255,101,122,.35);background:rgba(255,101,122,.08)}
+.gate.unknown .mark{color:var(--gold2);border-color:rgba(240,180,41,.3);background:rgba(240,180,41,.06)}
+.gate .label{color:var(--text);font-weight:700}
+.gate .detail{display:block;color:var(--muted);font-weight:400;margin-top:1px;overflow-wrap:anywhere}
+.distance-list{margin-top:10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.dist{background:#0c1219;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:11px;min-width:0}
+.dist label{display:block;color:var(--muted);font-size:9px;letter-spacing:.1em;text-transform:uppercase}
+.dist b{display:block;margin-top:2px;font-size:14px;overflow:hidden;text-overflow:ellipsis}
+.dist small{display:block;color:var(--muted);margin-top:2px;white-space:normal;overflow-wrap:anywhere}
+.dist.good b{color:var(--up)}.dist.bad b{color:var(--down)}.dist.warn b{color:var(--gold2)}
+.session-line{font-size:11px;color:var(--muted);margin-top:6px;display:flex;gap:10px;flex-wrap:wrap}
+.session-line .k{color:var(--text);font-weight:700}
+@media(max-width:850px){.distance-list{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -48,10 +65,17 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
         <div class="votestrip" id="vote-summary"></div>
       </div><div class="midprice" id="mid-price">—<small>live bid/ask midpoint</small></div></div>
       <div class="quote"><div class="qbox"><label>Bid</label><b id="bid">—</b></div><div class="qbox"><label>Ask</label><b id="ask">—</b></div><div class="qbox"><label>Current spread</label><b id="spread">—</b></div><div class="qbox"><label>Latest closed M5</label><b id="closed-price">—</b></div></div>
+      <div id="timing-gates" class="gate-list"><div class="zone-note">Gate checklist will appear after live data loads.</div></div>
     </section>
     <section class="card levels" id="plan-card">
       <h2>Trade plan · reference levels</h2>
       <div id="plan"><div class="empty"><b>Waiting for a valid live setup</b>Entry, stop and targets will be based on current quote, ATR and recent swing structure.</div></div>
+    </section>
+    <section class="card evidence" id="distance-card">
+      <h2>Distance, cost &amp; session context</h2>
+      <div class="zone-note" id="session-context">Waiting for live session context…</div>
+      <div class="metrics" id="distance-metrics"><div class="empty"><b>Waiting for data</b>Distances and spread-vs-risk appear after the live feed warms up.</div></div>
+      <div id="distance-levels" class="distance-list"></div>
     </section>
     <section class="card zone-guide">
       <h2>Prior-value zones · live MT5 closed bars</h2>
@@ -94,6 +118,6 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
   <div class="footer"><span id="feed-note">Read-only feed · no trade execution</span><span id="build">Build —</span></div>
 </main>
 <script src="zone_visuals.js?v=20261209-safety1"></script>
-<script src="consensus.js?v=20261209-private-risk2"></script>
+<script src="consensus.js?v=20261211-distance-gates1"></script>
 </body>
 </html>

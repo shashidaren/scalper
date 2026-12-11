@@ -10,6 +10,21 @@
   };
   const price = v => v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(priceDigits());
   const timeText = v => v ? String(v).replace("T", " ").slice(0, 19) : "—";
+  const fmtCountdown = ms => {
+    if (ms == null || !Number.isFinite(ms)) return "—";
+    const neg = ms < 0; let abs = Math.abs(ms);
+    const m = Math.floor(abs / 60000);
+    const h = Math.floor(m / 60);
+    const mm = m % 60;
+    const body = h > 0 ? `${h}h ${String(mm).padStart(2,"0")}m` : `${mm}m`;
+    return neg ? `now` : `in ${body}`;
+  };
+  const fmtDist = (d, atr) => {
+    if (d == null || !Number.isFinite(Number(d))) return "—";
+    const sign = d > 0 ? "+" : "";
+    const atrTxt = atr != null && Number.isFinite(Number(atr)) && atr !== 0 ? ` (${sign}${number(d / atr, 2)} ATR)` : "";
+    return `${sign}${price(d)}${atrTxt}`;
+  };
 
   function renderStatus(data) {
     const s = data.live_status || {};
@@ -26,6 +41,16 @@
       ? `snapshot ${s.received_age_seconds}s ago · quote ${s.quote_age_seconds}s ago · ${s.bars} bars loaded`
       : s.configured ? `waiting for ${s.expected_symbol || "GOLD"} M5 bridge snapshot` : "live bridge is disabled on the server";
     $("build").textContent = data.build?.commit ? `build ${data.build.commit}` : "Read-only · no orders";
+  }
+
+  function renderGates(data) {
+    const gates = data?.timing?.gates || [];
+    if (!gates.length) { $("timing-gates").innerHTML = '<div class="zone-note">Gate checklist unavailable.</div>'; return; }
+    $("timing-gates").innerHTML = gates.map(g => {
+      const cls = g.ok === true ? "pass" : g.ok === false ? "fail" : "unknown";
+      const mark = g.ok === true ? "✓" : g.ok === false ? "✕" : "•";
+      return `<div class="gate ${cls}"><span class="mark" aria-hidden="true">${mark}</span><div><span class="label">${esc(g.label)}</span><span class="detail">${esc(g.detail || "")}</span></div></div>`;
+    }).join("");
   }
 
   function renderDecision(data) {
@@ -51,6 +76,7 @@
     $("mid-price").innerHTML = `${price(mid)}<small>live bid/ask midpoint</small>`;
     $("closed-price").textContent = price(data.price);
     $("chart-asof").textContent = data.time ? `Last closed · ${timeText(data.time)} UTC` : "Waiting for closed candles";
+    renderGates(data);
 
     if (!data.ready) {
       $("vote-summary").innerHTML = "";
@@ -63,7 +89,7 @@
 
     $("vote-summary").innerHTML = `<span class="pill buy">BUY ${data.buy_votes}</span><span class="pill sell">SELL ${data.sell_votes}</span><span class="pill neutral">NEUTRAL ${data.neutral_votes}</span><span class="pill">${data.majority_required}/${data.total_votes} for direction</span>`;
     $("vote-count").textContent = `· ${data.buy_votes} buy / ${data.sell_votes} sell / ${data.neutral_votes} neutral`;
-    $("vote-list").innerHTML = (data.votes || []).map(v => `<article class="vote"><div class="name">${esc(v.name)}</div><span class="badge ${esc(v.vote)}">${esc(v.vote)}</span><div class="detail">${esc(v.detail)}</div></article>`).join("");
+    $("vote-list").innerHTML = (data.votes || []).map(v => `<article class="vote"><div class="name\">${esc(v.name)}</div><span class="badge ${esc(v.vote)}">${esc(v.vote)}</span><div class="detail">${esc(v.detail)}</div></article>`).join("");
     renderPlan(data);
     renderMetrics(data);
   }
@@ -111,6 +137,86 @@
       metric("Live spread / ATR", liveSpread == null ? "—" : `$${number(liveSpread, 3)} · ${number(spreadAtr, 2)}×`, "entry timing limit: 0.25 ATR"),
       metric("Session", sessionTxt, `${session.bars || 0} bars · range ${price(session.low)}–${price(session.high)}`),
     ].join("");
+  }
+
+  function renderDistance(data) {
+    const ctx = data?.session_context || {};
+    const d = data?.distances || {};
+    const atr = d.atr ?? data?.atr ?? null;
+    const ref = d.reference_price;
+    const events = (ctx.next_events || []).map(e => {
+      const ms = e.at_utc ? (new Date(e.at_utc).getTime() - Date.now()) : null;
+      return `${esc(e.name)} ${esc(fmtCountdown(ms))}`;
+    });
+    const weekend = ctx.weekend ? (() => {
+      if (ctx.weekend.active) return esc(ctx.weekend.name);
+      const ms = ctx.weekend.at_utc ? (new Date(ctx.weekend.at_utc).getTime() - Date.now()) : null;
+      return `${esc(ctx.weekend.name)} ${esc(fmtCountdown(ms))}`;
+    })() : null;
+    const sessionBits = [];
+    if (ctx.session_label) sessionBits.push(`<span class="k">Session</span> ${esc(ctx.session_label)}`);
+    if (ctx.now_ny) sessionBits.push(`<span class="k">NY time</span> ${esc(ctx.now_ny)}`);
+    if (ctx.session_name) sessionBits.push(`<span class="k">Session range</span> ${esc(ctx.session_name)} ${price(ctx.session_low)}–${price(ctx.session_high)} (${(ctx.session_high != null && ctx.session_low != null) ? price(Number(ctx.session_high) - Number(ctx.session_low)) : "—"})`);
+    if (ctx.bars_into_rth != null) sessionBits.push(`<span class="k">Bars into RTH</span> ${esc(ctx.bars_into_rth)}${ctx.open_confirmation ? ` · ${esc(ctx.open_confirmation)}` : ""}`);
+    if (ctx.open_location) sessionBits.push(`<span class="k">Open vs prior value</span> ${esc(ctx.open_location)}${ctx.rth_open_price != null ? ` @ ${price(ctx.rth_open_price)}` : ""}`);
+    const line = [...sessionBits, ...events.map(e => `<span class="k">Next</span> ${e}`)];
+    if (weekend) line.push(`<span class="k">Weekend</span> ${weekend}`);
+    $("session-context").innerHTML = line.length ? `<div class="session-line">${line.map(x => `<span>${x}</span>`).join("")}</div>` : "Waiting for live session context…";
+
+    const cards = [];
+    const nz = d.nearest_zone;
+    if (nz) {
+      const where = nz.where === "inside" ? "INSIDE zone"
+        : nz.where === "zone_above" ? `Zone is ${price(nz.distance)} above price`
+        : `Zone is ${price(nz.distance)} below price`;
+      const atrTxt = nz.distance_atr != null ? ` (${number(nz.distance_atr, 2)} ATR)` : "";
+      const late = nz.where !== "inside" && nz.distance_atr != null && nz.distance_atr > 0.5;
+      cards.push(`<div class="dist ${nz.ready ? "good" : (late ? "warn" : "")}"><label>Nearest zone · ${esc((nz.side || "").toUpperCase())} ${esc(nz.kind || "")}</label><b>${esc(where)}${esc(atrTxt)}</b><small>${price(nz.lo)}–${price(nz.hi)} · ${esc(nz.guidance_state || nz.status || "")}${nz.action ? " · " + esc(nz.action) : ""}</small></div>`);
+    } else {
+      cards.push(`<div class="dist"><label>Nearest zone</label><b>—</b><small>No non-invalid zone available.</small></div>`);
+    }
+
+    const spread = d.spread;
+    if (spread != null) {
+      const spreadAtr = d.spread_vs_atr_pct != null ? `${number(d.spread_vs_atr_pct, 1)}% of ATR` : null;
+      const spreadRisk = d.spread_vs_plan_risk_pct != null ? `${number(d.spread_vs_plan_risk_pct, 1)}% of plan risk` : null;
+      const spreadNote = [spreadAtr, spreadRisk].filter(Boolean).join(" · ") || "No plan risk to compare";
+      const cls = d.spread_vs_plan_risk_pct != null ? (d.spread_vs_plan_risk_pct <= 15 ? "good" : d.spread_vs_plan_risk_pct <= 30 ? "warn" : "bad") : "";
+      cards.push(`<div class="dist ${cls}"><label>Spread cost</label><b>$${price(spread)}</b><small>${esc(spreadNote)}${d.plan_risk != null ? ` · plan risk $${price(d.plan_risk)}` : ""}</small></div>`);
+    }
+
+    const vwap = (d.levels || []).find(x => x.kind === "vwap");
+    if (vwap) {
+      const pos = vwap.position === "above" ? "above VWAP" : vwap.position === "below" ? "below VWAP" : "at VWAP";
+      cards.push(`<div class="dist"><label>VWAP distance</label><b>${price(vwap.distance_abs)} ${pos}</b><small>${fmtDist(vwap.distance, atr)} · VWAP ${price(vwap.price)}</small></div>`);
+    }
+
+    if (ctx.session_high != null && ctx.session_low != null && ref != null) {
+      const dh = Number(ctx.session_high) - Number(ref);
+      const dl = Number(ref) - Number(ctx.session_low);
+      cards.push(`<div class="dist"><label>Session high / low distance</label><b>${price(dh)} to high · ${price(dl)} above low</b><small>High ${price(ctx.session_high)} · Low ${price(ctx.session_low)} · range ${price(Number(ctx.session_high) - Number(ctx.session_low))}</small></div>`);
+    }
+
+    const plan = data?.levels;
+    if (plan && ref != null) {
+      const entryDist = Number(ref) - Number(plan.entry);
+      const dir = plan.side === "long" ? 1 : (plan.side === "short" ? -1 : null);
+      const favorTp = (dir != null && plan.targets?.[0] != null) ? dir * (Number(plan.targets[0]) - Number(ref)) : null;
+      const favorStop = (dir != null && plan.stop != null) ? dir * (Number(ref) - Number(plan.stop)) : null;
+      cards.push(`<div class="dist"><label>Plan distance (${esc(plan.side || "")})</label><b>${fmtDist(entryDist, atr)} from entry</b><small>${dir != null ? `To stop ${favorStop != null ? price(favorStop) : "—"} · to TP1 ${favorTp != null ? price(favorTp) : "—"} (in trade direction)` : "No directional plan"}</small></div>`);
+    }
+
+    $("distance-metrics").innerHTML = cards.length ? cards.join("") : `<div class="empty"><b>Waiting for data</b>Distances appear after the live feed warms up.</div>`;
+
+    // Compact key-level list
+    const rows = (d.levels || []).filter(x => ["prev_value","dev_value","session","plan"].includes(x.kind));
+    $("distance-levels").innerHTML = rows.length
+      ? `<div class="zone-note" style="margin-top:10px">Reference: ${esc(d.reference || "close")} ${price(ref)}${atr != null ? ` · ATR ${price(atr)}` : ""}. Distances are signed (positive = price above level).</div>
+         <div class="distance-list" style="margin-top:8px">${rows.map(r => {
+           const pos = r.position === "above" ? "price above" : r.position === "below" ? "price below" : "at";
+           return `<div class="dist"><label>${esc(r.label)}</label><b>${price(r.price)}</b><small>${esc(pos)} by ${price(r.distance_abs)}${r.distance_abs_atr != null ? ` (${number(r.distance_abs_atr,2)} ATR)` : ""}</small></div>`;
+         }).join("")}</div>`
+      : "";
   }
 
   function drawChart(data) {
@@ -231,6 +337,7 @@
     $("combined-reason").textContent = combined.reason;
     renderStatus(data);
     renderDecision(data);
+    renderDistance(data);
     renderZones(data);
     drawChart(data);
   }
@@ -255,6 +362,10 @@
       $("combined-card").className = "card combined wait";
       $("combined-title").textContent = "WAIT · DASHBOARD UNAVAILABLE";
       $("combined-reason").textContent = "Cannot verify fresh data or either checklist.";
+      $("timing-gates").innerHTML = '<div class="zone-note">Dashboard unavailable — cannot verify gates.</div>';
+      $("session-context").textContent = "Dashboard unavailable — session context unknown.";
+      $("distance-metrics").innerHTML = '<div class="empty"><b>Unavailable</b>Distance/cost context cannot be verified.</div>';
+      $("distance-levels").innerHTML = "";
       state = null;
       drawChart({chart: []});
     }finally{fetching=false;}

@@ -62,6 +62,177 @@ def changelog_text() -> str:
         return "# Changelog\n\n(no CHANGELOG.md in this checkout)\n"
 
 
+def _next_rth_events(now_utc: datetime) -> list[dict]:
+    """Next RTH open/close events (NY time) as UTC ISO timestamps."""
+    now_ny = now_utc.astimezone(levels.NY)
+    out = []
+    # Look ahead a few days to find next open/close.
+    for day_offset in range(0, 8):
+        day = (now_ny + timedelta(days=day_offset)).date()
+        rth_open = datetime(day.year, day.month, day.day,
+                            levels.RTH_OPEN // 60, levels.RTH_OPEN % 60,
+                            tzinfo=levels.NY)
+        rth_close = datetime(day.year, day.month, day.day,
+                             levels.RTH_CLOSE // 60, levels.RTH_CLOSE % 60,
+                             tzinfo=levels.NY)
+        if rth_open.weekday() < 5 and rth_open > now_ny:
+            out.append({"name": "RTH open (09:30 ET)", "at_utc": rth_open.astimezone(timezone.utc).isoformat()})
+        if rth_close.weekday() < 5 and rth_close > now_ny:
+            out.append({"name": "RTH close (17:00 ET)", "at_utc": rth_close.astimezone(timezone.utc).isoformat()})
+        if len(out) >= 2:
+            break
+    out.sort(key=lambda e: e["at_utc"])
+    return out[:2]
+
+
+def _session_context(now_utc: datetime, bar_time: datetime | None, session_info: dict | None,
+                     zone_open: dict | None) -> dict:
+    now_ny = now_utc.astimezone(levels.NY)
+    tod = now_ny.hour * 60 + now_ny.minute
+    in_rth = levels.RTH_OPEN <= tod < levels.RTH_CLOSE and now_ny.weekday() < 5
+    in_overnight = tod >= levels.ON_OPEN or tod < levels.RTH_OPEN
+    session_label = "RTH (New York)" if in_rth else ("Overnight" if in_overnight else "Break (17:00–18:00 ET)")
+    if now_ny.weekday() >= 5:
+        session_label = "Weekend"
+    events = _next_rth_events(now_utc)
+
+    # Weekend flat warning (Fri 20:00 UTC -> Sun 22:00 UTC)
+    weekend = None
+    wd = now_utc.weekday()
+    fri_flat = now_utc.replace(hour=20, minute=0, second=0, microsecond=0)
+    # Find this week's Friday 20:00 UTC
+    days_since_fri = (wd - 4) % 7
+    this_fri = (now_utc - timedelta(days=days_since_fri)).replace(hour=20, minute=0, second=0, microsecond=0)
+    if wd < 4 or (wd == 4 and now_utc < this_fri):
+        weekend = {"name": "Weekend flat cutoff (Fri 20:00 UTC)", "at_utc": this_fri.isoformat()}
+    elif wd == 4 and now_utc >= this_fri:
+        weekend = {"name": "Weekend flat active (until Sun 22:00 UTC)", "at_utc": None, "active": True}
+    elif wd == 5 or (wd == 6 and now_utc.hour < 22):
+        weekend = {"name": "Weekend flat active (until Sun 22:00 UTC)", "at_utc": None, "active": True}
+
+    ctx = {
+        "now_utc": now_utc.isoformat(timespec="seconds"),
+        "now_ny": now_ny.strftime("%Y-%m-%d %H:%M:%S %Z"),
+        "session_label": session_label,
+        "in_rth": in_rth,
+        "next_events": events,
+        "weekend": weekend,
+    }
+    if session_info:
+        ctx["session_high"] = session_info.get("high")
+        ctx["session_low"] = session_info.get("low")
+        ctx["session_name"] = session_info.get("name")
+        ctx["session_date"] = session_info.get("date")
+        ctx["session_bars"] = session_info.get("bars")
+    if zone_open:
+        ctx["rth_open_price"] = zone_open.get("open")
+        ctx["open_location"] = zone_open.get("location")
+        ctx["bars_into_rth"] = zone_open.get("bars_in")
+        ctx["open_confirmation"] = zone_open.get("confirmation")
+    if bar_time is not None:
+        ctx["bar_time_utc"] = bar_time.isoformat()
+        ctx["bar_age_seconds"] = round((now_utc.replace(tzinfo=None) - bar_time).total_seconds())
+    return ctx
+
+
+def _distance_row(label: str, ref_price: float | None, level_price: float | None, atr: float | None,
+                  kind: str = "level") -> dict | None:
+    if ref_price is None or level_price is None:
+        return None
+    dist = round(ref_price - level_price, 4)  # positive = reference price is above level
+    row = {"label": label, "price": round(level_price, 4), "distance": dist,
+           "distance_abs": round(abs(dist), 4),
+           "position": "above" if dist > 0 else ("below" if dist < 0 else "at"),
+           "kind": kind}
+    if atr:
+        row["distance_atr"] = round(dist / atr, 4)
+        row["distance_abs_atr"] = round(abs(dist) / atr, 4)
+    return row
+
+
+def _distance_context(result: dict, zone_guide: dict | None, session_info: dict | None) -> dict:
+    quote = result.get("quote") or {}
+    bid = quote.get("bid")
+    ask = quote.get("ask")
+    mid = ((float(bid) + float(ask)) / 2) if bid is not None and ask is not None else None
+    close = result.get("price")
+    ref = mid if mid is not None else close
+    atr = result.get("atr")
+    out = {"reference_price": round(ref, 4) if ref is not None else None,
+           "reference": "mid" if mid is not None else "close",
+           "atr": atr}
+    rows = []
+    facts = result.get("facts") or {}
+
+    vwap = facts.get("vwap")
+    if vwap is not None and ref is not None:
+        rows.append(_distance_row("Session VWAP", ref, float(vwap), atr, "vwap"))
+
+    if zone_guide and zone_guide.get("ok"):
+        prev = zone_guide.get("prev") or {}
+        for name, key in (("Prev POC", "poc"), ("Prev VAH", "vah"), ("Prev VAL", "val")):
+            if prev.get(key) is not None:
+                rows.append(_distance_row(name, ref, float(prev[key]), atr, "prev_value"))
+        dev = zone_guide.get("dev") or {}
+        for name, key in (("Dev POC", "poc"), ("Dev VAH", "vah"), ("Dev VAL", "val")):
+            if dev.get(key) is not None:
+                rows.append(_distance_row(name, ref, float(dev[key]), atr, "dev_value"))
+
+    if session_info and ref is not None:
+        if session_info.get("high") is not None:
+            rows.append(_distance_row("Session high", ref, float(session_info["high"]), atr, "session"))
+        if session_info.get("low") is not None:
+            rows.append(_distance_row("Session low", ref, float(session_info["low"]), atr, "session"))
+
+    plan = result.get("levels") or {}
+    if plan and ref is not None:
+        for name, key in (("Plan entry", "entry"), ("Plan stop", "stop")):
+            if plan.get(key) is not None:
+                rows.append(_distance_row(name, ref, float(plan[key]), atr, "plan"))
+        for i, t in enumerate(plan.get("targets") or [], 1):
+            rows.append(_distance_row(f"Plan TP{i}", ref, float(t), atr, "plan"))
+
+    out["levels"] = [r for r in rows if r]
+
+    # Nearest armed zone distance (actionable for "too late?" question).
+    nearest_zone = None
+    if zone_guide and zone_guide.get("ok") and ref is not None:
+        for z in zone_guide.get("zones") or []:
+            if "invalid" in str(z.get("status", "")):
+                continue
+            lo, hi = float(z["lo"]), float(z["hi"])
+            if ref < lo:
+                dist = lo - ref          # price is below zone
+                where = "zone_above"
+            elif ref > hi:
+                dist = ref - hi          # price is above zone
+                where = "zone_below"
+            else:
+                dist = 0.0
+                where = "inside"
+            row = {
+                "side": z.get("side"), "kind": z.get("kind"), "status": z.get("status"),
+                "lo": lo, "hi": hi, "entry": z.get("entry"), "stop": z.get("stop"),
+                "distance": round(dist, 4), "distance_atr": round(dist / atr, 4) if atr else None,
+                "where": where, "action": z.get("action"), "guidance_state": z.get("guidance_state"),
+                "ready": z.get("ready"), "tradeable": z.get("tradeable"),
+            }
+            if nearest_zone is None or row["distance"] < nearest_zone["distance"]:
+                nearest_zone = row
+    out["nearest_zone"] = nearest_zone
+
+    # Spread vs risk context
+    spread = None
+    if bid is not None and ask is not None:
+        spread = round(float(ask) - float(bid), 4)
+    plan_risk = plan.get("risk") if plan else None
+    out["spread"] = spread
+    out["spread_vs_atr_pct"] = round(spread / atr * 100, 2) if spread is not None and atr else None
+    out["spread_vs_plan_risk_pct"] = round(spread / float(plan_risk) * 100, 2) if spread is not None and plan_risk else None
+    out["plan_risk"] = plan_risk
+    return out
+
+
 class Desk:
     """Shared bot state behind one lock."""
 
@@ -496,14 +667,23 @@ class Desk:
         with self.lock:
             live_status = self._live_status_unlocked()
             if not self.live_bars or not self.live_meta:
+                timing = {"status": "NO TRADE", "side": None,
+                          "reason": "Live MT5 feed is not connected.",
+                          "gates": [
+                              {"id": "feed", "label": "Live MT5 feed connected", "ok": False,
+                               "detail": "Live MT5 feed is not connected; no replay substitute is used."},
+                              {"id": "fresh", "label": "Quote and closed-bar feed fresh", "ok": None,
+                               "detail": "Waiting for feed connection"},
+                          ],
+                          "context": {}}
                 return {"ready": False,
                         "reason": "Waiting for authenticated live MT5 GOLD M5 data. Replay data is disabled on this dashboard.",
                         "votes": [], "feed": {"kind": "live_mt5", "label": "Live MT5",
                                                 **live_status},
-                        "live_status": live_status, "timing": {
-                            "status": "NO TRADE", "side": None,
-                            "reason": "Live MT5 feed is not connected."},
-                        "idx": None, "total": 0, "chart": [], "build": self.info}
+                        "live_status": live_status, "timing": timing,
+                        "idx": None, "total": 0, "chart": [],
+                        "session_context": _session_context(datetime.now(timezone.utc), None, None, None),
+                        "build": self.info}
             bars = self.live_bars
             idx = len(bars) - 1
             quote = {"bid": self.live_meta["bid"], "ask": self.live_meta["ask"],
@@ -529,14 +709,19 @@ class Desk:
                                  "high": b["high"], "low": b["low"],
                                  "close": b["close"]} for b in bars[-90:]]
             key = levels.session_of(bars[-1]["time"])
+            session_info = None
             if key:
                 session_bars = [b for b in bars if levels.session_of(b["time"]) == key]
                 point_text = f"{self.live_meta['point_size']:.8f}".rstrip("0").rstrip(".")
                 price_digits = max(0, min(6, len(point_text.partition(".")[2])))
-                result["session"] = {"name": key[0], "date": key[1].isoformat(),
+                session_info = {"name": key[0], "date": key[1].isoformat(),
                                      "bars": len(session_bars),
                                      "high": round(max(b["high"] for b in session_bars), price_digits),
                                      "low": round(min(b["low"] for b in session_bars), price_digits)}
+                result["session"] = session_info
+            zone_open = result["zone_guide"].get("open") if isinstance(result.get("zone_guide"), dict) else None
+            result["session_context"] = _session_context(datetime.now(timezone.utc), bars[-1]["time"], session_info, zone_open)
+            result["distances"] = _distance_context(result, result.get("zone_guide"), session_info)
             return result
 
     def private_risk_estimate(self) -> dict:

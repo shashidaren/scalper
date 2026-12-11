@@ -126,3 +126,30 @@ def test_most_recent_closed_h1_gap_is_not_silently_replaced_by_old_trend():
     bars = [b for b in bars if b['time'] != missing]
     trend = consensus._timeframe_trend(bars, 60)
     assert trend['direction'] == 'unknown' and 'incomplete' in trend['reason']
+
+
+def test_entry_timing_exposes_gate_checklist():
+    result = {'ready': True, 'indication': 'BUY', 'buy_votes': 5, 'sell_votes': 1,
+              'atr': 1.0,
+              'facts': {'vwap': 100, 'candle_close_position': .8,
+                        'trend_1h': {'bars': 50, 'direction': 'neutral'}},
+              'last_candle': {'open': 99.7, 'close': 100},
+              'quote': {'bid': 100, 'ask': 100.05}}
+    live = {'active': True, 'connected': True, 'quote_fresh': True, 'market_data_stale': False}
+    timing = consensus.entry_timing(result, [], live)
+    assert timing['status'] == 'BUY ENTRY WINDOW'
+    ids = [g['id'] for g in timing['gates']]
+    assert ids == ['feed', 'fresh', 'warmup', 'majority', 'h1', 'spread', 'vwap', 'candle']
+    assert all(g['ok'] is True for g in timing['gates'])
+    assert timing['context']['spread_atr_pct'] == 5.0
+    assert timing['context']['vwap_distance'] == 0.05
+
+    # failing spread still reports the full gate list
+    bad = dict(result, quote={'bid': 100, 'ask': 100.5})
+    timing2 = consensus.entry_timing(bad, [], live)
+    assert timing2['status'] == 'WAIT — SPREAD'
+    gates = {g['id']: g for g in timing2['gates']}
+    assert gates['majority']['ok'] is True
+    assert gates['spread']['ok'] is False
+    assert gates['vwap']['ok'] is True   # still evaluated
+    assert gates['candle']['ok'] is True

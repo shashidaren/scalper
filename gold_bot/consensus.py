@@ -260,51 +260,186 @@ def analyze(bars: list[dict], index: int, quote: dict | None = None) -> dict:
 
 
 def entry_timing(result: dict, bars: list[dict], live: dict) -> dict:
-    """Human-readable, rule-based timing gate; never a guarantee or order."""
-    if not live.get("active") or not live.get("connected"):
-        return {"status": "NO TRADE", "side": None,
-                "reason": "Live MT5 feed is not connected; no replay substitute is used."}
-    if live.get("market_data_stale") or not live.get("quote_fresh"):
-        return {"status": "NO TRADE", "side": None,
-                "reason": "Live quote or closed-bar feed is stale. Wait for fresh MT5 data."}
-    if not result.get("ready"):
-        return {"status": "WAIT", "side": None,
-                "reason": result.get("reason", "Waiting for enough closed M5 bars.")}
-    if result["indication"] == "HOLD":
-        return {"status": "WAIT FOR ALIGNMENT", "side": None,
-                "reason": f"No 4-of-7 majority yet ({result['buy_votes']} BUY / {result['sell_votes']} SELL)."}
+    """Human-readable, rule-based timing gate; never a guarantee or order.
 
-    side = result["indication"]
-    direction = "long" if side == "BUY" else "short"
-    higher = result["facts"].get("trend_1h", {})
-    opposing = "bearish" if direction == "long" else "bullish"
-    if higher.get("bars", 0) < 50 or higher.get("direction") not in ("bullish", "bearish", "neutral"):
-        return {"status": "WAIT — 1H HISTORY", "side": side,
-                "reason": "Completed 1H context is unavailable or incomplete; wait for reliable higher-timeframe data."}
-    if higher.get("direction") == opposing:
-        return {"status": "WAIT — 1H CONFLICT", "side": side,
-                "reason": f"M5 majority conflicts with the {higher['direction']} 1H trend; wait for alignment or a clear reversal."}
+    Returns the headline status/reason (backward compatible) plus a `gates`
+    list so the dashboard can show each check pass/fail. Gate evaluation is
+    independent where possible so a trader can see everything that blocks
+    entry, not just the first blocker.
+    """
+    gates: list[dict] = []
+
+    def gate(id: str, label: str, ok: bool | None, detail: str, **extra):
+        row = {"id": id, "label": label, "ok": ok, "detail": detail}
+        row.update(extra)
+        gates.append(row)
+        return ok
+
+    connected = bool(live.get("active") and live.get("connected"))
+    gate("feed", "Live MT5 feed connected", connected,
+         "Connected" if connected else "Live MT5 feed is not connected; no replay substitute is used.")
+    fresh = connected and not live.get("market_data_stale") and bool(live.get("quote_fresh"))
+    gate("fresh", "Quote and closed-bar feed fresh", fresh if connected else None,
+         "Fresh" if fresh else ("Waiting for feed connection" if not connected
+                                else "Live quote or closed-bar feed is stale. Wait for fresh MT5 data."))
+
+    ready = bool(result.get("ready"))
+    bars_used = result.get("bars_used")
+    gate("warmup", f"{MIN_BARS} closed M5 bars ready", ready if connected else None,
+         f"{bars_used} bars ready" if ready else result.get("reason", "Waiting for enough closed M5 bars."),
+         bars_used=bars_used, bars_needed=MIN_BARS)
+
+    indication = result.get("indication")
+    buys = result.get("buy_votes")
+    sells = result.get("sell_votes")
+    majority = result.get("majority_required", VOTE_COUNT // 2 + 1)
+    has_majority = ready and indication in ("BUY", "SELL")
+    majority_detail = (f"{buys} BUY / {sells} SELL (need {majority} of {VOTE_COUNT})"
+                       if buys is not None and sells is not None else "Waiting for votes")
+    gate("majority", "4-of-7 vote majority", has_majority if ready else None,
+         majority_detail if ready else "Waiting for warmup",
+         buy_votes=buys, sell_votes=sells, majority_required=majority)
+
+    side = indication if has_majority else None
+    direction = ("long" if side == "BUY" else "short") if side else None
+    opposing = ("bearish" if direction == "long" else "bullish") if direction else None
+
+    facts = result.get("facts") or {}
+    higher = facts.get("trend_1h") or {}
+    h1_bars = higher.get("bars", 0)
+    h1_dir = higher.get("direction")
+    h1_known = h1_bars >= 50 and h1_dir in ("bullish", "bearish", "neutral")
+    h1_conflict = bool(side and h1_known and h1_dir == opposing)
+    h1_ok = h1_known and not h1_conflict
+    if not ready or not has_majority:
+        h1_detail = (f"1H {h1_dir} ({h1_bars} closed buckets)"
+                     if h1_bars else "Waiting for 1H history")
+        gate("h1", "1H context aligned", (h1_ok if h1_known else None) if ready else None,
+             h1_detail if ready else "Waiting for warmup/direction",
+             h1_direction=h1_dir, h1_bars=h1_bars)
+    else:
+        if not h1_known:
+            h1_detail = "Completed 1H context is unavailable or incomplete; wait for reliable higher-timeframe data."
+        elif h1_conflict:
+            h1_detail = f"M5 majority conflicts with the {h1_dir} 1H trend; wait for alignment or a clear reversal."
+        else:
+            h1_detail = f"1H {h1_dir} ({h1_bars} closed buckets) — no conflict"
+        gate("h1", "1H context aligned", h1_ok, h1_detail,
+             h1_direction=h1_dir, h1_bars=h1_bars)
+
     quote = result.get("quote") or {}
-    spread = float(quote.get("ask", 0)) - float(quote.get("bid", 0))
-    atr = float(result["atr"])
-    if spread <= 0 or spread > atr * 0.25:
-        return {"status": "WAIT — SPREAD", "side": side,
-                "reason": f"Current quote spread ${spread:.2f} is too wide versus ATR ${atr:.2f} (rule limit 0.25 ATR)."}
+    atr = float(result["atr"]) if result.get("atr") is not None else None
+    spread = float(quote.get("ask", 0)) - float(quote.get("bid", 0)) if quote else 0.0
+    spread_limit = (atr * 0.25) if atr is not None else None
+    spread_ok = (atr is not None and spread > 0 and spread <= spread_limit)
+    if atr is None:
+        spread_detail = "Waiting for ATR"
+    elif not quote:
+        spread_detail = f"No live quote (spread unknown; limit ${spread_limit:.2f} = 0.25 × ATR ${atr:.2f})"
+    else:
+        spread_detail = f"Spread ${spread:.2f} vs limit ${spread_limit:.2f} (0.25 × ATR ${atr:.2f})"
+    gate("spread", "Spread acceptable (≤ 0.25 × ATR)", spread_ok if (ready and atr is not None) else None,
+         spread_detail, spread=round(spread, 4) if quote else None,
+         spread_limit=round(spread_limit, 4) if spread_limit is not None else None,
+         atr=round(atr, 4) if atr is not None else None)
 
-    facts = result["facts"]
     vwap = facts.get("vwap")
-    live_price = (float(quote["ask"]) if direction == "long" else float(quote["bid"]))
-    if vwap and abs(live_price - vwap) > atr * 1.5:
-        return {"status": "WAIT — EXTENDED", "side": side,
-                "reason": f"Price is more than 1.5 ATR from session VWAP ${vwap:.2f}; avoid chasing, wait for a pullback or reset."}
+    vwap_limit = (atr * 1.5) if atr is not None else None
+    live_price = None
+    vwap_distance = None
+    vwap_distance_atr = None
+    if quote and direction:
+        try:
+            live_price = float(quote["ask"]) if direction == "long" else float(quote["bid"])
+        except (KeyError, TypeError, ValueError):
+            live_price = None
+    if live_price is not None and vwap is not None and atr is not None:
+        vwap_distance = live_price - float(vwap)
+        vwap_distance_atr = vwap_distance / atr if atr else None
+    if vwap is None:
+        vwap_ok = True if (ready and has_majority) else None
+        vwap_detail = "Session VWAP unavailable (not blocking)"
+    elif live_price is None or atr is None:
+        # Can't measure extension, but VWAP exists. Don't falsely fail.
+        vwap_ok = None
+        vwap_detail = f"VWAP ${float(vwap):.2f} available; waiting for directional quote/ATR"
+    else:
+        vwap_ok = abs(live_price - float(vwap)) <= atr * 1.5
+        vwap_detail = (f"Price is {abs(vwap_distance):.2f} ({abs(vwap_distance_atr):.2f} ATR) from VWAP ${float(vwap):.2f}"
+                       f" (limit 1.50 ATR = ${vwap_limit:.2f})")
+    gate("vwap", "Not extended from VWAP (≤ 1.5 × ATR)", vwap_ok,
+         vwap_detail, vwap=round(float(vwap), 4) if vwap is not None else None,
+         vwap_distance=round(vwap_distance, 4) if vwap_distance is not None else None,
+         vwap_distance_atr=round(vwap_distance_atr, 4) if vwap_distance_atr is not None else None,
+         vwap_limit_atr=1.5)
 
-    candle = result["last_candle"]
-    close_position = facts["candle_close_position"]
-    confirms = ((direction == "long" and candle["close"] > candle["open"] and close_position >= 0.60) or
-                (direction == "short" and candle["close"] < candle["open"] and close_position <= 0.40))
-    if not confirms:
-        return {"status": f"WAIT — {side} CONFIRMATION", "side": side,
-                "reason": "Majority is present, but the last completed M5 candle did not close strongly in that direction."}
+    candle = result.get("last_candle") or {}
+    close_position = facts.get("candle_close_position")
+    confirms = None
+    if ready and has_majority and candle and close_position is not None:
+        confirms = ((direction == "long" and candle.get("close", 0) > candle.get("open", 0) and close_position >= 0.60) or
+                    (direction == "short" and candle.get("close", 0) < candle.get("open", 0) and close_position <= 0.40))
+    candle_detail = "Waiting for directional setup"
+    if ready and has_majority and candle:
+        if confirms:
+            candle_detail = f"Last closed M5 candle confirms {side} (close position {close_position:.0%} of range)"
+        elif close_position is not None:
+            candle_detail = (f"Last closed M5 candle does not strongly confirm {side} "
+                             f"(close position {close_position:.0%} of range)")
+        else:
+            candle_detail = "Candle confirmation unavailable"
+    elif ready and not has_majority:
+        candle_detail = "No directional majority to confirm"
+    gate("candle", "Last M5 candle confirms direction", confirms,
+         candle_detail, close_position=close_position)
 
-    return {"status": f"{side} ENTRY WINDOW", "side": side,
-            "reason": "4-of-7 majority, aligned closed M5 candle, fresh quote, acceptable spread, and no excessive VWAP extension. This is a checklist result, not an order."}
+    # Headline status preserves the original priority/wording.
+    if not connected:
+        status, headline_side, reason = ("NO TRADE", None,
+                "Live MT5 feed is not connected; no replay substitute is used.")
+    elif not fresh:
+        status, headline_side, reason = ("NO TRADE", None,
+                "Live quote or closed-bar feed is stale. Wait for fresh MT5 data.")
+    elif not ready:
+        status, headline_side, reason = ("WAIT", None,
+                result.get("reason", "Waiting for enough closed M5 bars."))
+    elif not has_majority:
+        status, headline_side, reason = ("WAIT FOR ALIGNMENT", None,
+                f"No 4-of-7 majority yet ({buys} BUY / {sells} SELL).")
+    elif not h1_known:
+        status, headline_side, reason = ("WAIT — 1H HISTORY", side,
+                "Completed 1H context is unavailable or incomplete; wait for reliable higher-timeframe data.")
+    elif h1_conflict:
+        status, headline_side, reason = ("WAIT — 1H CONFLICT", side,
+                f"M5 majority conflicts with the {h1_dir} 1H trend; wait for alignment or a clear reversal.")
+    elif spread_ok is False:
+        status, headline_side, reason = ("WAIT — SPREAD", side,
+                f"Current quote spread ${spread:.2f} is too wide versus ATR ${atr:.2f} (rule limit 0.25 ATR).")
+    elif vwap_ok is False:
+        status, headline_side, reason = ("WAIT — EXTENDED", side,
+                f"Price is more than 1.5 ATR from session VWAP ${float(vwap):.2f}; avoid chasing, wait for a pullback or reset.")
+    elif not confirms:
+        status, headline_side, reason = (f"WAIT — {side} CONFIRMATION", side,
+                "Majority is present, but the last completed M5 candle did not close strongly in that direction.")
+    else:
+        status, headline_side, reason = (f"{side} ENTRY WINDOW", side,
+                "4-of-7 majority, aligned closed M5 candle, fresh quote, acceptable spread, and no excessive VWAP extension. This is a checklist result, not an order.")
+
+    return {
+        "status": status,
+        "side": headline_side,
+        "reason": reason,
+        "gates": gates,
+        "context": {
+            "spread": round(spread, 4) if spread is not None else None,
+            "spread_limit": round(spread_limit, 4) if spread_limit is not None else None,
+            "spread_atr_pct": round(spread / atr * 100, 2) if spread is not None and atr else None,
+            "atr": round(atr, 4) if atr is not None else None,
+            "vwap": round(float(vwap), 4) if vwap is not None else None,
+            "vwap_distance": round(vwap_distance, 4) if vwap_distance is not None else None,
+            "vwap_distance_atr": round(vwap_distance_atr, 4) if vwap_distance_atr is not None else None,
+            "live_price": round(live_price, 4) if live_price is not None else None,
+            "h1_direction": h1_dir,
+            "h1_bars": h1_bars,
+        },
+    }
