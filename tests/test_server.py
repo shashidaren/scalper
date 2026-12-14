@@ -156,6 +156,11 @@ def test_live_mt5_ingest_is_authenticated_and_drives_consensus(tmp_path, monkeyp
         assert code == 200
         assert consensus_result["feed"]["kind"] == "live_mt5"
         assert consensus_result["price"] == payload["bars"][-1]["close"]
+        # The structure read rides along but must not change the vote count
+        # or the entry timing gate.
+        assert consensus_result["total_votes"] == 7
+        assert "structure" in consensus_result
+        assert consensus_result["structure"]["ready"] in (True, False)
         code, _, body = _get(base + "/api/mt5/status")
         status = json.loads(body)
         assert code == 200 and status["connected"] is True

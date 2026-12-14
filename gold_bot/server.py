@@ -27,7 +27,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import alerts, consensus, entries, guide, levels, mt5_import, live_guide, live_alerts
+from . import alerts, consensus, entries, guide, levels, mt5_import, live_guide, live_alerts, structure
 from . import engine, risk_estimate
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -518,6 +518,10 @@ class Desk:
             result["live_status"] = live_status
             result["account_risk"] = self._account_risk_unlocked(live_status)
             result["timing"] = consensus.entry_timing(result, bars, live_status)
+            # Descriptive closed-bar structure (BOS / CHoCH / sweeps / FVGs).
+            # It is deliberately NOT part of the 7-vote majority or the entry
+            # timing gate: it is unvalidated context for a human to read.
+            result["structure"] = structure.read(bars, idx)
             result["zone_guide"] = live_guide.compute(bars, live_status,
                                                        self.broker.balance0, self.broker.risk_pct)
             m1_status = self._m1_status_unlocked(live_status)

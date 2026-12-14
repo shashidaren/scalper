@@ -183,9 +183,54 @@
       ctx.beginPath();ctx.moveTo(pad.l,yy);ctx.lineTo(width-pad.r,yy);ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1;
       ctx.fillStyle=item.c;ctx.font="700 10px system-ui";ctx.fillText(`${item.n} ${item.p.toFixed(priceDigits())}`,width-pad.r+7,yy);
     }
+    // Structure marks: BOS/CHoCH levels on the latest closed bar only, drawn
+    // faintly so they never compete with the candles or the plan levels.
+    for(const m of (ZoneVisuals.structureMarks ? ZoneVisuals.structureMarks(data) : [])){
+      const yy=y(m.level); if(yy<pad.t||yy>pad.t+plotH)continue;
+      ctx.strokeStyle=m.direction==="up"?"rgba(54,211,154,.45)":"rgba(255,101,122,.45)";
+      ctx.setLineDash([1,3]);ctx.beginPath();ctx.moveTo(pad.l,yy);ctx.lineTo(pad.l+plotW,yy);ctx.stroke();ctx.setLineDash([]);
+      ctx.fillStyle=m.direction==="up"?"rgba(54,211,154,.85)":"rgba(255,101,122,.85)";
+      ctx.font="700 9px system-ui";
+      ctx.fillText(`${m.kind==="choch"?"CHoCH":"BOS"} ${m.direction==="up"?"▲":"▼"}`,pad.l+3,yy-6);
+    }
     ctx.fillStyle="#93a1b2";ctx.font="10px system-ui";
     ctx.fillText(bars[0].time.replace("T"," ").slice(5,16),pad.l,height-5);
     ctx.fillText(bars[bars.length-1].time.replace("T"," ").slice(5,16),Math.max(pad.l,width-pad.r-95),height-5);
+  }
+
+  function renderStructure(data) {
+    const st = data.structure;
+    if (!st || !st.ready) {
+      $("structure-state").textContent = "";
+      $("structure-note").textContent = st?.reason || "Waiting for enough closed bars to label swings.";
+      $("structure-facts").innerHTML = "";
+      $("structure-events").innerHTML = '<li>No confirmed break yet.</li>';
+      $("structure-sweeps").innerHTML = '<li>None on the recent closed bars.</li>';
+      $("structure-hint").textContent = "Structure needs a warm, closed-bar feed. Nothing here places an order.";
+      return;
+    }
+    const vote = st.vote === "BUY" ? "buy" : st.vote === "SELL" ? "sell" : "neutral";
+    $("structure-state").innerHTML = ` · <span class="badge ${vote}">${esc(st.vote)}</span> ${esc(st.trend)}${st.choppy ? " · choppy" : ""}`;
+    const last = st.last_event;
+    $("structure-note").textContent = last
+      ? `${st.state} · last break ${last.bars_ago === 0 ? "on the latest closed bar" : last.bars_ago + " bars ago"}${last.displacement ? "" : " (small body, no displacement)"}`
+      : "No break of a confirmed swing yet — the sequence is still building.";
+    const sh = st.swing_high, sl = st.swing_low;
+    $("structure-facts").innerHTML = [
+      metric("Swing high", sh ? price(sh.price) : "—", sh ? `pivot ${timeText(sh.time)} UTC${sh.confirmed ? "" : " · unconfirmed"}` : "none confirmed"),
+      metric("Swing low", sl ? price(sl.price) : "—", sl ? `pivot ${timeText(sl.time)} UTC${sl.confirmed ? "" : " · unconfirmed"}` : "none confirmed"),
+      metric("Sequence", st.trend, `${esc(st.strength)}-bar pivots · vote ${st.vote}`),
+      metric("Open gaps (FVG)", String((st.fvgs || []).length), "unfilled 3-bar imbalances"),
+    ].join("");
+    $("structure-events").innerHTML = (st.events || []).length
+      ? st.events.slice().reverse().map(e => `<li class="${e.direction}"><b>${esc(e.kind.toUpperCase())} ${e.direction === "up" ? "▲" : "▼"} ${price(e.level)}</b> · ${esc(timeText(e.time))} UTC${e.displacement ? " · displacement" : " · small body"}</li>`).join("")
+      : '<li>No confirmed break yet.</li>';
+    const rows = [
+      ...(st.sweeps || []).map(x => `<li class="${x.direction === "up" ? "up" : "down"}"><b>${x.kind === "sweep_high" ? "High raid" : "Low raid"}</b> ${price(x.price)} · extreme ${price(x.extreme)} · ${esc(timeText(x.time))} UTC</li>`),
+      ...(st.fvgs || []).map(g => `<li class="dim"><b>${g.side === "bullish" ? "Bullish" : "Bearish"} FVG</b> ${price(g.lo)}–${price(g.hi)} · unfilled</li>`),
+    ];
+    $("structure-sweeps").innerHTML = rows.length ? rows.join("") : '<li>None on the recent closed bars.</li>';
+    $("structure-hint").textContent = st.hint;
   }
 
   function renderZones(data) {
@@ -232,6 +277,7 @@
     renderStatus(data);
     renderDecision(data);
     renderZones(data);
+    renderStructure(data);
     drawChart(data);
   }
 
@@ -252,6 +298,7 @@
       $("status").className="status bad";$("status-text").textContent="DASHBOARD ERROR";
       $("timing-state").textContent="NO TRADE";$("timing-reason").textContent=error.message;
       $("zone-guide").innerHTML = '<div class="empty">Dashboard unavailable — stand aside.</div>';
+      renderStructure({structure: null});
       $("combined-card").className = "card combined wait";
       $("combined-title").textContent = "WAIT · DASHBOARD UNAVAILABLE";
       $("combined-reason").textContent = "Cannot verify fresh data or either checklist.";

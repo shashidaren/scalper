@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const {summary, chartZones} = require('../../gold_bot/static/zone_visuals.js');
+const {summary, chartZones, structureMarks} = require('../../gold_bot/static/zone_visuals.js');
 
 function base() {
   return {live_status: {active:true, connected:true, quote_fresh:true, market_data_stale:false,
@@ -72,4 +72,18 @@ test('chart draws visible bands behind candles and labels distant zones without 
   d.m1_status={ready:true,gaps:1}; scope.drawChart(d);
   assert.match($('chart-asof').textContent,/M1 closed/);
   assert.match($('chart-timeframe-note').textContent,/Gaps/);
+});
+
+test('structure marks are shown only with a live feed and inside the chart window', () => {
+  const d = base();
+  d.chart = [{time:'2026-12-09T08:00:00'}, {time:'2026-12-09T09:00:00'}];
+  d.structure = {ready:true, events:[
+    {kind:'bos', direction:'up', level:101.5, time:'2026-12-09T08:30:00'},
+    {kind:'choch', direction:'down', level:99.5, time:'2026-12-08T23:00:00'}]};
+  assert.deepEqual(structureMarks(d).map(e=>e.kind), ['bos']);
+  d.live_status.connected = false;
+  assert.deepEqual(structureMarks(d), []);
+  d.live_status.connected = true;
+  d.structure.ready = false;
+  assert.deepEqual(structureMarks(d), []);
 });
