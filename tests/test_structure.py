@@ -195,3 +195,78 @@ def test_vote_follows_the_current_sequence_and_flags_chop():
     if out["choppy"]:
         assert "choppy" in out["hint"]
     assert set(out["trend"].split()) <= {"bullish", "bearish", "ranging"}
+
+
+# -------------------------------------------------------------- character
+
+def test_character_changes_from_bearish_to_bullish_on_a_choch():
+    # rally -> sell-off (character bearish) -> reclaim (character changes)
+    bars = _series(_zigzag([(4022, 6), (3990, 6), (4008, 5), (3968, 7), (4030, 10)]))
+    out = structure.read(bars, len(bars) - 1)
+    ch = out["character"]
+    assert ch["current"] == "bullish"
+    assert ch["changes"] >= 1
+    last = ch["last_change"]
+    assert last["from"] == "bearish" and last["to"] == "bullish"
+    assert last["kind"] == "choch"
+    assert last["direction"] == "up"
+    assert last["displacement"] is True
+
+
+def test_a_bos_continues_the_character_and_is_not_a_change():
+    # up (HH/HL) -> pullback -> break above the prior high is continuation
+    bars = _series(_zigzag([(4010, 4), (4002, 3), (4030, 6), (4015, 3)]))
+    out = structure.read(bars, 16)
+    assert out["last_event"]["kind"] == "bos"
+    assert out["character"]["changes"] == 0
+    assert out["character"]["current"] == "bullish"
+
+
+def test_character_history_records_the_transitions_newest_last():
+    bars = _series(_zigzag([(4022, 6), (3990, 6), (4008, 5), (3968, 7), (4030, 10)]))
+    out = structure.read(bars, len(bars) - 1)
+    hist = out["character"]["history"]
+    assert hist
+    for entry in hist:
+        assert entry["from"] in structure.CHARACTERS
+        assert entry["to"] in structure.CHARACTERS
+        assert entry["from"] != entry["to"]
+        assert entry["kind"] == "choch"
+    # newest last, and the last history entry matches last_change
+    times = [h["time"] for h in hist]
+    assert times == sorted(times)
+    assert hist[-1]["to"] == out["character"]["last_change"]["to"]
+
+
+def test_an_old_character_change_is_marked_stale_not_fresh():
+    bars = _series(_zigzag([(4022, 6), (3990, 6), (4008, 5), (3968, 7), (4030, 10)]))
+    # read far enough past the change that it is no longer fresh
+    out = structure.read(bars, len(bars) - 1)
+    ch = out["character"]
+    if ch["last_change"]["bars_ago"] > structure.CHARACTER_AGE_BARS:
+        assert ch["fresh"] is False
+        assert ch["stale"] is True
+        assert "background" in out["hint"]
+    else:
+        assert ch["fresh"] is True
+        assert ch["stale"] is False
+
+
+def test_character_read_helper_returns_just_the_character_state():
+    bars = _series(_zigzag([(4022, 6), (3990, 6), (4008, 5), (3968, 7), (4030, 10)]))
+    full = structure.read(bars, len(bars) - 1)
+    only = structure.character(bars, len(bars) - 1)
+    assert only == full["character"]
+    # the helper keeps the same not-ready contract
+    short = structure.character(_series([4000, 4001, 4002]), 2)
+    assert short["ready"] is False and "closed bars" in short["reason"]
+
+
+def test_character_is_json_serialisable_and_uses_only_known_vocabulary():
+    bars = _series(_zigzag([(4022, 6), (3990, 6), (4008, 5), (3968, 7), (4030, 10)]))
+    out = structure.read(bars, len(bars) - 1)
+    json.dumps(out)
+    ch = out["character"]
+    assert ch["current"] in structure.CHARACTERS
+    assert ch["trend"] in structure.CHARACTERS
+

@@ -9,6 +9,48 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-14 · Change of character: the CHoCH panel now says what changed
+
+- The structure module already distinguished **BOS** (continuation) from
+  **CHoCH** (the first break against the sequence), but the dashboard only
+  showed "CHoCH up at 3778.70" — it never said what the market's character
+  *was* before, or what it became. That is the thing the panel is named
+  after, so it now says it.
+- `gold_bot/structure.py` gains an explicit **character** model read off the
+  confirmed swing sequence: `bullish` (HH *and* HL), `bearish` (LH *and* LL),
+  `ranging` (anything else — the honest default). A **character change** is a
+  transition between two characters; the CHoCH is the break that causes it.
+  The read exposes the current character, the last change (from → to, level,
+  displacement quality, bar age) and the recent transition history.
+- New **Change of character** card on the live dashboard: previous character
+  → current character, a FRESH/STALE marker, the transition history, and a
+  note that says plainly that a change is a hypothesis, not a reversal and
+  not a prediction that the new character holds. The SMC pipeline gauge names
+  the transition as well.
+- A **confirmed** change is also announced once in the live alert feed
+  (Telegram included when enabled). "Confirmed" means it has displacement and
+  the character is not oscillating between two states; otherwise the change
+  is reported as *weak*. This gate matters: on M5 the character ping-pongs
+  between bullish and bearish every few bars — without it the raw CHoCH
+  count was 53 alerts over 11 days. The live alert also enforces a minimum
+  spacing between announcements. On the bundled 11-day M5 fixture this is 36
+  character announcements, and on that fixture's chop the quality gate
+  rejects the majority of them.
+- **Scope is unchanged and deliberate.** A character change is still
+  excluded from the 4-of-7 majority, still does not open the entry window,
+  and still places no order. This is context for a human read, exactly like
+  the rest of the structure panel.
+- The evidence note is unchanged and still applies: the structure rule's
+  measured 95% CI straddles zero (`FAIL: not enough evidence to justify
+  risking money`). A change of character is a *label* for what the closed
+  bars did — it is not a claim that the new character holds.
+- While adding the new alert stream the pre-existing dry-run spam guard was
+  rewritten from a single blanket count into per-stream rate guards. The
+  guard was already failing on `main` before this change (103 events against
+  a `< 40` threshold, all of them genuine state transitions); the new form
+  bounds the *rate* of each event type instead, which is what the guard was
+  actually for.
+
 ## 2026-12-14 · Structure-anchored SL/TP on the consensus trade plan
 
 - The consensus trade plan now anchors levels to confirmed chart structure when available (SMC-style): SL is placed beyond the nearest confirmed protective swing (with ATR buffer / floor), and TP prefers opposing confirmed swing liquidity levels; when no usable structure level exists it falls back to the previous recent-swing + ATR-bounded 1R/1.5R/2R plan.

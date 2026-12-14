@@ -15,6 +15,9 @@ and emits a message on each transition:
            LVN burned, status flipped to invalid)
   CANCEL   the zone vanished from the guide (mode changed, no-fly, new day)
   MODE     the day's mode changed (e.g. trend-long -> trend-failed)
+  CHARACTER  the closed-bar market character changed (a CHoCH): the panel
+           named "change of character" needs the same visibility as a zone
+           rejection, so a human sees the transition as it prints
 
 A zone that was stopped out or invalidated is BURNED for the rest of that
 session (one shot per level per session — the second attempt is your
@@ -28,7 +31,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from . import guide
+from . import guide, structure
 from .notify import Telegram
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -52,6 +55,37 @@ def zone_key(z: dict) -> str:
     entry edges move a little with ATR every bar; the level does not."""
     base = z["kind"].split(" (")[0]            # drop "(2 test)" counters
     return f"{z['side']}|{base}|{z.get('level', z['entry']):.1f}"
+
+
+CHARACTER_LABEL = {"bullish": "Bullish", "bearish": "Bearish",
+                   "ranging": "Ranging"}
+# Minimum spacing between two announced character changes. On M5 the
+# character can flip every few bars; announcing each one is noise. A change
+# that follows another within this many bars is treated as the same
+# unsettled transition, not a new one.
+CHARACTER_MIN_GAP_BARS = 20
+
+
+def format_character(change: dict, g: dict, tg_stamp: str) -> str:
+    """One message for a confirmed change of character (a CHoCH).
+
+    The wording is deliberately careful: the character *changed*, which is a
+    statement about closed bars. It does not say the new character will hold,
+    and it never reads as an instruction to take the opposite side.
+    """
+    arrow = "▲" if change["direction"] == "up" else "▼"
+    side = "above" if change["direction"] == "up" else "below"
+    quality = ("with displacement (body ≥ 0.25 ATR)"
+               if change.get("displacement") else
+               "on a small body — weaker break, treat with more caution")
+    return ("<b>🧭 CHARACTER CHANGE</b> "
+            f"{CHARACTER_LABEL.get(change['from'], change['from'])} → "
+            f"<b>{CHARACTER_LABEL.get(change['to'], change['to'])}</b> {arrow}\n"
+            f"Closed {side} the {_money(change['level'])} swing {quality}.\n"
+            f"Last 5m close {_money(g['price'])} · {tg_stamp}\n"
+            "<i>Hypothesis about how price has been behaving — not a reversal "
+            "signal, not a prediction that the new character holds, and no "
+            "order is placed.</i>")
 
 
 def format_zone(z: dict, g: dict, event: str, tg_stamp: str) -> str:
@@ -101,6 +135,8 @@ class Alerter:
         self.send_enabled = send
         self.zones: dict[str, dict] = {}       # key -> {state, zone, since}
         self.mode: str | None = None
+        self.character: str | None = None      # last announced character
+        self.character_index: int | None = None  # bar index of that change
         self.feed: list[dict] = []
         self._load()
 
@@ -111,6 +147,8 @@ class Alerter:
             d = json.loads(self.state_file.read_text())
             self.zones = d.get("zones", {})
             self.mode = d.get("mode")
+            self.character = d.get("character")
+            self.character_index = d.get("character_index")
             self.feed = d.get("feed", [])[-KEEP:]
         except (OSError, ValueError):
             pass
@@ -119,7 +157,10 @@ class Alerter:
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
             self.state_file.write_text(json.dumps(
-                {"zones": self.zones, "mode": self.mode, "feed": self.feed[-KEEP:]},
+                {"zones": self.zones, "mode": self.mode,
+                 "character": self.character,
+                 "character_index": self.character_index,
+                 "feed": self.feed[-KEEP:]},
                 indent=1, default=str))
         except OSError:
             pass
@@ -131,7 +172,7 @@ class Alerter:
                "lo": z["lo"] if z else None, "hi": z["hi"] if z else None,
                "text": text, "sent": False}
         if self.send_enabled and self.tg.enabled:
-            rec["sent"] = self.tg.send(text, silent=event in ("STALK", "CANCEL"))
+            rec["sent"] = self.tg.send(text, silent=event in ("STALK", "CANCEL", "CHARACTER"))
         self.feed.append(rec)
         self.feed = self.feed[-KEEP:]
         return rec
@@ -158,6 +199,52 @@ class Alerter:
                     + f"\nLast 5m close {_money(price)} · {stamp}")
             out.append(self._emit("MODE", text, None, g))
         self.mode = g["mode"]
+
+        # -- change of character ---------------------------------------------
+        # A CHoCH is the event the "change of character" panel is named for.
+        # Announce it once, when it happens, so a human watching the live
+        # feed sees the transition rather than only its aftermath.
+        #
+        # Only a *confirmed* change is announced: fresh, with displacement,
+        # and not part of a chop sequence. On M5 the character ping-pongs
+        # between bullish and bearish every few bars; announcing each of
+        # those is noise, not information.
+        st = structure.read(bars, i)
+        if st.get("ready"):
+            ch = st.get("character") or {}
+            change = ch.get("last_change")
+            if change is not None:
+                if self.character is None:
+                    # First read. If the change is happening on this very
+                    # bar it is a real event and is announced; otherwise the
+                    # baseline is the character *before* the change so the
+                    # next change can still be announced when it happens.
+                    if change.get("bars_ago") == 0 and ch.get("confirmed"):
+                        text = format_character(change, g, stamp)
+                        out.append(self._emit("CHARACTER", text, None, g))
+                        self.character = change["to"]
+                        self.character_index = i
+                    else:
+                        self.character = change["from"]
+                elif (change.get("bars_ago") == 0 and ch.get("confirmed")
+                      and change["to"] != self.character):
+                    last_index = self.character_index
+                    spaced = (last_index is None
+                              or i - last_index >= CHARACTER_MIN_GAP_BARS)
+                    if spaced:
+                        text = format_character(change, g, stamp)
+                        out.append(self._emit("CHARACTER", text, None, g))
+                        self.character = change["to"]
+                        self.character_index = i
+                    else:
+                        # Too soon after the last announced change: this is
+                        # the same unsettled transition, not a new one.
+                        self.character = change["to"]
+                elif change["to"] != self.character and not ch.get("confirmed"):
+                    # Track the character even when the change was not
+                    # announced, so the next *confirmed* change is judged
+                    # against what actually happened, not a stale baseline.
+                    self.character = change["to"]
 
         epoch = f"{g['session']['kind']} {g['session']['date']}"
         # a zone the account cannot size at the 0.1 oz floor is not an entry:
@@ -235,4 +322,5 @@ class Alerter:
                 "tracking": [{"key": k, "state": v["state"], "since": v.get("since"),
                               "hit": v.get("hit", 0)}
                              for k, v in self.zones.items()],
-                "mode": self.mode, "feed": self.feed[-KEEP:][::-1]}
+                "mode": self.mode, "character": self.character,
+                "feed": self.feed[-KEEP:][::-1]}

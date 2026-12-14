@@ -83,6 +83,15 @@
     if (!last && st.trend === 'ranging') state = 'warn';
 
     const parts = [st.state];
+    // The character change (if any) is what a human needs here: not just
+    // "a break happened" but "the character went from X to Y".
+    const ch = st.character;
+    if (ch && ch.last_change) {
+      const c = ch.last_change;
+      parts.unshift(`character ${c.from} → ${c.to}${ch.fresh ? ' (fresh)' : ch.stale ? ' (stale)' : ''}`);
+    } else if (ch) {
+      parts.unshift(`character ${ch.current}`);
+    }
     if (last) parts.push(last.displacement ? 'displacement confirmed' : 'small body (weak displacement)');
     if (st.choppy) parts.push('choppy: recent breaks flip direction');
     const sweeps = Array.isArray(st.sweeps) ? st.sweeps.length : 0;

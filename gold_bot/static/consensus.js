@@ -273,6 +273,77 @@
     $("structure-hint").textContent = st.hint;
   }
 
+  // Change of character: what the market's character was, what it is now,
+  // and how fresh that transition is. Descriptive only — it never touches the
+  // 4-of-7 majority or the entry window.
+  const CHAR_LABEL = {bullish: "Bullish", bearish: "Bearish", ranging: "Ranging"};
+
+  function renderCharacter(data) {
+    const st = data.structure;
+    const ch = st && st.ready ? st.character : null;
+    if (!ch) {
+      $("character-state").textContent = "";
+      $("character-note").textContent = (st && st.reason) || "Waiting for enough closed bars to read the character.";
+      $("character-facts").innerHTML = "";
+      $("character-history").innerHTML = '<li>No character change recorded yet.</li>';
+      $("character-shift").style.display = "none";
+      $("character-hint").textContent = "A character change is a hypothesis about how price has been behaving, not a reversal signal and not a prediction that the new character holds. It is excluded from the 4-of-7 majority and does not open the entry window.";
+      return;
+    }
+    $("character-shift").style.display = "";
+    const last = ch.last_change;
+    const before = last ? last.from : null;
+    const after = ch.current;
+    const badge = ch.fresh ? '<span class="char-fresh">FRESH</span>'
+      : (ch.stale ? '<span class="char-fresh stale">STALE</span>' : "");
+    $("character-state").innerHTML = ` · ${esc(CHAR_LABEL[after] || after)}${badge}`;
+
+    const beforeBox = $("character-before"), afterBox = $("character-after");
+    beforeBox.className = "char-box" + (before ? " " + before : "");
+    afterBox.className = "char-box " + (after || "ranging");
+    beforeBox.querySelector("b").textContent = before ? (CHAR_LABEL[before] || before) : "—";
+    afterBox.querySelector("b").textContent = CHAR_LABEL[after] || after || "—";
+    const arrow = $("character-arrow");
+    arrow.className = "char-arrow" + (last ? " " + last.direction : "");
+    arrow.textContent = last ? (last.direction === "up" ? "→" : "←") : "→";
+
+    if (!last) {
+      $("character-note").textContent = `Character reads as ${CHAR_LABEL[after] || after}. No character change has been confirmed yet — the sequence is still building.`;
+    } else {
+      const ago = last.bars_ago === 0 ? "on the latest closed bar" : `${last.bars_ago} bars ago`;
+      $("character-note").textContent =
+        `Character changed ${CHAR_LABEL[last.from] || last.from} → ${CHAR_LABEL[last.to] || last.to} ${ago} `
+        + `by a ${last.kind === "choch" ? "CHoCH" : "break"} at ${price(last.level)}`
+        + (last.displacement ? " with displacement" : " on a small body (no displacement)")
+        + (ch.fresh ? ". This is a recent change; the new character is still unproven."
+                     : ". This change is old enough to be background context, not a fresh signal.");
+    }
+
+    $("character-facts").innerHTML = [
+      metric("Current character", CHAR_LABEL[after] || after, "read from confirmed swing sequence"),
+      metric("Character changes", String(ch.changes ?? 0), "transitions in the read window"),
+      metric("Last change", last ? (last.direction === "up" ? "▲ up" : "▼ down") : "—",
+        last ? `${last.kind === "choch" ? "CHoCH" : "break"} · ${last.bars_ago} bars ago` : "none recorded"),
+      metric("Displacement", last ? (last.displacement ? "Confirmed" : "Weak") : "—",
+        last ? (last.displacement ? "body ≥ 0.25 ATR" : "small body — weaker break") : "no recent change"),
+    ].join("");
+
+    const hist = Array.isArray(ch.history) ? ch.history : [];
+    $("character-history").innerHTML = hist.length
+      ? hist.slice().reverse().map(c => {
+          const dir = c.direction === "up" ? "up" : "down";
+          return `<li class="${dir}"><b>${esc(CHAR_LABEL[c.from] || c.from)} → ${esc(CHAR_LABEL[c.to] || c.to)}</b> `
+            + `· ${esc(c.kind === "choch" ? "CHoCH" : "break")} ${c.direction === "up" ? "▲" : "▼"} ${price(c.level)}`
+            + ` · ${esc(timeText(c.time))} UTC${c.displacement ? " · displacement" : " · small body"}</li>`;
+        }).join("")
+      : '<li>No character change recorded yet.</li>';
+
+    const hint = $("character-hint");
+    hint.textContent = (last && ch.fresh)
+      ? "A fresh character change is a hypothesis that the old character has ended — it is not a reversal signal, not a prediction that the new character holds, and it does not open the entry window. It is excluded from the 4-of-7 majority."
+      : "A character change is a hypothesis about how price has been behaving, not a reversal signal and not a prediction that the new character holds. It is excluded from the 4-of-7 majority and does not open the entry window.";
+  }
+
   function renderZones(data) {
     const g = data.zone_guide;
     if (!g || !g.ok) {
@@ -304,7 +375,9 @@
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const a = await r.json();
       $("alert-status").textContent = `${a.telegram_enabled ? "Telegram enabled" : a.telegram_opt_in ? "Telegram not configured" : "Telegram off (opt-in required)"} · ${a.feed_fresh ? "feed fresh" : "feed unavailable or stale"} · last processed ${a.last_processed || "none"}${a.warning ? " · " + a.warning : ""}`;
-      $("live-alert-feed").innerHTML = (a.feed || []).slice(0, 5).map(e => `<div class="alert-line">${esc(e.time)} UTC · ${esc(e.text.replace(/<[^>]+>/g, ""))}${e.sent ? " · sent" : " · not sent"}</div>`).join("") || '<div class="zone-note">No live alerts yet.</div>';
+      const EVENT_LABEL = {STALK:"STALK", TRIGGER:"REJECTION", STOP:"STOP", TARGET:"TARGET",
+        INVALID:"INVALID", CANCEL:"CANCEL", MODE:"MODE", CHARACTER:"CHARACTER"};
+      $("live-alert-feed").innerHTML = (a.feed || []).slice(0, 5).map(e => `<div class="alert-line"><b>${esc(EVENT_LABEL[e.event] || e.event)}</b> · ${esc(e.time)} UTC · ${esc(e.text.replace(/<[^>]+>/g, ""))}${e.sent ? " · sent" : " · not sent"}</div>`).join("") || '<div class="zone-note">No live alerts yet.</div>';
     } catch (_) { $("alert-status").textContent = "Alert status unavailable"; }
   }
 
@@ -319,6 +392,7 @@
     renderDecision(data);
     renderZones(data);
     renderStructure(data);
+    renderCharacter(data);
     drawChart(data);
   }
 
@@ -340,6 +414,7 @@
       $("timing-state").textContent="NO TRADE";$("timing-reason").textContent=error.message;
       $("zone-guide").innerHTML = '<div class="empty">Dashboard unavailable — stand aside.</div>';
       renderStructure({structure: null});
+      renderCharacter({structure: null});
       renderGauge({live_status:{configured:true, active:false, connected:false, quote_fresh:false, market_data_stale:true},
                    timing:{status:"NO TRADE", reason:error.message},
                    zone_guide:{ok:false, reason:"Dashboard unavailable."},

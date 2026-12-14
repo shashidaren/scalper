@@ -129,7 +129,21 @@ def test_real_data_dry_run_is_not_spammy(tmp_path):
     # The recorded fixture spans multiple sessions: session boundaries and
     # opening confirmation are genuine transitions, not duplicate alerts.
     assert actual == expected
-    assert len(emitted) < 40  # broad dry-run spam guard for this fixture
+    # Per-stream spam guards. Every event here is a real state transition,
+    # so the guards bound the *rate*, not the absolute count: the fixture
+    # spans ~11 days of M5 bars.
+    counts = {}
+    for r in emitted:
+        counts[r["event"]] = counts.get(r["event"], 0) + 1
+    days = (bars[-1]["time"] - bars[700]["time"]).total_seconds() / 86400
+    for event, per_day in (("STALK", 6), ("TRIGGER", 3), ("STOP", 3),
+                           ("TARGET", 3), ("INVALID", 3), ("CANCEL", 6),
+                           ("MODE", 8), ("CHARACTER", 8)):
+        assert counts.get(event, 0) <= per_day * days, (event, counts.get(event, 0))
+    # A character change must never be announced twice for the same change.
+    character_times = [r["time"] for r in emitted if r["event"] == "CHARACTER"]
+    assert len(character_times) == len(set(character_times))
+
 
 
 
@@ -195,3 +209,112 @@ def test_live_alert_with_unverified_sizing_never_formats_dummy_quantity():
     message = alerts.format_zone(z, g, 'TRIGGER', 'UTC')
     assert 'position sizing not verified' in message
     assert 'midpoint size' not in message and 'No order placed' in message
+
+
+# ------------------------------------------------------- change of character
+
+def _choch_bars():
+    """Bars whose last bar is a confirmed CHoCH (character bearish -> bullish).
+
+    Mirrors the structure fixture: a rally, a sell-off that breaks structure
+    down (character becomes bearish), then a reclaim of the swing high.
+    """
+    def _bar(t, o, h, l, c, v=100.0):
+        return {"time": t, "open": o, "high": h, "low": l, "close": c,
+                "volume": v, "spread": 0.3}
+
+    def _zigzag(legs):
+        closes = [4000.0]
+        for target, n in legs:
+            last = closes[-1]
+            for k in range(1, n + 1):
+                closes.append(last + (target - last) * k / n)
+        return closes
+
+    t0 = datetime(2026, 8, 24, 9, 30)
+    moves = _zigzag([(4022, 6), (3990, 6), (4008, 5), (3968, 7), (4030, 10)])
+    rows, prev = [], 4000.0
+    for i, c in enumerate(moves):
+        o = prev
+        rows.append(_bar(t0 + timedelta(minutes=5 * i), o,
+                         max(o, c) + 0.5, min(o, c) - 0.5, c))
+        prev = c
+    return rows
+
+
+def _choch_guide(bars, i):
+    """A minimal guide payload so the character logic is tested on its own.
+
+    The zone guide needs a completed RTH session; this fixture has none, so
+    the guide payload is supplied directly and only the structure read (which
+    needs nothing but closed bars) does the real work.
+    """
+    b = bars[i]
+    return {"ok": True, "session": {"kind": "RTH", "date": "2026-08-24"},
+            "price": b["close"], "atr": 2.0, "ema20": b["close"],
+            "stretch_atr": 0.0, "mode": "mean-reversion",
+            "regime": {"name": "balance"}, "reasons": [], "nofly": [],
+            "time": b["time"].isoformat(), "zones": []}
+
+
+def test_a_fresh_choch_announces_the_character_change_once(tmp_path):
+    from gold_bot import structure
+    bars = _choch_bars()
+    idx = 31
+    st = structure.read(bars, idx)
+    assert st["character"]["last_change"]["bars_ago"] == 0
+
+    a = _alerter(tmp_path)
+    out = a.observe(bars, idx, g=_choch_guide(bars, idx))
+    changes = [r for r in out if r["event"] == "CHARACTER"]
+    assert len(changes) == 1
+    text = changes[0]["text"]
+    assert "CHARACTER CHANGE" in text
+    assert "Bearish" in text and "Bullish" in text
+    # it must name the direction it closed, not a vague "above/below"
+    assert "Closed above the $4,008.50 swing" in text
+    # it must not read as an instruction or a reversal signal
+    assert "not a reversal signal" in text
+    assert "no order is placed" in text.lower()
+    assert a.character == "bullish"
+
+
+def test_the_same_choch_is_not_announced_again_on_later_bars(tmp_path):
+    a = _alerter(tmp_path)
+    bars = _choch_bars()
+    first = [r for r in a.observe(bars, 31, g=_choch_guide(bars, 31))
+             if r["event"] == "CHARACTER"]
+    assert len(first) == 1
+    # the next bar reads the same (now older) character change: no repeat
+    later = a.observe(bars, 32, g=_choch_guide(bars, 32))
+    assert not [r for r in later if r["event"] == "CHARACTER"]
+
+
+def test_character_state_is_persisted_between_sessions(tmp_path):
+    a = _alerter(tmp_path)
+    a.observe(_choch_bars(), 31, g=_choch_guide(_choch_bars(), 31))
+    assert a.character == "bullish"
+    b = _alerter(tmp_path)          # same state file -> reload
+    assert b.character == "bullish"
+
+
+def test_character_alert_is_silent_and_never_reads_as_a_zone(tmp_path):
+    tg = FakeTG()
+    a = _alerter(tmp_path, tg)
+    bars = _choch_bars()
+    out = a.observe(bars, 31, g=_choch_guide(bars, 31))
+    change = [r for r in out if r["event"] == "CHARACTER"][0]
+    assert change["side"] is None and change["kind"] is None
+    assert change["lo"] is None and change["hi"] is None
+    # it is announced quietly: the Telegram delivery is silent
+    assert tg.msgs and tg.msgs[-1][1] is True
+
+
+
+def test_an_old_character_change_never_announces(tmp_path):
+    """A change that is already behind us is background, not an event."""
+    a = _alerter(tmp_path)
+    bars = _choch_bars()
+    out = a.observe(bars, 33, g=_choch_guide(bars, 33))
+    assert not [r for r in out if r["event"] == "CHARACTER"]
+

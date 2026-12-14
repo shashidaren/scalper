@@ -48,6 +48,8 @@ Never publish or share that token.
 - A closed-bar M5 chart with an optional live M1 view (requires the updated MT5 EA); the decision checklist and alerts remain M5-based.
 - Session range, volatility, momentum, volume
   profile, and M15/H1 context.
+- Market structure (BOS / CHoCH / sweeps / FVGs) and the market **character**
+  with its recent **changes of character** — both excluded from the majority.
 
 These are decision-support heuristics, not financial advice or a promise of
 profit. Always independently verify the quote, contract specifications, risk,
@@ -69,6 +71,31 @@ non-repainting for the requested bar. The dashboard shows it in a separate
 card and draws break levels faintly on the chart. It is **not** part of the
 4-of-7 majority and does **not** open the entry window — it is context, not a
 signal. A CHoCH is a hypothesis that character changed, not a reversal.
+
+### Change of character
+
+The same module also tracks the market's **character** — the directional bias
+read off the confirmed swing sequence: `bullish` (higher highs *and* higher
+lows), `bearish` (lower highs *and* lower lows), `ranging` (anything else).
+A **character change** is a transition between two different characters; the
+break that causes it is the CHoCH.
+
+The dashboard has a dedicated *Change of character* card that shows the
+previous character, the current character, how fresh the transition is, and
+the history of recent transitions. The SMC pipeline gauge names the
+transition too, and a confirmed change is announced once in the live alert
+feed (Telegram included, when enabled).
+
+A change is only **confirmed** when it has displacement and the character is
+not simply oscillating between two states; otherwise it is reported as
+**weak**. This matters: on M5 the character can flip every few bars, and
+announcing each of those would be noise rather than information. The live
+alert also enforces a minimum spacing between announcements for the same
+reason.
+
+None of this changes what the bot is allowed to do. A character change is
+still excluded from the 4-of-7 majority, still does not open the entry
+window, and still places no order.
 
 It has been measured with the repo's honest harness, not assumed:
 
