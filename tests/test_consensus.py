@@ -126,3 +126,42 @@ def test_most_recent_closed_h1_gap_is_not_silently_replaced_by_old_trend():
     bars = [b for b in bars if b['time'] != missing]
     trend = consensus._timeframe_trend(bars, 60)
     assert trend['direction'] == 'unknown' and 'incomplete' in trend['reason']
+
+
+def test_levels_anchor_stop_to_confirmed_structure_swing():
+    from gold_bot import engine
+    bars = engine.load_bars()
+    # Find a bar where the plan uses a structure swing.
+    found = None
+    for i in range(200, len(bars)):
+        result = consensus.analyze(bars, i)
+        levels = result.get("levels")
+        if not levels:
+            continue
+        if "structure swing" in levels.get("sl_source", ""):
+            found = (i, result)
+            break
+    assert found, "expected at least one bar where structure swing anchors SL"
+    i, result = found
+    levels = result["levels"]
+    assert "structure swing" in levels["sl_source"]
+    assert len(levels["targets"]) == 3
+    if levels["side"] == "long":
+        assert levels["stop"] < levels["entry"]
+        assert levels["targets"] == sorted(levels["targets"])
+    else:
+        assert levels["stop"] > levels["entry"]
+        assert levels["targets"] == sorted(levels["targets"], reverse=True)
+    # Structure TP anchoring is used when available (at least one target may be structure).
+    assert isinstance(levels.get("tp_sources"), list)
+    assert len(levels["tp_sources"]) == 3
+
+
+def test_levels_fall_back_without_structure_swings():
+    # Smooth uptrend: no confirmed swing pivots -> original fallback.
+    bars = _bars()
+    result = consensus.analyze(bars, len(bars) - 1)
+    levels = result["levels"]
+    assert levels["sl_source"] == "recent swing"
+    assert len(levels["targets"]) == 3
+    assert levels["targets"] == sorted(levels["targets"])

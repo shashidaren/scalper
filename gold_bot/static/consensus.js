@@ -91,13 +91,19 @@
       return;
     }
     const backed = plan.status === "consensus";
+    const slLabel = plan.sl_source ? `Stop loss · ${plan.sl_source}` : "Stop loss · swing + ATR";
+    const tpSrc = Array.isArray(plan.tp_sources) ? plan.tp_sources : ["1R", "1.5R", "2R"];
+    const tpLabels = [0, 1, 2].map(i => {
+      const src = tpSrc[i] || `${[1, 1.5, 2][i]}R`;
+      return src === "structure" ? `TP${i + 1} · structure` : `TP${i + 1} · ${src}`;
+    });
     $("plan").innerHTML = `<div class="planstatus">${backed ? "4-of-7 majority-backed guide" : "Directional lean only · not a majority"} · reference uses live ${plan.side === "long" ? "ask" : "bid"} · risk ${price(plan.risk)}</div>
       <div class="levelgrid"><div class="level entry"><label>${plan.side === "long" ? "BUY entry reference" : "SELL entry reference"}</label><b>${price(plan.entry)}</b></div>
-      <div class="level stop"><label>Stop loss · swing + ATR</label><b>${price(plan.stop)}</b></div>
-      <div class="level target"><label>TP1 · 1R</label><b>${price(plan.targets[0])}</b></div>
-      <div class="level target"><label>TP2 · 1.5R</label><b>${price(plan.targets[1])}</b></div>
-      <div class="level target"><label>TP3 · 2R</label><b>${price(plan.targets[2])}</b></div></div>
-      <div class="caution">Planning guide only—not an order. ${backed ? "The entry window is still governed by live-feed freshness, candle confirmation, spread and higher-timeframe checks." : "No majority: treat these as provisional levels and wait."}</div>`;
+      <div class="level stop"><label>${esc(slLabel)}</label><b>${price(plan.stop)}</b></div>
+      <div class="level target"><label>${esc(tpLabels[0])}</label><b>${price(plan.targets[0])}</b></div>
+      <div class="level target"><label>${esc(tpLabels[1])}</label><b>${price(plan.targets[1])}</b></div>
+      <div class="level target"><label>${esc(tpLabels[2])}</label><b>${price(plan.targets[2])}</b></div></div>
+      <div class="caution">Planning guide only—not an order. SL/TP are anchored to confirmed chart structure when available (fallback: recent swing / ATR R-multiples). ${backed ? "The entry window is still governed by live-feed freshness, candle confirmation, spread and higher-timeframe checks." : "No majority: treat these as provisional levels and wait."}</div>`;
   }
 
   function metric(label, value, note = "") {
