@@ -1,4 +1,5 @@
 """Tests for closed-bar market structure (BOS / CHoCH / sweeps / FVGs)."""
+import json
 from datetime import datetime, timedelta
 
 from gold_bot import structure
@@ -159,6 +160,28 @@ def test_microscopic_gaps_are_ignored():
         _bar(t0 + timedelta(minutes=10), 4002, 4004, 4001.02, 4003),
     ]
     assert structure.fvgs(bars, 2, atr=10.0) == []
+
+
+def test_structure_read_with_open_fvg_is_json_serializable():
+    # Build enough confirmed swings for a full structure read, then add an
+    # unfilled bullish gap at the end. FVG timestamps must be API-safe strings.
+    bars = _series(_zigzag([
+        (4010, 4), (3990, 4), (4020, 4), (3995, 4),
+        (4030, 4), (4000, 4), (4040, 5),
+    ]))
+    t = bars[-1]["time"] + timedelta(minutes=5)
+    bars.extend([
+        _bar(t, 4040, 4041, 4039, 4040.5),
+        _bar(t + timedelta(minutes=5), 4040.5, 4055, 4040.5, 4054),
+        _bar(t + timedelta(minutes=10), 4054, 4057, 4048, 4055),
+    ])
+
+    result = structure.read(bars, len(bars) - 1)
+
+    assert result["ready"]
+    assert result["fvgs"]
+    assert isinstance(result["fvgs"][0]["time"], str)
+    json.dumps(result)
 
 
 # ------------------------------------------------------------------- vote
