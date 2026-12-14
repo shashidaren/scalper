@@ -91,7 +91,7 @@
     if (sweeps) extras.push(`${sweeps} liquidity sweep${sweeps === 1 ? '' : 's'}`);
     if (fvgs) extras.push(`${fvgs} open FVG${fvgs === 1 ? '' : 's'}`);
     if (extras.length) parts.push(extras.join(', '));
-    parts.push('descriptive only');
+    parts.push('chart context / level anchor');
     return {id: 'structure', label: '1. Market structure', state, headline, detail: parts.join(' · '),
       bias: st.vote === 'BUY' ? 'bullish' : st.vote === 'SELL' ? 'bearish' : 'neutral'};
   }

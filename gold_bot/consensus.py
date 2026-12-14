@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from . import entries, levels
+from . import entries, levels, structure
 
 VOTE_COUNT = 7
 MIN_BARS = 60
@@ -102,6 +102,121 @@ def _timeframe_trend(bars: list[dict], minutes: int) -> dict:
                  "bearish" if close < fast and fast < slow else "neutral")
     return {"direction": direction, "bars": len(grouped),
             "ema20": round(fast, 2), "ema50": round(slow, 2)}
+
+
+def _structure_plan(bars: list[dict], index: int, side: str, entry: float,
+                    atr: float, digits: int, window: list[dict]) -> dict:
+    """Anchor SL/TP to confirmed chart-structure swings when available.
+
+    Prefers the nearest confirmed protective swing for SL and opposing swing
+    liquidity levels for TP (SMC-style: SL beyond structure, TP at opposing
+    structure). Falls back to the existing recent-swing / R-multiple plan when
+    structure gives no usable level. Descriptive chart anchoring — not a
+    validated edge.
+    """
+    sign = 1 if side == "long" else -1
+    # Recent-swing fallback (original behaviour).
+    recent = window[-10:]
+    if side == "long":
+        fallback_stop = min(b["low"] for b in recent) - atr * 0.1
+    else:
+        fallback_stop = max(b["high"] for b in recent) + atr * 0.1
+    fallback_risk = abs(entry - fallback_stop)
+    fallback_risk = min(2.5 * atr, max(1.2 * atr, fallback_risk))
+    fallback_stop = entry - sign * fallback_risk
+
+    pivots = structure.swings(window, strength=structure.DEFAULT_STRENGTH)
+    confirmed = [p for p in pivots if p["confirmed_at"] <= len(window) - 1]
+
+    stop = fallback_stop
+    sl_source = "recent swing"
+    if side == "long":
+        candidates = [p["price"] for p in confirmed
+                      if p["kind"] == "low" and p["price"] < entry]
+        if candidates:
+            swing_level = max(candidates)  # nearest protective swing below entry
+            struct_stop = swing_level - 0.15 * atr
+            risk = entry - struct_stop
+            if 0.8 * atr <= risk <= 3.5 * atr:
+                stop, sl_source = struct_stop, "structure swing low"
+            elif 0 < risk < 0.8 * atr:
+                stop = entry - 1.2 * atr  # ATR floor; still beyond the structure swing
+                sl_source = "structure swing low (ATR floor)"
+            # risk > 3.5*ATR or invalid: keep fallback clamp
+    else:
+        candidates = [p["price"] for p in confirmed
+                      if p["kind"] == "high" and p["price"] > entry]
+        if candidates:
+            swing_level = min(candidates)  # nearest protective swing above entry
+            struct_stop = swing_level + 0.15 * atr
+            risk = struct_stop - entry
+            if 0.8 * atr <= risk <= 3.5 * atr:
+                stop, sl_source = struct_stop, "structure swing high"
+            elif 0 < risk < 0.8 * atr:
+                stop = entry + 1.2 * atr
+                sl_source = "structure swing high (ATR floor)"
+
+    risk = abs(entry - stop)
+    if risk <= 0:
+        risk = 1.2 * atr
+        stop = entry - sign * risk
+
+    # TP targets: prefer opposing structure swings, then R-multiples.
+    if side == "long":
+        opp = sorted({round(p["price"], 6) for p in confirmed
+                      if p["kind"] == "high" and p["price"] > entry})
+    else:
+        opp = sorted({round(p["price"], 6) for p in confirmed
+                      if p["kind"] == "low" and p["price"] < entry}, reverse=True)
+
+    def rr(price: float) -> float:
+        return (price - entry) * sign / risk
+
+    targets: list[float] = []
+    tp_sources: list[str] = []
+
+    t1 = next((p for p in opp if rr(p) >= 0.8), None)
+    if t1 is None:
+        t1 = entry + sign * 1.0 * risk
+        tp_sources.append("1.0R")
+    else:
+        tp_sources.append("structure")
+    targets.append(t1)
+
+    t2 = next((p for p in opp if (p - targets[-1]) * sign > 0 and rr(p) >= 1.3), None)
+    if t2 is None:
+        t2 = max(entry + sign * 1.5 * risk, targets[-1] + sign * max(risk * 0.25, atr * 0.05),
+                 key=lambda x: x * sign)
+        tp_sources.append("1.5R")
+    else:
+        tp_sources.append("structure")
+    targets.append(t2)
+
+    t3 = next((p for p in opp if (p - targets[-1]) * sign > 0 and rr(p) >= 2.0), None)
+    if t3 is None:
+        t3 = max(entry + sign * 2.0 * risk, targets[-1] + sign * max(risk * 0.25, atr * 0.05),
+                 key=lambda x: x * sign)
+        tp_sources.append("2.0R")
+    else:
+        tp_sources.append("structure")
+    targets.append(t3)
+
+    out: list[float] = []
+    last = entry
+    for t in targets:
+        v = t
+        if (v - last) * sign <= 0:
+            v = last + sign * max(risk * 0.5, atr * 0.1)
+        out.append(round(v, digits))
+        last = v
+
+    return {
+        "stop": round(stop, digits),
+        "risk": round(risk, digits),
+        "targets": out,
+        "sl_source": sl_source,
+        "tp_sources": tp_sources,
+    }
 
 
 def analyze(bars: list[dict], index: int, quote: dict | None = None) -> dict:
@@ -211,17 +326,16 @@ def analyze(bars: list[dict], index: int, quote: dict | None = None) -> dict:
         entry_ref = float(quote["ask"] if side == "long" else quote["bid"])
     levels_out = None
     if side:
-        swing = window[-10:]
-        raw_risk = (entry_ref - min(b["low"] for b in swing) + atr * 0.1
-                    if side == "long" else max(b["high"] for b in swing) - entry_ref + atr * 0.1)
-        risk = min(2.5 * atr, max(1.2 * atr, raw_risk))
-        sign = 1 if side == "long" else -1
+        plan = _structure_plan(bars, index, side, entry_ref, atr, digits, window)
+        ref = "live ask/bid reference" if quote else "last closed-bar reference"
+        basis = f"{ref} · SL {plan['sl_source']} · TP structure/R-multiple"
         levels_out = {
             "side": side, "entry": round(entry_ref, digits),
-            "stop": round(entry_ref - sign * risk, digits), "risk": round(risk, digits),
-            "targets": [round(entry_ref + sign * risk * mult, digits)
-                        for mult in (1.0, 1.5, 2.0)],
-            "basis": "live ask/bid reference" if quote else "last closed-bar reference",
+            "stop": plan["stop"], "risk": plan["risk"],
+            "targets": plan["targets"],
+            "basis": basis,
+            "sl_source": plan["sl_source"],
+            "tp_sources": plan["tp_sources"],
             "status": "consensus" if indication == ("BUY" if side == "long" else "SELL")
                       else "indicative only — no majority",
         }
