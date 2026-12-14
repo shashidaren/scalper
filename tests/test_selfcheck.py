@@ -241,3 +241,70 @@ def test_bridge_check_surfaces_the_server_hint_when_waiting(monkeypatch):
     c = [c for c in r.checks if c.name == "mt5 bridge delivering"][0]
     assert not c.ok and "restarted" in c.detail
     assert r.ok                      # waiting for the EA is a warning, not fatal
+
+
+def test_cron_check_reports_missing_jobs(monkeypatch):
+    import subprocess as _sp
+
+    class R:
+        returncode = 1
+        stdout = ""
+        stderr = "no crontab for user\n"
+
+    monkeypatch.setattr(_sp, "run", lambda *a, **k: R())
+    r = S.Report()
+    S.check_cron(r)
+    assert not r.checks[0].ok and r.checks[0].fatal is False
+    assert "install_autosync" in r.checks[0].fix
+
+
+def test_cron_check_catches_a_missing_script_path(monkeypatch, tmp_path):
+    import subprocess as _sp
+
+    good = tmp_path / "scripts"
+    good.mkdir()
+    (good / "autosync.sh").write_text("#!/usr/bin/env bash\n")
+    (good / "restart_engine.sh").write_text("#!/usr/bin/env bash\n")
+
+    class R:
+        returncode = 0
+        stdout = (
+            "*/15 * * * * bash -c 'set -e; set -a; . /etc/gold-scalper/x.env; "
+            f"set +a; exec bash {good}/autosync.sh' >> /x.log 2>&1 # scalper-autosync\n"
+            "@reboot sleep 20; bash /tmp/moved/restart_engine.sh >> /x.log 2>&1 # tag\n"
+        )
+        stderr = ""
+
+    monkeypatch.setattr(_sp, "run", lambda *a, **k: R())
+    r = S.Report()
+    S.check_cron(r)
+    c = r.checks[0]
+    assert not c.ok and "/tmp/moved/restart_engine.sh" in c.detail
+
+
+def test_cron_check_flags_stale_autosync_log(monkeypatch, tmp_path):
+    import subprocess as _sp
+    monkeypatch.setattr(S, "ROOT", tmp_path)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "autosync.sh").write_text("#!/usr/bin/env bash\n")
+    out = tmp_path / "out"
+    out.mkdir()
+    log = out / "autosync.log"
+    log.write_text("x\n")
+    import os
+    old = 1700000000
+    os.utime(log, (old, old))
+
+    class R:
+        returncode = 0
+        stdout = (
+            f"*/15 * * * * bash {scripts}/autosync.sh >> {out}/autosync.log 2>&1 # scalper-autosync\n"
+        )
+        stderr = ""
+
+    monkeypatch.setattr(_sp, "run", lambda *a, **k: R())
+    r = S.Report()
+    S.check_cron(r)
+    c = r.checks[0]
+    assert not c.ok and "45 min" in c.fix

@@ -9,6 +9,16 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-14 · Cron: tolerant env sourcing and a cron health check
+
+- `scripts/autosync.sh` now sources `/etc/gold-scalper/mt5-bridge.env`
+  itself and tolerates a missing file or a malformed line. Previously a cron
+  line that wrapped it in `set -e; . env` died silently (rc 127, job never
+  ran) if the env file had one bad line — reproduced and fixed.
+- `selfcheck` adds `cron jobs installed`: verifies the autosync and `@reboot`
+  lines exist, their script paths exist, quoting is balanced, and the autosync
+  log was written within 45 minutes.
+
 ## 2026-12-14 · Explain why the MT5 snapshot is missing after a restart
 
 - The dashboard holds the live snapshot in memory only, so a reboot leaves it

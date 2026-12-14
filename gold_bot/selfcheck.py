@@ -426,6 +426,58 @@ def check_engine_instances(rep: Report) -> None:
                 "actually run, or move the other instance to its own host/user.")
 
 
+def check_cron(rep: Report) -> None:
+    """Are the autosync / @reboot cron lines installed, valid, and running?"""
+    try:
+        out = subprocess.run(["crontab", "-l"], capture_output=True, text=True,
+                             timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        rep.add("cron jobs installed", ok=False, fatal=False,
+                detail="crontab command not available on this host",
+                fix="install cron (or run the bot manually: scripts/restart_engine.sh)")
+        return
+    lines = [l for l in out.stdout.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    sync = [l for l in lines if "autosync.sh" in l]
+    boot = [l for l in lines if "restart_engine.sh" in l]
+    if out.returncode != 0 or (not sync and not boot):
+        rep.add("cron jobs installed", ok=False, fatal=False,
+                detail="no autosync/restart_engine cron lines found for this user",
+                fix="bash scripts/install_autosync.sh (installs */15 autosync + @reboot restart)")
+        return
+    problems = []
+    for l in sync + boot:
+        # last path-looking token that ends in .sh must exist
+        paths = [w.strip("'\"") for w in l.split() if w.strip("'\"").endswith(".sh")]
+        if not paths:
+            problems.append(f"no script path in line: {l[:80]}")
+        for path in paths:
+            if not os.path.exists(path):
+                problems.append(f"missing script in cron line: {path}")
+        if l.count("'") % 2:
+            problems.append(f"unbalanced quote: {l[:80]}")
+    if problems:
+        rep.add("cron jobs installed", ok=False, fatal=False,
+                detail="\n".join(problems),
+                fix="crontab -e — fix the path/quoting, or re-run scripts/install_autosync.sh")
+        return
+    detail = f"{len(sync)} autosync line(s), {len(boot)} @reboot line(s)"
+    log = ROOT / "out" / "autosync.log"
+    if sync and log.exists():
+        try:
+            mtime = datetime.fromtimestamp(log.stat().st_mtime, timezone.utc)
+            age_min = (datetime.now(timezone.utc) - mtime).total_seconds() / 60
+            detail += f"; last autosync log write {age_min:.0f} min ago"
+            if age_min > 45:
+                rep.add("cron jobs installed", ok=False, fatal=False,
+                        detail=detail,
+                        fix="autosync has not logged for over 45 min; check "
+                            "'crontab -l', cron service, and tail out/autosync.log")
+                return
+        except OSError:
+            pass
+    rep.add("cron jobs installed", ok=True, detail=detail)
+
+
 def check_telegram(rep: Report) -> None:
     """Is Telegram actually wired up, and would it send if it were?"""
     from . import notify
@@ -525,6 +577,7 @@ def run(network: bool = False, with_tests: bool = True) -> Report:
     check_engine_instances(rep)
     check_telegram(rep)
     check_bridge(rep)
+    check_cron(rep)
     if with_tests:
         check_tests(rep)
     check_server(rep)
