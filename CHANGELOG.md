@@ -9,6 +9,13 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-14 · Cost-aware holdout evaluator for live consensus rules
+
+- Added `python -m gold_bot.consensus_eval`, a research-only replay of the current closed-bar consensus/timing checks. It requires canonical M5 bars with positive observed spread on every row; it never substitutes the general loader's default spread.
+- Signals fill no earlier than the next bar open, with spread and adverse slippage. Stops win ambiguous same-candle exits, the simulated full position exits at TP1 or stop, and a 12-bar time exit plus 2x cost stress are explicit.
+- Requires a predeclared UTC holdout start and separate minimum history/holdout periods, sample counts, positive confidence intervals, and positive cost-stress results. Provenance is user-supplied, not authenticated; a pass is only a screen for further paper testing.
+- The bundled M5 fixture is rejected because its spread field is zero and its history is too short/unverified. This adds no live trading path and does not show that the strategy has an edge.
+
 ## 2026-12-14 · Quiet non-actionable regime-change alerts
 
 - MODE changes stay visible in the dashboard feed but Telegram marks them silent, like STALK/CANCEL notices. Recent fixtures showed regime labels flickering repeatedly in a session; they are context, not urgent trade events.

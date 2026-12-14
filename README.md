@@ -59,6 +59,42 @@ These are decision-support heuristics, not financial advice or a promise of
 profit. Always independently verify the quote, contract specifications, risk,
 and market conditions. Nothing on the page sends a trade.
 
+## Evaluating the live consensus rules
+
+`python -m gold_bot.consensus_eval` is a research-only replay of the live
+consensus timing rules. It requires a canonical broker M5 CSV, positive
+observed spread on every bar, a provenance description, and a **predeclared**
+UTC holdout start. It will not silently replace a missing spread with the
+engine's illustrative default. Example:
+
+```bash
+python -m gold_bot.consensus_eval --csv /path/to/broker_m5.csv \
+  --provenance "Broker, GOLD symbol, feed/account type, dates, export date" \
+  --holdout-start 2025-01-01
+```
+
+Signals use closed bars; the signal-time quote is proxied by the close plus
+or minus half the recorded spread. Simulated entries are no earlier than the
+next bar's open, with recorded spread and adverse slippage. The first target
+closes the entire hypothetical position, stop wins ambiguous same-bar
+stop/target bars, and positions time out after 12 bars. A 2x spread-and-
+slippage stress is also reported. The report gives holdout expectancy
+confidence intervals, a chronological split, and a normalized IID bootstrap;
+it does not estimate an account's position size or actual fills. The provenance
+string is user-supplied and is **not independently authenticated**. Declare the
+holdout date before looking at results; if the rules are changed after seeing
+holdout performance, reserve a new untouched period. Even a screening PASS
+would only justify paper forward-testing, not live trading.
+
+The screen fails closed unless there are at least 60 days before the holdout
+for indicator history, 60 holdout days, 30 holdout trades, at least 15 trades
+in each chronological half, positive expectancy confidence intervals, and
+positive results under 2x costs. The bundled `data/GOLD_M5.csv` has zero spread
+values and is short/unverified, so this evaluator rejects it as evidence; that
+is intentional. Obtain a verified export from your broker before drawing
+conclusions. This test harness does not change the live rules or prove a
+trading edge.
+
 ## Market structure (BOS / CHoCH) — descriptive only
 
 `gold_bot/structure.py` labels confirmed swing pivots on closed M5 bars
