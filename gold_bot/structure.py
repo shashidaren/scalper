@@ -21,6 +21,12 @@ Definitions, written down so they can be argued with
   close beyond the last *opposing* swing while the prior sequence was the
   other way. This is the "character" change; treat it as a hypothesis, not a
   reversal signal.
+* **Character** — the market's directional bias read off the confirmed swing
+  sequence: `bullish` (higher highs *and* higher lows), `bearish` (lower
+  highs *and* lower lows), `ranging` (anything else). A *character change* is
+  a transition between two different characters; the break that causes it is
+  the CHoCH. `character.history` records the transitions so the dashboard can
+  say "was bearish, now bullish" instead of only "CHoCH up".
 * **Sweep** — price takes out a swing extreme and closes back inside it
   within `SWEEP_MAX_BARS` bars. Liquidity grab, not a break.
 * **FVG** (fair value gap / imbalance) — three consecutive bars where bar 1's
@@ -31,6 +37,10 @@ Honesty notes (read before trading this)
 ----------------------------------------
 * BOS/CHoCH is *descriptive*. It says what the closed bars did. It is not a
   validated edge, not a prediction, and nothing here places an order.
+* A character change is *also* descriptive. "Character changed" is a label
+  for what the closed bars did, not a prediction that the new character
+  holds. The evidence note in the README is unchanged: the rule's measured
+  95% CI straddles zero, so it does not justify risking money.
 * The swing label is only as good as `strength`: a 3-bar pivot is confirmed
   six bars after the extreme, so the "last swing high" a live break is
   measured against may be older than it looks. `confirmed_at` is exposed for
@@ -50,6 +60,12 @@ MIN_GAP_ABS = 0.02         # ...and thinner than this many dollars
 MAX_EVENTS = 6             # structural events returned per read
 MAX_FVGS = 4               # open gaps returned per read
 STRUCT_LOOKBACK = 240      # bars of context the read uses (bounded, O(n))
+MAX_CHARACTER_CHANGES = 4  # character transitions kept per read
+CHARACTER_AGE_BARS = 3     # a character change older than this is "stale"
+
+# The three characters the swing sequence can read as. "ranging" is the
+# honest default: anything that is not clean HH/HL or LH/LL is not a trend.
+CHARACTERS = ("bullish", "bearish", "ranging")
 
 
 # ------------------------------------------------------------------ pivots
@@ -105,6 +121,54 @@ def _leg(pivots: list[dict]) -> str:
     if lh and ll:
         return "down"
     return "mixed"
+
+
+# ---------------------------------------------------------------- character
+
+def character_of(sequence: str) -> str:
+    """Map an internal sequence label to a market character.
+
+    `up` -> `bullish`, `down` -> `bearish`, anything else (`mixed`) ->
+    `ranging`. This is the vocabulary the dashboard shows a human; the
+    internal `up`/`down`/`mixed` labels stay private to the break walk.
+    """
+    return {"up": "bullish", "down": "bearish"}.get(sequence, "ranging")
+
+
+def _character_changes(events: list[dict], offset: int) -> list[dict]:
+    """Turn the break walk into a list of character transitions.
+
+    A character change is a *transition*: the character before the break
+    differs from the character after it. A BOS continues the same character
+    (so it is not a change), while a CHoCH flips it — that flip is the
+    "change of character" the panel is named for.
+
+    The first break establishes a character rather than changing it, so it
+    is not listed as a transition.
+    """
+    changes: list[dict] = []
+    character = None
+    for event in events:
+        after = character_of("up" if event["direction"] == "up" else "down")
+        before = character
+        if character is None:
+            character = after
+            continue
+        if before != after:
+            changes.append({
+                "from": before,
+                "to": after,
+                "direction": event["direction"],
+                "kind": event["kind"],
+                "level": event["level"],
+                "close": event["close"],
+                "displacement": event["displacement"],
+                "index": offset + event["index"],
+                "time": event["time"].isoformat(),
+                "detail": event["detail"],
+            })
+            character = after
+    return changes
 
 
 # ------------------------------------------------------------------ events
@@ -293,6 +357,49 @@ def read(bars: list[dict], index: int,
     trend = ("bullish" if seq == "up" else "bearish" if seq == "down"
              else "ranging")
 
+    # ---- character state -------------------------------------------------
+    # The character is the market's directional bias read off the confirmed
+    # sequence. The *changes* are the CHoCH transitions; the latest one is
+    # what a human wants to know: what was the character, what is it now,
+    # and how fresh is that change.
+    changes = _character_changes(events, offset)
+    last_change = changes[-1] if changes else None
+    character_now = (character_of("up" if last["direction"] == "up" else "down")
+                     if last is not None else trend)
+    # Before any break the character is whatever the swing sequence reads.
+    if last is None:
+        character_now = trend
+
+    change_bars_ago = None if last_change is None else index - last_change["index"]
+    change_fresh = (change_bars_ago is not None
+                    and change_bars_ago <= CHARACTER_AGE_BARS)
+
+    # ---- change quality --------------------------------------------------
+    # Not every character flip is worth telling a human about. On M5 the
+    # character can ping-pong between bullish and bearish every few bars;
+    # announcing each of those is noise, not information. A change is
+    # *confirmed* only when it has displacement and the character did not
+    # simply oscillate between the same two states. Otherwise it is a *weak*
+    # change: real, but not something to act on or to announce.
+    change_quality = None
+    change_quality_reasons = []
+    if last_change is not None:
+        weak_reasons = []
+        if not last_change["displacement"]:
+            weak_reasons.append("no displacement")
+        # Ping-pong: the character went A -> B -> A, i.e. it came straight
+        # back to where it started. That is an oscillation, not a settled
+        # change of character. (Consecutive changes always chain from one
+        # to the next, so the test is a *return*, not adjacency.)
+        recent = changes[-3:]
+        oscillates = (len(recent) >= 3
+                      and recent[-1]["to"] == recent[-3]["from"]
+                      and recent[-2]["to"] != recent[-3]["from"])
+        if oscillates:
+            weak_reasons.append("character is oscillating between two states")
+        change_quality = "confirmed" if not weak_reasons else "weak"
+        change_quality_reasons = weak_reasons
+
     if not events:
         state = "no confirmed break yet"
     elif last["kind"] == "choch" and last["index"] >= local - SWEEP_MAX_BARS * 2:
@@ -301,6 +408,35 @@ def read(bars: list[dict], index: int,
         state = f"CHoCH {last['direction']} at {last['level']:.2f} (older)"
     else:
         state = f"BOS {last['direction']} at {last['level']:.2f}"
+
+    character_state = {
+        "current": character_now,
+        "trend": trend,
+        "changes": len(changes),
+        "last_change": None if last_change is None else {
+            "from": last_change["from"],
+            "to": last_change["to"],
+            "direction": last_change["direction"],
+            "kind": last_change["kind"],
+            "level": round(last_change["level"], 2),
+            "close": round(last_change["close"], 2),
+            "displacement": last_change["displacement"],
+            "bars_ago": change_bars_ago,
+            "time": last_change["time"],
+            "detail": last_change["detail"],
+        },
+        "quality": change_quality,
+        "quality_reasons": change_quality_reasons,
+        "fresh": change_fresh,
+        "stale": change_bars_ago is not None and not change_fresh,
+        "confirmed": change_quality == "confirmed" and change_fresh,
+        "history": [{"from": c["from"], "to": c["to"],
+                     "direction": c["direction"], "kind": c["kind"],
+                     "level": round(c["level"], 2),
+                     "displacement": c["displacement"],
+                     "index": c["index"], "time": c["time"]}
+                    for c in changes[-MAX_CHARACTER_CHANGES:]],
+    }
 
     return {
         "ready": True,
@@ -312,6 +448,7 @@ def read(bars: list[dict], index: int,
         "vote": vote,
         "state": state,
         "choppy": choppy,
+        "character": character_state,
         "last_event": None if last is None else {
             "kind": last["kind"], "direction": last["direction"],
             "level": round(last["level"], 2), "close": round(last["close"], 2),
@@ -341,5 +478,23 @@ def read(bars: list[dict], index: int,
                  "and no order is placed."
                  + (" The last three breaks flip direction repeatedly: on this "
                     "timeframe the structure read is choppy, so weight it "
-                    "lightly." if choppy else "")),
+                    "lightly." if choppy else "")
+                 + (" The character change is more than "
+                    f"{CHARACTER_AGE_BARS} bars old; treat it as background "
+                    "context rather than a fresh change." if character_state["stale"] else "")),
     }
+
+
+def character(bars: list[dict], index: int,
+              strength: int = DEFAULT_STRENGTH) -> dict:
+    """The character read on its own: current character and its transitions.
+
+    A thin wrapper over `read` so callers that only care about the character
+    do not have to know the shape of the whole structure payload. Returns the
+    same `{"ready": False, "reason": ...}` contract when there is not enough
+    closed-bar history.
+    """
+    out = read(bars, index, strength=strength)
+    if not out.get("ready"):
+        return out
+    return out["character"]

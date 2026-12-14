@@ -239,3 +239,84 @@ test('pipeline risk stage reports configured/fresh/risk states', () => {
   assert.equal(p.stages[3].state, 'ok');
   assert.match(p.stages[3].headline, /risk verified/i);
 });
+
+// ------------------------------------------------------ change of character
+
+test('pipeline structure stage names the character transition', () => {
+  const d = pipelineBase();
+  d.structure.character = {current:'bullish', trend:'bullish', changes:1,
+    fresh:true, stale:false, confirmed:true, quality:'confirmed',
+    last_change:{from:'bearish', to:'bullish', direction:'up', kind:'choch',
+      level:100.5, displacement:true, bars_ago:0}};
+  const p = pipeline(d);
+  assert.match(p.stages[0].detail, /character bearish → bullish/);
+  assert.match(p.stages[0].detail, /fresh/);
+});
+
+test('pipeline structure stage reports the character when no change has happened', () => {
+  const d = pipelineBase();
+  d.structure.character = {current:'bearish', trend:'bearish', changes:0,
+    fresh:false, stale:false, confirmed:false, quality:null, last_change:null};
+  const p = pipeline(d);
+  assert.match(p.stages[0].detail, /character bearish/);
+  assert.doesNotMatch(p.stages[0].detail, /→/);
+});
+
+test('pipeline structure stage marks a stale character change as such', () => {
+  const d = pipelineBase();
+  d.structure.character = {current:'bullish', trend:'bullish', changes:1,
+    fresh:false, stale:true, confirmed:false, quality:'weak',
+    last_change:{from:'bearish', to:'bullish', direction:'up', kind:'choch',
+      level:100.5, displacement:false, bars_ago:40}};
+  const p = pipeline(d);
+  assert.match(p.stages[0].detail, /stale/);
+});
+
+test('change-of-character card shows the before/after character honestly', () => {
+  const fs = require('node:fs'); const vm = require('node:vm');
+  const script = fs.readFileSync('gold_bot/static/consensus.js', 'utf8');
+  const start = script.indexOf('  const CHAR_LABEL');
+  const end = script.indexOf('  function renderZones(data)');
+  assert.ok(start > 0 && end > start, 'renderCharacter must be present');
+  const code = script.slice(start, end);
+  const elements = {};
+  const $ = id => {
+    if (!elements[id]) {
+      const el = {innerHTML:'', textContent:'', style:{}};
+      el.querySelector = () => (el._b ||= {textContent:''});
+      elements[id] = el;
+    }
+    return elements[id];
+  };
+  const scope = {window:{devicePixelRatio:1}, $, price:v=>Number(v).toFixed(2), priceDigits:()=>2,
+    esc:v=>String(v ?? '—'), timeText:v=>v?String(v).replace('T',' ').slice(0,19):'—',
+    metric:(l,v,n='')=>`<div><label>${l}</label><strong>${v}</strong><small>${n}</small></div>`};
+  vm.createContext(scope); vm.runInContext(code, scope);
+
+  scope.renderCharacter({structure:{ready:true, character:{
+    current:'bullish', trend:'bullish', changes:1, fresh:true, stale:false,
+    confirmed:true, quality:'confirmed',
+    last_change:{from:'bearish', to:'bullish', direction:'up', kind:'choch',
+      level:100.5, displacement:true, bars_ago:0, time:'2026-12-09T09:00:00'},
+    history:[{from:'bearish', to:'bullish', direction:'up', kind:'choch',
+      level:100.5, displacement:true, time:'2026-12-09T09:00:00'}]}}});
+  assert.match($('character-before').querySelector('b').textContent, /Bearish/);
+  assert.match($('character-after').querySelector('b').textContent, /Bullish/);
+  assert.match($('character-state').innerHTML, /FRESH/);
+  assert.match($('character-note').textContent, /Bearish → Bullish/);
+  assert.match($('character-note').textContent, /displacement/);
+  assert.match($('character-history').innerHTML, /Bearish → Bullish/);
+  // the hint must not read as a trade instruction
+  assert.match($('character-hint').textContent, /not a reversal signal/);
+
+  // no change yet: it must say so instead of inventing one
+  scope.renderCharacter({structure:{ready:true, character:{
+    current:'ranging', trend:'ranging', changes:0, fresh:false, stale:false,
+    confirmed:false, quality:null, last_change:null, history:[]}}});
+  assert.match($('character-note').textContent, /No character change has been confirmed/);
+  assert.match($('character-history').innerHTML, /No character change recorded/);
+
+  // not ready: it must stand aside
+  scope.renderCharacter({structure:{ready:false, reason:'Need 13 closed bars'}});
+  assert.match($('character-note').textContent, /Need 13 closed bars/);
+});
