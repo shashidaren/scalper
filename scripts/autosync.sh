@@ -23,6 +23,15 @@
 # location, so the folder can be called anything.
 set -u
 
+# Load the protected env file if the cron line did not already source it.
+# Tolerant on purpose: a missing file or one malformed line must never stop
+# the sync cycle (restart_engine.sh sources the same file for the engine).
+if [ -f /etc/gold-scalper/mt5-bridge.env ]; then
+  set -a
+  . /etc/gold-scalper/mt5-bridge.env 2>/dev/null || true
+  set +a
+fi
+
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO" || exit 1
 
