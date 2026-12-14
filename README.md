@@ -53,6 +53,37 @@ These are decision-support heuristics, not financial advice or a promise of
 profit. Always independently verify the quote, contract specifications, risk,
 and market conditions. Nothing on the page sends a trade.
 
+## Market structure (BOS / CHoCH) — descriptive only
+
+`gold_bot/structure.py` labels confirmed swing pivots on closed M5 bars
+(`DEFAULT_STRENGTH = 3`), tracks the HH/HL vs LH/LL sequence, and reports:
+
+* **BOS** — close beyond the last swing in the prevailing direction;
+* **CHoCH / break of character** — first close against the prevailing
+  sequence;
+* **liquidity sweep** — wick through a swing extreme with a close back inside;
+* **FVG** — unfilled three-bar imbalance.
+
+Every break is close-confirmed, displacement-filtered (body ≥ 0.25 ATR) and
+non-repainting for the requested bar. The dashboard shows it in a separate
+card and draws break levels faintly on the chart. It is **not** part of the
+4-of-7 majority and does **not** open the entry window — it is context, not a
+signal. A CHoCH is a hypothesis that character changed, not a reversal.
+
+It has been measured with the repo's honest harness, not assumed:
+
+```bash
+python -m gold_bot.structure_eval --csv data/GOLD_1H.csv \
+    --provenance "…where these bars came from…"
+```
+
+Bundled 2-year H1 fixture, structure rule alone: 66 trades, expectancy
++0.06R, 95% CI [-0.24, +0.37], split sample positive in both halves, bootstrap
+P(profitable) 61%. The CI straddles zero, so the verdict is **FAIL — not
+enough evidence to justify risking money** (the 6-day M5 fixture even flips
+sign across the split: noise). The README above still stands: this is a
+decision-support tool, and no signal guarantees an outcome.
+
 ## Tests
 
 ```bash

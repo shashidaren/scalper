@@ -47,5 +47,16 @@
     return {state: 'aligned', title: 'CHECKLISTS ALIGNED · ' + (side === 'long' ? 'BUY' : 'SELL'),
       reason: 'Consensus and a same-side zone rejection agree, with the current quote inside the zone. Review spread, stop and actual-fill risk; this is not an order or guarantee.'};
   }
-  return {chartZones, summary};
+  // Structure events (BOS / CHoCH) drawn on the visible chart. Levels older
+  // than the visible window are dropped; they are labels, not orders.
+  function structureMarks(data) {
+    const s = data?.live_status, st = data?.structure, chart = data?.chart;
+    if (s?.active !== true || s?.connected !== true || !st?.ready) return [];
+    if (!Array.isArray(chart) || !chart.length) return [];
+    const first = String(chart[0].time || '');
+    return (Array.isArray(st.events) ? st.events : []).filter(e =>
+      Number.isFinite(e.level) && typeof e.kind === 'string' && String(e.time || '') >= first);
+  }
+
+  return {chartZones, summary, structureMarks};
 });

@@ -9,6 +9,24 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-14 · Market structure read: BOS, CHoCH (break of character), sweeps, FVGs
+
+- Added `gold_bot/structure.py` — confirmed swing pivots (3-bar strength),
+  HH/HL vs LH/LL sequence, **BOS** (continuation) vs **CHoCH / break of
+  character** (first break against the sequence), liquidity sweeps (wick
+  through a swing with a close back inside) and unfilled 3-bar FVGs. Every
+  break is close-confirmed, displacement-filtered (body ≥ 0.25 ATR) and never
+  reads a bar later than the one requested.
+- Surfaced as an **excluded-from-majority** panel on the dashboard and as
+  `structure` in `/api/consensus`, with break levels drawn faintly on the
+  chart. It does not open the entry window and places no order.
+- Honesty check, same harness as everything else (`python -m
+  gold_bot.structure_eval`): bundled 2-yr H1 fixture, 66 trades, expectancy
+  +0.06R, 95% CI [-0.24, +0.37], both halves positive, bootstrap P(profitable)
+  61% → **FAIL: not enough evidence**. The 6-day M5 fixture flips sign across
+  the split (noise). The prior "parked on evidence" conclusion is unchanged;
+  this is context for a human read, not a claimed edge.
+
 ## 2026-12-09 · Private sizing and conservative lot cap
 
 - PR #156 added opt-in read-only account/spec snapshots and a separately
