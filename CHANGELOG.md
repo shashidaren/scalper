@@ -9,6 +9,12 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-14 · Structure-anchored SL/TP on the consensus trade plan
+
+- The consensus trade plan now anchors levels to confirmed chart structure when available (SMC-style): SL is placed beyond the nearest confirmed protective swing (with ATR buffer / floor), and TP prefers opposing confirmed swing liquidity levels; when no usable structure level exists it falls back to the previous recent-swing + ATR-bounded 1R/1.5R/2R plan.
+- The dashboard plan labels now show the SL/TP source (structure vs R-multiple) so the anchoring is visible.
+- This is chart-structure anchoring for the read-only guide — not a new validated edge and not auto-execution. The structure read remains unvalidated context (see the structure-eval note).
+
 ## 2026-12-14 · SMC pipeline gauge on the live dashboard
 
 - Added an **SMC pipeline gauge** card to the read-only live dashboard. It maps the bot's real checks onto the four SMC-style stages from the setup diagram: (1) market structure (BOS/CHoCH/sweep/FVG context), (2) zone/location (prior-value zone + no-fly/price-in-zone state), (3) entry confirmation (the closed-bar timing/candle checklist), and (4) MT5/risk gate (feed freshness, spread gate, and the risk-not-verified warning).
