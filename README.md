@@ -84,6 +84,28 @@ enough evidence to justify risking money** (the 6-day M5 fixture even flips
 sign across the split: noise). The README above still stands: this is a
 decision-support tool, and no signal guarantees an outcome.
 
+## If the dashboard is blank after a reboot
+
+The MT5 snapshot lives in memory only, so a restart leaves it empty until the
+GoldReadOnlyBridge EA posts again (it polls every 30 s). Check whether the
+token or the EA is the silent side:
+
+```bash
+curl -s localhost:8080/api/mt5/status | python3 -m json.tool
+```
+
+- `SETUP REQUIRED` / `configured: false` → `GOLD_MT5_INGEST_TOKEN` missing.
+- `WAITING FOR MT5` / `configured: true, connected: false` → token fine; the
+  EA has not posted since the restart. `hint` and `last_accepted_at` say when
+  the last snapshot arrived; check MT5 is running, the EA is attached to GOLD
+  M5 with Algo Trading on, and its endpoint points at this server.
+- `last_ingest_result: "rejected"` → the EA is reaching the server but the
+  request failed; `last_ingest_reason` gives the cause (usually a token
+  mismatch → HTTP 401).
+
+`python3 -m gold_bot.selfcheck --no-tests` also reports an `mt5 bridge
+token` / `mt5 bridge delivering` line with the same diagnosis.
+
 ## Tests
 
 ```bash

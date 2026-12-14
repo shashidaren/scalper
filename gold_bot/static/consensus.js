@@ -25,6 +25,22 @@
     $("freshness").textContent = s.active
       ? `snapshot ${s.received_age_seconds}s ago · quote ${s.quote_age_seconds}s ago · ${s.bars} bars loaded`
       : s.configured ? `waiting for ${s.expected_symbol || "GOLD"} M5 bridge snapshot` : "live bridge is disabled on the server";
+    const bridgeNote = $("bridge-note");
+    if (bridgeNote) {
+      const show = !(s.active === true && s.connected === true);
+      bridgeNote.style.display = show ? "" : "none";
+      if (show) {
+        const parts = [];
+        if (s.last_accepted_at) parts.push(`last accepted snapshot ${timeText(s.last_accepted_at)} UTC`);
+        if (s.last_ingest_result === "rejected" && s.last_ingest_at)
+          parts.push(`last attempt rejected ${timeText(s.last_ingest_at)} UTC: ${s.last_ingest_reason || "invalid request"}`);
+        if (s.server_started_at) parts.push(`server started ${timeText(s.server_started_at)} UTC`);
+        if (s.ingest_rejects_since_start)
+          parts.push(`${s.ingest_rejects_since_start} rejected since start`);
+        bridgeNote.textContent = (s.hint || "Waiting for the MT5 bridge snapshot.")
+          + (parts.length ? ` · ${parts.join(" · ")}` : "");
+      }
+    }
     $("build").textContent = data.build?.commit ? `build ${data.build.commit}` : "Read-only · no orders";
   }
 

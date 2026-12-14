@@ -576,3 +576,89 @@ def test_private_risk_endpoint_requires_separate_auth_and_current_inputs(tmp_pat
         assert private('x' * 40)[0] == 503
     finally:
         httpd.shutdown()
+
+
+def test_bridge_diagnostics_explain_missing_snapshot_after_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOLD_MT5_INGEST_TOKEN", "test-token-" + "x" * 40)
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        # Fresh server, nothing ingested yet: token is configured (the UI shows
+        # "WAITING FOR MT5", not "SETUP REQUIRED") and the hint says why.
+        st = json.loads(_get(base + "/api/mt5/status")[2])
+        assert st["configured"] is True and st["connected"] is False
+        assert st["snapshot_in_memory"] is False
+        assert "never" in st["hint"].lower() or "no mt5 bridge snapshot" in st["hint"].lower()
+
+        # A rejected POST is surfaced instead of disappearing into the log.
+        payload = _live_mt5_payload()
+        payload["symbol"] = "XAUUSD"
+        code, result = _post(base + "/api/mt5/ingest", payload,
+                             {"Authorization": "Bearer test-token-" + "x" * 40})
+        assert code == 200 and "error" in result
+        st = json.loads(_get(base + "/api/mt5/status")[2])
+        assert st["last_ingest_result"] == "rejected"
+        assert "expects 'GOLD'" in st["last_ingest_reason"]
+        assert st["ingest_rejects_since_start"] == 1
+
+        # Accepted snapshot clears the hint; the persisted state has no prices.
+        good = _live_mt5_payload()
+        code, result = _post(base + "/api/mt5/ingest", good,
+                             {"Authorization": "Bearer test-token-" + "x" * 40})
+        assert code == 200 and result["ok"] is True
+        st = json.loads(_get(base + "/api/mt5/status")[2])
+        assert st["connected"] is True and st["snapshot_in_memory"] is True
+        assert st["last_ingest_result"] == "accepted"
+        state_path = tmp_path / "mt5_ingest_state.json"
+        saved = json.loads(state_path.read_text())
+        blob = json.dumps(saved)
+        for forbidden in ("bid", "ask", "open", "high", "low", "close", "token"):
+            assert forbidden not in saved
+        assert saved["last_result"] == "accepted"
+        assert saved["last_symbol"] == "GOLD"
+        # No secrets or prices in the persisted diagnostics.
+        assert "x" * 32 not in blob
+    finally:
+        httpd.shutdown()
+
+
+def test_unauthorized_ingest_is_recorded_as_rejected(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOLD_MT5_INGEST_TOKEN", "test-token-" + "x" * 40)
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        request = urllib.request.Request(
+            base + "/api/mt5/ingest", data=json.dumps(_live_mt5_payload()).encode(),
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer wrong-token"})
+        try:
+            urllib.request.urlopen(request, timeout=5)
+            assert False, "unauthorized ingest should be rejected"
+        except urllib.error.HTTPError as e:
+            assert e.code == 401
+        st = json.loads(_get(base + "/api/mt5/status")[2])
+        assert st["last_ingest_result"] == "rejected"
+        assert "401" in st["last_ingest_reason"]
+    finally:
+        httpd.shutdown()
+
+
+def test_bridge_hint_after_restart_points_at_the_ea(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOLD_MT5_INGEST_TOKEN", "test-token-" + "x" * 40)
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        good = _live_mt5_payload()
+        _post(base + "/api/mt5/ingest", good,
+              {"Authorization": "Bearer test-token-" + "x" * 40})
+        # Simulate a restart: in-memory meta is gone, the diagnostics survive.
+        desk = server.Handler.desk
+        with desk.lock:
+            desk.live_bars, desk.live_meta = [], None
+        # A previous process accepted the snapshot, then this one started.
+        desk.ingest_state["last_accepted_at"] = "2020-01-01T00:00:00+00:00"
+        desk.info["started"] = "2020-01-02T00:00:00+00:00"
+        st = json.loads(_get(base + "/api/mt5/status")[2])
+        assert st["connected"] is False and st["snapshot_in_memory"] is False
+        assert st["last_accepted_at"]
+        assert "restart" in st["hint"].lower() or "waiting for" in st["hint"].lower()
+        assert "GoldReadOnlyBridge" in st["hint"] or "EA" in st["hint"]
+    finally:
+        httpd.shutdown()

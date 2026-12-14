@@ -9,6 +9,25 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-14 · Explain why the MT5 snapshot is missing after a restart
+
+- The dashboard holds the live snapshot in memory only, so a reboot leaves it
+  empty until the EA posts again. That was correct but silent: a rebooted
+  server showed "WAITING FOR MT5" with no way to tell an absent token from an
+  EA that had not sent yet.
+- `/api/mt5/status` (and `/health`) now include `snapshot_in_memory`,
+  `server_started_at`, `last_accepted_at`, `last_ingest_at`,
+  `last_ingest_result`, `last_ingest_reason`, since-start attempt/reject
+  counters, and a one-line `hint`. The dashboard shows an **MT5 bridge
+  status** card with the hint; `selfcheck` adds `mt5 bridge token` and
+  `mt5 bridge delivering` checks.
+- Only diagnostic timestamps/result strings persist, in the gitignored
+  `data/mt5_ingest_state.json` — no prices, account values or tokens. The
+  snapshot itself is still memory-only and never written to disk.
+- **Not** the token: the screenshot's `WAITING FOR MT5` pill only renders when
+  `GOLD_MT5_INGEST_TOKEN` is configured. A missing token shows red
+  `SETUP REQUIRED` / `configured: false`.
+
 ## 2026-12-14 · Market structure read: BOS, CHoCH (break of character), sweeps, FVGs
 
 - Added `gold_bot/structure.py` — confirmed swing pivots (3-bar strength),

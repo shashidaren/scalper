@@ -450,6 +450,44 @@ def check_telegram(rep: Report) -> None:
                 "runs in, then restart the engine (scripts/restart_engine.sh)")
 
 
+def check_bridge(rep: Report) -> None:
+    """Would the live MT5 dashboard receive data, and if not, why not?"""
+    import urllib.request
+    port = int(os.environ.get("GOLD_BOT_PORT", "8080"))
+    url = f"http://127.0.0.1:{port}/api/mt5/status"
+    try:
+        with urllib.request.urlopen(url, timeout=4) as r:
+            st = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception as exc:                          # noqa: BLE001
+        rep.add("mt5 bridge status", ok=False, fatal=False,
+                detail=f"{url}: {type(exc).__name__}",
+                fix="is the bot running? scripts/restart_engine.sh")
+        return
+    if not st.get("configured"):
+        rep.add("mt5 bridge token", ok=False, fatal=False,
+                detail="GOLD_MT5_INGEST_TOKEN is unset or shorter than 32 chars "
+                       "— every EA POST gets HTTP 503",
+                fix="put GOLD_MT5_INGEST_TOKEN in /etc/gold-scalper/mt5-bridge.env "
+                    "(mode 600), then bash scripts/restart_engine.sh")
+        return
+    rep.add("mt5 bridge token", ok=True,
+            detail=f"configured; expected symbol {st.get('expected_symbol', 'GOLD')}")
+    if st.get("connected"):
+        rep.add("mt5 bridge delivering", ok=True,
+                detail=f"{st.get('bars')} closed M5 bars, last "
+                       f"{st.get('last_bar_utc')}, snapshot "
+                       f"{st.get('received_age_seconds')}s old")
+    else:
+        # A fresh/rebooted server legitimately waits for the EA's next POST;
+        # this is a warning with the exact reason, never a blocker.
+        rep.add("mt5 bridge delivering", ok=False, fatal=False,
+                detail=st.get("hint") or "no fresh snapshot in memory",
+                fix="the snapshot lives in memory only: after a restart the EA "
+                    "must post again. Check MT5 is open, the EA is attached to "
+                    "GOLD M5 with Algo Trading on, and its endpoint points here. "
+                    "Retry: curl -s localhost:%d/api/mt5/status" % port)
+
+
 def check_network(rep: Report, enabled: bool) -> None:
     if not enabled:
         rep.add("feed reachable", ok=True, fatal=False,
@@ -486,6 +524,7 @@ def run(network: bool = False, with_tests: bool = True) -> Report:
     check_core(rep)
     check_engine_instances(rep)
     check_telegram(rep)
+    check_bridge(rep)
     if with_tests:
         check_tests(rep)
     check_server(rep)
