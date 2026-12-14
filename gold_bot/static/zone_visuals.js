@@ -58,5 +58,204 @@
       Number.isFinite(e.level) && typeof e.kind === 'string' && String(e.time || '') >= first);
   }
 
-  return {chartZones, summary, structureMarks};
+  function _fmtPrice(v) {
+    return Number.isFinite(v) ? Number(v).toFixed(2) : '—';
+  }
+
+  function _structureStage(data) {
+    const st = data?.structure;
+    if (!st || !st.ready) {
+      return {id: 'structure', label: '1. Market structure', state: 'off',
+        headline: 'Waiting for swings',
+        detail: st?.reason || 'Needs enough closed bars to confirm swing highs/lows.'};
+    }
+    const last = st.last_event;
+    let headline;
+    if (last && last.kind === 'choch') headline = `CHoCH ${last.direction === 'up' ? 'up' : 'down'} @ ${_fmtPrice(last.level)}`;
+    else if (last && last.kind === 'bos') headline = `BOS ${last.direction === 'up' ? 'up' : 'down'} @ ${_fmtPrice(last.level)}`;
+    else if (st.trend === 'bullish') headline = 'Bullish sequence (HH/HL)';
+    else if (st.trend === 'bearish') headline = 'Bearish sequence (LH/LL)';
+    else headline = 'Ranging / mixed sequence';
+
+    let state = 'warn';
+    if (!st.choppy && (st.trend === 'bullish' || st.trend === 'bearish')) state = 'ok';
+    if (st.choppy) state = 'warn';
+    if (!last && st.trend === 'ranging') state = 'warn';
+
+    const parts = [st.state];
+    if (last) parts.push(last.displacement ? 'displacement confirmed' : 'small body (weak displacement)');
+    if (st.choppy) parts.push('choppy: recent breaks flip direction');
+    const sweeps = Array.isArray(st.sweeps) ? st.sweeps.length : 0;
+    const fvgs = Array.isArray(st.fvgs) ? st.fvgs.length : 0;
+    const extras = [];
+    if (sweeps) extras.push(`${sweeps} liquidity sweep${sweeps === 1 ? '' : 's'}`);
+    if (fvgs) extras.push(`${fvgs} open FVG${fvgs === 1 ? '' : 's'}`);
+    if (extras.length) parts.push(extras.join(', '));
+    parts.push('descriptive only');
+    return {id: 'structure', label: '1. Market structure', state, headline, detail: parts.join(' · '),
+      bias: st.vote === 'BUY' ? 'bullish' : st.vote === 'SELL' ? 'bearish' : 'neutral'};
+  }
+
+  function _zoneStage(data) {
+    const s = data?.live_status, g = data?.zone_guide, t = data?.timing;
+    const liveOk = s?.active === true && s?.connected === true && s?.quote_fresh === true && s?.market_data_stale === false;
+    if (!liveOk) return {id: 'zone', label: '2. Zone / location', state: 'off', headline: 'Feed not ready', detail: 'Needs fresh MT5 bars and quote.'};
+    if (!g?.ok) return {id: 'zone', label: '2. Zone / location', state: 'off', headline: 'Zones unavailable', detail: g?.reason || 'Waiting for complete session history.'};
+    if (g.mode === 'wait' || g.mode === 'pre-market') return {id: 'zone', label: '2. Zone / location', state: 'warn', headline: 'Session not ready', detail: 'Wait for the RTH open / confirmation window.'};
+
+    const nofly = Array.isArray(g.nofly) && g.nofly.length > 0;
+    const side = t?.status === 'BUY ENTRY WINDOW' ? 'long'
+      : t?.status === 'SELL ENTRY WINDOW' ? 'short'
+      : (data?.indication === 'BUY' ? 'long' : data?.indication === 'SELL' ? 'short' : null);
+    const zones = chartZones(data);
+    const relevant = side ? zones.filter(z => z.side === side) : zones;
+    const confirmed = relevant.filter(z => z.ready === true && z.tradeable === true);
+    const readyAny = relevant.filter(z => z.ready === true);
+    const approaching = relevant.filter(z => z.guidance_state === 'approach' || z.guidance_state === 'trigger');
+    const quote = side === 'long' ? s.ask : side === 'short' ? s.bid
+      : (Number.isFinite(s.bid) && Number.isFinite(s.ask) ? (s.bid + s.ask) / 2 : null);
+    const inConfirmed = Number.isFinite(quote) ? confirmed.find(z => quote >= z.lo && quote <= z.hi) : null;
+    const inReady = Number.isFinite(quote) ? readyAny.find(z => quote >= z.lo && quote <= z.hi) : null;
+
+    if (nofly) {
+      return {id: 'zone', label: '2. Zone / location', state: 'warn', headline: 'In no-fly zone',
+        detail: `Price near POC / no-fly area (${g.nofly.join('; ')}). Stand aside.`, side};
+    }
+    if (inConfirmed) {
+      return {id: 'zone', label: '2. Zone / location', state: 'ok',
+        headline: `Inside ${side === 'long' ? 'buy' : 'sell'} zone`,
+        detail: `${inConfirmed.kind} ${_fmtPrice(inConfirmed.lo)}–${_fmtPrice(inConfirmed.hi)} · rejection confirmed on last closed bar.`, side};
+    }
+    if (inReady) {
+      return {id: 'zone', label: '2. Zone / location', state: 'ok',
+        headline: `${side === 'long' ? 'Buy' : 'Sell'} zone confirmed`,
+        detail: `${inReady.kind} ${_fmtPrice(inReady.lo)}–${_fmtPrice(inReady.hi)} · confirmed, but quote is outside the zone.`, side};
+    }
+    if (confirmed.length) {
+      return {id: 'zone', label: '2. Zone / location', state: 'warn',
+        headline: 'Confirmed zone, price outside',
+        detail: `${confirmed[0].kind} ${_fmtPrice(confirmed[0].lo)}–${_fmtPrice(confirmed[0].hi)} confirmed; wait for price to return to zone.`, side};
+    }
+    if (approaching.length) {
+      const z = approaching[0];
+      return {id: 'zone', label: '2. Zone / location', state: 'warn', headline: 'Approaching zone',
+        detail: `${z.kind} ${_fmtPrice(z.lo)}–${_fmtPrice(z.hi)} · ${z.guidance_state === 'trigger' ? 'price in zone, waiting for rejection' : 'waiting for touch/rejection'}.`, side};
+    }
+    if (relevant.length) {
+      const z = relevant[0];
+      return {id: 'zone', label: '2. Zone / location', state: 'warn', headline: 'Zone identified',
+        detail: `${z.kind} ${_fmtPrice(z.lo)}–${_fmtPrice(z.hi)} · ${z.action || 'no rejection confirmation yet'}.`, side};
+    }
+    if (zones.length) {
+      return {id: 'zone', label: '2. Zone / location', state: 'off', headline: 'Opposite-side zones only',
+        detail: 'Prior-value zones exist, but not on the current consensus side.', side};
+    }
+    return {id: 'zone', label: '2. Zone / location', state: 'off', headline: 'No active zone',
+      detail: 'No valid prior-value zone is active right now.', side};
+  }
+
+  function _confirmationStage(data) {
+    const t = data?.timing;
+    const ready = data?.ready === true;
+    const status = t?.status || '';
+    if (!ready) {
+      return {id: 'confirm', label: '3. Entry confirmation', state: 'off',
+        headline: 'Waiting for analysis',
+        detail: t?.reason || data?.reason || 'Needs enough closed bars for a stable read.'};
+    }
+    if (status === 'BUY ENTRY WINDOW' || status === 'SELL ENTRY WINDOW') {
+      const side = status.startsWith('BUY') ? 'BUY' : 'SELL';
+      return {id: 'confirm', label: '3. Entry confirmation', state: 'ok',
+        headline: `${side} entry window`,
+        detail: t?.reason || 'Checklist passed on the latest closed bar.'};
+    }
+    if (status.indexOf('CONFIRMATION') !== -1) {
+      return {id: 'confirm', label: '3. Entry confirmation', state: 'warn',
+        headline: 'Awaiting candle confirmation',
+        detail: t?.reason || 'Majority exists but the last closed M5 candle did not confirm.'};
+    }
+    if (status.indexOf('WAIT FOR ALIGNMENT') !== -1 || status === 'WAIT') {
+      return {id: 'confirm', label: '3. Entry confirmation', state: 'warn',
+        headline: 'No clear trigger',
+        detail: t?.reason || 'No 4-of-7 majority yet.'};
+    }
+    if (status.indexOf('EXTENDED') !== -1) {
+      return {id: 'confirm', label: '3. Entry confirmation', state: 'warn',
+        headline: 'Extended — no chase',
+        detail: t?.reason || 'Price is too far from VWAP; wait for a pullback.'};
+    }
+    if (status.indexOf('CONFLICT') !== -1) {
+      return {id: 'confirm', label: '3. Entry confirmation', state: 'warn',
+        headline: 'Higher-TF conflict',
+        detail: t?.reason || 'M5 signal conflicts with H1 trend.'};
+    }
+    if (status.indexOf('SPREAD') !== -1) {
+      return {id: 'confirm', label: '3. Entry confirmation', state: 'warn',
+        headline: 'Spread gate blocked',
+        detail: t?.reason || 'Spread is too wide for the current ATR.'};
+    }
+    if (status.indexOf('HISTORY') !== -1) {
+      return {id: 'confirm', label: '3. Entry confirmation', state: 'off',
+        headline: 'Waiting for H1 history',
+        detail: t?.reason || 'Completed 1H context is unavailable.'};
+    }
+    if (status === 'NO TRADE' || status.indexOf('NO TRADE') !== -1) {
+      return {id: 'confirm', label: '3. Entry confirmation', state: 'bad',
+        headline: 'No trade',
+        detail: t?.reason || 'Entry conditions are not met.'};
+    }
+    return {id: 'confirm', label: '3. Entry confirmation', state: 'warn',
+      headline: status || 'Waiting',
+      detail: t?.reason || 'Waiting for a confirmed setup.'};
+  }
+
+  function _riskStage(data) {
+    const s = data?.live_status || {};
+    const g = data?.zone_guide || {};
+    const t = data?.timing || {};
+    if (!s.configured) {
+      return {id: 'risk', label: '4. MT5 / risk gate', state: 'off',
+        headline: 'Bridge not configured',
+        detail: 'Set up the MT5 bridge to receive live data. Read-only; no orders are placed.'};
+    }
+    if (!s.active || !s.connected) {
+      const disconnected = s.active && !s.connected;
+      return {id: 'risk', label: '4. MT5 / risk gate', state: disconnected ? 'bad' : 'off',
+        headline: disconnected ? 'Disconnected' : 'Waiting for MT5',
+        detail: s.hint || 'Live MT5 feed is not connected. No orders are placed.'};
+    }
+    if (!s.quote_fresh || s.market_data_stale) {
+      return {id: 'risk', label: '4. MT5 / risk gate', state: 'bad',
+        headline: 'Stale data',
+        detail: 'Quote or closed bars are stale. Stand aside until fresh MT5 data arrives.'};
+    }
+    // Feed is live. Check risk/spread readiness.
+    const spreadWide = typeof t?.status === 'string' && t.status.indexOf('SPREAD') !== -1;
+    const riskVerified = g.risk_verified === true;
+    if (spreadWide) {
+      return {id: 'risk', label: '4. MT5 / risk gate', state: 'warn',
+        headline: 'Spread too wide',
+        detail: t?.reason || 'Current spread is too wide versus ATR. Read-only; no orders are placed.'};
+    }
+    if (!riskVerified) {
+      return {id: 'risk', label: '4. MT5 / risk gate', state: 'warn',
+        headline: 'Feed live · risk unverified',
+        detail: 'MT5 connected and data fresh. Account/broker sizing is NOT verified — do not use model size as an order size.'};
+    }
+    return {id: 'risk', label: '4. MT5 / risk gate', state: 'ok',
+      headline: 'Feed live · risk verified',
+      detail: 'MT5 connected, data fresh, risk model verified. Read-only dashboard — no orders are placed automatically.'};
+  }
+
+  // SMC pipeline gauge: maps the bot's real state onto the 4-stage
+  // structure -> zone -> confirmation -> risk/execution checklist shown in
+  // the SMC architecture diagram. Descriptive only; never an order.
+  function pipeline(data) {
+    const stages = [_structureStage(data), _zoneStage(data), _confirmationStage(data), _riskStage(data)];
+    const readyCount = stages.filter(x => x.state === 'ok').length;
+    const side = stages[1] && stages[1].side ? stages[1].side : null;
+    return {stages, readyCount, side};
+  }
+
+  return {chartZones, summary, structureMarks, pipeline};
 });
