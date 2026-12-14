@@ -214,6 +214,24 @@
     ctx.fillText(bars[bars.length-1].time.replace("T"," ").slice(5,16),Math.max(pad.l,width-pad.r-95),height-5);
   }
 
+  function renderGauge(data) {
+    const g = ZoneVisuals.pipeline ? ZoneVisuals.pipeline(data) : null;
+    if (!g || !Array.isArray(g.stages)) {
+      $("gauge-grid").innerHTML = '<div class="empty">Gauge unavailable.</div>';
+      return;
+    }
+    const labels = {ok: 'READY', warn: 'WATCH', bad: 'BLOCKED', off: 'WAITING'};
+    $("gauge-grid").innerHTML = g.stages.map(s => {
+      const badge = labels[s.state] || 'WAITING';
+      return `<article class="gauge-stage ${esc(s.state || 'off')}" aria-label="${esc(s.label)} ${esc(badge)}">`
+        + `<div class="gauge-step">${esc(s.label)}</div>`
+        + `<span class="gauge-badge">${esc(badge)}</span>`
+        + `<div class="gauge-head">${esc(s.headline || '—')}</div>`
+        + `<div class="gauge-detail">${esc(s.detail || '')}</div>`
+        + `</article>`;
+    }).join('');
+  }
+
   function renderStructure(data) {
     const st = data.structure;
     if (!st || !st.ready) {
@@ -290,6 +308,7 @@
     $("combined-card").className = "card combined " + combined.state;
     $("combined-title").textContent = combined.title;
     $("combined-reason").textContent = combined.reason;
+    renderGauge(data);
     renderStatus(data);
     renderDecision(data);
     renderZones(data);
@@ -315,6 +334,10 @@
       $("timing-state").textContent="NO TRADE";$("timing-reason").textContent=error.message;
       $("zone-guide").innerHTML = '<div class="empty">Dashboard unavailable — stand aside.</div>';
       renderStructure({structure: null});
+      renderGauge({live_status:{configured:true, active:false, connected:false, quote_fresh:false, market_data_stale:true},
+                   timing:{status:"NO TRADE", reason:error.message},
+                   zone_guide:{ok:false, reason:"Dashboard unavailable."},
+                   structure:null, ready:false, reason:"Dashboard unavailable."});
       $("combined-card").className = "card combined wait";
       $("combined-title").textContent = "WAIT · DASHBOARD UNAVAILABLE";
       $("combined-reason").textContent = "Cannot verify fresh data or either checklist.";

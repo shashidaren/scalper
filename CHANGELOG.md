@@ -9,6 +9,11 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-14 · SMC pipeline gauge on the live dashboard
+
+- Added an **SMC pipeline gauge** card to the read-only live dashboard. It maps the bot's real checks onto the four SMC-style stages from the setup diagram: (1) market structure (BOS/CHoCH/sweep/FVG context), (2) zone/location (prior-value zone + no-fly/price-in-zone state), (3) entry confirmation (the closed-bar timing/candle checklist), and (4) MT5/risk gate (feed freshness, spread gate, and the risk-not-verified warning).
+- The gauge is descriptive only. A green "READY" stage means that specific check is satisfied on the latest closed bar; it is **not** a trade instruction, not auto-execution, and not a guarantee. It is computed client-side from the existing `/api/consensus` payload (`ZoneVisuals.pipeline`) so no new execution path or unvalidated signal was added.
+
 ## 2026-12-14 · Cron: tolerant env sourcing and a cron health check
 
 - `scripts/autosync.sh` now sources `/etc/gold-scalper/mt5-bridge.env`

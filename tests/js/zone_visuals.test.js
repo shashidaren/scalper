@@ -1,9 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const {summary, chartZones, structureMarks} = require('../../gold_bot/static/zone_visuals.js');
+const {summary, chartZones, structureMarks, pipeline} = require('../../gold_bot/static/zone_visuals.js');
 
 function base() {
-  return {live_status: {active:true, connected:true, quote_fresh:true, market_data_stale:false,
+  return {live_status: {configured:true, active:true, connected:true, quote_fresh:true, market_data_stale:false,
       bid:100, ask:100.2, last_bar_utc:'2026-12-09T09:00:00'},
     timing:{status:'BUY ENTRY WINDOW', side:'BUY', reason:'Consensus passes'},
     zone_guide:{ok:true, risk_verified:true, time:'2026-12-09T09:00:00', mode:'trend-long', nofly:[], zones:[
@@ -86,4 +86,156 @@ test('structure marks are shown only with a live feed and inside the chart windo
   d.live_status.connected = true;
   d.structure.ready = false;
   assert.deepEqual(structureMarks(d), []);
+});
+
+function pipelineBase() {
+  const d = base();
+  d.ready = true;
+  d.indication = 'BUY';
+  d.structure = {ready:true, trend:'bullish', vote:'BUY', state:'BOS up at 100.50', choppy:false,
+    last_event:{kind:'bos', direction:'up', level:100.5, displacement:true, bars_ago:2},
+    sweeps:[], fvgs:[]};
+  return d;
+}
+
+test('pipeline maps a ready aligned setup into four SMC stages', () => {
+  const d = pipelineBase();
+  d.zone_guide.risk_verified = false; // live bridge has no broker-verified sizing
+  const p = pipeline(d);
+  assert.equal(p.stages.length, 4);
+  assert.deepEqual(p.stages.map(s => s.id), ['structure', 'zone', 'confirm', 'risk']);
+  assert.equal(p.stages[0].state, 'ok');
+  assert.match(p.stages[0].headline, /BOS up/);
+  assert.equal(p.stages[1].state, 'ok');
+  assert.match(p.stages[1].headline, /buy zone/i);
+  assert.equal(p.stages[2].state, 'ok');
+  assert.match(p.stages[2].headline, /BUY entry window/);
+  assert.equal(p.stages[3].state, 'warn');
+  assert.match(p.stages[3].headline, /risk unverified/i);
+  assert.equal(p.readyCount, 3);
+});
+
+test('pipeline reports disconnected feed as blocked/off stages', () => {
+  const d = pipelineBase();
+  d.live_status.active = false;
+  d.live_status.connected = false;
+  d.structure = null;
+  d.ready = false;
+  d.timing = {status:'NO TRADE', reason:'Live MT5 feed is not connected.'};
+  const p = pipeline(d);
+  assert.equal(p.stages[0].state, 'off');
+  assert.equal(p.stages[1].state, 'off');
+  assert.equal(p.stages[2].state, 'off');
+  assert.equal(p.stages[3].state, 'off');
+  assert.match(p.stages[3].headline, /Waiting for MT5/);
+
+  // Was connected before, now dropped -> bad (needs attention).
+  const d2 = pipelineBase();
+  d2.live_status.active = true;
+  d2.live_status.connected = false;
+  const p2 = pipeline(d2);
+  assert.equal(p2.stages[3].state, 'bad');
+  assert.match(p2.stages[3].headline, /Disconnected/);
+});
+
+test('pipeline structure stage flags CHoCH, chop and missing structure honestly', () => {
+  let d = pipelineBase();
+  d.structure.last_event = {kind:'choch', direction:'down', level:99.2, displacement:false, bars_ago:1};
+  d.structure.trend = 'bearish'; d.structure.vote = 'SELL'; d.structure.state = 'CHoCH down at 99.20';
+  let p = pipeline(d);
+  assert.match(p.stages[0].headline, /CHoCH down/);
+  assert.match(p.stages[0].detail, /small body/);
+
+  d = pipelineBase();
+  d.structure.choppy = true;
+  p = pipeline(d);
+  assert.equal(p.stages[0].state, 'warn');
+  assert.match(p.stages[0].detail, /choppy/);
+
+  d = pipelineBase();
+  d.structure = {ready:false, reason:'Need 13 closed bars for a stable swing read (5 available)'};
+  p = pipeline(d);
+  assert.equal(p.stages[0].state, 'off');
+  assert.match(p.stages[0].detail, /Need 13 closed bars/);
+});
+
+test('pipeline zone stage distinguishes no-fly, approaching, confirmed-outside and missing zones', () => {
+  let d = pipelineBase();
+  d.zone_guide.nofly = ['near prev_POC 100.00'];
+  let p = pipeline(d);
+  assert.equal(p.stages[1].state, 'warn');
+  assert.match(p.stages[1].headline, /no-fly/i);
+
+  d = pipelineBase();
+  d.zone_guide.zones[0].ready = false;
+  d.zone_guide.zones[0].guidance_state = 'approach';
+  d.zone_guide.zones[0].action = 'Wait for a pullback into 99.00–101.00';
+  p = pipeline(d);
+  assert.equal(p.stages[1].state, 'warn');
+  assert.match(p.stages[1].headline, /Approaching/i);
+
+  d = pipelineBase();
+  d.zone_guide.zones[0].ready = true;
+  d.live_status.ask = 102;
+  p = pipeline(d);
+  assert.equal(p.stages[1].state, 'warn');
+  assert.match(p.stages[1].headline, /price outside/i);
+
+  d = pipelineBase();
+  d.zone_guide.zones = [];
+  p = pipeline(d);
+  assert.equal(p.stages[1].state, 'off');
+  assert.match(p.stages[1].headline, /No active zone/i);
+});
+
+test('pipeline confirmation stage reflects timing gate reason', () => {
+  let d = pipelineBase();
+  d.timing = {status:'WAIT — BUY CONFIRMATION', side:'BUY', reason:'Majority is present, but the last completed M5 candle did not close strongly in that direction.'};
+  let p = pipeline(d);
+  assert.equal(p.stages[2].state, 'warn');
+  assert.match(p.stages[2].headline, /Awaiting candle confirmation/);
+
+  d = pipelineBase();
+  d.timing = {status:'WAIT FOR ALIGNMENT', side:null, reason:'No 4-of-7 majority yet (3 BUY / 2 SELL).'};
+  p = pipeline(d);
+  assert.equal(p.stages[2].state, 'warn');
+  assert.match(p.stages[2].headline, /No clear trigger/);
+
+  d = pipelineBase();
+  d.timing = {status:'WAIT — EXTENDED', side:'BUY', reason:'Price is more than 1.5 ATR from session VWAP $100.00; avoid chasing, wait for a pullback or reset.'};
+  p = pipeline(d);
+  assert.match(p.stages[2].headline, /Extended/);
+
+  d = pipelineBase();
+  d.timing = {status:'NO TRADE', side:null, reason:'Live MT5 feed is not connected.'};
+  d.ready = true;
+  p = pipeline(d);
+  assert.equal(p.stages[2].state, 'bad');
+  assert.match(p.stages[2].headline, /No trade/);
+});
+
+test('pipeline risk stage reports configured/fresh/risk states', () => {
+  let d = pipelineBase();
+  d.live_status.configured = false;
+  let p = pipeline(d);
+  assert.equal(p.stages[3].state, 'off');
+  assert.match(p.stages[3].headline, /not configured/i);
+
+  d = pipelineBase();
+  d.live_status.market_data_stale = true;
+  p = pipeline(d);
+  assert.equal(p.stages[3].state, 'bad');
+  assert.match(p.stages[3].headline, /Stale/);
+
+  d = pipelineBase();
+  d.timing = {status:'WAIT — SPREAD', side:'BUY', reason:'Current quote spread $5.00 is too wide versus ATR $2.00 (rule limit 0.25 ATR).'};
+  p = pipeline(d);
+  assert.equal(p.stages[3].state, 'warn');
+  assert.match(p.stages[3].headline, /Spread too wide/);
+
+  d = pipelineBase();
+  d.zone_guide.risk_verified = true;
+  p = pipeline(d);
+  assert.equal(p.stages[3].state, 'ok');
+  assert.match(p.stages[3].headline, /risk verified/i);
 });
