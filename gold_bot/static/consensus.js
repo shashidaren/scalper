@@ -49,15 +49,15 @@
     const s = data.live_status || {};
     const quote = data.quote || s;
     const status = timing.status || "NO TRADE";
-    const ready = status.includes("ENTRY WINDOW");
+    const ready = false; // Technical agreement is never presented as trade approval.
     const wait = status.startsWith("WAIT");
     $("timing-state").textContent = status;
     $("timing-state").className = `timing-state ${ready ? "ready" : wait ? "wait" : "no"}`;
     $("timing-reason").textContent = timing.reason || data.reason || "Waiting for a live setup.";
     $("direction").textContent = data.ready
-      ? `${data.indication} · LEAN ${data.lean}`
+      ? `${data.indication} LEAN ONLY · NOT TRADE APPROVAL`
       : "WAITING FOR LIVE MT5";
-    $("direction").className = `signal ${data.indication === "BUY" ? "buy" : data.indication === "SELL" ? "sell" : "hold"}`;
+    $("direction").className = "signal hold";
 
     const bid = quote.bid, ask = quote.ask;
     const mid = bid != null && ask != null ? (Number(bid) + Number(ask)) / 2 : null;
@@ -97,13 +97,13 @@
       const src = tpSrc[i] || `${[1, 1.5, 2][i]}R`;
       return src === "structure" ? `TP${i + 1} · structure` : `TP${i + 1} · ${src}`;
     });
-    $("plan").innerHTML = `<div class="planstatus">${backed ? "4-of-7 majority-backed guide" : "Directional lean only · not a majority"} · reference uses live ${plan.side === "long" ? "ask" : "bid"} · risk ${price(plan.risk)}</div>
+    $("plan").innerHTML = `<div class="planstatus">${backed ? "Technical majority only · not trade approval" : "Directional lean only · not a majority"} · reference uses live ${plan.side === "long" ? "ask" : "bid"} · risk ${price(plan.risk)}</div>
       <div class="levelgrid"><div class="level entry"><label>${plan.side === "long" ? "BUY entry reference" : "SELL entry reference"}</label><b>${price(plan.entry)}</b></div>
       <div class="level stop"><label>${esc(slLabel)}</label><b>${price(plan.stop)}</b></div>
       <div class="level target"><label>${esc(tpLabels[0])}</label><b>${price(plan.targets[0])}</b></div>
       <div class="level target"><label>${esc(tpLabels[1])}</label><b>${price(plan.targets[1])}</b></div>
       <div class="level target"><label>${esc(tpLabels[2])}</label><b>${price(plan.targets[2])}</b></div></div>
-      <div class="caution">Planning guide only—not an order. SL/TP are anchored to confirmed chart structure when available (fallback: recent swing / ATR R-multiples). ${backed ? "The entry window is still governed by live-feed freshness, candle confirmation, spread and higher-timeframe checks." : "No majority: treat these as provisional levels and wait."}</div>`;
+      <div class="caution">Planning guide only—not an order. SL/TP are anchored to confirmed chart structure when available (fallback: recent swing / ATR R-multiples). ${backed ? "Technical majority only; account-level risk is unverified and the dashboard deliberately remains WAIT." : "No majority: treat these as provisional levels and wait."}</div>`;
   }
 
   function metric(label, value, note = "") {

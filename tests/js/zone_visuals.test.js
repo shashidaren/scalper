@@ -5,7 +5,8 @@ const {summary, chartZones, structureMarks, pipeline} = require('../../gold_bot/
 function base() {
   return {live_status: {configured:true, active:true, connected:true, quote_fresh:true, market_data_stale:false,
       bid:100, ask:100.2, last_bar_utc:'2026-12-09T09:00:00'},
-    timing:{status:'BUY ENTRY WINDOW', side:'BUY', reason:'Consensus passes'},
+    indication:'BUY',
+    timing:{status:'WAIT — RISK NOT VERIFIED', side:'BUY', technical_checks_passed:true, reason:'Technical checks passed; verify risk independently.'},
     zone_guide:{ok:true, risk_verified:true, time:'2026-12-09T09:00:00', mode:'trend-long', nofly:[], zones:[
       {side:'long', kind:'VAL', lo:99, hi:101, status:'armed', tradeable:true, ready:true}]}};
 }
@@ -16,8 +17,14 @@ test('requires agreement and current executable-side quote in confirmed zone', (
   d.live_status.ask=100; d.zone_guide.zones[0].ready=false;
   assert.match(summary(d).title,/ZONE CONFIRMATION/);
 });
+test('legacy entry-window responses fail closed in the browser', () => {
+  const d = base();
+  d.timing = {status:'BUY ENTRY WINDOW', side:'BUY'};
+  assert.equal(summary(d).state, 'wait');
+  assert.match(summary(d).title, /CONSENSUS/);
+});
 test('consensus, session, feed, no-fly and risk gates all fail closed', () => {
-  let d=base();d.timing.status='WAIT — EXTENDED'; d.timing.reason='wait for pullback';
+  let d=base();d.timing.status='WAIT — EXTENDED'; d.timing.technical_checks_passed=false; d.timing.reason='wait for pullback';
   assert.equal(summary(d).reason,'wait for pullback');
   d=base();d.timing.side='SELL'; assert.match(summary(d).title,/DIRECTION/);
   d=base();d.zone_guide.mode='pre-market'; assert.match(summary(d).title,/SESSION/);
@@ -37,7 +44,7 @@ test('opposing confirmed zone and invalid bands are not treated as agreement', (
   assert.equal(chartZones(d).length,0); assert.equal(summary(d).state,'wait');
 });
 test('sell alignment checks bid rather than ask', () => {
-  const d=base();d.timing={status:'SELL ENTRY WINDOW',side:'SELL'};
+  const d=base();d.indication='SELL';d.timing={status:'WAIT — RISK NOT VERIFIED',side:'SELL',technical_checks_passed:true};
   d.zone_guide.zones[0].side='short';d.live_status.bid=100;d.live_status.ask=110;
   assert.equal(summary(d).state,'aligned');
   d.live_status.bid=98;assert.match(summary(d).title,/OUTSIDE/);
@@ -98,7 +105,7 @@ function pipelineBase() {
   return d;
 }
 
-test('pipeline maps a ready aligned setup into four SMC stages', () => {
+test('pipeline shows technical agreement as a warning, never as trade approval', () => {
   const d = pipelineBase();
   d.zone_guide.risk_verified = false; // live bridge has no broker-verified sizing
   const p = pipeline(d);
@@ -108,11 +115,11 @@ test('pipeline maps a ready aligned setup into four SMC stages', () => {
   assert.match(p.stages[0].headline, /BOS up/);
   assert.equal(p.stages[1].state, 'ok');
   assert.match(p.stages[1].headline, /buy zone/i);
-  assert.equal(p.stages[2].state, 'ok');
-  assert.match(p.stages[2].headline, /BUY entry window/);
+  assert.equal(p.stages[2].state, 'warn');
+  assert.match(p.stages[2].headline, /BUY checks passed · not trade approval/);
   assert.equal(p.stages[3].state, 'warn');
   assert.match(p.stages[3].headline, /risk unverified/i);
-  assert.equal(p.readyCount, 3);
+  assert.equal(p.readyCount, 2);
 });
 
 test('pipeline reports disconnected feed as blocked/off stages', () => {
