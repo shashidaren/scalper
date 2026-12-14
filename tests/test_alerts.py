@@ -45,6 +45,20 @@ def test_unconfigured_telegram_is_silent_noop():
     assert tg.enabled is False and tg.send("x") is False
 
 
+def test_mode_change_alerts_are_silent_context(tmp_path):
+    tg = FakeTG()
+    a = _alerter(tmp_path, tg)
+    t = datetime(2026, 12, 7, 15, 0)
+    bar = {"time": t}
+    base = {"ok": True, "session": {"kind": "RTH", "date": "2026-12-07"},
+            "zones": [], "price": 4000.0, "atr": 2.0, "reasons": [],
+            "time": t.isoformat()}
+    a.observe([bar], 0, g={**base, "mode": "mean-reversion"})
+    out = a.observe([bar], 0, g={**base, "mode": "trend-long"})
+    assert [x["event"] for x in out] == ["MODE"]
+    assert tg.msgs and tg.msgs[-1][1] is True
+
+
 def test_stalk_then_trigger_then_target_then_burned(tmp_path):
     # two days of value ~4001..4008.5, day 3 opens inside -> fade zones.
     # (In this fixture the POC sits on VAL, so the long side is no-fly —
@@ -129,7 +143,11 @@ def test_real_data_dry_run_is_not_spammy(tmp_path):
     # The recorded fixture spans multiple sessions: session boundaries and
     # opening confirmation are genuine transitions, not duplicate alerts.
     assert actual == expected
-    assert len(emitted) < 40  # broad dry-run spam guard for this fixture
+    # The dashboard keeps low-priority STALK/CANCEL/MODE items in its feed,
+    # but those are silent Telegram messages. The user-facing push budget is
+    # the actionable events only; this stays useful as the fixture grows.
+    pushes = sum(1 for _, silent in a.tg.msgs if not silent)
+    assert pushes < 40
 
 
 

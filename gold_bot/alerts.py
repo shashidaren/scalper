@@ -131,7 +131,10 @@ class Alerter:
                "lo": z["lo"] if z else None, "hi": z["hi"] if z else None,
                "text": text, "sent": False}
         if self.send_enabled and self.tg.enabled:
-            rec["sent"] = self.tg.send(text, silent=event in ("STALK", "CANCEL"))
+            # Regime labels can flip several times in a session and are
+            # descriptive context, not urgent trade events. Keep them in the
+            # dashboard feed, but make them silent like STALK/CANCEL notices.
+            rec["sent"] = self.tg.send(text, silent=event in ("STALK", "CANCEL", "MODE"))
         self.feed.append(rec)
         self.feed = self.feed[-KEEP:]
         return rec

@@ -21,11 +21,14 @@
       return {state: 'wait', title: 'WAIT · ZONE GUIDE', reason: 'Zone information is incomplete or not from the latest closed bar.'};
     if (g.mode === 'wait' || g.mode === 'pre-market')
       return {state: 'wait', title: 'WAIT · SESSION', reason: 'Wait for the RTH open and required confirmation.'};
-    if (!t || (t.status !== 'BUY ENTRY WINDOW' && t.status !== 'SELL ENTRY WINDOW')) {
-      return {state: 'wait', title: 'WAIT · CONSENSUS', reason: t?.reason || 'Waiting for a consensus entry window.'};
+    const technicalPass = t?.technical_checks_passed === true &&
+      t?.status === 'WAIT — RISK NOT VERIFIED';
+    if (!technicalPass) {
+      return {state: 'wait', title: 'WAIT · CONSENSUS', reason: t?.reason || 'Waiting for technical checks.'};
     }
-    const side = t.status === 'BUY ENTRY WINDOW' ? 'long' : 'short';
-    if (t.side !== (side === 'long' ? 'BUY' : 'SELL'))
+    const side = t.side === 'BUY' ? 'long' : 'short';
+    if (t.side !== (side === 'long' ? 'BUY' : 'SELL') ||
+        (data?.indication && data.indication !== t.side))
       return {state: 'wait', title: 'WAIT · DIRECTION', reason: 'Consensus direction is unavailable or inconsistent.'};
     if (Array.isArray(g.nofly) && g.nofly.length)
       return {state: 'wait', title: 'WAIT · NO-FLY ZONE', reason: 'Price is near a point of control; stand aside.'};
@@ -104,8 +107,8 @@
     if (g.mode === 'wait' || g.mode === 'pre-market') return {id: 'zone', label: '2. Zone / location', state: 'warn', headline: 'Session not ready', detail: 'Wait for the RTH open / confirmation window.'};
 
     const nofly = Array.isArray(g.nofly) && g.nofly.length > 0;
-    const side = t?.status === 'BUY ENTRY WINDOW' ? 'long'
-      : t?.status === 'SELL ENTRY WINDOW' ? 'short'
+    const side = t?.side === 'BUY' ? 'long'
+      : t?.side === 'SELL' ? 'short'
       : (data?.indication === 'BUY' ? 'long' : data?.indication === 'SELL' ? 'short' : null);
     const zones = chartZones(data);
     const relevant = side ? zones.filter(z => z.side === side) : zones;
@@ -163,11 +166,11 @@
         headline: 'Waiting for analysis',
         detail: t?.reason || data?.reason || 'Needs enough closed bars for a stable read.'};
     }
-    if (status === 'BUY ENTRY WINDOW' || status === 'SELL ENTRY WINDOW') {
-      const side = status.startsWith('BUY') ? 'BUY' : 'SELL';
-      return {id: 'confirm', label: '3. Entry confirmation', state: 'ok',
-        headline: `${side} entry window`,
-        detail: t?.reason || 'Checklist passed on the latest closed bar.'};
+    if (t?.technical_checks_passed === true) {
+      const side = t.side === 'BUY' ? 'BUY' : 'SELL';
+      return {id: 'confirm', label: '3. Technical checks', state: 'warn',
+        headline: `${side} checks passed · not trade approval`,
+        detail: t?.reason || 'Technical checks passed; account-level risk is not verified.'};
     }
     if (status.indexOf('CONFIRMATION') !== -1) {
       return {id: 'confirm', label: '3. Entry confirmation', state: 'warn',
