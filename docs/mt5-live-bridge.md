@@ -29,8 +29,27 @@ on the chart. The consensus, prior-value zones, risk levels and alerts remain
 M5-based, even while viewing M1. M1 is context, not an M1 signal.
 
 The live snapshot is held in memory and is empty after a dashboard restart
-until the EA sends a new one. CSV import/replay is not part of the live
-dashboard workflow.
+until the EA sends a new one (the EA polls every `InpPollSeconds`, default 30).
+CSV import/replay is not part of the live dashboard workflow.
+
+That means "the dashboard went blank after a reboot" is usually the EA not
+having posted yet, not a lost token. `/api/mt5/status` and the dashboard's
+**MT5 bridge status** card now say which side is silent:
+
+- `configured: false` — `GOLD_MT5_INGEST_TOKEN` is missing/short; every POST
+  gets HTTP 503 (the dashboard shows red **SETUP REQUIRED**). Fix the protected
+  env file and restart.
+- `configured: true, connected: false, snapshot_in_memory: false` — the token
+  is fine (the pill reads **WAITING FOR MT5**); the server restarted and is
+  waiting for the EA. `hint` says so and `last_accepted_at` /
+  `server_started_at` show the gap.
+- `last_ingest_result: "rejected"` with `last_ingest_reason` — the EA *is*
+  reaching the server but the request failed (bad bearer token → 401, wrong
+  symbol, forming bar, etc.). The reason is shown on the card.
+
+Only these diagnostic timestamps/result strings are persisted, in
+`data/mt5_ingest_state.json` (gitignored). No prices, account values or
+tokens are written to disk; the live snapshot itself stays in memory.
 
 ## Configure the dashboard service
 

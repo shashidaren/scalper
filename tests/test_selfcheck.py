@@ -207,3 +207,37 @@ def test_core_behaviour_failure_blocks(monkeypatch):
     S.check_core(r)
     assert not r.ok
     assert "sizing" in r.checks[0].detail
+
+
+def test_bridge_check_reports_unconfigured_token(monkeypatch):
+    import urllib.request
+
+    class R:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return json.dumps({"configured": False}).encode()
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: R())
+    r = S.Report()
+    S.check_bridge(r)
+    assert not r.checks[0].ok and "GOLD_MT5_INGEST_TOKEN" in r.checks[0].detail
+    assert r.checks[0].fatal is False and r.ok
+
+
+def test_bridge_check_surfaces_the_server_hint_when_waiting(monkeypatch):
+    import urllib.request
+
+    class R:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self):
+            return json.dumps({"configured": True, "connected": False,
+                               "hint": "The server restarted 5s ago and holds "
+                                       "no snapshot yet"}).encode()
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: R())
+    r = S.Report()
+    S.check_bridge(r)
+    c = [c for c in r.checks if c.name == "mt5 bridge delivering"][0]
+    assert not c.ok and "restarted" in c.detail
+    assert r.ok                      # waiting for the EA is a warning, not fatal

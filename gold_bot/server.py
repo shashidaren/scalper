@@ -86,6 +86,14 @@ class Desk:
         self.info = build_info()
         self.data = {"mtime": self._mtime(), "last_reload": None,
                      "reloads": 0, "added": 0, "warning": None}
+        # Diagnostics only (timestamps/result, no prices or IDs): survives a
+        # restart so "the snapshot went missing after reboot" can be answered
+        # by looking at when the EA last reached the server rather than guessed.
+        self.ingest_state_path = (Path(csv_path).resolve().parent
+                                  / "mt5_ingest_state.json")
+        self.ingest_state = self._load_ingest_state()
+        self.ingest_attempts = 0
+        self.ingest_rejects = 0
         self.alerter = alerts.Alerter()
         self.live_alerts = live_alerts.LiveAlerts(balance, risk_pct)
         self.build(balance, risk_pct)
@@ -275,12 +283,104 @@ class Desk:
             g["total"] = len(self.bars)
             return g
 
+    def _load_ingest_state(self) -> dict:
+        """Persisted bridge diagnostics; never live data. Fails silent."""
+        try:
+            raw = json.loads(self.ingest_state_path.read_text())
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        keep = ("last_accepted_at", "last_attempt_at", "last_result",
+                "last_reason", "last_symbol", "last_bars", "last_bar_utc")
+        return {k: raw[k] for k in keep if k in raw}
+
+    def _save_ingest_state(self) -> None:
+        try:
+            self.ingest_state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.ingest_state_path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self.ingest_state))
+            tmp.replace(self.ingest_state_path)
+        except OSError:
+            pass                           # diagnostics must never break ingest
+
+    def record_ingest(self, result: str, reason: str = "") -> None:
+        """Record one accepted or rejected bridge attempt (no secrets stored)."""
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        clean = " ".join(str(reason).split())[:120] if reason else ""
+        if not hasattr(self, "ingest_state"):
+            return          # partial instance (tests) — nothing to record
+        with self.lock:
+            self.ingest_attempts += 1
+            if result != "accepted":
+                self.ingest_rejects += 1
+            self.ingest_state.update(
+                last_attempt_at=now, last_result=result, last_reason=clean)
+            if result == "accepted":
+                self.ingest_state.update(last_accepted_at=now, last_reason="",
+                                         last_symbol=self.live_meta["symbol"],
+                                         last_bars=len(self.live_bars),
+                                         last_bar_utc=self.live_meta["last_bar_utc"])
+            self._save_ingest_state()
+
+    def _bridge_hint(self, configured: bool, connected: bool) -> str:
+        """One actionable sentence for why the bridge is not delivering."""
+        state = getattr(self, "ingest_state", {}) or {}
+        started = (getattr(self, "info", {}) or {}).get("started")
+
+        def age(iso: str | None) -> int | None:
+            if not iso:
+                return None
+            try:
+                return max(0, int((datetime.now(timezone.utc)
+                                   - datetime.fromisoformat(iso)).total_seconds()))
+            except (TypeError, ValueError):
+                return None
+        if not configured:
+            return ("Live MT5 ingestion is disabled on this server: set "
+                    "GOLD_MT5_INGEST_TOKEN (32+ chars) in the protected env "
+                    "file, then restart the engine.")
+        if connected:
+            return ""
+        reject_age = age(state.get("last_attempt_at")) \
+            if state.get("last_result") == "rejected" else None
+        accept_age = age(state.get("last_accepted_at"))
+        if reject_age is not None and reject_age <= 900:
+            return (f"Bridge snapshot rejected {reject_age}s ago: "
+                    f"{state.get('last_reason') or 'invalid request'}. Check the "
+                    "EA's bearer token, symbol and payload.")
+        if accept_age is not None and started:
+            started_age = age(started)
+            if started_age is not None and accept_age > started_age:
+                return (f"The server restarted {started_age}s ago and holds no "
+                        f"snapshot yet; the last accepted one was {accept_age}s "
+                        "ago. Waiting for GoldReadOnlyBridge to send again — "
+                        "check MT5 is running with the EA attached and Algo "
+                        "Trading enabled.")
+        if accept_age is not None:
+            return (f"No snapshot received in the last {accept_age}s; the EA "
+                    "may have stopped (MT5 terminal closed, EA removed, or Algo "
+                    "Trading off).")
+        return ("No MT5 bridge snapshot has reached this server yet. Check the "
+                "EA is attached to GOLD M5, Algo Trading is enabled, its "
+                "endpoint points at this server, and the token matches.")
+
     def _live_status_unlocked(self) -> dict:
         configured = len(os.environ.get("GOLD_MT5_INGEST_TOKEN", "")) >= 32
         meta = self.live_meta
         if not meta:
+            state = getattr(self, "ingest_state", {}) or {}
             return {"configured": configured, "connected": False,
-                    "active": False, "expected_symbol":
+                    "active": False, "snapshot_in_memory": False,
+                    "server_started_at": self.info.get("started"),
+                    "last_ingest_at": state.get("last_attempt_at"),
+                    "last_ingest_result": state.get("last_result"),
+                    "last_ingest_reason": state.get("last_reason") or "",
+                    "last_accepted_at": state.get("last_accepted_at"),
+                    "ingest_attempts_since_start": getattr(self, "ingest_attempts", 0),
+                    "ingest_rejects_since_start": getattr(self, "ingest_rejects", 0),
+                    "hint": self._bridge_hint(configured, False),
+                    "expected_symbol":
                     os.environ.get("GOLD_MT5_SYMBOL", "GOLD")}
         now = datetime.now(timezone.utc)
         received = datetime.fromisoformat(meta["received_at"])
@@ -293,8 +393,19 @@ class Desk:
                       self.live_bars[-1]["time"] - self.live_bars[-2]["time"] != timedelta(minutes=5))
         quote_time = datetime.fromisoformat(meta["quote_time_utc"]).replace(tzinfo=timezone.utc)
         quote_age = int((now - quote_time).total_seconds())
-        return {"configured": configured, "connected": received_age <= 120,
-                "active": True, "symbol": meta["symbol"],
+        connected = received_age <= 120
+        state = getattr(self, "ingest_state", {}) or {}
+        return {"configured": configured, "connected": connected,
+                "active": True, "snapshot_in_memory": True,
+                "server_started_at": (getattr(self, "info", {}) or {}).get("started"),
+                "last_ingest_at": state.get("last_attempt_at") or meta["received_at"],
+                "last_ingest_result": state.get("last_result") or "accepted",
+                "last_ingest_reason": state.get("last_reason") or "",
+                "last_accepted_at": state.get("last_accepted_at") or meta["received_at"],
+                "ingest_attempts_since_start": getattr(self, "ingest_attempts", 0),
+                "ingest_rejects_since_start": getattr(self, "ingest_rejects", 0),
+                "hint": self._bridge_hint(configured, connected),
+                "symbol": meta["symbol"],
                 "timeframe": meta["timeframe"], "bars": len(self.live_bars),
                 "last_bar_utc": meta["last_bar_utc"],
                 "received_at": meta["received_at"],
@@ -487,7 +598,8 @@ class Desk:
                               "quote_time_utc": quote_time.replace(tzinfo=None).isoformat(),
                               "bid": bid, "ask": ask}
             self.live_alerts.submit(normalized, self._live_status_unlocked())
-            return {"ok": True, "symbol": symbol, "timeframe": timeframe,
+        self.record_ingest("accepted")
+        return {"ok": True, "symbol": symbol, "timeframe": timeframe,
                     "bars": len(normalized), "last_bar_utc": last_bar_utc,
                     "received_at": received}
 
@@ -814,10 +926,12 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/mt5/ingest":
             expected = os.environ.get("GOLD_MT5_INGEST_TOKEN", "")
             if len(expected) < 32:
+                self.desk.record_ingest("rejected", "ingestion disabled: token not configured")
                 self._json({"error": "Live MT5 ingestion is disabled; configure a 32+ character GOLD_MT5_INGEST_TOKEN"}, 503)
                 return
             scheme, _, supplied = self.headers.get("Authorization", "").partition(" ")
             if scheme.lower() != "bearer" or not hmac.compare_digest(supplied, expected):
+                self.desk.record_ingest("rejected", "401 unauthorized bearer token")
                 self._json({"error": "Unauthorized MT5 bridge"}, 401)
                 return
         try:
@@ -838,6 +952,8 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 self.send_error(404)
         except (KeyError, ValueError, TypeError) as e:
+            if path == "/api/mt5/ingest":
+                self.desk.record_ingest("rejected", str(e))
             self._json({"error": str(e)})
 
     def log_message(self, fmt, *args):
