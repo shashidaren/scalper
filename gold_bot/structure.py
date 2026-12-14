@@ -333,7 +333,8 @@ def read(bars: list[dict], index: int,
             "time": lo["time"].isoformat(),
             "confirmed": lo["confirmed_at"] <= local},
         "sweeps": [{**x, "index": offset + x["index"]} for x in sweeps],
-        "fvgs": [{**g, "index": offset + g["index"]}
+        "fvgs": [{**g, "index": offset + g["index"],
+                  "time": g["time"].isoformat()}
                  for g in fvgs(window, local, atr)],
         "hint": ("Structure breaks describe closed candles only. A CHoCH is a "
                  "hypothesis that the character changed, not a reversal signal, "
