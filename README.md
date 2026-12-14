@@ -1,10 +1,16 @@
 # GOLD live trade guide
 
-A single, **read-only live-MT5 dashboard** for GOLD. It presents a closed-bar
-technical lean, a checklist for entry timing, live bid/ask reference levels,
-indicative stop-loss and take-profit levels, and supporting M5/M15/H1 market
-context. It does not place, modify, or close orders, and no signal guarantees
-an outcome.
+A single, **read-only live-MT5 dashboard** for GOLD (XAUUSD), not a general
+stock-picking system. It presents a closed-bar technical lean, a checklist for
+entry timing, live bid/ask reference levels, indicative stop-loss and
+take-profit levels, and supporting M5/M15/H1 market context. It does not place,
+modify, or close orders, and no signal guarantees an outcome.
+
+**Risk-first behavior:** technical agreement is not trade approval. The live
+checklist deliberately remains `WAIT — RISK NOT VERIFIED` because this
+read-only dashboard cannot verify account equity, open exposure, broker
+contract rules, or actual-fill loss. Do not use its planning levels as order
+instructions; if you are unsure or trying to recover losses, stand aside.
 
 The dashboard uses authenticated MT5 data only. When MT5 is missing, stale, or
 not warmed up, it says so and withholds a live setup; it does not substitute

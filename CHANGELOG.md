@@ -9,6 +9,17 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-14 · Quiet non-actionable regime-change alerts
+
+- MODE changes stay visible in the dashboard feed but Telegram marks them silent, like STALK/CANCEL notices. Recent fixtures showed regime labels flickering repeatedly in a session; they are context, not urgent trade events.
+- The alert spam regression now measures non-silent/actionable push notifications rather than counting every low-priority feed transition. The latest fixture produces 24 non-silent events versus the prior 51, while preserving the transition log and trigger/stop/target alerts.
+
+## 2026-12-14 · Risk-verification hard stop on technical checklist
+
+- Technical conditions that previously displayed a green `BUY/SELL ENTRY WINDOW` now return `WAIT — RISK NOT VERIFIED`, while exposing a separate `technical_checks_passed` flag for transparent diagnostics.
+- The dashboard renders directional lean as neutral-toned and explicitly says it is not trade approval. It cannot verify account equity, open exposure, broker contract, or actual-fill risk; the combined checklist continues to fail closed unless risk is verified.
+- Added a prominent loss-recovery caution and clarified that this project is a GOLD (XAUUSD) guide, not a stock picker. No order path was added. This change reduces the chance that a technical heuristic is mistaken for permission to trade; it does not improve or validate strategy performance.
+
 ## 2026-12-14 · Structure-anchored SL/TP on the consensus trade plan
 
 - The consensus trade plan now anchors levels to confirmed chart structure when available (SMC-style): SL is placed beyond the nearest confirmed protective swing (with ATR buffer / floor), and TP prefers opposing confirmed swing liquidity levels; when no usable structure level exists it falls back to the previous recent-swing + ATR-bounded 1R/1.5R/2R plan.

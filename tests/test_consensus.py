@@ -70,7 +70,10 @@ def test_entry_timing_requires_confirmation_spread_and_fresh_feed():
     live = {"active": True, "connected": True, "quote_fresh": True,
             "market_data_stale": False}
     timing = consensus.entry_timing(result, [], live)
-    assert timing["status"] == "BUY ENTRY WINDOW"
+    assert timing["status"] == "WAIT — RISK NOT VERIFIED"
+    assert timing["side"] == "BUY"
+    assert timing["technical_checks_passed"] is True
+    assert "cannot verify your account equity" in timing["reason"]
 
     result["quote"]["ask"] = 100.5
     timing = consensus.entry_timing(result, [], live)

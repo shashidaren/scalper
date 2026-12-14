@@ -420,5 +420,10 @@ def entry_timing(result: dict, bars: list[dict], live: dict) -> dict:
         return {"status": f"WAIT — {side} CONFIRMATION", "side": side,
                 "reason": "Majority is present, but the last completed M5 candle did not close strongly in that direction."}
 
-    return {"status": f"{side} ENTRY WINDOW", "side": side,
-            "reason": "4-of-7 majority, aligned closed M5 candle, fresh quote, acceptable spread, and no excessive VWAP extension. This is a checklist result, not an order."}
+    return {"status": "WAIT — RISK NOT VERIFIED", "side": side,
+            "technical_checks_passed": True,
+            "reason": ("Technical timing checks passed (4-of-7 majority, aligned closed M5 candle, "
+                       "fresh quote, acceptable spread, and no excessive VWAP extension), "
+                       "but this read-only dashboard cannot verify your account equity, open exposure, "
+                       "broker contract, or actual-fill risk. Do not treat this as trade approval; "
+                       "verify risk independently and stand aside if uncertain.")}
