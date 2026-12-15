@@ -59,6 +59,33 @@ def test_mode_change_alerts_are_silent_context(tmp_path):
     assert tg.msgs and tg.msgs[-1][1] is True
 
 
+def test_new_order_block_is_a_silent_dashboard_notice_and_deduplicated(tmp_path, monkeypatch):
+    tg = FakeTG()
+    a = _alerter(tmp_path, tg)
+    t = datetime(2026, 12, 7, 15, 0)
+    block = {"side": "bullish", "low": 4000.0, "high": 4002.0,
+             "formed_index": 0, "time": t.isoformat(), "formed_at": t.isoformat(),
+             "break_kind": "bos", "status": "active", "displacement_atr": 1.2}
+    monkeypatch.setattr(alerts.structure, "read", lambda bars, i: {"order_blocks": [block]})
+    bars = [{"time": t, "open": 4001, "high": 4003, "low": 3999,
+             "close": 4002, "volume": 100, "spread": .3}]
+    g = {"ok": True, "session": {"kind": "RTH", "date": "2026-12-07"},
+         "zones": [], "price": 4002.0, "atr": 2.0, "reasons": [],
+         "time": t.isoformat(), "mode": "mean-reversion"}
+
+    first = a.observe(bars, 0, g=g)
+    second = a.observe(bars, 0, g=g)
+
+    notices = [r for r in first if r["event"] == "ORDER_BLOCK"]
+    assert len(notices) == 1 and second == []
+    assert "$4,000.00–$4,002.00" in notices[0]["text"]
+    assert "not a trade signal" in notices[0]["text"]
+    assert tg.msgs and tg.msgs[0][1] is True
+    assert json.loads((tmp_path / "state.json").read_text())["order_blocks"]
+    restarted = _alerter(tmp_path, FakeTG())
+    assert restarted.order_blocks == a.order_blocks
+
+
 def test_stalk_then_trigger_then_target_then_burned(tmp_path):
     # two days of value ~4001..4008.5, day 3 opens inside -> fade zones.
     # (In this fixture the POC sits on VAL, so the long side is no-fly —

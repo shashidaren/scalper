@@ -26,6 +26,11 @@ Definitions, written down so they can be argued with
 * **FVG** (fair value gap / imbalance) — three consecutive bars where bar 1's
   high is below bar 3's low (bullish) or bar 1's low is above bar 3's high
   (bearish); `min_gap` filters microscopic gaps on a 0.01-tick symbol.
+* **Order block candidate** — the last opposing candle within eight bars
+  before a confirmed close-through-structure break whose own body clears the
+  ATR displacement threshold. Full candle range is shown; later close-through
+  invalidates it. This is a common chart convention, not verified order-flow
+  data and not a validated signal.
 
 Honesty notes (read before trading this)
 ----------------------------------------
@@ -49,6 +54,8 @@ MIN_GAP_ATR = 0.05         # ignore FVGs thinner than this * ATR
 MIN_GAP_ABS = 0.02         # ...and thinner than this many dollars
 MAX_EVENTS = 6             # structural events returned per read
 MAX_FVGS = 4               # open gaps returned per read
+MAX_ORDER_BLOCKS = 4       # recent descriptive blocks returned per read
+OB_LOOKBACK = 8            # search this many bars before a confirmed displacement
 STRUCT_LOOKBACK = 240      # bars of context the read uses (bounded, O(n))
 
 
@@ -231,6 +238,87 @@ def fvgs(bars: list[dict], index: int, atr: float | None,
     return out
 
 
+# ------------------------------------------------------------ order blocks
+
+def order_blocks(bars: list[dict], events: list[dict], index: int,
+                 lookback: int = OB_LOOKBACK,
+                 limit: int = MAX_ORDER_BLOCKS) -> list[dict]:
+    """Candidate last-opposing-candle zones before confirmed displacement breaks.
+
+    Bullish blocks use the last down-close candle before an up BOS/CHoCH;
+    bearish blocks use the last up-close candle before a down break. The break
+    must be close-confirmed by ``_breaks`` and its own-bar body must clear the
+    ATR displacement threshold. Zones are full candle wicks. A later close
+    through the far edge invalidates the candidate; an overlap marks it
+    retested. This is descriptive context, not a trade signal.
+    """
+    found: list[dict] = []
+    if not bars or not 0 <= index < len(bars):
+        return found
+    for event in events:
+        formed = event.get("index", -1)
+        direction = event.get("direction")
+        if formed < 1 or formed > index or direction not in ("up", "down"):
+            continue
+        origin = None
+        start = max(0, formed - max(1, int(lookback)))
+        for j in range(formed - 1, start - 1, -1):
+            candle = bars[j]
+            opposing = (candle["close"] < candle["open"] if direction == "up"
+                        else candle["close"] > candle["open"])
+            if opposing:
+                origin = j
+                break
+        if origin is None:
+            continue
+
+        atr_at_break = entries._atr(bars[max(0, formed - entries.ATR_N):formed + 1])
+        if not atr_at_break:
+            continue
+        break_bar = bars[formed]
+        displacement = abs(break_bar["close"] - break_bar["open"])
+        if displacement < DISPLACEMENT_ATR * atr_at_break:
+            continue
+
+        candle = bars[origin]
+        lo, hi = float(candle["low"]), float(candle["high"])
+        if lo >= hi:
+            continue
+        side = "bullish" if direction == "up" else "bearish"
+        status = "active"
+        invalidated_at = None
+        retested_at = None
+        for j in range(formed + 1, index + 1):
+            later = bars[j]
+            invalid = (later["close"] < lo if side == "bullish"
+                       else later["close"] > hi)
+            if invalid:
+                status = "invalidated"
+                invalidated_at = later["time"].isoformat()
+                break
+            overlaps = later["low"] <= hi and later["high"] >= lo
+            if overlaps:
+                status = "retested"
+                retested_at = later["time"].isoformat()
+
+        found.append({
+            "side": side, "kind": "order_block",
+            "low": round(lo, 2), "high": round(hi, 2),
+            "origin_index": origin, "formed_index": formed,
+            "time": candle["time"].isoformat(),
+            "formed_at": break_bar["time"].isoformat(),
+            "break_kind": event.get("kind", "break"),
+            "status": status,
+            "retested_at": retested_at,
+            "invalidated_at": invalidated_at,
+            "displacement_atr": round(displacement / atr_at_break, 2),
+            "detail": (f"last opposing candle before close-confirmed {event.get('kind', 'structure')} "
+                       f"{direction} break; descriptive only"),
+        })
+    found.sort(key=lambda b: (b["formed_index"], b["origin_index"]), reverse=True)
+    return found[:max(0, int(limit))]
+
+
 # -------------------------------------------------------------------- read
 
 def read(bars: list[dict], index: int,
@@ -243,13 +331,13 @@ def read(bars: list[dict], index: int,
     measured against anyway, and the sequence is re-established inside it.
     """
     if not bars:
-        return {"ready": False, "reason": "Waiting for closed bars."}
+        return {"ready": False, "reason": "Waiting for closed bars.", "order_blocks": []}
     index = min(index, len(bars) - 1)
     need = strength * 2 + 6
     if index < need:
         return {"ready": False,
                 "reason": f"Need {need + 1} closed bars for a stable swing read "
-                          f"({index + 1} available)"}
+                          f"({index + 1} available)", "order_blocks": []}
     offset = max(0, index - lookback + 1)
     window = bars[offset:index + 1]
     local = len(window) - 1
@@ -257,9 +345,11 @@ def read(bars: list[dict], index: int,
     atr = entries._atr(bars[max(offset, index - 80):index + 1])
     pivots = swings(window, strength)
     if len(pivots) < 4:
-        return {"ready": False, "reason": "Not enough confirmed swing pivots yet."}
+        return {"ready": False, "reason": "Not enough confirmed swing pivots yet.",
+                "order_blocks": []}
 
     events, seq = _breaks(window, pivots, local, atr)
+    blocks = order_blocks(window, events, local)
     hi = _last(pivots, "high")
     lo = _last(pivots, "low")
     last = events[-1] if events else None
@@ -336,6 +426,10 @@ def read(bars: list[dict], index: int,
         "fvgs": [{**g, "index": offset + g["index"],
                   "time": g["time"].isoformat()}
                  for g in fvgs(window, local, atr)],
+        "order_blocks": [{**block,
+                          "origin_index": offset + block["origin_index"],
+                          "formed_index": offset + block["formed_index"]}
+                         for block in blocks],
         "hint": ("Structure breaks describe closed candles only. A CHoCH is a "
                  "hypothesis that the character changed, not a reversal signal, "
                  "and no order is placed."
