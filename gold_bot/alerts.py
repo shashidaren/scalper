@@ -28,7 +28,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from . import guide
+from . import guide, structure
 from .notify import Telegram
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -102,6 +102,7 @@ class Alerter:
         self.zones: dict[str, dict] = {}       # key -> {state, zone, since}
         self.mode: str | None = None
         self.feed: list[dict] = []
+        self.order_blocks: set[str] = set()
         self._load()
 
     # ------------------------------------------------------------ state
@@ -112,6 +113,7 @@ class Alerter:
             self.zones = d.get("zones", {})
             self.mode = d.get("mode")
             self.feed = d.get("feed", [])[-KEEP:]
+            self.order_blocks = set(d.get("order_blocks", []))
         except (OSError, ValueError):
             pass
 
@@ -119,7 +121,8 @@ class Alerter:
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
             self.state_file.write_text(json.dumps(
-                {"zones": self.zones, "mode": self.mode, "feed": self.feed[-KEEP:]},
+                {"zones": self.zones, "mode": self.mode, "feed": self.feed[-KEEP:],
+                 "order_blocks": sorted(self.order_blocks)},
                 indent=1, default=str))
         except OSError:
             pass
@@ -134,7 +137,8 @@ class Alerter:
             # Regime labels can flip several times in a session and are
             # descriptive context, not urgent trade events. Keep them in the
             # dashboard feed, but make them silent like STALK/CANCEL notices.
-            rec["sent"] = self.tg.send(text, silent=event in ("STALK", "CANCEL", "MODE"))
+            rec["sent"] = self.tg.send(
+                text, silent=event in ("STALK", "CANCEL", "MODE", "ORDER_BLOCK"))
         self.feed.append(rec)
         self.feed = self.feed[-KEEP:]
         return rec
@@ -149,6 +153,32 @@ class Alerter:
         if not g.get("ok"):
             return out
         b = bars[i]
+
+        # Order blocks are annotations from a newly confirmed structural break,
+        # never zone-guide entries or trade triggers. Telegram delivery, when
+        # opted in, is silent; the dashboard feed always records the notice.
+        structural = structure.read(bars, i)
+        for block in structural.get("order_blocks", []):
+            if block.get("formed_index") != i:
+                continue
+            key = f"{block['side']}|{block['time']}|{block['formed_at']}"
+            if key in self.order_blocks:
+                continue
+            self.order_blocks.add(key)
+            if len(self.order_blocks) > 512:
+                self.order_blocks = set(sorted(self.order_blocks)[-384:])
+            label = "Bullish" if block["side"] == "bullish" else "Bearish"
+            message = (f"<b>📍 {label} order-block candidate · XAU/USD</b>\n"
+                       f"Zone {_money(block['low'])}–{_money(block['high'])} · "
+                       f"{block['break_kind'].upper()} {block['side']} break · "
+                       f"{block['displacement_atr']:.2f}× ATR displacement\n"
+                       "Descriptive chart context only; not a trade signal or order.")
+            rec = self._emit("ORDER_BLOCK", message,
+                             {"side": block["side"], "kind": "order_block",
+                              "lo": block["low"], "hi": block["high"]}, g)
+            out.append(rec)
+        if out:
+            self._save()
         stamp = self.tg.stamp(b["time"])
         atr = g["atr"]
         price = g["price"]

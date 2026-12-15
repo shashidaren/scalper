@@ -83,8 +83,8 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
       <div class="zone-note">A one-tick estimate is extrapolated to the stop. Fees, slippage, gaps, conversion, margin and actual fills can change the loss. Do not enter the MT5 bridge key here.</div>
     </section>
     <section class="card live-alerts">
-      <h2>Live zone alerts</h2><div class="zone-note" id="alert-status">Waiting for alerts.</div>
-      <div class="zone-note">Previously stalked zones only; alerts reset after restarts or gaps. Target/stop tracking is hypothetical, not your actual position.</div>
+      <h2>Live zone &amp; order-block notifications</h2><div class="zone-note" id="alert-status">Waiting for alerts.</div>
+      <div class="zone-note">New order-block candidates are descriptive chart context only (Telegram notices are silent when opted in). Zone tracking resets after restarts or gaps; target/stop tracking is hypothetical, not your actual position.</div>
       <div id="live-alert-feed"></div>
     </section>
     <section class="card chart-card">
@@ -108,6 +108,7 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
       <div class="struct-grid">
         <div><h3>Breaks · BOS / CHoCH</h3><ul class="struct-list" id="structure-events"><li>No confirmed break yet.</li></ul></div>
         <div><h3>Liquidity sweeps &amp; open gaps</h3><ul class="struct-list" id="structure-sweeps"><li>None on the recent closed bars.</li></ul></div>
+        <div><h3>Order-block candidates · not signals</h3><ul class="struct-list" id="structure-order-blocks"><li>None confirmed on recent closed bars.</li></ul></div>
       </div>
       <p class="struct-hint" id="structure-hint">A CHoCH is a hypothesis that the character changed, not a reversal signal. Nothing here places an order, and this read is excluded from the 4-of-7 majority.</p>
       <p class="struct-hint"><b style="color:var(--text)">Evidence note.</b> The rule was backtested on the bundled 2-year H1 fixture with the same honest harness as the rest of this repo (spread, slippage, split sample, bootstrap): 66 trades, expectancy +0.06R, 95% CI [-0.24, +0.37] — still straddling zero, so the harness returns <code>FAIL: not enough evidence to justify risking money</code>. Treat the structure panel as context for your own read, not as a validated edge. Re-run with your own verified export: <code>python -m gold_bot.structure_eval --csv … --provenance "…"</code>.</p>

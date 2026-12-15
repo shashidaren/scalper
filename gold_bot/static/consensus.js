@@ -246,6 +246,7 @@
       $("structure-facts").innerHTML = "";
       $("structure-events").innerHTML = '<li>No confirmed break yet.</li>';
       $("structure-sweeps").innerHTML = '<li>None on the recent closed bars.</li>';
+      $("structure-order-blocks").innerHTML = '<li>None confirmed on recent closed bars.</li>';
       $("structure-hint").textContent = "Structure needs a warm, closed-bar feed. Nothing here places an order.";
       return;
     }
@@ -270,6 +271,10 @@
       ...(st.fvgs || []).map(g => `<li class="dim"><b>${g.side === "bullish" ? "Bullish" : "Bearish"} FVG</b> ${price(g.lo)}–${price(g.hi)} · unfilled</li>`),
     ];
     $("structure-sweeps").innerHTML = rows.length ? rows.join("") : '<li>None on the recent closed bars.</li>';
+    const blocks = st.order_blocks || [];
+    $("structure-order-blocks").innerHTML = blocks.length
+      ? blocks.map(block => `<li class="${block.side === "bullish" ? "up" : "down"}"><b>${block.side === "bullish" ? "Bullish" : "Bearish"} · ${price(block.low)}–${price(block.high)}</b> · ${esc(String(block.break_kind || "break").toUpperCase())} at ${esc(timeText(block.formed_at))} UTC · ${esc(block.status)} · ${block.displacement_atr}× ATR${block.retested_at ? " · retested" : ""}${block.invalidated_at ? " · invalidated" : ""}</li>`).join("")
+      : '<li>None confirmed on recent closed bars.</li>';
     $("structure-hint").textContent = st.hint;
   }
 
