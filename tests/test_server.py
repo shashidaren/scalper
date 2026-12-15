@@ -96,6 +96,50 @@ def test_consensus_page_and_endpoint(tmp_path):
         httpd.shutdown()
 
 
+def test_trade_chart_tab_is_served_and_linked_from_the_guide(tmp_path):
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        code, ctype, body = _get(base + "/chart")
+        assert code == 200 and "text/html" in ctype
+        assert "Live trade chart" in body
+        assert "trade_chart_helpers.js" in body
+        assert "trade_chart.js" in body
+        assert 'id="trade-chart"' in body
+        # The guide page links to the new tab and back.
+        code, ctype, guide = _get(base + "/")
+        assert code == 200 and "text/html" in ctype
+        assert 'href="/chart"' in guide and 'href="/"' in guide
+        # Static assets for the tab are served.
+        for asset in ("trade_chart.js", "trade_chart_helpers.js"):
+            code, _, script = _get(base + "/" + asset)
+            assert code == 200 and "TradeChart" in script
+    finally:
+        httpd.shutdown()
+
+
+def test_trade_chart_wide_series_is_live_only_and_additive(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOLD_MT5_INGEST_TOKEN", "x" * 40)
+    monkeypatch.setenv("GOLD_LIVE_ALERTS", "0")
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        empty = json.loads(_get(base + "/api/consensus")[2])
+        assert empty["ready"] is False
+        assert empty["chart"] == [] and empty["chart_wide"] == [] and empty["chart_m1"] == []
+        headers = {"Authorization": "Bearer " + "x" * 40}
+        p = _fresh_snapshot()
+        _post(base + "/api/mt5/ingest", p, headers)
+        result = json.loads(_get(base + "/api/consensus")[2])
+        assert len(result["chart"]) == 90
+        assert len(result["chart_wide"]) == 240
+        assert result["chart_wide"][-90:] == result["chart"]
+        assert set(result["chart_wide"][0]) == {"time", "open", "high", "low", "close"}
+        # The wide series does not change the established consensus payload.
+        assert result["total_votes"] == 7
+        assert result["timing"] == json.loads(_get(base + "/api/consensus")[2])["timing"]
+    finally:
+        httpd.shutdown()
+
+
 def test_legacy_scalping_routes_are_not_exposed(tmp_path):
     httpd, base = _serve(tmp_path, autorun=False)
     try:

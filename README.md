@@ -52,6 +52,16 @@ Never publish or share that token.
   illustrative target levels. A directional lean without a majority is
   explicitly provisional.
 - A closed-bar M5 chart with an optional live M1 view (requires the updated MT5 EA); the decision checklist and alerts remain M5-based.
+- A separate **Live trade chart** tab at `/chart`: a large live M5/M1 candlestick
+  chart with the reference plan (entry / SL / TP with risk and reward boxes),
+  prior-value zones, descriptive structure overlays (BOS/CHoCH levels, unfilled
+  FVGs, order-block candidates, last confirmed swings), hypothetical target/SL
+  tracking against the last closed bar and live mid, recent alert markers, a
+  bar-close countdown, and hover OHLC/crosshair. It reads the same live-MT5-only
+  `/api/consensus` payload; overlays are withheld whenever the feed is
+  disconnected or stale, layer toggles can hide any group, and nothing on the
+  tab is an order or trade approval. A rendered sample (simulated payload, not
+  live data) is in [`docs/trade-chart-preview.png`](docs/trade-chart-preview.png).
 - Session range, volatility, momentum, volume
   profile, and M15/H1 context.
 
@@ -153,7 +163,9 @@ token` / `mt5 bridge delivering` line with the same diagnosis.
 ```bash
 .venv/bin/python -m pytest -q
 node --check gold_bot/static/consensus.js
-node --test tests/js/zone_visuals.test.js
+node --check gold_bot/static/trade_chart.js
+node --check gold_bot/static/trade_chart_helpers.js
+node --test tests/js/zone_visuals.test.js tests/js/trade_chart.test.js
 ```
 
 Recent changes are recorded in [`CHANGELOG.md`](CHANGELOG.md). The API liveness

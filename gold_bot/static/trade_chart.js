@@ -1,0 +1,389 @@
+(() => {
+  const $ = id => document.getElementById(id);
+  const TC = window.TradeChart;
+  let state = null, alertsState = null, fetching = false, alertsFetching = false;
+  let timeframe = "M5";
+  let hover = null;
+  let raf = 0;
+  const show = {plan: true, zones: true, structure: true, alerts: true, quote: true};
+
+  const esc = v => String(v ?? "—").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+  const number = (v, d = 2) => v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(d);
+  const priceDigits = () => {
+    const point = Number(state?.live_status?.point_size || 0.01);
+    const text = point.toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
+    return Math.max(0, Math.min(6, (text.split(".")[1] || "").length));
+  };
+  const price = v => v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(priceDigits());
+  const timeText = v => v ? String(v).replace("T", " ").slice(0, 19) : "—";
+  const signed = (v, d = 2) => v == null || !Number.isFinite(Number(v)) ? "—" : `${Number(v) >= 0 ? "+" : ""}${Number(v).toFixed(d)}`;
+  const sourceLabel = s => s === "structure" ? "structure" : (s || "R-multiple");
+  const guidanceLabels = {
+    approach: "WAIT FOR PRICE", trigger: "WAIT FOR REJECTION",
+    confirmed: "REJECTION OBSERVED", blocked: "STAND ASIDE",
+  };
+  const alertLabels = {
+    TRIGGER: "TRIGGER", TARGET: "TARGET HIT", STOP: "STOP",
+    INVALID: "INVALID", CANCEL: "CANCEL", STALK: "STALK", MODE: "MODE", ORDER_BLOCK: "ORDER BLOCK",
+  };
+
+  // ---------------------------------------------------------------- header
+
+  function renderStatus(data) {
+    const s = data?.live_status || {};
+    const pill = $("tc-status");
+    pill.className = "status";
+    let label;
+    if (!s.configured) { label = "SETUP REQUIRED"; pill.classList.add("bad"); }
+    else if (!s.active || !s.connected) { label = s.active ? "DISCONNECTED" : "WAITING FOR MT5"; pill.classList.add(s.active ? "bad" : "warn"); }
+    else if (!s.quote_fresh || s.market_data_stale) { label = "STALE DATA"; pill.classList.add("warn"); }
+    else { label = "LIVE · READ ONLY"; pill.classList.add("live"); }
+    $("tc-status-text").textContent = label;
+    $("tc-last-bar").textContent = s.last_bar_utc ? `Last closed bar · ${timeText(s.last_bar_utc)} UTC` : "No live closed bar received";
+    $("tc-freshness").textContent = s.active
+      ? `snapshot ${s.received_age_seconds}s ago · quote ${s.quote_age_seconds}s ago · ${s.bars} bars loaded`
+      : s.configured ? `waiting for ${s.expected_symbol || "GOLD"} M5 bridge snapshot` : "live bridge is disabled on the server";
+    $("tc-build").textContent = data?.build?.commit ? `build ${data.build.commit}` : "Read-only · no orders";
+  }
+
+  function renderQuotes(data, model) {
+    const q = model.quote;
+    $("tc-mid").textContent = q ? price(q.mid) : "—";
+    $("tc-bid").textContent = q ? price(q.bid) : "—";
+    $("tc-ask").textContent = q ? price(q.ask) : "—";
+    $("tc-spread").textContent = q ? `$${price(q.spread)}` : "—";
+    $("tc-close").textContent = price(data?.price);
+  }
+
+  function renderAsOf(data) {
+    const bars = canvasBars(data);
+    if (bars.length) {
+      $("tc-asof").textContent = `Last ${timeframe} closed · ${timeText(bars[bars.length - 1].time)} UTC`;
+      return;
+    }
+    $("tc-asof").textContent = timeframe === "M1"
+      ? (data?.m1_status?.reason || "Waiting for M1 from the updated MT5 bridge.")
+      : "Waiting for closed M5 candles.";
+  }
+
+  function renderOverlayNote(data, model) {
+    const note = $("tc-overlay-note");
+    if (!model.fresh) {
+      note.className = "note warn";
+      note.textContent = `Overlays withheld — ${model.withheldReason}`;
+      return;
+    }
+    const parts = ["Plan, zones and structure are derived from the latest closed M5 bar and live bid/ask."];
+    if (!model.structureReady) parts.push("Structure overlays are waiting for enough closed bars.");
+    if (!model.plan) parts.push("No directional reference plan yet — no entry/SL/TP drawn.");
+    note.className = "note";
+    note.textContent = parts.join(" ");
+  }
+
+  function renderTimeframeNote(data) {
+    const s = data?.m1_status;
+    $("tc-m5").setAttribute("aria-pressed", String(timeframe !== "M1"));
+    $("tc-m1").setAttribute("aria-pressed", String(timeframe === "M1"));
+    $("tc-chart-title").textContent = "GOLD · " + timeframe;
+    $("tc-timeframe-note").textContent = timeframe === "M1"
+      ? "1-minute closed candles are context only. The reference plan, zones, structure and checklists remain M5-based; structure overlays are hidden on M1." + (s?.gaps ? ` Gaps in M1 history: ${s.gaps}.` : "")
+      : "Chart and overlays use closed 5-minute bars; the quote is the live bid/ask midpoint.";
+  }
+
+  // ------------------------------------------------------------ side panels
+
+  function renderPlanSide(data, model) {
+    const plan = model.plan;
+    if (!plan) {
+      $("tc-plan").innerHTML = `<div class="empty"><b>No reference plan</b>${esc(model.fresh ? "The tools are split — no directional lean, so there is no sensible SL/TP reference yet." : "Waiting for a fresh live MT5 feed.")}</div>`;
+      $("tc-tracker").innerHTML = '<div class="empty">No reference plan yet.</div>';
+      return;
+    }
+    const sideLabel = plan.side === "long" ? "BUY reference" : "SELL reference";
+    const entrySource = plan.side === "long" ? "live ask" : "live bid";
+    const majority = plan.status === "majority";
+    const gapR = plan.entryGapR;
+    const rows = [];
+    rows.push(`<div class="rrow entry"><span class="tag-l">ENTRY</span><span class="px">${price(plan.entry)}</span><span class="meta">${entrySource} · live mid ${price(plan.mid)} (${plan.entryGap == null ? "—" : signed(plan.entryGap)} / ${number(gapR, 2)}R away)</span></div>`);
+    const slBreached = plan.sl.hitQuote === true;
+    rows.push(`<div class="rrow stop"><span class="tag-l">SL</span><span class="px">${price(plan.stop)}</span><span class="meta">${slBreached ? "breached at current quote · " : `buffer ${price(plan.sl.distance)} (${number(plan.sl.distanceR, 2)}R) · `}${esc(plan.slSource || "swing + ATR")}${plan.sl.touchedClosedBar ? " · touched by last closed bar" : ""}</span></div>`);
+    plan.tp.forEach(t => {
+      const parts = [];
+      if (t.hitQuote === true) parts.push("reached at current quote");
+      else if (t.hitQuote === false) parts.push(`${price(t.distance)} ahead (${number(t.distanceR, 2)}R)`);
+      parts.push(sourceLabel(plan.tpSources[plan.tp.indexOf(t)]));
+      if (t.hitClosedBar) parts.push("last closed bar reached ✓");
+      rows.push(`<div class="rrow target"><span class="tag-l">${esc(t.label)}</span><span class="px">${price(t.price)}</span><span class="meta">${esc(parts.join(" · "))}</span></div>`);
+    });
+    $("tc-plan").innerHTML = `
+      <div class="plan-side">
+        <span class="side-pill ${plan.side}">${sideLabel}</span>
+        <span class="note">${majority ? "Technical majority only · not trade approval" : "Directional lean only · not a majority · provisional"}</span>
+      </div>
+      <dl class="kv">
+        <dt>Risk / oz</dt><dd>${price(plan.risk)} · ATR ${price(plan.atr)}</dd>
+        <dt>Mid vs entry</dt><dd>${plan.rNow == null ? "—" : `${signed(plan.rNow)}R`} <span class="note">(reference only, not a fill)</span></dd>
+      </dl>
+      ${rows.join("")}
+      <div class="note" style="margin-top:8px">Levels are recalculated from the latest closed bar and live quote. They are a planning reference, not an order; actual fills, spread and slippage differ.</div>`;
+
+    const tracker = [];
+    plan.tp.forEach(t => {
+      let cls = "state-open", txt = "not reached yet";
+      if (t.hitQuote === true) { cls = "state-hit"; txt = "reached at current quote"; }
+      else if (t.hitClosedBar) { cls = "state-hit"; txt = "reached on the last closed bar"; }
+      tracker.push(`<div class="rrow target"><span class="tag-l">${esc(t.label)}</span><span class="px">${price(t.price)}</span><span class="meta"><span class="${cls}">${esc(txt)}</span></span></div>`);
+    });
+    const sl = plan.sl;
+    let slTxt = "not touched", slCls = "state-open";
+    if (sl.hitQuote === true) { slTxt = "breached at current quote"; slCls = "state-sl"; }
+    else if (sl.touchedClosedBar) { slTxt = "touched by last closed bar"; slCls = "state-sl"; }
+    tracker.push(`<div class="rrow stop"><span class="tag-l">SL</span><span class="px">${price(sl.price)}</span><span class="meta"><span class="${slCls}">${esc(slTxt)}</span> · buffer ${price(sl.distance)} (${number(sl.distanceR, 2)}R)</span></div>`);
+    $("tc-tracker").innerHTML = `
+      <div class="note" style="margin-bottom:4px">Hypothetical tracking of the reference levels against the latest closed bar and live mid — not your actual position or fills.</div>
+      ${tracker.join("")}
+      <div class="note" style="margin-top:8px">A level counts as reached only when the closed bar range or the live mid crosses it. Bars can hit stop and target in the same candle; ordering is unknown.</div>`;
+  }
+
+  function renderZonesSide(data, model) {
+    if (!model.fresh) {
+      $("tc-zones").innerHTML = `<div class="empty">${esc(model.withheldReason || "Waiting for fresh live data.")}</div>`;
+      return;
+    }
+    if (!data?.zone_guide?.ok) {
+      $("tc-zones").innerHTML = `<div class="empty">${esc(data?.zone_guide?.reason || "Waiting for connected, fresh MT5 session history.")}</div>`;
+      return;
+    }
+    if (!model.zones.length) {
+      $("tc-zones").innerHTML = '<div class="empty">No active prior-value zones — stand aside.</div>';
+      return;
+    }
+    const mid = model.quote?.mid;
+    const atr = model.plan?.atr ?? (Number.isFinite(Number(data.atr)) ? Number(data.atr) : null);
+    const g = data.zone_guide;
+    const items = model.zones.map(z => {
+      const center = (z.lo + z.hi) / 2;
+      let dist = "—", where = "";
+      if (mid != null) {
+        if (mid >= z.lo && mid <= z.hi) { dist = "inside zone"; where = ""; }
+        else {
+          const d = center - mid;
+          dist = `${signed(d)} away`;
+          where = atr ? ` · ${number(Math.abs(d) / atr, 2)} ATR` : "";
+        }
+      }
+      return `<div class="zone-item ${z.side}">
+        <b>${z.side === "long" ? "BUY" : "SELL"} · ${esc(z.kind)}</b> · ${price(z.lo)}–${price(z.hi)}
+        <div class="meta">${esc(guidanceLabels[z.guidance] || "WAIT")}${z.ready ? " · rejection observed" : ""} · ${esc(dist)}${esc(where)}</div>
+        <div class="meta">${esc(z.status || "")}</div>
+      </div>`;
+    }).join("");
+    $("tc-zones").innerHTML = `
+      <div class="note" style="margin-bottom:4px">Mode: ${esc(g.mode)} · value: ${esc(g.regime?.name || "—")} · no-fly: ${g.nofly?.length ? esc(g.nofly.join("; ")) : "none"} · last M5 close ${esc(timeText(g.time))} UTC</div>
+      ${items}
+      <div class="note" style="margin-top:8px">Zones use prior-session tick-volume profiles (closed bars), separate from the consensus votes. Check both; if they disagree, wait.</div>`;
+  }
+
+  function renderStructureSide(data, model) {
+    if (!model.fresh) {
+      $("tc-structure").innerHTML = `<div class="empty">${esc(model.withheldReason || "Waiting for fresh live data.")}</div>`;
+      return;
+    }
+    if (!model.structureReady) {
+      $("tc-structure").innerHTML = `<div class="empty">${esc(data?.structure?.reason || "Waiting for enough closed bars to label swings.")}</div>`;
+      return;
+    }
+    const st = data.structure;
+    const events = model.events.slice(-4).reverse().map(e =>
+      `<div class="alert-row"><b>${esc(String(e.kind).toUpperCase())} ${e.direction === "up" ? "▲" : "▼"} ${price(e.level)}</b> · ${esc(timeText(e.time))} UTC${e.displacement ? " · displacement" : " · small body"}</div>`
+    ).join("") || '<div class="empty">No confirmed break yet.</div>';
+    const fvg = model.fvgs.slice(0, 3).map(g =>
+      `<div class="alert-row"><b>${g.side === "bullish" ? "Bullish" : "Bearish"} FVG</b> ${price(g.lo)}–${price(g.hi)} · unfilled</div>`
+    ).join("");
+    const ob = model.orderBlocks.slice(0, 3).map(b =>
+      `<div class="alert-row"><b>${b.side === "bullish" ? "Bullish" : "Bearish"} OB ${price(b.lo)}–${price(b.hi)}</b> · ${esc(b.status)}${b.invalid ? " · invalidated" : ""}</div>`
+    ).join("");
+    $("tc-structure").innerHTML = `
+      <div class="kv">
+        <dt>State</dt><dd>${esc(st.state)}</dd>
+        <dt>Sequence</dt><dd>${esc(st.trend)} · vote ${esc(st.vote)}${st.choppy ? " · choppy" : ""}</dd>
+        <dt>Swing high</dt><dd>${model.swings.high ? price(model.swings.high.price) : "—"}</dd>
+        <dt>Swing low</dt><dd>${model.swings.low ? price(model.swings.low.price) : "—"}</dd>
+      </div>
+      <div style="margin-top:8px">${events}</div>
+      ${fvg ? `<div style="margin-top:4px">${fvg}</div>` : ""}
+      ${ob ? `<div style="margin-top:4px">${ob}</div>` : ""}
+      <div class="note" style="margin-top:8px">Descriptive closed-bar context only — excluded from the 4-of-7 vote majority and not a validated edge. A CHoCH is a hypothesis, not a reversal signal.</div>`;
+  }
+
+  function renderAlertsSide() {
+    const a = alertsState;
+    if (!a) {
+      $("tc-alert-status").textContent = "Alert status unavailable.";
+      return;
+    }
+    $("tc-alert-status").textContent = `${a.telegram_enabled ? "Telegram enabled" : a.telegram_opt_in ? "Telegram not configured" : "Telegram off (opt-in required)"} · ${a.feed_fresh ? "feed fresh" : "feed unavailable or stale"} · last processed ${a.last_processed || "none"}${a.warning ? " · " + a.warning : ""}`;
+    const feed = (a.feed || []).slice(0, 6);
+    $("tc-alerts").innerHTML = feed.length ? feed.map(e => {
+      const label = alertLabels[e.event] || e.event || "ALERT";
+      const side = e.side === "long" ? "BUY" : e.side === "short" ? "SELL" : "";
+      const text = String(e.text || "").replace(/<[^>]+>/g, "").split("\n")[0];
+      return `<div class="alert-row"><b>${esc(label)}</b> · ${esc(timeText(e.time))} UTC${Number.isFinite(Number(e.price)) ? ` · ${price(e.price)}` : ""}${side ? ` · ${side}` : ""}${e.kind ? ` · ${esc(e.kind)}` : ""}${e.sent ? " · sent" : ""}${text ? `<br>${esc(text)}` : ""}</div>`;
+    }).join("") : '<div class="empty">No live alerts yet.</div>';
+  }
+
+  // ---------------------------------------------------------------- canvas
+
+  function canvasBars(data) {
+    if (timeframe === "M1") return Array.isArray(data?.chart_m1) ? data.chart_m1 : [];
+    const wide = Array.isArray(data?.chart_wide) && data.chart_wide.length ? data.chart_wide : data?.chart;
+    return Array.isArray(wide) ? wide : [];
+  }
+
+  function redraw() {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      draw();
+    });
+  }
+
+  function draw() {
+    const cv = $("trade-chart");
+    const ctx = cv.getContext("2d");
+    const dpr = window.devicePixelRatio || 1;
+    const width = cv.clientWidth, height = cv.clientHeight;
+    if (!width || !height) return;
+    if (cv.width !== Math.round(width * dpr) || cv.height !== Math.round(height * dpr)) {
+      cv.width = Math.round(width * dpr);
+      cv.height = Math.round(height * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const data = state;
+    const bars = canvasBars(data);
+    const model = data ? TC.overlayModel(data) : {fresh: false, withheldReason: "Live data unavailable — stand aside."};
+    let emptyText = "Waiting for live MT5 closed bars…";
+    if (timeframe === "M1" && !bars.length) emptyText = "M1 data unavailable — no replay substitute.";
+    if (data && timeframe === "M5" && !bars.length) emptyText = "Waiting for closed M5 candles.";
+    const alertMarks = model.fresh ? TC.alertMarkers(alertsState?.feed, Array.isArray(data?.chart) ? data.chart : []) : [];
+    TC.drawChart(ctx, {
+      width, height, bars, model, show, alertMarks,
+      priceDigits: priceDigits(),
+      timeframe,
+      hover,
+      emptyText,
+    });
+  }
+
+  // ---------------------------------------------------------------- update
+
+  function render() {
+    const data = state || {};
+    const model = data.live_status ? TC.overlayModel(data) : {fresh: false, withheldReason: "Waiting for the live MT5 feed.", plan: null, zones: [], orderBlocks: [], fvgs: [], events: [], swings: {high: null, low: null}, structureReady: false};
+    renderStatus(data);
+    renderQuotes(data, model);
+    renderOverlayNote(data, model);
+    renderTimeframeNote(data);
+    renderAsOf(data);
+    renderPlanSide(data, model);
+    renderZonesSide(data, model);
+    renderStructureSide(data, model);
+    tick();
+    redraw();
+  }
+
+  function tick() {
+    const s = state?.live_status;
+    const el = $("tc-countdown");
+    const c = TC.countdown(s?.last_bar_utc, Date.now(), 5);
+    el.textContent = s?.last_bar_utc ? TC.formatCountdown(c) : "Next close —";
+    el.classList.toggle("overdue", !!(c.ok && c.overdue));
+  }
+
+  async function update() {
+    if (fetching) return;
+    fetching = true;
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      let data;
+      try {
+        const response = await fetch("/api/consensus", {cache: "no-store", signal: controller.signal});
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        data = await response.json();
+      } finally { clearTimeout(timeout); }
+      state = data;
+      render();
+    } catch (error) {
+      console.error("Live trade chart update failed:", error);
+      $("tc-status").className = "status bad";
+      $("tc-status-text").textContent = "DASHBOARD ERROR";
+      $("tc-overlay-note").className = "note warn";
+      $("tc-overlay-note").textContent = "Dashboard unavailable — overlays withheld; stand aside.";
+      state = null;
+      $("tc-plan").innerHTML = '<div class="empty"><b>Dashboard unavailable</b>Stand aside.</div>';
+      $("tc-tracker").innerHTML = '<div class="empty">No reference plan.</div>';
+      $("tc-zones").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
+      $("tc-structure").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
+      redraw();
+    } finally { fetching = false; }
+  }
+
+  async function updateAlerts() {
+    if (alertsFetching) return;
+    alertsFetching = true;
+    try {
+      const r = await fetch("/api/live-alerts", {cache: "no-store"});
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      alertsState = await r.json();
+    } catch (_) {
+      alertsState = null;
+    } finally {
+      alertsFetching = false;
+      renderAlertsSide();
+      redraw();
+    }
+  }
+
+  // ---------------------------------------------------------------- events
+
+  function setHover(event) {
+    const cv = $("trade-chart");
+    const rect = cv.getBoundingClientRect();
+    hover = {x: event.clientX - rect.left, y: event.clientY - rect.top};
+    redraw();
+  }
+  $("trade-chart").addEventListener("mousemove", setHover);
+  $("trade-chart").addEventListener("mouseleave", () => { hover = null; redraw(); });
+  $("trade-chart").addEventListener("touchstart", e => { if (e.touches[0]) { setHover(e.touches[0]); e.preventDefault(); } }, {passive: false});
+  $("trade-chart").addEventListener("touchmove", e => { if (e.touches[0]) { setHover(e.touches[0]); e.preventDefault(); } }, {passive: false});
+  $("trade-chart").addEventListener("touchend", () => { hover = null; redraw(); });
+
+  $("tc-m5").onclick = () => { timeframe = "M5"; render(); };
+  $("tc-m1").onclick = () => { timeframe = "M1"; render(); };
+
+  document.querySelectorAll(".toggle[data-layer]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const layer = btn.dataset.layer;
+      show[layer] = !show[layer];
+      btn.setAttribute("aria-pressed", String(show[layer]));
+      redraw();
+    });
+  });
+
+  window.addEventListener("resize", redraw);
+  if (typeof ResizeObserver === "function") {
+    const ro = new ResizeObserver(redraw);
+    ro.observe($("trade-chart"));
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) { update(); updateAlerts(); tick(); }
+  });
+
+  tick();
+  update();
+  updateAlerts();
+  setInterval(tick, 1000);
+  setInterval(update, document.hidden ? 15000 : 2000);
+  setInterval(updateAlerts, 10000);
+})();

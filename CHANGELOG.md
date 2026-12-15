@@ -9,6 +9,40 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-15 · Live trade chart tab (`/chart`)
+
+- Added a second dashboard view, `/chart` (linked as a tab from the guide and
+  back), showing the kind of annotated trading chart a trader reads at a
+  glance, updated every 2 seconds from the existing live-MT5-only
+  `/api/consensus` payload:
+  - large live M5 (and optional M1) candlesticks over a wider 240-bar closed-bar
+    window (`chart_wide` is additive; the established 90-bar `chart` payload is
+    unchanged);
+  - the reference plan drawn on the chart and as a live R tracker: entry line,
+    SL line, TP1/TP2/TP3 lines, risk and reward boxes in the forward area, and
+    right-axis tags that never overlap;
+  - prior-value zones shaded as buy/sell bands, descriptive structure overlays
+    (BOS/CHoCH levels, unfilled FVGs, order-block candidates, last confirmed
+    swing high/low), recent live-alert markers on the bars they fired on, and
+    a "TP HIT · last closed bar" style badge when the latest closed bar or the
+    live mid has reached a shown target;
+  - a bar-close countdown for the next M5 close (honest grace state when the
+    bridge is late), hover crosshair with OHLC readout, and layer toggles for
+    plan / zones / structure / alert markers;
+  - side panels for the plan levels with distance-in-R, the hypothetical
+    target/SL tracker (closed-bar range or live mid — never a claimed fill),
+    zones with distance from live mid, structure state, and the alert feed.
+- Overlays are withheld whenever the live quote/closed bars are stale or
+  disconnected; the chart then shows candles only and says why. It never
+  substitutes CSV/replay data. Read-only: no order path was added, and the
+  tab explicitly states it is not trade approval.
+- Helpers live in `gold_bot/static/trade_chart_helpers.js` (pure, covered by
+  `tests/js/trade_chart.test.js`); page/script in `trade_chart.html` /
+  `trade_chart.js`; `/chart` route and `chart_wide` payload covered in
+  `tests/test_server.py`.
+
+---
+
 ## 2026-12-14 · Cost-aware holdout evaluator for live consensus rules
 
 - Added `python -m gold_bot.consensus_eval`, a research-only replay of the current closed-bar consensus/timing checks. It requires canonical M5 bars with positive observed spread on every row; it never substitutes the general loader's default spread.
