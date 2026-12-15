@@ -1,0 +1,741 @@
+/* Pure helpers and canvas renderer for the live GOLD trade-chart tab.
+ *
+ * Read-only decision support. Nothing here places, modifies or closes an
+ * order, and nothing here is trade approval. Every overlay is derived from
+ * the existing /api/consensus live-MT5 payload and is withheld whenever the
+ * live quote/closed bars are stale or disconnected.
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.TradeChart = factory();
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  const UP = '#36d39a';
+  const DOWN = '#ff657a';
+  const GOLD = '#f0b429';
+  const BLUE = '#69a8ff';
+  const MUTED = '#93a1b2';
+  const TEXT = '#e8edf4';
+  const LINE = '#253140';
+  const ALERT_STYLE = {
+    TRIGGER: {label: 'TRIGGER', color: GOLD},
+    TARGET: {label: 'TARGET HIT', color: UP},
+    STOP: {label: 'STOP', color: DOWN},
+    INVALID: {label: 'INVALID', color: '#ff8f9f'},
+    CANCEL: {label: 'CANCEL', color: MUTED},
+    STALK: {label: 'STALK', color: BLUE},
+  };
+
+  const isObject = v => v !== null && typeof v === 'object';
+  const isNum = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+  const num = v => Number(v);
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  function isoMs(value) {
+    if (typeof value !== 'string' || !value) return NaN;
+    const zoned = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+    return Date.parse(zoned ? value : value + 'Z');
+  }
+
+  // Same freshness gate as ZoneVisuals.chartZones / the guide chart: overlays
+  // are only visible when the authenticated live MT5 feed is live and fresh.
+  function freshFeed(data) {
+    const s = data && data.live_status;
+    return !!(s && s.active === true && s.connected === true &&
+      s.quote_fresh === true && s.market_data_stale === false);
+  }
+
+  function chartZones(data) {
+    const s = data && data.live_status;
+    const g = data && data.zone_guide;
+    if (!freshFeed(data) || !g || !g.ok || !g.time || g.time !== s.last_bar_utc) return [];
+    return (Array.isArray(g.zones) ? g.zones : []).filter(z =>
+      z && (z.side === 'long' || z.side === 'short') &&
+      isNum(z.lo) && isNum(z.hi) && num(z.lo) <= num(z.hi) &&
+      !/invalid|burned/i.test(z.status || ''));
+  }
+
+  // Reference plan metrics relative to the live quote and last closed bar.
+  // This is a live recalculation, not a tracked position or a fill.
+  function planModel(data) {
+    if (!freshFeed(data)) return null;
+    const plan = data.levels;
+    if (!isObject(plan) || (plan.side !== 'long' && plan.side !== 'short')) return null;
+    if (!isNum(plan.entry) || !isNum(plan.stop)) return null;
+    const entry = num(plan.entry);
+    const stop = num(plan.stop);
+    if (entry === stop) return null;
+    const risk = Math.abs(entry - stop);
+    const sign = plan.side === 'long' ? 1 : -1;
+    const s = data.live_status || {};
+    const mid = isNum(s.bid) && isNum(s.ask) ? (num(s.bid) + num(s.ask)) / 2 : null;
+    const wide = Array.isArray(data.chart_wide) && data.chart_wide.length
+      ? data.chart_wide
+      : (Array.isArray(data.chart) ? data.chart : []);
+    const last = wide.length ? wide[wide.length - 1] : null;
+    const targets = (Array.isArray(plan.targets) ? plan.targets : []).filter(isNum).map(num);
+
+    const tp = targets.map((price, i) => {
+      const hitClosedBar = last && isNum(last.high) && isNum(last.low)
+        ? (sign > 0 ? num(last.high) >= price : num(last.low) <= price)
+        : false;
+      const hitQuote = mid == null ? null : (sign > 0 ? mid >= price : mid <= price);
+      const distance = mid == null ? null : (price - mid) * sign;  // >0 still ahead
+      return {
+        label: `TP${i + 1}`, price, hitClosedBar, hitQuote,
+        distance, distanceR: distance == null ? null : distance / risk,
+      };
+    });
+
+    const sl = {
+      label: 'SL', price: stop,
+      touchedClosedBar: last && isNum(last.high) && isNum(last.low)
+        ? (sign > 0 ? num(last.low) <= stop : num(last.high) >= stop)
+        : false,
+      hitQuote: mid == null ? null : (sign > 0 ? mid <= stop : mid >= stop),
+      distance: mid == null ? null : (mid - stop) * sign,  // buffer in trade direction
+      distanceR: mid == null ? null : ((mid - stop) * sign) / risk,
+    };
+
+    return {
+      side: plan.side, entry, stop, risk, targets, tp, sl, mid,
+      status: plan.status === 'consensus' ? 'majority' : 'lean',
+      slSource: plan.sl_source || null,
+      tpSources: Array.isArray(plan.tp_sources) ? plan.tp_sources.slice() : [],
+      rNow: mid == null ? null : ((mid - entry) * sign) / risk,
+      entryGap: mid == null ? null : mid - entry,
+      entryGapR: mid == null ? null : Math.abs(mid - entry) / risk,
+      atr: isNum(data.atr) ? num(data.atr) : null,
+    };
+  }
+
+  function overlayModel(data) {
+    const fresh = freshFeed(data);
+    const s = (data && data.live_status) || {};
+    const quote = fresh && isNum(s.bid) && isNum(s.ask)
+      ? {bid: num(s.bid), ask: num(s.ask), mid: (num(s.bid) + num(s.ask)) / 2,
+         spread: num(s.ask) - num(s.bid)}
+      : null;
+    const st = data && data.structure;
+    const ready = !!(fresh && st && st.ready);
+
+    const events = ready ? (Array.isArray(st.events) ? st.events : [])
+      .filter(e => e && (e.kind === 'bos' || e.kind === 'choch') &&
+        (e.direction === 'up' || e.direction === 'down') &&
+        isNum(e.level) && typeof e.time === 'string')
+      .map(e => ({kind: e.kind, direction: e.direction, level: num(e.level),
+                  time: e.time, displacement: e.displacement === true})) : [];
+
+    const fvgs = ready ? (Array.isArray(st.fvgs) ? st.fvgs : [])
+      .filter(g => g && (g.side === 'bullish' || g.side === 'bearish') &&
+        isNum(g.lo) && isNum(g.hi) && num(g.lo) < num(g.hi))
+      .map(g => ({side: g.side, lo: num(g.lo), hi: num(g.hi),
+                  time: typeof g.time === 'string' ? g.time : null})) : [];
+
+    const orderBlocks = ready ? (Array.isArray(st.order_blocks) ? st.order_blocks : [])
+      .filter(b => b && (b.side === 'bullish' || b.side === 'bearish') &&
+        isNum(b.low) && isNum(b.high) && num(b.low) < num(b.high))
+      .map(b => ({
+        side: b.side, lo: num(b.low), hi: num(b.high),
+        status: typeof b.status === 'string' ? b.status : 'unknown',
+        invalid: b.status === 'invalidated',
+        formedAt: typeof b.formed_at === 'string' ? b.formed_at : null,
+        time: typeof b.time === 'string' ? b.time : null,
+        breakKind: b.break_kind || 'break',
+      })) : [];
+
+    const zones = fresh ? chartZones(data).map(z => ({
+      side: z.side, kind: String(z.kind || 'zone'), lo: num(z.lo), hi: num(z.hi),
+      status: z.status || '', ready: z.ready === true,
+      tradeable: z.tradeable === true, guidance: z.guidance_state || null,
+    })) : [];
+
+    const swings = ready ? {
+      high: st.swing_high && isNum(st.swing_high.price)
+        ? {price: num(st.swing_high.price), time: st.swing_high.time || null,
+           confirmed: st.swing_high.confirmed === true} : null,
+      low: st.swing_low && isNum(st.swing_low.price)
+        ? {price: num(st.swing_low.price), time: st.swing_low.time || null,
+           confirmed: st.swing_low.confirmed === true} : null,
+    } : {high: null, low: null};
+
+    return {
+      fresh,
+      withheldReason: fresh ? null
+        : 'Live MT5 quote or closed bars are stale/disconnected; overlays withheld.',
+      quote,
+      plan: planModel(data),
+      zones,
+      orderBlocks,
+      fvgs,
+      events,
+      swings,
+      structureReady: ready,
+      structureState: ready ? (st.state || '') : null,
+      structureTrend: ready ? (st.trend || null) : null,
+    };
+  }
+
+  // Recent live-alert events that land on one of the visible chart bars.
+  // Descriptive markers only: the feed is the same one shown in the alert card.
+  function alertMarkers(feed, bars) {
+    if (!Array.isArray(feed) || !Array.isArray(bars) || !bars.length) return [];
+    const byTime = new Map();
+    bars.forEach((b, i) => {
+      if (b && typeof b.time === 'string') byTime.set(b.time, i);
+    });
+    const out = [];
+    for (const e of feed) {
+      if (!e || !ALERT_STYLE[e.event]) continue;
+      if (!isNum(e.price) || typeof e.time !== 'string') continue;
+      if (!byTime.has(e.time)) continue;
+      out.push({
+        index: byTime.get(e.time), time: e.time, price: num(e.price),
+        event: e.event,
+        side: e.side === 'long' || e.side === 'short' ? e.side : null,
+        kind: typeof e.kind === 'string' ? e.kind : null,
+      });
+    }
+    out.sort((a, b) => a.index - b.index);
+    return out.length > 10 ? out.slice(out.length - 10) : out;
+  }
+
+  // A bar stamped 14:55 (open time) covers 14:55-15:00 and is closed at 15:00.
+  // The next M5 bar closes at lastBar + 10 minutes (one interval for the
+  // already-closed bar and one for the bar that is now forming).
+  function countdown(lastBarUtc, nowMs, intervalMinutes) {
+    const t = isoMs(lastBarUtc);
+    const step = (intervalMinutes == null ? 5 : Number(intervalMinutes)) * 60000;
+    if (!Number.isFinite(t) || !Number.isFinite(Number(nowMs)) || !(step > 0)) {
+      return {ok: false, remainingSeconds: null, overdue: false,
+              nextCloseUtc: null, nextCloseMs: null};
+    }
+    const nextCloseMs = t + 2 * step;
+    const remaining = Math.ceil((nextCloseMs - Number(nowMs)) / 1000);
+    return {
+      ok: true, remainingSeconds: remaining, overdue: remaining <= 0,
+      nextCloseUtc: new Date(nextCloseMs).toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      nextCloseMs,
+    };
+  }
+
+  function formatCountdown(c) {
+    if (!c || !c.ok || c.remainingSeconds == null) return '—';
+    const r = c.remainingSeconds;
+    if (r > 0) {
+      const m = Math.floor(r / 60), s = r % 60;
+      // A very late/stale snapshot must not render a huge misleading countdown.
+      if (r > 900) return 'Waiting for a fresh closed bar';
+      return `Next close in ${m}:${String(s).padStart(2, '0')}`;
+    }
+    const late = -r;
+    if (late <= 90) return `Closed · waiting for bridge (${late}s)`;
+    if (late > 900) return 'Waiting for a fresh closed bar';
+    const m = Math.floor(late / 60), s = late % 60;
+    return `Overdue by ${m}m ${String(s).padStart(2, '0')}s`;
+  }
+
+  // Right-axis tag collision avoidance: keep every tag inside [minY, maxY]
+  // and at least `gap` pixels apart, preserving the caller's tag order.
+  function layoutTags(tags, minY, maxY, gap) {
+    const items = (Array.isArray(tags) ? tags : []).map(t => Object.assign({}, t));
+    if (!items.length) return items;
+    const g = gap == null ? 15 : gap;
+    const mid = (minY + maxY) / 2;
+    const order = items.map((t, i) => ({
+      i, y: Number.isFinite(Number(t.y)) ? clamp(num(t.y), minY, maxY) : mid,
+    }));
+    order.sort((a, b) => a.y - b.y);
+    const sorted = order.map(o => Object.assign({}, items[o.i], {y: o.y}));
+    if (sorted.length > 1) {
+      for (let i = 0; i < sorted.length; i++) {
+        const low = i === 0 ? minY : sorted[i - 1].y + g;
+        if (sorted[i].y < low) sorted[i].y = low;
+      }
+      for (let i = sorted.length - 1; i >= 0; i--) {
+        const high = i === sorted.length - 1 ? maxY : sorted[i + 1].y - g;
+        if (sorted[i].y > high) sorted[i].y = high;
+      }
+      for (let i = 0; i < sorted.length; i++) {
+        const low = i === 0 ? minY : sorted[i - 1].y + g;
+        if (sorted[i].y < low) sorted[i].y = low;
+      }
+    }
+    const out = new Array(items.length);
+    sorted.forEach((t, k) => { out[order[k].i] = t; });
+    return out;
+  }
+
+  // ---------------------------------------------------------------- renderer
+
+  function fitText(ctx, text, maxWidth) {
+    const s = String(text == null ? '' : text);
+    if (!(maxWidth > 0) || typeof ctx.measureText !== 'function') return s;
+    if (ctx.measureText(s).width <= maxWidth) return s;
+    let cut = s;
+    while (cut.length > 1 && ctx.measureText(cut + '…').width > maxWidth) cut = cut.slice(0, -1);
+    return cut + '…';
+  }
+
+  function drawPill(ctx, text, x, y, style) {
+    const st = style || {};
+    ctx.font = st.font || '700 9px system-ui';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const padX = st.padX == null ? 5 : st.padX;
+    const width = Math.ceil(ctx.measureText(text).width) + padX * 2;
+    const height = 15;
+    const align = st.align || 'left';
+    const left = align === 'right' ? x - width : align === 'center' ? x - width / 2 : x;
+    const top = y - height / 2;
+    ctx.fillStyle = st.bg || 'rgba(10,15,21,.9)';
+    ctx.fillRect(left, top, width, height);
+    if (st.border) {
+      ctx.strokeStyle = st.border;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(left + 0.5, top + 0.5, width - 1, height - 1);
+    }
+    ctx.fillStyle = st.fg || TEXT;
+    ctx.fillText(text, left + padX, y + 0.5);
+    return {left, top, width, height};
+  }
+
+  function drawChart(ctx, spec) {
+    spec = spec || {};
+    const width = Math.max(1, Number(spec.width) || 0);
+    const height = Math.max(1, Number(spec.height) || 0);
+    const rawBars = Array.isArray(spec.bars) ? spec.bars : [];
+    const bars = rawBars.filter(b => isObject(b) && isNum(b.open) && isNum(b.high) &&
+      isNum(b.low) && isNum(b.close) && typeof b.time === 'string');
+    const model = isObject(spec.model) ? spec.model : {};
+    const show = Object.assign({plan: true, zones: true, structure: true, alerts: true},
+      isObject(spec.show) ? spec.show : {});
+    const digits = clamp(Number.isFinite(Number(spec.priceDigits))
+      ? Math.trunc(Number(spec.priceDigits)) : 2, 0, 6);
+    const fmt = v => isNum(v) ? Number(v).toFixed(digits) : '—';
+    const isM1 = spec.timeframe === 'M1';
+    const fresh = model.fresh === true;
+
+    ctx.clearRect(0, 0, width, height);
+    if (!bars.length) {
+      ctx.fillStyle = MUTED;
+      ctx.font = '13px system-ui';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(String(spec.emptyText || 'Waiting for live MT5 closed bars…'), 18, 32);
+      return null;
+    }
+
+    const pad = {l: 12, r: width < 560 ? 86 : 98, t: 16, b: 24};
+    const plotW = Math.max(20, width - pad.l - pad.r);
+    const plotH = Math.max(20, height - pad.t - pad.b);
+    const forward = Math.min(plotW * 0.4, Math.max(72, plotW * 0.28));
+    const candleAreaW = Math.max(10, plotW - forward);
+    const step = candleAreaW / bars.length;
+    const xEnd = pad.l + plotW;
+    const xCenter = i => pad.l + i * step + step / 2;
+    const candleW = Math.max(2, Math.min(10, step * 0.62));
+
+    // Price range: candles + live quote + the reference plan when fresh.
+    // Zones/OB/FVG never stretch the axis to distant levels.
+    let hi = -Infinity, lo = Infinity;
+    for (const b of bars) {
+      hi = Math.max(hi, num(b.high));
+      lo = Math.min(lo, num(b.low));
+    }
+    const plan = fresh && show.plan !== false && model.plan ? model.plan : null;
+    const planAxis = fresh && model.plan ? model.plan : null;
+    if (planAxis) {
+      hi = Math.max(hi, num(planAxis.entry));
+      lo = Math.min(lo, num(planAxis.entry));
+      if (show.plan !== false) {
+        for (const p of [plan.stop].concat(plan.targets || [])) {
+          if (isNum(p)) { hi = Math.max(hi, num(p)); lo = Math.min(lo, num(p)); }
+        }
+      }
+    }
+    const showQuote = fresh && show.quote !== false;
+    if (showQuote && model.quote && isNum(model.quote.mid)) {
+      hi = Math.max(hi, num(model.quote.mid));
+      lo = Math.min(lo, num(model.quote.mid));
+    }
+    if (!Number.isFinite(hi) || !Number.isFinite(lo)) return null;
+    let span = hi - lo;
+    if (span <= 0) span = Math.max(1e-6, Math.abs(hi) * 0.001);
+    hi += span * 0.07;
+    lo -= span * 0.07;
+    const y = p => pad.t + (hi - num(p)) / (hi - lo) * plotH;
+
+    const byTime = new Map();
+    bars.forEach((b, i) => byTime.set(b.time, i));
+    const indexForTime = t => {
+      const s = String(t || '');
+      if (!s) return 0;
+      if (byTime.has(s)) return byTime.get(s);
+      if (s <= bars[0].time) return 0;
+      if (s >= bars[bars.length - 1].time) return bars.length - 1;
+      let a = 0, b = bars.length - 1;
+      while (a < b) {
+        const m = (a + b) >> 1;
+        if (bars[m].time < s) a = m + 1; else b = m;
+      }
+      return a;
+    };
+
+    // ---- background grid ----
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.font = '10px system-ui';
+    ctx.lineWidth = 1;
+    for (let k = 0; k <= 5; k++) {
+      const v = hi - (hi - lo) * k / 5;
+      const yy = pad.t + (hi - v) / (hi - lo) * plotH;
+      ctx.strokeStyle = 'rgba(255,255,255,.06)';
+      ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(xEnd, yy); ctx.stroke();
+      ctx.fillStyle = MUTED;
+      ctx.fillText(fmt(v), xEnd + 8, yy);
+    }
+    const every = Math.max(1, Math.round(90 / step));
+    for (let i = every; i < bars.length; i += every) {
+      const xx = xCenter(i);
+      ctx.strokeStyle = 'rgba(255,255,255,.045)';
+      ctx.beginPath(); ctx.moveTo(xx, pad.t); ctx.lineTo(xx, pad.t + plotH); ctx.stroke();
+      if (xx < pad.l + candleAreaW - 22) {
+        ctx.fillStyle = '#7f8c9d';
+        ctx.font = '10px system-ui';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(String(bars[i].time).replace('T', ' ').slice(5, 16), xx, height - 6);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = '10px system-ui';
+      }
+    }
+
+    // ---- clipped plotting area ----
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pad.l, pad.t, plotW, plotH);
+    ctx.clip();
+
+    // Prior-value zones: wide price bands in the right-hand part of the chart.
+    if (fresh && show.zones && Array.isArray(model.zones)) {
+      const zx = pad.l + candleAreaW * 0.55;
+      const zw = Math.max(1, xEnd - zx);
+      for (const z of model.zones) {
+        if (!z || !isNum(z.lo) || !isNum(z.hi)) continue;
+        if (num(z.hi) < lo || num(z.lo) > hi) continue;
+        const top = y(Math.min(num(z.hi), hi));
+        const bottom = y(Math.max(num(z.lo), lo));
+        const h = Math.max(1, bottom - top);
+        const rgb = z.side === 'long' ? '54,211,154' : '255,101,122';
+        ctx.fillStyle = `rgba(${rgb},.12)`;
+        ctx.fillRect(zx, top, zw, h);
+        ctx.strokeStyle = `rgba(${rgb},.62)`;
+        ctx.setLineDash([4, 4]);
+        ctx.strokeRect(zx + 0.5, top + 0.5, Math.max(1, zw - 1), Math.max(1, h - 1));
+        ctx.setLineDash([]);
+        ctx.font = '700 9px system-ui';
+        ctx.fillStyle = `rgba(${rgb},.95)`;
+        const label = fitText(ctx,
+          `${z.side === 'long' ? 'BUY ZONE' : 'SELL ZONE'} · ${z.kind}${z.ready ? ' ✓' : ''}`,
+          Math.max(20, zw - 12));
+        const ly = h >= 18 ? top + 9 : Math.max(pad.t + 8, top - 5);
+        ctx.fillText(label, zx + 6, ly);
+      }
+    }
+
+    // Unfilled fair value gaps.
+    if (fresh && show.structure && !isM1 && Array.isArray(model.fvgs)) {
+      for (const g of model.fvgs) {
+        if (!g || !isNum(g.lo) || !isNum(g.hi)) continue;
+        if (num(g.hi) < lo || num(g.lo) > hi) continue;
+        const i0 = indexForTime(g.time);
+        const x0 = Math.max(pad.l, pad.l + i0 * step);
+        const top = y(Math.min(num(g.hi), hi));
+        const bottom = y(Math.max(num(g.lo), lo));
+        const h = Math.max(1, bottom - top);
+        const rgb = g.side === 'bullish' ? '54,211,154' : '255,101,122';
+        ctx.fillStyle = `rgba(${rgb},.07)`;
+        ctx.fillRect(x0, top, Math.max(1, xEnd - x0), h);
+        ctx.strokeStyle = `rgba(${rgb},.42)`;
+        ctx.setLineDash([2, 3]);
+        ctx.strokeRect(x0 + 0.5, top + 0.5, Math.max(1, xEnd - x0 - 1), Math.max(1, h - 1));
+        ctx.setLineDash([]);
+        ctx.font = '700 9px system-ui';
+        ctx.fillStyle = `rgba(${rgb},.85)`;
+        const ly = h >= 16 ? top + 8 : Math.max(pad.t + 8, top - 4);
+        ctx.fillText(g.side === 'bullish' ? 'FVG ▲' : 'FVG ▼', x0 + 4, ly);
+      }
+    }
+
+    // Order-block candidates (descriptive, never signals).
+    if (fresh && show.structure && !isM1 && Array.isArray(model.orderBlocks)) {
+      for (const b of model.orderBlocks) {
+        if (!b || !isNum(b.lo) || !isNum(b.hi)) continue;
+        if (num(b.hi) < lo || num(b.lo) > hi) continue;
+        const i0 = indexForTime(b.time || b.formedAt);
+        const x0 = Math.max(pad.l, pad.l + i0 * step);
+        const top = y(Math.min(num(b.hi), hi));
+        const bottom = y(Math.max(num(b.lo), lo));
+        const h = Math.max(1, bottom - top);
+        const rgb = b.side === 'bullish' ? '54,211,154' : '255,101,122';
+        const invalid = b.invalid === true;
+        ctx.fillStyle = `rgba(${rgb},${invalid ? '.04' : '.11'})`;
+        ctx.fillRect(x0, top, Math.max(1, xEnd - x0), h);
+        ctx.strokeStyle = `rgba(${rgb},${invalid ? '.25' : '.58'})`;
+        ctx.setLineDash(invalid ? [2, 4] : []);
+        ctx.strokeRect(x0 + 0.5, top + 0.5, Math.max(1, xEnd - x0 - 1), Math.max(1, h - 1));
+        ctx.setLineDash([]);
+        ctx.font = '700 9px system-ui';
+        ctx.fillStyle = `rgba(${rgb},${invalid ? '.55' : '.92'})`;
+        const suffix = b.status && b.status !== 'active' ? ` · ${b.status}` : '';
+        const label = fitText(ctx,
+          `${b.side === 'bullish' ? 'Bullish' : 'Bearish'} OB${suffix}`,
+          Math.max(20, xEnd - x0 - 8));
+        const ly = h >= 16 ? top + 8 : Math.max(pad.t + 8, top - 4);
+        ctx.fillText(label, x0 + 4, ly);
+      }
+    }
+
+    // Reference plan: risk / reward boxes in the forward area.
+    if (plan) {
+      const x0 = pad.l + candleAreaW;
+      const yEntry = y(plan.entry);
+      const yStop = y(plan.stop);
+      const riskTop = Math.min(yEntry, yStop);
+      const riskBot = Math.max(yEntry, yStop);
+      ctx.fillStyle = 'rgba(255,101,122,.13)';
+      ctx.fillRect(x0, riskTop, Math.max(1, xEnd - x0), Math.max(1, riskBot - riskTop));
+      ctx.strokeStyle = 'rgba(255,101,122,.45)';
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(x0 + 0.5, riskTop + 0.5, Math.max(1, xEnd - x0 - 1), Math.max(1, riskBot - riskTop - 1));
+      ctx.setLineDash([]);
+      const targets = (plan.targets || []).filter(isNum).map(num);
+      const farthest = targets.length ? targets[targets.length - 1] : null;
+      if (farthest !== null && farthest !== plan.entry) {
+        const yT = y(farthest);
+        const rewTop = Math.min(yEntry, yT);
+        const rewBot = Math.max(yEntry, yT);
+        ctx.fillStyle = 'rgba(54,211,154,.10)';
+        ctx.fillRect(x0, rewTop, Math.max(1, xEnd - x0), Math.max(1, rewBot - rewTop));
+        ctx.strokeStyle = 'rgba(54,211,154,.42)';
+        ctx.setLineDash([5, 4]);
+        ctx.strokeRect(x0 + 0.5, rewTop + 0.5, Math.max(1, xEnd - x0 - 1), Math.max(1, rewBot - rewTop - 1));
+        ctx.setLineDash([]);
+      }
+      ctx.font = '700 10px system-ui';
+      ctx.fillStyle = GOLD;
+      ctx.textAlign = 'left';
+      const capLines = [
+        `${plan.side === 'long' ? 'BUY' : 'SELL'} reference`,
+        plan.status === 'majority' ? 'majority · not approval' : 'lean only · provisional',
+      ];
+      const baseY = plan.side === 'long'
+        ? clamp(yEntry - 28, pad.t + 14, pad.t + plotH - 14)
+        : clamp(yEntry + 28, pad.t + 14, pad.t + plotH - 14);
+      const capX = Math.min(x0 + 8, xEnd - 8);
+      for (let k = 0; k < capLines.length; k++) {
+        ctx.fillText(fitText(ctx, capLines[k], Math.max(20, xEnd - capX - 8)),
+          capX, baseY + k * 12);
+      }
+    }
+
+    // Candles.
+    for (let i = 0; i < bars.length; i++) {
+      const b = bars[i];
+      const x = xCenter(i);
+      const up = num(b.close) >= num(b.open);
+      const color = up ? UP : DOWN;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, y(b.high)); ctx.lineTo(x, y(b.low)); ctx.stroke();
+      ctx.fillStyle = color;
+      const top = y(Math.max(num(b.open), num(b.close)));
+      const bottom = y(Math.min(num(b.open), num(b.close)));
+      ctx.fillRect(x - candleW / 2, top, candleW, Math.max(1.5, bottom - top));
+    }
+
+    // Plan level lines.
+    if (plan) {
+      const line = (price, color, dash, alpha) => {
+        if (!isNum(price)) return;
+        const yy = y(price);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = 1;
+        ctx.setLineDash(dash);
+        ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(xEnd, yy); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+      };
+      line(plan.stop, DOWN, [5, 4], 0.7);
+      (plan.targets || []).forEach(p => line(p, UP, [3, 4], 0.72));
+      line(plan.entry, GOLD, [7, 3], 0.8);
+    }
+    if (showQuote && model.quote && isNum(model.quote.mid)) {
+      const yy = y(model.quote.mid);
+      ctx.strokeStyle = BLUE;
+      ctx.globalAlpha = 0.6;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 4]);
+      ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(xEnd, yy); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+
+    // Structure: BOS/CHoCH levels and the last confirmed swings.
+    if (fresh && show.structure && !isM1) {
+      const events = Array.isArray(model.events) ? model.events : [];
+      for (const e of events) {
+        if (!e || !isNum(e.level)) continue;
+        if (num(e.level) < lo || num(e.level) > hi) continue;
+        const i0 = indexForTime(e.time);
+        const x0 = Math.max(pad.l, pad.l + i0 * step + step / 2);
+        const yy = y(e.level);
+        const up = e.direction === 'up';
+        ctx.strokeStyle = up ? 'rgba(54,211,154,.55)' : 'rgba(255,101,122,.55)';
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath(); ctx.moveTo(x0, yy); ctx.lineTo(xEnd, yy); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = '700 9px system-ui';
+        ctx.fillStyle = up ? 'rgba(54,211,154,.9)' : 'rgba(255,101,122,.9)';
+        const label = fitText(ctx,
+          `${e.kind === 'choch' ? 'CHoCH' : 'BOS'} ${up ? '▲' : '▼'} ${fmt(e.level)}`,
+          Math.max(30, xEnd - x0 - 6));
+        ctx.fillText(label, x0 + 4, clamp(yy - 7, pad.t + 8, pad.t + plotH - 8));
+      }
+      const swings = model.swings || {};
+      for (const pair of [['high', 'Swing high'], ['low', 'Swing low']]) {
+        const s = swings[pair[0]];
+        if (!s || !isNum(s.price)) continue;
+        if (num(s.price) < lo || num(s.price) > hi) continue;
+        const yy = y(s.price);
+        ctx.strokeStyle = 'rgba(147,161,178,.32)';
+        ctx.setLineDash([1, 4]);
+        ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(xEnd, yy); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = '700 9px system-ui';
+        ctx.fillStyle = 'rgba(147,161,178,.75)';
+        ctx.fillText(fitText(ctx, `${pair[1]} ${fmt(s.price)}`, 140),
+          pad.l + 4, clamp(yy + 8, pad.t + 8, pad.t + plotH - 8));
+      }
+    }
+
+    // "TP HIT"-style badges on the latest closed bar (factual, not a fill).
+    if (plan) {
+      for (const t of plan.tp || []) {
+        if (!t || t.hitClosedBar !== true || !isNum(t.price)) continue;
+        const yy = clamp(y(t.price) - 12, pad.t + 9, pad.t + plotH - 9);
+        drawPill(ctx, `${t.label} HIT · last closed bar`, xEnd - 6, yy,
+          {align: 'right', bg: 'rgba(8,36,25,.92)', fg: UP, border: UP});
+      }
+      if (plan.sl && plan.sl.touchedClosedBar === true) {
+        const yy = clamp(y(plan.stop) + (plan.side === 'long' ? 12 : -12),
+          pad.t + 9, pad.t + plotH - 9);
+        drawPill(ctx, 'SL touched · last closed bar', xEnd - 6, yy,
+          {align: 'right', bg: 'rgba(44,13,20,.92)', fg: DOWN, border: DOWN});
+      }
+    }
+
+    // Recent live-alert markers on their closed M5 bars.
+    if (fresh && show.alerts && !isM1 && Array.isArray(spec.alertMarks)) {
+      for (const a of spec.alertMarks) {
+        if (!a || !Number.isInteger(a.index) || a.index < 0 || a.index >= bars.length) continue;
+        if (!isNum(a.price) || num(a.price) < lo || num(a.price) > hi) continue;
+        const style = ALERT_STYLE[a.event] || {label: String(a.event || 'ALERT'), color: GOLD};
+        const x = xCenter(a.index);
+        const yy = y(a.price);
+        ctx.fillStyle = style.color;
+        ctx.beginPath();
+        if (typeof ctx.arc === 'function') ctx.arc(x, yy, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        const ly = clamp(yy - 15, pad.t + 9, pad.t + plotH - 9);
+        drawPill(ctx, style.label, x, ly,
+          {align: 'center', bg: 'rgba(9,13,19,.88)', fg: style.color, border: style.color});
+      }
+    }
+    ctx.restore();
+
+    // ---- right-axis tags ----
+    let hoverPrice = null;
+    const hv = spec.hover;
+    const hovering = isObject(hv) && isNum(hv.x) && isNum(hv.y) &&
+      num(hv.x) >= pad.l && num(hv.x) <= xEnd &&
+      num(hv.y) >= pad.t && num(hv.y) <= pad.t + plotH;
+    if (hovering) hoverPrice = hi - (num(hv.y) - pad.t) / plotH * (hi - lo);
+
+    const tags = [];
+    if (plan) {
+      tags.push({price: plan.entry, text: `ENTRY ${fmt(plan.entry)}`, color: GOLD});
+      tags.push({price: plan.stop, text: `SL ${fmt(plan.stop)}`, color: DOWN});
+      (plan.targets || []).forEach((p, i) => {
+        if (isNum(p)) tags.push({price: p, text: `TP${i + 1} ${fmt(p)}`, color: UP});
+      });
+    }
+    if (showQuote && model.quote && isNum(model.quote.mid)) {
+      tags.push({price: model.quote.mid, text: `MID ${fmt(model.quote.mid)}`, color: BLUE});
+    }
+    if (hoverPrice !== null) tags.push({price: hoverPrice, text: fmt(hoverPrice), color: '#cbd5e1'});
+    const placed = layoutTags(tags.map(t => Object.assign({}, t, {y: y(t.price)})),
+      pad.t + 8, pad.t + plotH - 8, 15);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    for (const t of placed) {
+      const tx = xEnd + 4;
+      const tw = width - tx - 4;
+      if (tw < 20) continue;
+      ctx.fillStyle = 'rgba(10,15,21,.94)';
+      ctx.fillRect(tx, t.y - 8, tw, 16);
+      ctx.font = '700 9px system-ui';
+      ctx.fillStyle = t.color;
+      ctx.fillText(fitText(ctx, t.text, tw - 8), tx + 4, t.y + 0.5);
+      const trueY = y(t.price);
+      ctx.fillStyle = t.color;
+      ctx.fillRect(xEnd - 2, trueY - 1, 4, 2);
+    }
+
+    // ---- hover crosshair + OHLC readout ----
+    if (hoverPrice !== null) {
+      const hx = num(hv.x), hy = num(hv.y);
+      const i = clamp(Math.floor((hx - pad.l) / step), 0, bars.length - 1);
+      const xsnap = xCenter(i);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pad.l, pad.t, plotW, plotH);
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(232,237,244,.35)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(xsnap, pad.t); ctx.lineTo(xsnap, pad.t + plotH); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(pad.l, hy); ctx.lineTo(xEnd, hy); ctx.stroke();
+      ctx.setLineDash([]);
+      const b = bars[i];
+      const lines = [
+        `${String(b.time).replace('T', ' ').slice(0, 16)} UTC`,
+        `O ${fmt(b.open)}  H ${fmt(b.high)}`,
+        `L ${fmt(b.low)}  C ${fmt(b.close)}`,
+      ];
+      const bx = pad.l + 8, by = pad.t + 8, bw = 180, bh = 50;
+      ctx.fillStyle = 'rgba(8,12,17,.93)';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = LINE;
+      ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+      ctx.font = '10px system-ui';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = TEXT;
+      ctx.fillText(lines[0], bx + 8, by + 11);
+      ctx.fillStyle = MUTED;
+      ctx.fillText(lines[1], bx + 8, by + 24);
+      ctx.fillText(lines[2], bx + 8, by + 37);
+      ctx.restore();
+    }
+
+    return {pad, plotW, plotH, hi, lo, step, candleAreaW, forward, xEnd};
+  }
+
+  return {
+    freshFeed, chartZones, planModel, overlayModel, alertMarkers,
+    countdown, formatCountdown, layoutTags, drawChart,
+  };
+});
