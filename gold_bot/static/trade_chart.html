@@ -24,10 +24,23 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
 .tf button[aria-pressed="true"]{color:var(--gold2);border-color:var(--gold)}
 .toggles{display:flex;gap:6px;flex-wrap:wrap;padding:10px 16px 0}
 .toggle[aria-pressed="true"]{color:var(--text);border-color:#3a4a5e;background:#0e1620}
+.liq-strip{margin:8px 16px 0;padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:#0c1219;font-size:11px;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.liq-strip .liq-dot{width:7px;height:7px;border-radius:50%;background:var(--flat);flex:none}
+.liq-strip b{font-weight:800;letter-spacing:.04em}
+.liq-strip.ok{border-color:rgba(54,211,154,.3);color:var(--text)}.liq-strip.ok .liq-dot{background:var(--up)}
+.liq-strip.watch{border-color:rgba(240,180,41,.45);background:rgba(240,180,41,.07);color:var(--gold2)}.liq-strip.watch .liq-dot{background:var(--gold)}
+.liq-strip.high{border-color:rgba(255,101,122,.55);background:rgba(255,101,122,.1);color:var(--down)}.liq-strip.high .liq-dot{background:var(--down);box-shadow:0 0 8px var(--down)}
+.liq-strip.withheld{border-color:rgba(240,180,41,.3);color:var(--muted)}.liq-strip.withheld .liq-dot{background:var(--gold)}
+.liq-pill{display:inline-flex;align-items:center;gap:6px;font-weight:800;font-size:10px;letter-spacing:.1em;text-transform:uppercase;padding:3px 9px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
+.liq-pill.ok{color:var(--up);border-color:rgba(54,211,154,.4);background:rgba(54,211,154,.08)}
+.liq-pill.watch{color:var(--gold2);border-color:rgba(240,180,41,.45);background:rgba(240,180,41,.09)}
+.liq-pill.high{color:var(--down);border-color:rgba(255,101,122,.5);background:rgba(255,101,122,.1)}
+.liq-flag{border-top:1px solid var(--line);padding:6px 0;font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}.liq-flag:first-child{border-top:none;padding-top:0}
+.liq-flag b{color:var(--text)}.liq-flag.high b{color:var(--down)}.liq-flag.watch b{color:var(--gold2)}
 .countdown{font-size:11px;color:var(--gold2);font-weight:800;letter-spacing:.04em;border:1px solid rgba(240,180,41,.35);border-radius:99px;padding:4px 10px;background:rgba(240,180,41,.07);white-space:nowrap}.countdown.overdue{color:var(--down);border-color:rgba(255,101,122,.45);background:rgba(255,101,122,.08)}
-#trade-chart{width:100%;height:560px;display:block;cursor:crosshair;touch-action:none}
+#trade-chart{width:100%;height:620px;display:block;cursor:crosshair;touch-action:none}
 .quote-bar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
-.qbox{border:1px solid var(--line);background:#0d131a;border-radius:9px;padding:8px 11px;min-width:0}.qbox label{display:block;color:var(--muted);font-size:9px;letter-spacing:.13em;text-transform:uppercase}.qbox b{font-size:16px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.qbox b.up{color:var(--up)}.qbox b.down{color:var(--down)}.qbox b.gold{color:var(--gold2)}.qbox b.blue{color:var(--blue)}
+.qbox{border:1px solid var(--line);background:#0d131a;border-radius:9px;padding:8px 11px;min-width:0}.qbox label{display:block;color:var(--muted);font-size:9px;letter-spacing:.13em;text-transform:uppercase}.qbox b{font-size:16px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.qbox small{display:block;color:var(--muted);font-size:10px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.qbox b.up{color:var(--up)}.qbox b.down{color:var(--down)}.qbox b.gold{color:var(--gold2)}.qbox b.blue{color:var(--blue)}
 .chart-foot{padding:10px 16px 12px;border-top:1px solid var(--line);display:grid;gap:7px}
 .legend{display:flex;gap:5px 14px;flex-wrap:wrap;font-size:10.5px;color:var(--muted)}.sw{display:inline-block;width:10px;height:10px;border-radius:3px;vertical-align:-1px;margin-right:5px}
 .note{color:var(--muted);font-size:11px}.note b{color:var(--text)}.note.warn{color:var(--gold2)}
@@ -44,8 +57,8 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
 .empty{color:var(--muted);font-size:12px;padding:6px 0}.empty b{color:var(--text);display:block;font-size:13px;margin-bottom:2px}
 .footer{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:10px;margin-top:14px}
 @media(max-width:1100px){.layout{grid-template-columns:1fr}.side{grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));display:grid}}
-@media(max-width:760px){#trade-chart{height:420px}.quote-bar{grid-template-columns:repeat(2,minmax(0,1fr))}.heading{display:block}.stamp{text-align:left;margin-top:6px}}
-@media(max-width:480px){header{min-height:56px}.tag{display:none}#trade-chart{height:360px}}
+@media(max-width:760px){#trade-chart{height:470px}.quote-bar{grid-template-columns:repeat(2,minmax(0,1fr))}.heading{display:block}.stamp{text-align:left;margin-top:6px}}
+@media(max-width:480px){header{min-height:56px}.tag{display:none}#trade-chart{height:410px}}
 </style>
 </head>
 <body>
@@ -80,22 +93,25 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
         <button type="button" class="toggle" data-layer="plan" aria-pressed="true">Plan · entry / SL / TP</button>
         <button type="button" class="toggle" data-layer="zones" aria-pressed="true">Prior-value zones</button>
         <button type="button" class="toggle" data-layer="structure" aria-pressed="true">Structure · BOS / CHoCH / FVG / OB</button>
+        <button type="button" class="toggle" data-layer="liquidity" aria-pressed="true">Liquidity · vol / spread / sweeps</button>
         <button type="button" class="toggle" data-layer="alerts" aria-pressed="true">Alert markers</button>
       </div>
-      <canvas id="trade-chart" aria-label="Live GOLD candlestick chart with reference plan levels, prior-value zones, market structure and alert markers"></canvas>
+      <div class="liq-strip withheld" id="tc-liq-strip" role="status" aria-live="polite"><span class="liq-dot"></span><span><b>LIQUIDITY PROXIES</b> · waiting for fresh live MT5 feed</span></div>
+      <canvas id="trade-chart" aria-label="Live GOLD candlestick chart with reference plan levels, prior-value zones, market structure, liquidity proxies and alert markers"></canvas>
       <div class="quote-bar">
         <div class="qbox"><label>Live mid</label><b id="tc-mid" class="blue">—</b></div>
         <div class="qbox"><label>Bid</label><b id="tc-bid">—</b></div>
         <div class="qbox"><label>Ask</label><b id="tc-ask">—</b></div>
-        <div class="qbox"><label>Spread</label><b id="tc-spread">—</b></div>
+        <div class="qbox"><label>Spread</label><b id="tc-spread">—</b><small id="tc-spread-meta">limit 0.25× ATR</small></div>
         <div class="qbox"><label>Last closed M5</label><b id="tc-close" class="gold">—</b></div>
       </div>
       <div class="chart-foot">
         <div class="legend">
-          <span><i class="sw" style="background:var(--gold)"></i>Entry reference</span>
-          <span><i class="sw" style="background:var(--down)"></i>Stop loss / risk box</span>
+          <span><i class="sw" style="background:var(--gold)"></i>Entry reference / tick-vol climax (≥2×)</span>
+          <span><i class="sw" style="background:var(--down)"></i>Stop loss / risk box / spread spike (≥2× med)</span>
           <span><i class="sw" style="background:var(--up)"></i>Targets / reward box</span>
           <span><i class="sw" style="background:var(--blue)"></i>Live mid</span>
+          <span><i class="sw" style="background:var(--cyan)"></i>Bar spread line / sweep marker</span>
           <span><i class="sw" style="background:rgba(54,211,154,.45)"></i>Buy zone · bullish OB / FVG</span>
           <span><i class="sw" style="background:rgba(255,101,122,.45)"></i>Sell zone · bearish OB / FVG</span>
         </div>
@@ -109,6 +125,10 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
         <div id="tc-plan"><div class="empty"><b>Waiting for a live setup</b>Entry, stop and targets appear once the MT5 feed has enough closed bars and a directional lean.</div></div>
         <h2 style="margin-top:14px">Hypothetical target tracker</h2>
         <div id="tc-tracker"><div class="empty">No reference plan yet.</div></div>
+      </section>
+      <section class="card" aria-label="Liquidity and spread risk proxies">
+        <h2>Liquidity warnings · proxies only</h2>
+        <div id="tc-liquidity"><div class="empty">Waiting for fresh live MT5 data.</div></div>
       </section>
       <section class="card" aria-label="Prior-value zones">
         <h2>Prior-value zones · distance from live mid</h2>
@@ -127,7 +147,7 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
   </div>
   <div class="footer"><span>Read-only feed · no trade execution · overlays are not orders or trade approval</span><span id="tc-build">Build —</span></div>
 </main>
-<script src="trade_chart_helpers.js?v=20261215-trade-chart"></script>
-<script src="trade_chart.js?v=20261215-trade-chart"></script>
+<script src="trade_chart_helpers.js?v=20261215-liquidity-warnings"></script>
+<script src="trade_chart.js?v=20261215-liquidity-warnings"></script>
 </body>
 </html>

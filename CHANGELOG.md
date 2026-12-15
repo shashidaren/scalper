@@ -9,6 +9,33 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-15 · Liquidity & spread proxy warnings on Live trade chart (`/chart`)
+
+- Added practical **liquidity-risk warning proxies** to `/chart` with **no MT5 EA
+  changes required** (redeployed automatically by `scripts/autosync.sh` because
+  all runtime edits live under `gold_bot/`):
+  - additive `chart_flow` (240 M5 bars) and `chart_m1_flow` (90 M1 bars) arrays
+    in `/api/consensus` forwarding the `tick_volume` and `spread` the MT5 bridge
+    already sends, without changing the existing OHLC `chart` / `chart_wide` /
+    `chart_m1` shapes;
+  - a live liquidity status strip above the canvas, spread-vs-ATR / spread-vs-median
+    subtext inside the Spread quote box, and a **Liquidity warnings · proxies only**
+    sidebar card surfacing `WAIT — SPREAD` (`> 0.25× ATR`), spread widening
+    (`≥ 1.5×` / `≥ 2.0×` rolling M5 median), broker tick-volume spikes
+    (`≥ 1.5×` / `≥ 2.0×`), recent completed liquidity sweeps (reactive),
+    proximity to confirmed swing highs/lows (`≤ 0.35 ATR`), and static ET/UTC
+    transition clock windows (08:30 ET data slot, 09:25–09:45 ET RTH open,
+    16:55–18:10 ET COMEX halt/rollover, late Friday UTC);
+  - a toggleable `Liquidity · vol / spread / sweeps` chart layer adding a
+    tick-volume + bar-spread sub-pane aligned under the candles (highlighting
+    `≥ 2×` volume bars and `≥ 2×` median spread spikes), M5 sweep markers, and
+    `Vol` / `Sprd` in the hover readout.
+- All liquidity indicators are withheld when the live MT5 feed is stale or
+  disconnected and explicitly note they are proxies only (cannot predict sudden
+  unscheduled spikes without order book/DOM, tick streams, or a live news calendar).
+
+---
+
 ## 2026-12-15 · Live trade chart tab (`/chart`)
 
 - Added a second dashboard view, `/chart` (linked as a tab from the guide and
