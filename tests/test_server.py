@@ -125,6 +125,7 @@ def test_trade_chart_wide_series_is_live_only_and_additive(tmp_path, monkeypatch
         empty = json.loads(_get(base + "/api/consensus")[2])
         assert empty["ready"] is False
         assert empty["chart"] == [] and empty["chart_wide"] == [] and empty["chart_m1"] == []
+        assert empty["chart_flow"] == [] and empty["chart_m1_flow"] == []
         headers = {"Authorization": "Bearer " + "x" * 40}
         p = _fresh_snapshot()
         _post(base + "/api/mt5/ingest", p, headers)
@@ -133,6 +134,20 @@ def test_trade_chart_wide_series_is_live_only_and_additive(tmp_path, monkeypatch
         assert len(result["chart_wide"]) == 240
         assert result["chart_wide"][-90:] == result["chart"]
         assert set(result["chart_wide"][0]) == {"time", "open", "high", "low", "close"}
+        assert len(result["chart_flow"]) == 240
+        assert [r["time"] for r in result["chart_flow"]] == [r["time"] for r in result["chart_wide"]]
+        assert set(result["chart_flow"][0]) == {"time", "volume", "spread"}
+        assert result["chart_flow"][-1]["volume"] == p["bars"][-1]["tick_volume"]
+        assert result["chart_flow"][-1]["spread"] == round(p["bars"][-1]["spread_points"] * p["point_size"], 6)
+        assert result["chart_m1_flow"] == []
+        # Optional M1 flow rides alongside M1 candles without touching M5.
+        p["m1_bars"] = _m1_rows()
+        _post(base + "/api/mt5/ingest", p, headers)
+        with_m1 = json.loads(_get(base + "/api/consensus")[2])
+        assert len(with_m1["chart_m1_flow"]) == 90
+        assert [r["time"] for r in with_m1["chart_m1_flow"]] == [r["time"] for r in with_m1["chart_m1"]]
+        assert with_m1["chart_m1_flow"][-1]["volume"] == 42
+        assert with_m1["chart_m1_flow"][-1]["spread"] == 0.2
         # The wide series does not change the established consensus payload.
         assert result["total_votes"] == 7
         assert result["timing"] == json.loads(_get(base + "/api/consensus")[2])["timing"]

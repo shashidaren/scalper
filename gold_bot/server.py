@@ -616,7 +616,8 @@ class Desk:
                             "status": "NO TRADE", "side": None,
                             "reason": "Live MT5 feed is not connected."},
                         "idx": None, "total": 0, "chart": [], "chart_m1": [],
-                        "chart_wide": [], "build": self.info}
+                        "chart_wide": [], "chart_flow": [], "chart_m1_flow": [],
+                        "build": self.info}
             bars = self.live_bars
             idx = len(bars) - 1
             quote = {"bid": self.live_meta["bid"], "ask": self.live_meta["ask"],
@@ -650,6 +651,13 @@ class Desk:
             result["chart_wide"] = [{"time": b["time"].isoformat(), "open": b["open"],
                                       "high": b["high"], "low": b["low"],
                                       "close": b["close"]} for b in bars[-240:]]
+            # Additive tick-volume and bar-spread series (already sent by the
+            # MT5 bridge) kept separate so existing chart OHLC shapes stay intact.
+            result["chart_flow"] = [{"time": b["time"].isoformat(), "volume": b["volume"],
+                                      "spread": round(b["spread"], 6)} for b in bars[-240:]]
+            result["chart_m1_flow"] = [{"time": b["time"].isoformat(), "volume": b["volume"],
+                                         "spread": round(b["spread"], 6)}
+                                        for b in self.live_m1_bars[-90:]] if m1_status["ready"] else []
             key = levels.session_of(bars[-1]["time"])
             if key:
                 session_bars = [b for b in bars if levels.session_of(b["time"]) == key]

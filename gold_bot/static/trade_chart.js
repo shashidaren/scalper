@@ -5,7 +5,7 @@
   let timeframe = "M5";
   let hover = null;
   let raf = 0;
-  const show = {plan: true, zones: true, structure: true, alerts: true, quote: true};
+  const show = {plan: true, zones: true, structure: true, liquidity: true, alerts: true, quote: true};
 
   const esc = v => String(v ?? "—").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
   const number = (v, d = 2) => v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(d);
@@ -46,12 +46,24 @@
     $("tc-build").textContent = data?.build?.commit ? `build ${data.build.commit}` : "Read-only · no orders";
   }
 
-  function renderQuotes(data, model) {
+  function renderQuotes(data, model, liq) {
     const q = model.quote;
     $("tc-mid").textContent = q ? price(q.mid) : "—";
     $("tc-bid").textContent = q ? price(q.bid) : "—";
     $("tc-ask").textContent = q ? price(q.ask) : "—";
-    $("tc-spread").textContent = q ? `$${price(q.spread)}` : "—";
+    const spEl = $("tc-spread");
+    spEl.textContent = q ? `$${price(q.spread)}` : "—";
+    spEl.className = liq?.metrics?.spreadGateBlocked ? "down"
+      : (liq?.metrics?.spreadAtr != null && liq.metrics.spreadAtr >= 0.18 ? "gold" : "");
+    const parts = [];
+    if (liq?.fresh) {
+      if (liq.metrics.spreadAtr != null) parts.push(`${number(liq.metrics.spreadAtr, 2)}× ATR`);
+      if (liq.metrics.spreadRatio != null) parts.push(`${number(liq.metrics.spreadRatio, 1)}× med`);
+      if (!parts.length) parts.push("limit 0.25× ATR");
+    } else {
+      parts.push("limit 0.25× ATR");
+    }
+    $("tc-spread-meta").textContent = parts.join(" · ");
     $("tc-close").textContent = price(data?.price);
   }
 
@@ -184,6 +196,47 @@
       <div class="note" style="margin-top:8px">Zones use prior-session tick-volume profiles (closed bars), separate from the consensus votes. Check both; if they disagree, wait.</div>`;
   }
 
+  function renderLiquiditySide(data, model, liq) {
+    const strip = $("tc-liq-strip");
+    const box = $("tc-liquidity");
+    if (!liq || !liq.fresh) {
+      strip.className = "liq-strip withheld";
+      strip.innerHTML = `<span class="liq-dot"></span><span><b>LIQUIDITY PROXIES</b> · withheld (${esc(model.withheldReason || "waiting for fresh live MT5 feed")})</span>`;
+      box.innerHTML = `<div class="empty">${esc(model.withheldReason || "Waiting for fresh live MT5 data.")}</div>`;
+      return;
+    }
+    const levelLabel = liq.level === "high" ? "HIGH RISK" : liq.level === "watch" ? "WATCH" : "NORMAL";
+    strip.className = `liq-strip ${liq.level}`;
+    strip.innerHTML = `<span class="liq-dot"></span><span><b>LIQUIDITY ${esc(levelLabel)}</b> · ${esc(liq.headline)}</span>`;
+
+    const m = liq.metrics;
+    const spreadAtrTxt = m.spreadAtr != null ? `${number(m.spreadAtr, 2)}× ATR (limit 0.25×)` : "—";
+    const spreadMedTxt = m.spreadRatio != null
+      ? `${number(m.spreadRatio, 1)}× median ($${number(m.spreadMedian, priceDigits())}; ${esc(m.flowBaseline || "M5")})`
+      : (m.spreadSampleCount > 0 ? `building M5 baseline (${m.spreadSampleCount}/10 bars)` : "awaiting bar-spread history");
+    const rvolTxt = m.rvol != null ? `${number(m.rvol, 2)}× prior 20 M5 bars` : "—";
+    const sweepTxt = m.sweepCount ? `${m.sweepCount} recent closed-bar raid${m.sweepCount === 1 ? "" : "s"}` : "none recent";
+    const nearTxt = m.nearLevel
+      ? `${m.nearLevel.kind} ${price(m.nearLevel.price)} (${number(m.nearLevel.distanceAtr, 2)} ATR)`
+      : "none within 0.35 ATR";
+    const winTxt = m.sessionWindows?.length ? m.sessionWindows.map(w => w.label).join(", ") : "outside transition windows";
+    const flagsHtml = liq.flags.length
+      ? liq.flags.map(f => `<div class="liq-flag ${esc(f.severity)}"><b>${esc(f.severity === "high" ? "HIGH" : "WATCH")} · ${esc(f.label)}</b><br>${esc(f.detail)}</div>`).join("")
+      : '<div class="note">No elevated spread, tick-volume, sweep, swing-proximity or session-window flags right now.</div>';
+    box.innerHTML = `
+      <div style="margin-bottom:8px"><span class="liq-pill ${esc(liq.level)}">${esc(levelLabel)}</span> <span class="note">${esc(liq.flags.length ? `${liq.flags.length} active flag${liq.flags.length === 1 ? "" : "s"}` : "calm proxy reading")}</span></div>
+      <dl class="kv">
+        <dt>Spread / ATR</dt><dd>${esc(spreadAtrTxt)}</dd>
+        <dt>Spread vs med</dt><dd>${esc(spreadMedTxt)}</dd>
+        <dt>Tick volume</dt><dd>${esc(rvolTxt)}</dd>
+        <dt>Sweeps</dt><dd>${esc(sweepTxt)}</dd>
+        <dt>Swing cluster</dt><dd>${esc(nearTxt)}</dd>
+        <dt>Clock window</dt><dd>${esc(winTxt)}</dd>
+      </dl>
+      <div style="margin-top:8px">${flagsHtml}</div>
+      <div class="note" style="margin-top:8px">Proxies only — cannot warn before sudden unscheduled spikes (no order book/DOM, tick stream, or live news calendar from MT5). Uses broker tick volume, not exchange volume.</div>`;
+  }
+
   function renderStructureSide(data, model) {
     if (!model.fresh) {
       $("tc-structure").innerHTML = `<div class="empty">${esc(model.withheldReason || "Waiting for fresh live data.")}</div>`;
@@ -262,12 +315,13 @@
     const data = state;
     const bars = canvasBars(data);
     const model = data ? TC.overlayModel(data) : {fresh: false, withheldReason: "Live data unavailable — stand aside."};
+    const liq = data ? TC.liquidityModel(data, timeframe) : null;
     let emptyText = "Waiting for live MT5 closed bars…";
     if (timeframe === "M1" && !bars.length) emptyText = "M1 data unavailable — no replay substitute.";
     if (data && timeframe === "M5" && !bars.length) emptyText = "Waiting for closed M5 candles.";
     const alertMarks = model.fresh ? TC.alertMarkers(alertsState?.feed, Array.isArray(data?.chart) ? data.chart : []) : [];
     TC.drawChart(ctx, {
-      width, height, bars, model, show, alertMarks,
+      width, height, bars, model, liquidity: liq, show, alertMarks,
       priceDigits: priceDigits(),
       timeframe,
       hover,
@@ -280,12 +334,14 @@
   function render() {
     const data = state || {};
     const model = data.live_status ? TC.overlayModel(data) : {fresh: false, withheldReason: "Waiting for the live MT5 feed.", plan: null, zones: [], orderBlocks: [], fvgs: [], events: [], swings: {high: null, low: null}, structureReady: false};
+    const liq = data.live_status ? TC.liquidityModel(data, timeframe) : null;
     renderStatus(data);
-    renderQuotes(data, model);
+    renderQuotes(data, model, liq);
     renderOverlayNote(data, model);
     renderTimeframeNote(data);
     renderAsOf(data);
     renderPlanSide(data, model);
+    renderLiquiditySide(data, model, liq);
     renderZonesSide(data, model);
     renderStructureSide(data, model);
     tick();
@@ -323,6 +379,9 @@
       state = null;
       $("tc-plan").innerHTML = '<div class="empty"><b>Dashboard unavailable</b>Stand aside.</div>';
       $("tc-tracker").innerHTML = '<div class="empty">No reference plan.</div>';
+      $("tc-liq-strip").className = "liq-strip withheld";
+      $("tc-liq-strip").innerHTML = '<span class="liq-dot"></span><span><b>LIQUIDITY PROXIES</b> · withheld (dashboard unavailable)</span>';
+      $("tc-liquidity").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
       $("tc-zones").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
       $("tc-structure").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
       redraw();
