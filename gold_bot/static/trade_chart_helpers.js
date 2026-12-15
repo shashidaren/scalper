@@ -13,9 +13,19 @@
   const DOWN = '#ff657a';
   const GOLD = '#f0b429';
   const BLUE = '#69a8ff';
+  const CYAN = '#53cce0';
   const MUTED = '#93a1b2';
   const TEXT = '#e8edf4';
   const LINE = '#253140';
+  const SPREAD_GATE_ATR = 0.25;      // mirrors consensus.py entry_timing spread gate
+  const SPREAD_WATCH_ATR = 0.18;     // early heads-up approaching the 0.25 ATR limit
+  const SPREAD_MEDIAN_MIN_BARS = 10; // need enough positive-spread bars for a baseline
+  const SPREAD_MEDIAN_WATCH = 1.5;
+  const SPREAD_MEDIAN_HIGH = 2.0;
+  const RVOL_WATCH = 1.5;
+  const RVOL_HIGH = 2.0;             // mirrors entries.py climax threshold
+  const SWING_NEAR_ATR = 0.35;
+  const FLOW_WINDOW = 60;
   const ALERT_STYLE = {
     TRIGGER: {label: 'TRIGGER', color: GOLD},
     TARGET: {label: 'TARGET HIT', color: UP},
@@ -34,6 +44,325 @@
     if (typeof value !== 'string' || !value) return NaN;
     const zoned = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
     return Date.parse(zoned ? value : value + 'Z');
+  }
+
+  function median(values) {
+    const pos = (Array.isArray(values) ? values : [])
+      .filter(v => isNum(v) && num(v) > 0)
+      .map(num)
+      .sort((a, b) => a - b);
+    if (!pos.length) return null;
+    const mid = pos.length >> 1;
+    return pos.length % 2 === 1 ? pos[mid] : (pos[mid - 1] + pos[mid]) / 2;
+  }
+
+  function nyParts(ms) {
+    try {
+      const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/New_York',
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      });
+      const out = {};
+      for (const p of fmt.formatToParts(new Date(ms))) {
+        if (p.type === 'weekday' || p.type === 'hour' || p.type === 'minute') out[p.type] = p.value;
+      }
+      const hour = Number(out.hour) === 24 ? 0 : Number(out.hour);
+      const minute = Number(out.minute);
+      if (!Number.isFinite(hour) || !Number.isFinite(minute) || !out.weekday) return null;
+      return {weekday: out.weekday, minutesOfDay: hour * 60 + minute};
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Static session-clock liquidity transition windows (NOT a live news calendar).
+  function sessionLiquidityWindow(ms) {
+    if (!Number.isFinite(Number(ms))) return [];
+    const t = Number(ms);
+    const out = [];
+    const dt = new Date(t);
+    const utcDay = dt.getUTCDay();
+    const utcHour = dt.getUTCHours();
+    if (utcDay === 5 && utcHour >= 20) {
+      out.push({
+        id: 'weekend_close',
+        severity: 'watch',
+        label: 'Late Friday UTC',
+        detail: 'After 20:00 UTC Friday — thinning liquidity and weekend gap risk.',
+      });
+    }
+    const ny = nyParts(t);
+    if (ny) {
+      const tod = ny.minutesOfDay;
+      const monThu = ny.weekday === 'Mon' || ny.weekday === 'Tue' || ny.weekday === 'Wed' || ny.weekday === 'Thu';
+      const monFri = monThu || ny.weekday === 'Fri';
+      const rollover = (monThu && tod >= 16 * 60 + 55 && tod < 18 * 60 + 10) ||
+        (ny.weekday === 'Sun' && tod >= 17 * 60 + 50 && tod < 18 * 60 + 10);
+      if (rollover) {
+        out.push({
+          id: 'rollover',
+          severity: 'watch',
+          label: 'COMEX halt / rollover',
+          detail: '16:55–18:10 ET transition — liquidity is typically thinner and spreads often widen.',
+        });
+      }
+      if (monFri && tod >= 9 * 60 + 25 && tod < 9 * 60 + 45) {
+        out.push({
+          id: 'rth_open',
+          severity: 'watch',
+          label: 'NY RTH open window',
+          detail: '09:25–09:45 ET — opening volatility and wider spreads are common.',
+        });
+      }
+      if (monFri && tod >= 8 * 60 + 25 && tod < 8 * 60 + 40) {
+        out.push({
+          id: 'us_macro_clock',
+          severity: 'watch',
+          label: '08:30 ET data slot',
+          detail: 'Typical US macro release window (static clock note — verify news calendar separately).',
+        });
+      }
+    }
+    return out;
+  }
+
+  function sanitizeFlow(rows) {
+    if (!Array.isArray(rows)) return [];
+    return rows.filter(r => isObject(r) && typeof r.time === 'string' &&
+      (isNum(r.volume) || isNum(r.spread)))
+      .map(r => ({
+        time: r.time,
+        volume: isNum(r.volume) && num(r.volume) >= 0 ? num(r.volume) : 0,
+        spread: isNum(r.spread) && num(r.spread) >= 0 ? num(r.spread) : 0,
+      }));
+  }
+
+  function alignFlowSeries(bars, flow) {
+    if (!Array.isArray(bars) || !bars.length) return [];
+    const byTime = new Map();
+    for (const r of sanitizeFlow(flow)) byTime.set(r.time, r);
+    return bars.map(b => (b && typeof b.time === 'string' && byTime.has(b.time))
+      ? byTime.get(b.time) : null);
+  }
+
+  function flowSummary(flow, lookback) {
+    const clean = sanitizeFlow(flow);
+    const n = lookback == null ? FLOW_WINDOW : Math.max(1, Math.trunc(Number(lookback) || FLOW_WINDOW));
+    const slice = clean.slice(-n);
+    const spreads = slice.map(r => r.spread).filter(v => v > 0);
+    const volumes = slice.map(r => r.volume).filter(v => v > 0);
+    const spreadMedian = spreads.length >= SPREAD_MEDIAN_MIN_BARS ? median(spreads) : null;
+    const volumeMedian = volumes.length >= SPREAD_MEDIAN_MIN_BARS ? median(volumes) : null;
+    const last = clean.length ? clean[clean.length - 1] : null;
+    return {
+      bars: clean.length,
+      spreadCount: spreads.length,
+      volumeCount: volumes.length,
+      spreadMedian,
+      volumeMedian,
+      spreadAlert: spreadMedian != null ? spreadMedian * SPREAD_MEDIAN_HIGH : null,
+      volumeAlert: volumeMedian != null ? volumeMedian * RVOL_HIGH : null,
+      lastSpread: last ? last.spread : null,
+      lastVolume: last ? last.volume : null,
+    };
+  }
+
+  // Honest liquidity-risk proxy model built strictly from existing live MT5 data.
+  // Cannot predict sudden unscheduled spikes before they start (no DOM, ticks, or news feed).
+  function liquidityModel(data, timeframe, nowMs) {
+    const emptyMetrics = {
+      spread: null, spreadAtr: null, spreadMedian: null, spreadRatio: null,
+      spreadSampleCount: 0, spreadGateBlocked: false, rvol: null, sweepCount: 0,
+      nearLevel: null, sessionWindows: [], flowBaseline: null,
+    };
+    if (!freshFeed(data)) {
+      return {
+        fresh: false,
+        level: 'withheld',
+        headline: 'Withheld — stale feed',
+        flags: [],
+        sweeps: [],
+        metrics: emptyMetrics,
+        series: [],
+        seriesStats: flowSummary([], FLOW_WINDOW),
+      };
+    }
+
+    const s = data.live_status || {};
+    const quote = isNum(s.bid) && isNum(s.ask)
+      ? {bid: num(s.bid), ask: num(s.ask), mid: (num(s.bid) + num(s.ask)) / 2,
+         spread: num(s.ask) - num(s.bid)}
+      : null;
+    const atr = isNum(data.atr) && num(data.atr) > 0 ? num(data.atr) : null;
+    const spread = quote ? quote.spread : null;
+    const spreadAtr = spread != null && atr ? spread / atr : null;
+    const timingStatus = typeof data.timing?.status === 'string' ? data.timing.status : '';
+    const spreadGateBlocked = timingStatus.includes('SPREAD') ||
+      (spread != null && atr != null && (spread <= 0 || spread > atr * SPREAD_GATE_ATR));
+
+    // Status baseline uses M5 closed-bar flow (same timeframe as consensus gates).
+    const m5Flow = sanitizeFlow(data.chart_flow);
+    const m5Stats = flowSummary(m5Flow, FLOW_WINDOW);
+    const isM1 = timeframe === 'M1';
+    const series = isM1 ? sanitizeFlow(data.chart_m1_flow) : m5Flow;
+    const seriesStats = isM1 ? flowSummary(series, FLOW_WINDOW) : m5Stats;
+    const spreadMedian = m5Stats.spreadMedian;
+    const spreadRatio = spread != null && spreadMedian != null && spreadMedian > 0
+      ? spread / spreadMedian : null;
+
+    const rvol = isNum(data.facts?.relative_volume) ? num(data.facts.relative_volume) : null;
+    const st = data.structure;
+    const sweeps = st && st.ready && Array.isArray(st.sweeps)
+      ? st.sweeps.filter(x => x && (x.kind === 'sweep_high' || x.kind === 'sweep_low') &&
+          isNum(x.price) && isNum(x.extreme) && typeof x.time === 'string')
+        .map(x => ({
+          kind: x.kind,
+          direction: x.direction === 'up' || x.direction === 'down'
+            ? x.direction : (x.kind === 'sweep_low' ? 'up' : 'down'),
+          price: num(x.price),
+          extreme: num(x.extreme),
+          time: x.time,
+          detail: typeof x.detail === 'string' ? x.detail : '',
+        }))
+      : [];
+
+    let nearLevel = null;
+    if (st && st.ready && quote && atr) {
+      const candidates = [];
+      if (st.swing_high && st.swing_high.confirmed === true && isNum(st.swing_high.price)) {
+        const p = num(st.swing_high.price);
+        candidates.push({kind: 'swing high', price: p, dist: Math.abs(p - quote.mid)});
+      }
+      if (st.swing_low && st.swing_low.confirmed === true && isNum(st.swing_low.price)) {
+        const p = num(st.swing_low.price);
+        candidates.push({kind: 'swing low', price: p, dist: Math.abs(p - quote.mid)});
+      }
+      candidates.sort((a, b) => a.dist - b.dist);
+      if (candidates.length && candidates[0].dist <= atr * SWING_NEAR_ATR) {
+        nearLevel = {
+          kind: candidates[0].kind,
+          price: candidates[0].price,
+          distance: candidates[0].dist,
+          distanceAtr: candidates[0].dist / atr,
+        };
+      }
+    }
+
+    const qMs = isoMs(s.quote_time_utc);
+    const refMs = Number.isFinite(qMs) ? qMs : (isNum(nowMs) ? num(nowMs) : NaN);
+    const sessionWindows = sessionLiquidityWindow(refMs);
+
+    const flags = [];
+    if (spreadGateBlocked) {
+      flags.push({
+        id: 'spread_gate',
+        severity: 'high',
+        label: 'Spread gate blocked',
+        detail: spread != null && spread <= 0
+          ? 'Live spread is zero or negative (invalid quote) — timing rule blocks trading.'
+          : spread != null && atr != null
+          ? `Live spread ${spread.toFixed(3)} is ${(spreadAtr || 0).toFixed(2)}× ATR (rule limit ${SPREAD_GATE_ATR.toFixed(2)}× ATR).`
+          : (data.timing?.reason || 'Live spread exceeds the timing rule limit.'),
+      });
+    } else if (spreadAtr != null && spreadAtr >= SPREAD_WATCH_ATR) {
+      flags.push({
+        id: 'spread_near_limit',
+        severity: 'watch',
+        label: 'Spread nearing ATR limit',
+        detail: `Live spread is ${spreadAtr.toFixed(2)}× ATR (limit ${SPREAD_GATE_ATR.toFixed(2)}× ATR).`,
+      });
+    }
+
+    if (spreadRatio != null && spreadRatio >= SPREAD_MEDIAN_HIGH) {
+      flags.push({
+        id: 'spread_spike',
+        severity: 'high',
+        label: `Spread ${spreadRatio.toFixed(1)}× median`,
+        detail: `Live spread exceeds ${SPREAD_MEDIAN_HIGH.toFixed(1)}× recent M5 median (${spreadMedian.toFixed(3)}).`,
+      });
+    } else if (spreadRatio != null && spreadRatio >= SPREAD_MEDIAN_WATCH) {
+      flags.push({
+        id: 'spread_widening',
+        severity: 'watch',
+        label: `Spread ${spreadRatio.toFixed(1)}× median`,
+        detail: `Live spread is widening above recent M5 median (${spreadMedian.toFixed(3)}).`,
+      });
+    }
+
+    if (rvol != null && rvol >= RVOL_HIGH) {
+      flags.push({
+        id: 'rvol_high',
+        severity: 'high',
+        label: `Tick vol ${rvol.toFixed(2)}×`,
+        detail: 'Broker tick volume spike (≥2.0× prior 20 M5 bars) — volatility often clusters after spikes.',
+      });
+    } else if (rvol != null && rvol >= RVOL_WATCH) {
+      flags.push({
+        id: 'rvol_watch',
+        severity: 'watch',
+        label: `Tick vol ${rvol.toFixed(2)}×`,
+        detail: 'Above-normal broker tick volume (1.5–2.0× prior 20 M5 bars).',
+      });
+    }
+
+    if (sweeps.length) {
+      const latest = sweeps[sweeps.length - 1];
+      flags.push({
+        id: 'recent_sweep',
+        severity: 'watch',
+        label: latest.kind === 'sweep_high' ? 'Recent high sweep' : 'Recent low sweep',
+        detail: `${sweeps.length} raid${sweeps.length === 1 ? '' : 's'} completed on recent closed M5 bars (reactive, not a pre-warning).`,
+      });
+    }
+
+    if (nearLevel) {
+      flags.push({
+        id: 'swing_near',
+        severity: 'watch',
+        label: `Near ${nearLevel.kind}`,
+        detail: `Live mid is ${nearLevel.distanceAtr.toFixed(2)} ATR from confirmed ${nearLevel.kind} ${nearLevel.price.toFixed(2)} (potential stop cluster).`,
+      });
+    }
+
+    for (const w of sessionWindows) {
+      flags.push({id: w.id, severity: w.severity, label: w.label, detail: w.detail});
+    }
+
+    const highFlags = flags.filter(f => f.severity === 'high');
+    const watchFlags = flags.filter(f => f.severity === 'watch');
+    const level = highFlags.length ? 'high' : watchFlags.length ? 'watch' : 'ok';
+    let headline = 'Normal · no elevated proxy flags';
+    if (highFlags.length) {
+      headline = `HIGH · ${highFlags[0].label}` + (flags.length > 1 ? ` (+${flags.length - 1} more)` : '');
+    } else if (watchFlags.length) {
+      headline = `WATCH · ${watchFlags[0].label}` + (watchFlags.length > 1 ? ` (+${watchFlags.length - 1} more)` : '');
+    }
+
+    return {
+      fresh: true,
+      level,
+      headline,
+      flags,
+      sweeps,
+      metrics: {
+        spread,
+        spreadAtr,
+        spreadMedian,
+        spreadRatio,
+        spreadSampleCount: m5Stats.spreadCount,
+        spreadGateBlocked,
+        rvol,
+        sweepCount: sweeps.length,
+        nearLevel,
+        sessionWindows,
+        flowBaseline: spreadMedian != null ? `last ${Math.min(FLOW_WINDOW, m5Stats.spreadCount)} M5 bars` : null,
+      },
+      series,
+      seriesStats,
+    };
   }
 
   // Same freshness gate as ZoneVisuals.chartZones / the guide chart: overlays
@@ -169,6 +498,7 @@
       fvgs,
       events,
       swings,
+      liquidity: liquidityModel(data, 'M5'),
       structureReady: ready,
       structureState: ready ? (st.state || '') : null,
       structureTrend: ready ? (st.trend || null) : null,
@@ -307,13 +637,19 @@
     const bars = rawBars.filter(b => isObject(b) && isNum(b.open) && isNum(b.high) &&
       isNum(b.low) && isNum(b.close) && typeof b.time === 'string');
     const model = isObject(spec.model) ? spec.model : {};
-    const show = Object.assign({plan: true, zones: true, structure: true, alerts: true},
+    const show = Object.assign({plan: true, zones: true, structure: true, alerts: true, liquidity: true},
       isObject(spec.show) ? spec.show : {});
     const digits = clamp(Number.isFinite(Number(spec.priceDigits))
       ? Math.trunc(Number(spec.priceDigits)) : 2, 0, 6);
     const fmt = v => isNum(v) ? Number(v).toFixed(digits) : '—';
     const isM1 = spec.timeframe === 'M1';
     const fresh = model.fresh === true;
+    const liq = isObject(spec.liquidity) ? spec.liquidity
+      : (isObject(model.liquidity) ? model.liquidity : null);
+    const flowRows = fresh && show.liquidity !== false && liq && Array.isArray(liq.series)
+      ? alignFlowSeries(bars, liq.series) : [];
+    const hasFlow = flowRows.some(r => r && (r.volume > 0 || r.spread > 0));
+    const showSub = fresh && show.liquidity !== false && hasFlow && height >= 300;
 
     ctx.clearRect(0, 0, width, height);
     if (!bars.length) {
@@ -326,8 +662,11 @@
     }
 
     const pad = {l: 12, r: width < 560 ? 86 : 98, t: 16, b: 24};
+    const subGap = showSub ? 14 : 0;
+    const subH = showSub ? Math.round(clamp(height * 0.17, 74, 96)) : 0;
     const plotW = Math.max(20, width - pad.l - pad.r);
-    const plotH = Math.max(20, height - pad.t - pad.b);
+    const plotH = Math.max(20, height - pad.t - pad.b - subH - subGap);
+    const subTop = pad.t + plotH + subGap;
     const forward = Math.min(plotW * 0.4, Math.max(72, plotW * 0.28));
     const candleAreaW = Math.max(10, plotW - forward);
     const step = candleAreaW / bars.length;
@@ -654,7 +993,130 @@
           {align: 'center', bg: 'rgba(9,13,19,.88)', fg: style.color, border: style.color});
       }
     }
+
+    // Recent closed-bar liquidity sweeps (reactive raid markers, M5 only).
+    if (fresh && show.liquidity !== false && !isM1 && liq && Array.isArray(liq.sweeps)) {
+      for (const sw of liq.sweeps) {
+        if (!sw || typeof sw.time !== 'string' || !byTime.has(sw.time)) continue;
+        const idx = byTime.get(sw.time);
+        const px = isNum(sw.extreme) ? num(sw.extreme) : num(sw.price);
+        if (!Number.isFinite(px) || px < lo || px > hi) continue;
+        const x = xCenter(idx);
+        const yy = y(px);
+        const highRaid = sw.kind === 'sweep_high';
+        ctx.strokeStyle = CYAN;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        if (typeof ctx.arc === 'function') ctx.arc(x, yy, 4.2, 0, Math.PI * 2);
+        ctx.stroke();
+        const ly = clamp(yy + (highRaid ? -15 : 15), pad.t + 9, pad.t + plotH - 9);
+        drawPill(ctx, highRaid ? 'SWEEP ▼' : 'SWEEP ▲', x, ly,
+          {align: 'center', bg: 'rgba(9,24,32,.92)', fg: CYAN, border: CYAN});
+      }
+    }
     ctx.restore();
+
+    // ---- lower tick-volume & bar-spread sub-pane ----
+    if (showSub) {
+      const stats = liq.seriesStats || flowSummary(liq.series, FLOW_WINDOW);
+      const maxVol = Math.max(0, ...flowRows.map(r => (r && r.volume > 0 ? r.volume : 0)));
+      const spreads = flowRows.map(r => (r && r.spread > 0 ? r.spread : 0)).filter(v => v > 0);
+      const spreadAlert = stats.spreadAlert;
+      const volAlert = stats.volumeAlert;
+      const maxSpread = Math.max(
+        spreadAlert != null ? spreadAlert * 1.15 : 0,
+        ...spreads
+      );
+      const spreadTop = maxSpread > 0 ? maxSpread * 1.08 : 0;
+
+      ctx.strokeStyle = 'rgba(255,255,255,.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(pad.l, subTop); ctx.lineTo(xEnd, subTop); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(pad.l, subTop + subH); ctx.lineTo(xEnd, subTop + subH); ctx.stroke();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pad.l, subTop, plotW, subH);
+      ctx.clip();
+
+      // Tick-volume histogram bars aligned under each candle.
+      if (maxVol > 0) {
+        const bw = Math.max(1.5, candleW * 0.85);
+        for (let i = 0; i < bars.length; i++) {
+          const r = flowRows[i];
+          if (!r || !(r.volume > 0)) continue;
+          const bh = Math.max(1, (r.volume / maxVol) * (subH - 16));
+          const up = num(bars[i].close) >= num(bars[i].open);
+          const spike = volAlert != null && r.volume >= volAlert;
+          ctx.fillStyle = spike
+            ? 'rgba(240,180,41,.78)'
+            : (up ? 'rgba(54,211,154,.24)' : 'rgba(255,101,122,.24)');
+          ctx.fillRect(xCenter(i) - bw / 2, subTop + subH - bh, bw, bh);
+        }
+      }
+
+      // 2× median spread reference line when enough history exists.
+      if (spreadTop > 0 && spreadAlert != null && spreadAlert > 0) {
+        const yAlert = subTop + subH - (spreadAlert / spreadTop) * (subH - 16);
+        ctx.strokeStyle = 'rgba(255,101,122,.48)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(pad.l, yAlert); ctx.lineTo(xEnd, yAlert); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Bar spread line (cyan) with red highlight dots on 2× median spikes.
+      if (spreadTop > 0 && spreads.length) {
+        ctx.strokeStyle = CYAN;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i < bars.length; i++) {
+          const r = flowRows[i];
+          if (!r || !(r.spread > 0)) { started = false; continue; }
+          const x = xCenter(i);
+          const sy = subTop + subH - (r.spread / spreadTop) * (subH - 16);
+          if (!started) { ctx.moveTo(x, sy); started = true; }
+          else ctx.lineTo(x, sy);
+        }
+        ctx.stroke();
+
+        if (spreadAlert != null) {
+          for (let i = 0; i < bars.length; i++) {
+            const r = flowRows[i];
+            if (!r || r.spread < spreadAlert) continue;
+            const x = xCenter(i);
+            const sy = subTop + subH - (r.spread / spreadTop) * (subH - 16);
+            ctx.fillStyle = DOWN;
+            ctx.beginPath();
+            if (typeof ctx.arc === 'function') ctx.arc(x, sy, 2.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      ctx.font = '700 9px system-ui';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = MUTED;
+      const parts = ['Tick vol (bars) · Spread (line)'];
+      if (stats.spreadMedian != null) parts.push(`med $${fmt(stats.spreadMedian)}`);
+      if (spreadAlert != null) parts.push(`2× $${fmt(spreadAlert)}`);
+      ctx.fillText(fitText(ctx, parts.join(' · '), Math.max(40, plotW - 12)), pad.l + 4, subTop + 3);
+      ctx.restore();
+
+      ctx.font = '9px system-ui';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      if (spreadTop > 0) {
+        ctx.fillStyle = CYAN;
+        ctx.fillText(`$${fmt(spreadTop)}`, xEnd + 8, subTop + 9);
+      }
+      if (maxVol > 0) {
+        ctx.fillStyle = MUTED;
+        ctx.fillText(`vol ${Math.round(maxVol)}`, xEnd + 8, subTop + subH - 8);
+      }
+    }
 
     // ---- right-axis tags ----
     let hoverPrice = null;
@@ -699,14 +1161,15 @@
       const hx = num(hv.x), hy = num(hv.y);
       const i = clamp(Math.floor((hx - pad.l) / step), 0, bars.length - 1);
       const xsnap = xCenter(i);
+      const flowBar = showSub ? flowRows[i] : null;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(pad.l, pad.t, plotW, plotH);
+      ctx.rect(pad.l, pad.t, plotW, showSub ? subTop + subH - pad.t : plotH);
       ctx.clip();
       ctx.strokeStyle = 'rgba(232,237,244,.35)';
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
-      ctx.beginPath(); ctx.moveTo(xsnap, pad.t); ctx.lineTo(xsnap, pad.t + plotH); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(xsnap, pad.t); ctx.lineTo(xsnap, showSub ? subTop + subH : pad.t + plotH); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(pad.l, hy); ctx.lineTo(xEnd, hy); ctx.stroke();
       ctx.setLineDash([]);
       const b = bars[i];
@@ -715,7 +1178,10 @@
         `O ${fmt(b.open)}  H ${fmt(b.high)}`,
         `L ${fmt(b.low)}  C ${fmt(b.close)}`,
       ];
-      const bx = pad.l + 8, by = pad.t + 8, bw = 180, bh = 50;
+      if (flowBar) {
+        lines.push(`Vol ${Math.round(flowBar.volume)}  Sprd $${fmt(flowBar.spread)}`);
+      }
+      const bx = pad.l + 8, by = pad.t + 8, bw = 186, bh = lines.length > 3 ? 64 : 50;
       ctx.fillStyle = 'rgba(8,12,17,.93)';
       ctx.fillRect(bx, by, bw, bh);
       ctx.strokeStyle = LINE;
@@ -728,14 +1194,19 @@
       ctx.fillStyle = MUTED;
       ctx.fillText(lines[1], bx + 8, by + 24);
       ctx.fillText(lines[2], bx + 8, by + 37);
+      if (lines[3]) {
+        ctx.fillStyle = CYAN;
+        ctx.fillText(lines[3], bx + 8, by + 51);
+      }
       ctx.restore();
     }
 
-    return {pad, plotW, plotH, hi, lo, step, candleAreaW, forward, xEnd};
+    return {pad, plotW, plotH, subTop, subH, hi, lo, step, candleAreaW, forward, xEnd};
   }
 
   return {
     freshFeed, chartZones, planModel, overlayModel, alertMarkers,
+    median, sessionLiquidityWindow, alignFlowSeries, flowSummary, liquidityModel,
     countdown, formatCountdown, layoutTags, drawChart,
   };
 });
