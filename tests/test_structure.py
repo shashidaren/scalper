@@ -135,6 +135,60 @@ def test_a_real_break_below_the_low_is_not_reported_as_a_sweep():
     assert not [s for s in out["sweeps"] if s["index"] == len(bars) - 1]
 
 
+# -------------------------------------------------------------- order blocks
+
+def test_order_block_candidate_uses_last_opposing_candle_and_tracks_retest():
+    t0 = datetime(2026, 8, 24, 9, 30)
+    bars = [_bar(t0 + timedelta(minutes=5 * i), 100, 101, 99, 100)
+            for i in range(18)]
+    bars[14] = _bar(t0 + timedelta(minutes=70), 100, 101, 98, 99)
+    bars[15] = _bar(t0 + timedelta(minutes=75), 99, 104, 98, 103)
+    bars[16] = _bar(t0 + timedelta(minutes=80), 100, 100.5, 99, 99.5)
+    event = {"index": 15, "direction": "up", "kind": "bos"}
+
+    block = structure.order_blocks(bars, [event], 16)[0]
+
+    assert block["side"] == "bullish"
+    assert (block["low"], block["high"]) == (98.0, 101.0)
+    assert block["origin_index"] == 14 and block["formed_index"] == 15
+    assert block["status"] == "retested" and block["retested_at"]
+    assert "descriptive only" in block["detail"]
+
+
+def test_order_block_invalidates_on_close_through_far_edge():
+    t0 = datetime(2026, 8, 24, 9, 30)
+    bars = [_bar(t0 + timedelta(minutes=5 * i), 100, 101, 99, 100)
+            for i in range(18)]
+    bars[14] = _bar(t0 + timedelta(minutes=70), 100, 101, 98, 99)
+    bars[15] = _bar(t0 + timedelta(minutes=75), 99, 104, 98, 103)
+    bars[17] = _bar(t0 + timedelta(minutes=85), 97, 98, 96, 97)
+    block = structure.order_blocks(bars, [
+        {"index": 15, "direction": "up", "kind": "choch"}], 17)[0]
+    assert block["status"] == "invalidated"
+    assert block["invalidated_at"] == bars[17]["time"].isoformat()
+
+
+def test_structure_read_exposes_order_blocks_from_confirmed_breaks():
+    bars = _series(_zigzag([(4022, 6), (3990, 6), (4008, 5), (3968, 7), (4030, 10)]))
+    out = structure.read(bars, len(bars) - 1)
+    choch = next(e for e in out["events"] if e["kind"] == "choch")
+    candidates = [b for b in out["order_blocks"] if b["formed_index"] == choch["index"]]
+    assert candidates and candidates[0]["side"] == "bullish"
+    assert candidates[0]["break_kind"] == "choch"
+    json.dumps(out)
+
+
+def test_order_block_rejects_small_body_and_missing_opposing_candle():
+    t0 = datetime(2026, 8, 24, 9, 30)
+    bars = [_bar(t0 + timedelta(minutes=5 * i), 100, 101, 99, 100)
+            for i in range(18)]
+    bars[15] = _bar(t0 + timedelta(minutes=75), 100, 101, 99, 100.1)
+    event = {"index": 15, "direction": "up", "kind": "bos"}
+    assert structure.order_blocks(bars, [event], 15) == []
+    bars[15] = _bar(t0 + timedelta(minutes=75), 100, 104, 98, 103)
+    assert structure.order_blocks(bars, [event], 15) == []
+
+
 # -------------------------------------------------------------------- FVG
 
 def test_three_bar_imbalance_is_found_and_a_filled_one_is_dropped():
