@@ -615,7 +615,8 @@ class Desk:
                         "live_status": live_status, "timing": {
                             "status": "NO TRADE", "side": None,
                             "reason": "Live MT5 feed is not connected."},
-                        "idx": None, "total": 0, "chart": [], "build": self.info}
+                        "idx": None, "total": 0, "chart": [], "chart_m1": [],
+                        "chart_wide": [], "build": self.info}
             bars = self.live_bars
             idx = len(bars) - 1
             quote = {"bid": self.live_meta["bid"], "ask": self.live_meta["ask"],
@@ -644,6 +645,11 @@ class Desk:
             result["chart"] = [{"time": b["time"].isoformat(), "open": b["open"],
                                  "high": b["high"], "low": b["low"],
                                  "close": b["close"]} for b in bars[-90:]]
+            # Wider closed-bar window for the dedicated trade-chart tab; the
+            # established 90-bar `chart` payload used by the guide stays as is.
+            result["chart_wide"] = [{"time": b["time"].isoformat(), "open": b["open"],
+                                      "high": b["high"], "low": b["low"],
+                                      "close": b["close"]} for b in bars[-240:]]
             key = levels.session_of(bars[-1]["time"])
             if key:
                 session_bars = [b for b in bars if levels.session_of(b["time"]) == key]
@@ -916,6 +922,8 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path in ("/", "/index.html", "/consensus", "/guide"):
             self.path = "/consensus.html"
+        if path in ("/chart", "/chart.html"):
+            self.path = "/trade_chart.html"
         if path in ("/api/changelog", "/changelog"):
             self._text(changelog_text(), "text/markdown; charset=utf-8")
             return
