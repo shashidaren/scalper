@@ -23,6 +23,7 @@
   const alertLabels = {
     TRIGGER: "TRIGGER", TARGET: "TARGET HIT", STOP: "STOP",
     INVALID: "INVALID", CANCEL: "CANCEL", STALK: "STALK", MODE: "MODE", ORDER_BLOCK: "ORDER BLOCK",
+    CONSENSUS_READY: "CONSENSUS READY", CONSENSUS_WAIT: "CONSENSUS WAIT", CONSENSUS_INVALID: "CONSENSUS INVALID",
   };
 
   // ---------------------------------------------------------------- header
