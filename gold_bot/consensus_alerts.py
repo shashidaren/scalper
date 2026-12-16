@@ -1,0 +1,443 @@
+"""Rule-based GOLD consensus Telegram alerts (anti-spam state machine).
+
+Complements prior-value zone alerts (`alerts.py`) using the 7-vote technical
+consensus and timing gate in `consensus.py`. Fires only on meaningful state
+transitions when live MT5 data is fresh:
+
+  CONSENSUS_WAIT     (silent)  >= min_votes majority, waiting for pullback or
+                               a confirming closed M5 candle
+  CONSENSUS_READY    (buzz)    >= min_votes majority and technical timing checks
+                               passed; tagged STRONG (5/7) or VERY STRONG (6-7/7)
+  CONSENSUS_INVALID  (buzz if previously READY, silent if WAIT)
+                               majority lost (<4/7), flipped side, 1H trend
+                               turned opposing, or closed M5 broke the stop
+
+Always read-only analysis; never verifies account sizing or places orders.
+"""
+from __future__ import annotations
+
+from html import escape
+import math
+
+from . import consensus
+from .notify import Telegram
+
+DEFAULT_MIN_VOTES = 5
+DEFAULT_COOLDOWN_BARS = 3
+KEEP = 30
+
+
+def parse_bool(raw: str | None, default: bool = True) -> bool:
+    if raw is None or not raw.strip():
+        return default
+    token = raw.strip().lower()
+    if token in ("1", "true", "yes", "on"):
+        return True
+    if token in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def parse_int(raw: str | None, default: int, lo: int, hi: int) -> int:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return default
+    return max(lo, min(hi, value))
+
+
+def _money(x: float) -> str:
+    return f"${x:,.2f}"
+
+
+def quote_from_status(status: dict) -> dict | None:
+    """Build the consensus quote dict from a live MT5 status snapshot."""
+    try:
+        bid = float(status["bid"])
+        ask = float(status["ask"])
+        point_size = float(status.get("point_size", 0.01))
+        time_utc = status.get("quote_time_utc")
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (math.isfinite(bid) and math.isfinite(ask) and math.isfinite(point_size)):
+        return None
+    if bid <= 0 or ask < bid or point_size <= 0:
+        return None
+    return {"bid": bid, "ask": ask, "point_size": point_size, "time_utc": time_utc}
+
+
+def _wait_kind(timing: dict) -> str:
+    if timing.get("technical_checks_passed"):
+        return "READY"
+    st = str(timing.get("status") or "")
+    if st == "WAIT — EXTENDED":
+        return "PULLBACK"
+    if st.endswith("CONFIRMATION"):
+        return "CONFIRMATION"
+    if st == "WAIT — 1H CONFLICT":
+        return "H1_CONFLICT"
+    if st == "WAIT — SPREAD":
+        return "SPREAD"
+    return "OTHER"
+
+
+def _strength_label(votes_for: int) -> str:
+    if votes_for >= 6:
+        return "VERY STRONG"
+    if votes_for >= 5:
+        return "STRONG"
+    return "MODERATE"
+
+
+def _zone_confluence(side: str, guide_result: dict | None) -> str | None:
+    if not guide_result or not guide_result.get("ok"):
+        return None
+    want = "long" if side == "BUY" else "short"
+    opp = "short" if want == "long" else "long"
+    active = [
+        z for z in guide_result.get("zones", [])
+        if z.get("tradeable", True)
+        and "invalid" not in str(z.get("status", "")).lower()
+        and "burned" not in str(z.get("status", "")).lower()
+    ]
+    for z in active:
+        if z.get("side") == want and z.get("ready"):
+            return (f"Prior-value zone TRIGGERED in same direction "
+                    f"({_money(z['lo'])}–{_money(z['hi'])}, {z['kind']}) — A+ confluence.")
+    for z in active:
+        if z.get("side") == want:
+            return (f"Prior-value zone aligns "
+                    f"({_money(z['lo'])}–{_money(z['hi'])}, {z['kind']}).")
+    for z in active:
+        if z.get("side") == opp and z.get("ready"):
+            return (f"Caution: opposing prior-value zone triggered "
+                    f"({_money(z['lo'])}–{_money(z['hi'])}, {z['kind']}).")
+    return None
+
+
+def _context_line(result: dict, side: str) -> str:
+    facts = result.get("facts") or {}
+    t15 = str((facts.get("trend_15m") or {}).get("direction", "unknown"))
+    t1h = str((facts.get("trend_1h") or {}).get("direction", "unknown"))
+    parts = [f"15M: {escape(t15)}", f"1H: {escape(t1h)}"]
+    atr = float(result.get("atr") or 0.0)
+    quote = result.get("quote") or {}
+    if quote.get("bid") is not None and quote.get("ask") is not None:
+        spread = float(quote["ask"]) - float(quote["bid"])
+        if atr > 0:
+            parts.append(f"Spread {_money(spread)} ({spread / atr:.2f}×ATR)")
+        else:
+            parts.append(f"Spread {_money(spread)}")
+    vwap = facts.get("vwap")
+    if vwap is not None:
+        ref = result["price"]
+        if quote.get("bid") is not None and quote.get("ask") is not None:
+            ref = float(quote["ask"] if side == "BUY" else quote["bid"])
+        if atr > 0:
+            parts.append(f"VWAP {_money(float(vwap))} ({(ref - float(vwap)) / atr:+.2f}×ATR)")
+        else:
+            parts.append(f"VWAP {_money(float(vwap))}")
+    return " · ".join(parts)
+
+
+def _levels_lines(result: dict, side: str) -> list[str]:
+    lv = result.get("levels")
+    if not lv:
+        return []
+    entry = float(lv["entry"])
+    risk = float(lv["risk"])
+    sign = 1.0 if side == "BUY" else -1.0
+    lines = [
+        f"Entry ref {_money(entry)} · SL {_money(lv['stop'])} "
+        f"(risk {_money(risk)}/oz · {escape(str(lv.get('sl_source', 'unknown')))})"
+    ]
+    targets = lv.get("targets") or []
+    sources = lv.get("tp_sources") or []
+    if targets:
+        tp_parts = []
+        for idx, tp in enumerate(targets[:3], start=1):
+            tp_price = float(tp)
+            rr = ((tp_price - entry) * sign / risk) if risk > 0 else 0.0
+            src = sources[idx - 1] if idx - 1 < len(sources) else "unknown"
+            tp_parts.append(
+                f"TP{idx} {_money(tp_price)} ({rr:.1f}R, {escape(str(src))})"
+            )
+        lines.append(" / ".join(tp_parts))
+    return lines
+
+
+def format_consensus(event: str, result: dict, timing: dict, tg_stamp: str, *,
+                     side: str | None = None, wait_kind: str | None = None,
+                     reason: str = "", confluence: str | None = None,
+                     prev_stop: float | None = None) -> str:
+    side = side or result.get("indication") or "HOLD"
+    opp = "SELL" if side == "BUY" else "BUY"
+    votes_for = result.get("buy_votes", 0) if side == "BUY" else result.get("sell_votes", 0)
+    total = result.get("total_votes", consensus.VOTE_COUNT)
+    strength = _strength_label(votes_for)
+    side_tag = "🟢 BUY" if side == "BUY" else "🔴 SELL" if side == "SELL" else side
+
+    if event == "CONSENSUS_INVALID":
+        lines = [
+            f"<b>❌ SETUP INVALID · {escape(side)} · XAU/USD</b>",
+            f"Reason: {escape(reason)}",
+        ]
+        if prev_stop is not None:
+            lines.append(
+                f"Prior ref SL {_money(prev_stop)} · Last M5 close {_money(result['price'])}"
+            )
+        lines.append("Stand aside until a new consensus setup aligns.")
+        lines.append(f"<i>{escape(str(tg_stamp))}</i>")
+        return "\n".join(lines)
+
+    if event == "CONSENSUS_WAIT":
+        label = "WAIT FOR PULLBACK" if wait_kind == "PULLBACK" else "WAIT FOR CONFIRMATION"
+        lines = [
+            f"<b>⏳ {label} · {side_tag} ({votes_for}/{total} {strength}) · XAU/USD</b>",
+            escape(str(timing.get("reason") or reason)),
+            *_levels_lines(result, side),
+            _context_line(result, side),
+            f"Votes: {result.get('buy_votes', 0)} BUY / {result.get('sell_votes', 0)} SELL / {result.get('neutral_votes', 0)} NEUTRAL",
+            f"<i>{escape(str(tg_stamp))}</i>",
+        ]
+        return "\n".join(x for x in lines if x)
+
+    # CONSENSUS_READY
+    votes = result.get("votes") or []
+    agree = [v["name"] for v in votes if v.get("vote") == side]
+    dissent = [v["name"] for v in votes if v.get("vote") == opp]
+    neutral = [v["name"] for v in votes if v.get("vote") == "NEUTRAL"]
+    lines = [
+        f"<b>🚨 {strength} · {side_tag} ({votes_for}/{total}) · XAU/USD</b>",
+        "<i>Technical checks passed — verify risk independently</i>",
+        *_levels_lines(result, side),
+        _context_line(result, side),
+        f"Votes: {result.get('buy_votes', 0)} BUY / {result.get('sell_votes', 0)} SELL / {result.get('neutral_votes', 0)} NEUTRAL",
+    ]
+    if agree:
+        lines.append("Agree: " + ", ".join(escape(x) for x in agree))
+    if dissent:
+        lines.append("Dissent: " + ", ".join(escape(x) for x in dissent))
+    if neutral:
+        lines.append("Neutral: " + ", ".join(escape(x) for x in neutral))
+    if confluence:
+        lines.append("Confluence: " + escape(confluence))
+    lines.append("Not financial advice; account sizing unverified. No order placed.")
+    lines.append(f"<i>{escape(str(tg_stamp))}</i>")
+    return "\n".join(lines)
+
+
+class ConsensusAlerter:
+    """In-memory consensus transition monitor (no historical replay)."""
+
+    def __init__(self, telegram: Telegram | None = None, *,
+                 enabled: bool = True, send: bool = True,
+                 min_votes: int = DEFAULT_MIN_VOTES,
+                 send_wait: bool = True,
+                 cooldown_bars: int = DEFAULT_COOLDOWN_BARS):
+        self.tg = telegram or Telegram()
+        self.enabled = bool(enabled)
+        self.send_enabled = bool(send)
+        self.min_votes = max(4, min(consensus.VOTE_COUNT, int(min_votes)))
+        self.send_wait = bool(send_wait)
+        self.cooldown_bars = max(0, min(24, int(cooldown_bars)))
+        self.active: dict | None = None
+        self.cooldown: dict[str, int] = {}
+        self.feed: list[dict] = []
+
+    def reset(self) -> None:
+        self.active = None
+        self.cooldown.clear()
+
+    def _emit(self, event: str, text: str, result: dict, *,
+              side: str, label: str, silent: bool) -> dict:
+        lv = result.get("levels") or {}
+        entry = lv.get("entry")
+        sent = False
+        if self.send_enabled and self.tg.enabled:
+            sent = self.tg.send(text, silent=silent)
+        rec = {
+            "event": event,
+            "time": result["time"],
+            "price": result["price"],
+            "side": "long" if side == "BUY" else "short",
+            "kind": label,
+            "lo": entry,
+            "hi": entry,
+            "text": text,
+            "sent": sent,
+            "silent": silent,
+        }
+        self.feed.append(rec)
+        self.feed = self.feed[-KEEP:]
+        return rec
+
+    def _invalidate(self, cur_side: str, reason: str, result: dict,
+                    timing: dict, stamp: str) -> dict:
+        prev = self.active or {}
+        was_ready = prev.get("phase") == "ready"
+        text = format_consensus(
+            "CONSENSUS_INVALID", result, timing, stamp,
+            side=cur_side, reason=reason, prev_stop=prev.get("stop"),
+        )
+        rec = self._emit(
+            "CONSENSUS_INVALID", text, result, side=cur_side,
+            label=f"consensus invalid ({prev.get('phase', 'wait')})",
+            silent=not was_ready,
+        )
+        self.active = None
+        if self.cooldown_bars > 0:
+            self.cooldown[cur_side] = self.cooldown_bars
+        return rec
+
+    def observe(self, bars: list[dict], status: dict, *,
+                guide_result: dict | None = None,
+                result: dict | None = None,
+                timing: dict | None = None) -> list[dict]:
+        if not self.enabled:
+            return []
+        for s in list(self.cooldown):
+            self.cooldown[s] -= 1
+            if self.cooldown[s] <= 0:
+                del self.cooldown[s]
+
+        if result is None:
+            quote = quote_from_status(status)
+            result = consensus.analyze(bars, len(bars) - 1, quote=quote)
+        if not result.get("ready"):
+            return []
+        if timing is None:
+            timing = consensus.entry_timing(result, bars, status)
+
+        stamp = self.tg.stamp(bars[-1]["time"])
+        majority = result["indication"]
+        votes_for = (result["buy_votes"] if majority == "BUY"
+                     else result["sell_votes"] if majority == "SELL" else 0)
+        strength = _strength_label(votes_for)
+        kind = _wait_kind(timing)
+        close = float(bars[-1]["close"])
+
+        # 1) Track an existing active setup (wait or ready)
+        if self.active is not None:
+            cur_side = self.active["side"]
+            phase = self.active["phase"]
+            stop = self.active.get("stop")
+
+            if majority == "HOLD":
+                return [self._invalidate(
+                    cur_side,
+                    f"Lost 4-of-7 majority ({result['buy_votes']} BUY / {result['sell_votes']} SELL).",
+                    result, timing, stamp,
+                )]
+            if majority != cur_side:
+                return [self._invalidate(
+                    cur_side,
+                    f"Consensus flipped to {majority} ({result['buy_votes']} BUY / {result['sell_votes']} SELL).",
+                    result, timing, stamp,
+                )]
+            if phase == "ready" and stop is not None:
+                broke = (close <= stop) if cur_side == "BUY" else (close >= stop)
+                if broke:
+                    return [self._invalidate(
+                        cur_side,
+                        f"Closed M5 ({_money(close)}) broke reference stop ({_money(stop)}).",
+                        result, timing, stamp,
+                    )]
+            if kind == "H1_CONFLICT":
+                return [self._invalidate(
+                    cur_side,
+                    "1H trend turned opposing to the setup.",
+                    result, timing, stamp,
+                )]
+
+            if phase == "wait":
+                if kind == "READY" and votes_for >= self.min_votes:
+                    confluence = _zone_confluence(cur_side, guide_result)
+                    text = format_consensus(
+                        "CONSENSUS_READY", result, timing, stamp,
+                        side=cur_side, confluence=confluence,
+                    )
+                    lv = result.get("levels") or {}
+                    self.active = {
+                        "side": cur_side, "phase": "ready", "wait_kind": None,
+                        "stop": lv.get("stop"), "entry": lv.get("entry"),
+                        "votes": votes_for, "strength": strength,
+                        "since": result["time"],
+                    }
+                    return [self._emit(
+                        "CONSENSUS_READY", text, result, side=cur_side,
+                        label=f"consensus {votes_for}/{result['total_votes']} {strength}",
+                        silent=False,
+                    )]
+                if (self.send_wait and kind in ("PULLBACK", "CONFIRMATION")
+                        and kind != self.active.get("wait_kind")):
+                    self.active["wait_kind"] = kind
+                    text = format_consensus(
+                        "CONSENSUS_WAIT", result, timing, stamp,
+                        side=cur_side, wait_kind=kind,
+                    )
+                    return [self._emit(
+                        "CONSENSUS_WAIT", text, result, side=cur_side,
+                        label=f"consensus wait ({kind.lower()})",
+                        silent=True,
+                    )]
+            return []
+
+        # 2) No active setup: arm only on strong alignment and outside cooldown
+        if majority not in ("BUY", "SELL") or votes_for < self.min_votes:
+            return []
+        if self.cooldown.get(majority, 0) > 0:
+            return []
+
+        if kind == "READY":
+            confluence = _zone_confluence(majority, guide_result)
+            text = format_consensus(
+                "CONSENSUS_READY", result, timing, stamp,
+                side=majority, confluence=confluence,
+            )
+            lv = result.get("levels") or {}
+            self.active = {
+                "side": majority, "phase": "ready", "wait_kind": None,
+                "stop": lv.get("stop"), "entry": lv.get("entry"),
+                "votes": votes_for, "strength": strength,
+                "since": result["time"],
+            }
+            return [self._emit(
+                "CONSENSUS_READY", text, result, side=majority,
+                label=f"consensus {votes_for}/{result['total_votes']} {strength}",
+                silent=False,
+            )]
+
+        if self.send_wait and kind in ("PULLBACK", "CONFIRMATION"):
+            lv = result.get("levels") or {}
+            self.active = {
+                "side": majority, "phase": "wait", "wait_kind": kind,
+                "stop": lv.get("stop"), "entry": lv.get("entry"),
+                "votes": votes_for, "strength": strength,
+                "since": result["time"],
+            }
+            text = format_consensus(
+                "CONSENSUS_WAIT", result, timing, stamp,
+                side=majority, wait_kind=kind,
+            )
+            return [self._emit(
+                "CONSENSUS_WAIT", text, result, side=majority,
+                label=f"consensus wait ({kind.lower()})",
+                silent=True,
+            )]
+
+        return []
+
+    def status(self) -> dict:
+        return {
+            "enabled": self.enabled,
+            "send_enabled": self.send_enabled,
+            "min_votes": self.min_votes,
+            "send_wait": self.send_wait,
+            "cooldown_bars": self.cooldown_bars,
+            "active": dict(self.active) if self.active else None,
+            "cooldown": dict(self.cooldown),
+            "feed": list(reversed(self.feed[-KEEP:])),
+        }

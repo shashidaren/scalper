@@ -36,6 +36,29 @@ ROOT = Path(__file__).resolve().parent.parent
 STATE_FILE = ROOT / "data" / "alerts_state.json"
 ALERT_REACH_ATR = 4.0      # announce zones closer than this to price
 KEEP = 60                  # alerts kept for the page
+ALL_ZONE_EVENTS = frozenset({
+    "STALK", "TRIGGER", "STOP", "TARGET", "INVALID", "CANCEL", "MODE", "ORDER_BLOCK",
+})
+# High-signal defaults for live Telegram pushes (dashboard feed keeps all events).
+DEFAULT_LIVE_TELEGRAM_EVENTS = frozenset({"TRIGGER", "STOP", "TARGET", "INVALID"})
+
+
+def parse_telegram_events(
+    raw: str | None,
+    default: frozenset[str] = DEFAULT_LIVE_TELEGRAM_EVENTS,
+) -> frozenset[str]:
+    """Parse GOLD_ZONE_TELEGRAM_EVENTS (comma-separated, ALL, or NONE)."""
+    if raw is None or not raw.strip():
+        return default
+    token = raw.strip().upper()
+    if token in ("ALL", "*"):
+        return ALL_ZONE_EVENTS
+    if token in ("NONE", "OFF", "0"):
+        return frozenset()
+    parts = {item.strip().upper() for item in raw.split(",") if item.strip()}
+    return frozenset(ev for ev in parts if ev in ALL_ZONE_EVENTS)
+
+
 MODE_LABEL = {
     "mean-reversion": "Fade the value edges", "trend-long": "Trend day UP",
     "trend-short": "Trend day DOWN", "trend-failed": "Gap trade failed — rotation",
@@ -96,10 +119,14 @@ def format_zone(z: dict, g: dict, event: str, tg_stamp: str) -> str:
 
 class Alerter:
     def __init__(self, telegram: Telegram | None = None,
-                 state_file: Path = STATE_FILE, send: bool = True):
+                 state_file: Path = STATE_FILE, send: bool = True,
+                 telegram_events: set[str] | frozenset[str] | None = None):
         self.tg = telegram or Telegram()
         self.state_file = state_file
         self.send_enabled = send
+        self.telegram_events = (
+            None if telegram_events is None else frozenset(ev.upper() for ev in telegram_events)
+        )
         self.zones: dict[str, dict] = {}       # key -> {state, zone, since}
         self.mode: str | None = None
         self.feed: list[dict] = []
@@ -130,12 +157,14 @@ class Alerter:
         except OSError:
             pass
 
-    def _emit(self, event: str, text: str, z: dict | None, g: dict) -> dict:
+    def _emit(self, event: str, text: str, z: dict | None, g: dict,
+              *, send_telegram: bool = True) -> dict:
         rec = {"event": event, "time": g["time"], "price": g["price"],
                "side": z["side"] if z else None, "kind": z["kind"] if z else None,
                "lo": z["lo"] if z else None, "hi": z["hi"] if z else None,
                "text": text, "sent": False}
-        if self.send_enabled and self.tg.enabled:
+        allowed = (self.telegram_events is None or event in self.telegram_events)
+        if self.send_enabled and self.tg.enabled and send_telegram and allowed:
             # Regime labels can flip several times in a session and are
             # descriptive context, not urgent trade events. Keep them in the
             # dashboard feed, but make them silent like STALK/CANCEL notices.
@@ -210,10 +239,14 @@ class Alerter:
                     del self.zones[key]            # new session: level may be traded again
                 continue
             if state == "stalk":
+                announced = self.telegram_events is None or bool(st.get("tg_sent", False))
                 if key not in current:
                     z = dict(z, reason="zone no longer in the guide "
                                        f"(mode now: {MODE_LABEL.get(g['mode'], g['mode'])})")
-                    out.append(self._emit("CANCEL", format_zone(z, g, "CANCEL", stamp), z, g))
+                    out.append(self._emit(
+                        "CANCEL", format_zone(z, g, "CANCEL", stamp), z, g,
+                        send_telegram=announced,
+                    ))
                     del self.zones[key]
                     continue
                 self.zones[key]["zone"] = z
@@ -223,12 +256,17 @@ class Alerter:
                     z = dict(z, reason=("closed through the stop" if
                                         ((b["close"] < z["stop"]) if long else (b["close"] > z["stop"]))
                                         else z["status"]))
-                    out.append(self._emit("INVALID", format_zone(z, g, "INVALID", stamp), z, g))
+                    out.append(self._emit(
+                        "INVALID", format_zone(z, g, "INVALID", stamp), z, g,
+                        send_telegram=announced,
+                    ))
                     self.zones[key] = {"state": "burned", "zone": z, "epoch": epoch,
                                        "since": g["time"]}
                 elif z.get("ready", False):
-                    out.append(self._emit("TRIGGER", format_zone(z, g, "TRIGGER", stamp), z, g))
-                    st.update(state="live", zone=z, hit=0, since=g["time"])
+                    rec = self._emit("TRIGGER", format_zone(z, g, "TRIGGER", stamp), z, g)
+                    out.append(rec)
+                    st.update(state="live", zone=z, hit=0, since=g["time"],
+                              tg_sent=bool(rec["sent"]))
             elif state == "live":
                 stopped = (b["low"] <= z["stop"]) if long else (b["high"] >= z["stop"])
                 if stopped:
@@ -257,8 +295,10 @@ class Alerter:
             armed = ("invalid" not in z["status"] and "burned" not in z["status"])
             near = abs(z["entry"] - price) <= ALERT_REACH_ATR * atr
             if armed and near:
-                self.zones[key] = {"state": "stalk", "zone": z, "since": g["time"]}
-                out.append(self._emit("STALK", format_zone(z, g, "STALK", stamp), z, g))
+                rec = self._emit("STALK", format_zone(z, g, "STALK", stamp), z, g)
+                self.zones[key] = {"state": "stalk", "zone": z, "since": g["time"],
+                                   "tg_sent": bool(rec["sent"])}
+                out.append(rec)
 
         if out:
             self._save()

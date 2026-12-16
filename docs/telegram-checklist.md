@@ -90,9 +90,26 @@ curl -s localhost:8080/api/live-alerts | python3 -m json.tool
 | `telegram_enabled` | opt-in **and** credentials present |
 | `telegram.token_set` / `chat_id_set` / `last_error` | the actual send state, including the last HTTP error |
 | `feed_fresh` | the MT5 feed is delivering bars interesting enough to evaluate |
+| `zone_telegram_events` | zone events pushed to Telegram (default `TRIGGER,STOP,TARGET,INVALID`; dashboard feed keeps all events) |
+| `consensus` | 7-vote consensus alert monitor state (`enabled`, `min_votes`, `send_wait`, `cooldown_bars`, `active`, `cooldown`, `feed`) |
 | `last_processed` | last closed M5 bar the monitor evaluated; `null` means it never got a usable bar |
-| `warning` | why tracking was reset: stale feed, gap, queue overflow, or the zone-guide reason |
-| `feed` | recent alerts with `sent: true/false` |
+| `warning` | why tracking was reset or paused: stale feed, gap, queue overflow, or zone-guide reason |
+| `feed` | recent alerts (combined consensus + zone feed) with `sent: true/false` |
+
+### Alert knobs (optional, read at process start)
+
+| env var | default | effect |
+| --- | --- | --- |
+| `GOLD_CONSENSUS_ALERTS` | `1` | Enable 7-vote consensus alerts when `GOLD_LIVE_ALERTS=1` (`0` disables) |
+| `GOLD_CONSENSUS_MIN_VOTES` | `5` | Minimum majority (`5` = `STRONG`, `6–7` = `VERY STRONG`; clamped `4..7`) |
+| `GOLD_CONSENSUS_SEND_WAIT` | `1` | Send silent `WAIT FOR PULLBACK` / `WAIT FOR CONFIRMATION` updates (`0` disables) |
+| `GOLD_CONSENSUS_COOLDOWN_BARS` | `3` | M5 bars to suppress a side after invalidation (default 15 min; `0..24`) |
+| `GOLD_ZONE_TELEGRAM_EVENTS` | `TRIGGER,STOP,TARGET,INVALID` | Zone events sent to Telegram (`ALL` restores `ORDER_BLOCK`, `MODE`, `STALK`, `CANCEL`; `NONE` mutes zone pushes) |
+
+Consensus alerts run **independently** of `zone_guide` so an incomplete prior RTH
+session pauses only prior-value zone alerts, never fresh 7-vote consensus alerts.
+`INVALID` / `CANCEL` for a stalked zone are pushed only if that zone's `STALK`
+alert was sent to Telegram.
 
 The dashboard card "Live zone alerts" shows the same state in one line.
 
@@ -103,23 +120,35 @@ curl -s localhost:8080/api/mt5/status | python3 -m json.tool      # active, conn
 curl -s localhost:8080/api/consensus | python3 -c 'import json,sys; print(json.load(sys.stdin)["zone_guide"]["reason"])'
 ```
 
-If `zone_guide` is not `ok:true`, no alert is possible. It requires the MT5 EA
-to be `active` + `connected`, a fresh quote, non-stale market data, a closed
+If `zone_guide` is not `ok:true`, prior-value zone alerts stand aside (consensus
+alerts still run whenever live bars and quote are fresh). Zone alerts require the
+MT5 EA to be `active` + `connected`, a fresh quote, non-stale market data, a closed
 latest bar, **two complete prior RTH sessions** (09:30–17:00 New York, all 90
 regular bars contiguous with volume), an uninterrupted current session, and a
-session range under 5000. A fresh install or an EA restart stands aside until
-that history exists — usually the next full session.
+session range under 5000. A fresh install or an EA restart stands aside for zone
+alerts until that history exists — usually the next full session.
 
-## 4. Did a *zone* condition ever occur?
+## 4. What actually triggers a Telegram message?
 
-Zones are prior-value levels, and alerts only fire for them:
+**Consensus alerts (Option A, default on):**
+- **CONSENSUS_WAIT (silent)** — `>= 5/7` same side, but `WAIT — EXTENDED`
+  (>1.5 ATR from VWAP) or waiting for a confirming closed M5 candle.
+- **CONSENSUS_READY (buzz)** — `>= 5/7` (`STRONG`) or `6–7/7` (`VERY STRONG`)
+  and all technical timing checks pass (1H not opposing, spread ≤ 0.25 ATR, not
+  extended, confirming M5 close). Includes 7-vote breakdown, Entry/SL/TP1–TP3,
+  15M/1H trend, spread vs ATR, VWAP distance, and zone confluence when present.
+- **CONSENSUS_INVALID (buzz if previously READY, silent if WAIT)** — drops below
+  4/7 majority, flips side, 1H turns opposing, or a closed M5 breaks the ref SL.
 
-- **STALK** — a tradeable zone armed and price came within 4×ATR of it.
-- **TRIGGER** — that same zone was previously stalked **and** a closed 5m bar
-  touched the zone, wicked through the level, and closed back across it,
-  with no block (stopped out, too far, stretched, no-fly, mode wait).
-- **TARGET / STOP** — only after a TRIGGER was recorded, and only while the
-  process kept tracking.
+**Prior-value zone alerts (high-signal defaults):**
+- **STALK** — recorded in the dashboard feed; muted on Telegram by default.
+- **TRIGGER (buzz)** — a previously stalked zone met the guide's closed-bar
+  rejection and safety gates.
+- **TARGET / STOP (buzz)** — only after a TRIGGER was recorded, and only while
+  the process kept tracking.
+- **INVALID** — sent only if the zone was already announced to Telegram.
+- **ORDER_BLOCK / MODE / CANCEL** — dashboard feed only by default; re-enable
+  via `GOLD_ZONE_TELEGRAM_EVENTS=ALL`.
 
 Nothing here knows your broker position. A real fill you took by hand will
 never produce an alert — these are guide-zone alerts, not trade confirmations.
