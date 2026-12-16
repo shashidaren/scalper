@@ -20,11 +20,11 @@ string JsonEscape(string value)
       ushort ch = StringGetCharacter(value, i);
       if(ch == '\\')      out += "\\\\";
       else if(ch == '"')  out += "\\\"";
-      else if(ch == '\b') out += "\\b";
-      else if(ch == '\f') out += "\\f";
-      else if(ch == '\n') out += "\\n";
-      else if(ch == '\r') out += "\\r";
-      else if(ch == '\t') out += "\\t";
+      else if(ch == 0x08) out += "\\b";
+      else if(ch == 0x0C) out += "\\f";
+      else if(ch == 0x0A) out += "\\n";
+      else if(ch == 0x0D) out += "\\r";
+      else if(ch == 0x09) out += "\\t";
       else if(ch < 0x20)  out += StringFormat("\\u%04x", (int)ch);
       else                out += ShortToString(ch);
    }
