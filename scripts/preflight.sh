@@ -13,8 +13,14 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
 PY="${GOLD_BOT_PYTHON:-python3}"
-ACTS_FILES="gold_bot/engine.py gold_bot/levels.py gold_bot/sources.py \
-gold_bot/entries.py gold_bot/validate.py"
+ACTS_FILES="gold_bot/server.py gold_bot/consensus.py gold_bot/consensus_eval.py \
+gold_bot/structure.py gold_bot/structure_eval.py gold_bot/guide.py \
+gold_bot/live_guide.py gold_bot/alerts.py gold_bot/live_alerts.py \
+gold_bot/notify.py gold_bot/engine.py gold_bot/levels.py gold_bot/sources.py \
+gold_bot/entries.py gold_bot/risk_estimate.py gold_bot/validate.py \
+gold_bot/static/ui_helpers.js gold_bot/static/zone_visuals.js \
+gold_bot/static/consensus.js gold_bot/static/trade_chart_helpers.js \
+gold_bot/static/trade_chart.js"
 
 echo "=== preflight $(date -u '+%Y-%m-%d %H:%M:%S UTC') ==="
 echo "repo: $ROOT"

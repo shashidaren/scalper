@@ -24,7 +24,9 @@ EVERY="${AUTOSYNC_MINUTES:-15}"
 ENV_PREFIX=""
 for v in GOLD_BOT_PORT GOLD_BOT_BALANCE GOLD_BOT_AUTORUN RESTART_ON_SYNC GOLD_BOT_PYTHON \
          GOLD_FEED GOLD_FEED_SYMBOL GOLD_FEED_INTERVAL GOLD_BOT_CSV DATA_REFRESH ENSURE_ENGINE; do
-  if [ -n "${!v:-}" ]; then ENV_PREFIX+="$v=${!v} "; fi
+  if [ -n "${!v:-}" ]; then
+    ENV_PREFIX+="$v=$(printf '%q' "${!v}") "
+  fi
 done
 
 current() { crontab -l 2>/dev/null || true; }
@@ -38,7 +40,18 @@ case "${1:-install}" in
     else
       echo "not installed"
     fi
-    pgrep -af 'python[0-9.]* -m gold_bot' || echo "engine: not running"
+    if [ -f "$REPO/out/engine.pid" ]; then
+      PID="$(tr -d '[:space:]' < "$REPO/out/engine.pid" 2>/dev/null || true)"
+      if [[ "$PID" =~ ^[0-9]+$ ]] && kill -0 "$PID" 2>/dev/null; then
+        echo "engine: running (pid $PID from engine.pid)"
+      else
+        echo "engine: not running (stale engine.pid=$PID)"
+      fi
+    elif pgrep -af 'python[0-9.]* -m gold_bot($| )' >/dev/null 2>&1; then
+      pgrep -af 'python[0-9.]* -m gold_bot($| )'
+    else
+      echo "engine: not running"
+    fi
     [ -f "$REPO/out/autosync.log" ] && { echo "last autosync lines:"; tail -n 5 "$REPO/out/autosync.log"; }
     exit 0 ;;
   --uninstall|uninstall)
@@ -62,10 +75,11 @@ fi
 command -v flock   >/dev/null 2>&1 || echo "WARNING: flock not found; autosync.sh needs it (util-linux)"
 mkdir -p "$REPO/out"
 
+QREPO="$(printf '%q' "$REPO")"
 {
   stripped
-  echo "*/$EVERY * * * * ${ENV_PREFIX}bash $REPO/scripts/autosync.sh >> $REPO/out/autosync.log 2>&1 $TAG"
-  echo "@reboot sleep 20; ${ENV_PREFIX}bash $REPO/scripts/restart_engine.sh >> $REPO/out/engine.log 2>&1 $TAG"
+  echo "*/$EVERY * * * * ${ENV_PREFIX}bash $QREPO/scripts/autosync.sh >> $QREPO/out/autosync.log 2>&1 $TAG"
+  echo "@reboot sleep 20; ${ENV_PREFIX}bash $QREPO/scripts/restart_engine.sh >> $QREPO/out/engine.log 2>&1 $TAG"
 } | crontab -
 
 echo "installed for $(whoami):"

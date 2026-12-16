@@ -24,11 +24,13 @@
 set -u
 
 # Load the protected env file if the cron line did not already source it.
-# Tolerant on purpose: a missing file or one malformed line must never stop
-# the sync cycle (restart_engine.sh sources the same file for the engine).
+# Log any failure visibly instead of swallowing it silently.
 if [ -f /etc/gold-scalper/mt5-bridge.env ]; then
   set -a
-  . /etc/gold-scalper/mt5-bridge.env 2>/dev/null || true
+  # shellcheck disable=SC1091
+  if ! . /etc/gold-scalper/mt5-bridge.env; then
+    echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] WARNING: failed to source /etc/gold-scalper/mt5-bridge.env" >&2
+  fi
   set +a
 fi
 
@@ -44,7 +46,7 @@ if [ -z "$BRANCH" ]; then
 fi
 LOCK="${TMPDIR:-/tmp}/scalper-autosync-$(printf '%s' "$REPO" | cksum | cut -d' ' -f1).lock"
 PORT="${GOLD_BOT_PORT:-8080}"
-BOT_FILES='^(gold_bot/|scripts/restart_engine\.sh)'
+BOT_FILES='^(gold_bot/[^/]+\.py|gold_bot/static/|scripts/restart_engine\.sh$)'
 
 # --- one cycle at a time ------------------------------------------------
 exec 9>"$LOCK"
@@ -56,18 +58,29 @@ if [ -f .git/MERGE_HEAD ]; then
   git merge --abort >/dev/null 2>&1 || true
 fi
 
-# --- 0. fresh bars ---------------------------------------------------------
-if [ "${DATA_REFRESH:-1}" != "0" ]; then
+# --- 0. fresh bars (opt-in; live dashboard reads MT5 directly) -----------
+if [ "${DATA_REFRESH:-0}" != "0" ]; then
   bash "$REPO/scripts/refresh_data.sh" || log "data refresh failed — bot keeps running on existing bars"
 fi
 
-# --- 1. commit local work FIRST -----------------------------------------
+# --- 1. commit tracked changes (never blind `git add -A`) ---------------
 if [ -n "$(git status --porcelain)" ]; then
-  git add -A || { log "git add failed (index locked?) — retry next cycle"; exit 1; }
-  if git commit -q -m "autosync: local changes $(date -u '+%Y-%m-%d %H:%M UTC')"; then
-    log "committed local changes: $(git show --stat --format= HEAD | tail -1 | sed 's/^ *//')"
+  if [ "${AUTOSYNC_STAGE_ALL:-0}" = "1" ]; then
+    git add -A || { log "git add failed (index locked?) — retry next cycle"; exit 1; }
   else
-    log "commit failed (index locked?) — retry next cycle"; exit 1
+    git add -u || { log "git add -u failed (index locked?) — retry next cycle"; exit 1; }
+    if [ -f data/GOLD_M5.csv ]; then
+      git add -- data/GOLD_M5.csv 2>/dev/null || true
+    fi
+  fi
+  if ! git diff --cached --quiet; then
+    if git commit -q -m "autosync: local changes $(date -u '+%Y-%m-%d %H:%M UTC')"; then
+      log "committed local changes: $(git show --stat --format= HEAD | tail -1 | sed 's/^ *//')"
+    else
+      log "commit failed (index locked?) — retry next cycle"; exit 1
+    fi
+  else
+    log "untracked files present but skipped (set AUTOSYNC_STAGE_ALL=1 to stage them)"
   fi
 fi
 

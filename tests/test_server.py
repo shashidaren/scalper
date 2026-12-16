@@ -30,11 +30,19 @@ def _get(url):
 
 
 def _post(url, payload, headers=None):
-    data = json.dumps(payload).encode()
+    data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
     request_headers = {"Content-Type": "application/json", **(headers or {})}
     request = urllib.request.Request(url, data=data, headers=request_headers)
-    with urllib.request.urlopen(request, timeout=10) as r:
-        return r.status, json.loads(r.read().decode())
+    try:
+        with urllib.request.urlopen(request, timeout=10) as r:
+            return r.status, json.loads(r.read().decode())
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode()
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            parsed = {"raw": body}
+        return exc.code, parsed
 
 
 def _mt5_export(n=65):
@@ -242,14 +250,14 @@ def test_live_mt5_ingest_rejects_wrong_symbol_and_unclosed_bars(tmp_path, monkey
         payload["symbol"] = "XAUUSD"
         code, result = _post(base + "/api/mt5/ingest", payload,
                              {"Authorization": "Bearer test-token-" + "x" * 40})
-        assert code == 200 and "expects 'GOLD'" in result["error"]
+        assert code == 400 and "expects 'GOLD'" in result["error"]
 
         payload = _live_mt5_payload()
         now_epoch = int(__import__("time").time() // 300 * 300)
         payload["bars"][-1]["time_server_epoch"] = now_epoch + 3 * 3600
         code, result = _post(base + "/api/mt5/ingest", payload,
                              {"Authorization": "Bearer test-token-" + "x" * 40})
-        assert code == 200 and "still forming" in result["error"]
+        assert code == 400 and "still forming" in result["error"]
     finally:
         httpd.shutdown()
 
@@ -659,7 +667,7 @@ def test_bridge_diagnostics_explain_missing_snapshot_after_restart(tmp_path, mon
         payload["symbol"] = "XAUUSD"
         code, result = _post(base + "/api/mt5/ingest", payload,
                              {"Authorization": "Bearer test-token-" + "x" * 40})
-        assert code == 200 and "error" in result
+        assert code == 400 and "error" in result
         st = json.loads(_get(base + "/api/mt5/status")[2])
         assert st["last_ingest_result"] == "rejected"
         assert "expects 'GOLD'" in st["last_ingest_reason"]

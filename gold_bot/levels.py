@@ -25,6 +25,7 @@ ON_OPEN = 18 * 60           # 18:00 ET — overnight session
 
 BIN = 0.50          # USD per price bin
 VALUE_PCT = 0.70    # value area share of volume
+MAX_PROFILE_BINS = 50_000   # safety bound against malformed price spikes (OOM guard)
 
 
 def session_of(ts: datetime) -> tuple[str, date] | None:
@@ -48,10 +49,19 @@ def session_of(ts: datetime) -> tuple[str, date] | None:
 def profile(bars: list[dict]) -> dict | None:
     if not bars:
         return None
+    import math
+    for b in bars:
+        if not (math.isfinite(b["low"]) and math.isfinite(b["high"]) and math.isfinite(b["volume"])):
+            return None
+        if b["high"] < b["low"]:
+            return None
     lo_i = [int(b["low"] // BIN) for b in bars]
     hi_i = [int(b["high"] // BIN) for b in bars]
     base = min(lo_i)
-    vol = [0.0] * (max(hi_i) - base + 1)
+    span = max(hi_i) - base + 1
+    if span <= 0 or span > MAX_PROFILE_BINS:
+        return None
+    vol = [0.0] * span
     for b, l, h in zip(bars, lo_i, hi_i):
         share = b["volume"] / (h - l + 1)
         for k in range(l - base, h - base + 1):

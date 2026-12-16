@@ -29,6 +29,30 @@ ENV_FILE = ROOT / ".env"
 API = "https://api.telegram.org/bot{token}/{method}"
 
 
+def _strip_inline_comment(raw: str) -> str:
+    """Strip an unquoted `# ...` comment while preserving `#` inside quotes."""
+    raw = raw.strip()
+    if not raw:
+        return ""
+    if raw[0] in "\"'":
+        quote = raw[0]
+        end = raw.find(quote, 1)
+        while end != -1 and raw[end - 1] == "\\":
+            end = raw.find(quote, end + 1)
+        if end != -1:
+            return raw[:end + 1]
+    in_quote: str | None = None
+    for idx, ch in enumerate(raw):
+        if ch in "\"'" and (idx == 0 or raw[idx - 1] != "\\"):
+            if in_quote == ch:
+                in_quote = None
+            elif in_quote is None:
+                in_quote = ch
+        elif ch == "#" and in_quote is None and (idx == 0 or raw[idx - 1].isspace()):
+            return raw[:idx].strip()
+    return raw.strip()
+
+
 def load_env(path: Path = ENV_FILE) -> dict:
     """KEY=VALUE lines (quotes optional, # comments) -> dict; also exported
     into os.environ without overriding what is already set."""
@@ -39,7 +63,7 @@ def load_env(path: Path = ENV_FILE) -> dict:
             if not line or line.startswith("#") or "=" not in line:
                 continue
             k, v = line.split("=", 1)
-            k, v = k.strip(), v.strip().split(" #")[0].strip()
+            k, v = k.strip(), _strip_inline_comment(v)
             if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
                 v = v[1:-1]
             out[k] = v
@@ -58,13 +82,19 @@ class Telegram:
         tzname = tz or os.environ.get("TELEGRAM_TIMEZONE") or "UTC"
         try:
             self.tz = ZoneInfo(tzname)
+            self.tzname = tzname
         except (ZoneInfoNotFoundError, ValueError):
             self.tz = timezone.utc
-        self.tzname = tzname
+            self.tzname = "UTC"
         self.timeout = timeout
         self.sent = 0
         self.last_error: str | None = None
         self.last_sent: str | None = None
+
+    def _redact(self, message: str) -> str:
+        if self.token and self.token in message:
+            return message.replace(self.token, "<redacted>")
+        return message
 
     @property
     def enabled(self) -> bool:
@@ -89,22 +119,26 @@ class Telegram:
             API.format(token=self.token, method="sendMessage"), data=body)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                ok = json.loads(r.read().decode()).get("ok", False)
+                payload = json.loads(r.read().decode())
+                ok = bool(payload.get("ok", False))
+                desc = str(payload.get("description", "")).strip()
         except urllib.error.HTTPError as e:
             try:
-                desc = json.loads(e.read().decode()).get("description", "")
+                desc = str(json.loads(e.read().decode()).get("description", "")).strip()
             except Exception:
                 desc = ""
-            self.last_error = f"HTTP {e.code} {desc}".strip()
+            self.last_error = self._redact(f"HTTP {e.code} {desc}".strip())
             return False
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
-            self.last_error = str(e)
+            self.last_error = self._redact(str(e))
             return False
         if ok:
             self.sent += 1
             self.last_error = None
             self.last_sent = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        return bool(ok)
+            return True
+        self.last_error = self._redact(desc or "Telegram API returned ok=false")
+        return False
 
     def status(self) -> dict:
         return {"enabled": self.enabled, "chat_id_set": bool(self.chat_id),

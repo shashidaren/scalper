@@ -24,6 +24,7 @@ memory for the trade-guide page's alert feed.
 """
 from __future__ import annotations
 
+from html import escape
 import json
 from datetime import datetime
 from pathlib import Path
@@ -60,18 +61,18 @@ def format_zone(z: dict, g: dict, event: str, tg_stamp: str) -> str:
             "STOP": "🛑 STOPPED", "TARGET": "🎯 TARGET HIT",
             "INVALID": "❌ INVALID", "CANCEL": "⚪ CANCELLED"}[event]
     side = "🟢 BUY" if long else "🔴 SELL"
-    lines = [f"<b>{head}</b> · {side} · {z['kind']} · XAU/USD",
+    lines = [f"<b>{head}</b> · {side} · {escape(str(z['kind']))} · XAU/USD",
              f"Entry zone {_money(z['lo'])}–{_money(z['hi'])} · SL {_money(z['stop'])} "
-             f"· TP1 {_money(z['t1'])} ({z['rr1']:.1f}R, {z.get('t1_source', 'unknown')}) / "
-             f"TP2 {_money(z['t2'])} ({z['rr2']:.1f}R, {z.get('t2_source', 'unknown')}) / "
-             f"TP3 {_money(z['t3'])} ({z['rr3']:.1f}R, {z.get('t3_source', 'unknown')})",
-             f"Last 5m close {_money(g['price'])} · {z['order']} · ATR {g['atr']:.2f} "
+             f"· TP1 {_money(z['t1'])} ({z['rr1']:.1f}R, {escape(str(z.get('t1_source', 'unknown')))}) / "
+             f"TP2 {_money(z['t2'])} ({z['rr2']:.1f}R, {escape(str(z.get('t2_source', 'unknown')))}) / "
+             f"TP3 {_money(z['t3'])} ({z['rr3']:.1f}R, {escape(str(z.get('t3_source', 'unknown')))})",
+             f"Last 5m close {_money(g['price'])} · {escape(str(z['order']))} · ATR {g['atr']:.2f} "
              f"· EMA(20) {g['ema20']:.2f} ({g['stretch_atr']:+.2f}×ATR)",
-             f"Mode: {MODE_LABEL.get(g['mode'], g['mode'])} · value {g['regime']['name']}"]
+             f"Mode: {escape(str(MODE_LABEL.get(g['mode'], g['mode'])))} · value {escape(str(g['regime']['name']))}"]
     if event in ("STALK", "TRIGGER") and z.get("why"):
-        lines.append("Why: " + "; ".join(z["why"][:2]))
+        lines.append("Why: " + "; ".join(escape(str(x)) for x in z["why"][:2]))
     if event == "STALK" and z.get("missing"):
-        lines.append("Missing: " + " | ".join(z["missing"]))
+        lines.append("Missing: " + " | ".join(escape(str(x)) for x in z["missing"]))
     if event == "TRIGGER":
         if g.get("risk_verified") is False:
             lines.append("Account and broker position sizing not verified. No order placed; calculate actual-fill risk separately.")
@@ -82,14 +83,14 @@ def format_zone(z: dict, g: dict, event: str, tg_stamp: str) -> str:
     elif event == "STALK" and g.get("risk_verified") is False:
         lines.append("Planning balance and broker position sizing are not verified; do not use as account risk.")
     if event == "INVALID":
-        lines.append("Reason: " + (z.get("reason") or z["status"]))
+        lines.append("Reason: " + escape(str(z.get("reason") or z["status"])))
     if event == "CANCEL":
-        lines.append("Reason: " + (z.get("reason") or "zone no longer in the guide"))
+        lines.append("Reason: " + escape(str(z.get("reason") or "zone no longer in the guide")))
     if event == "TARGET":
-        lines.append(z.get("reason") or "")
+        lines.append(escape(str(z.get("reason") or "")))
     if event == "STOP":
         lines.append("Reason: hypothetical stop traded through; check your actual position separately")
-    lines.append(f"<i>{tg_stamp}</i>")
+    lines.append(f"<i>{escape(str(tg_stamp))}</i>")
     return "\n".join(x for x in lines if x)
 
 
@@ -120,15 +121,16 @@ class Alerter:
     def _save(self) -> None:
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
-            self.state_file.write_text(json.dumps(
+            tmp = self.state_file.with_name(f".{self.state_file.name}.tmp")
+            tmp.write_text(json.dumps(
                 {"zones": self.zones, "mode": self.mode, "feed": self.feed[-KEEP:],
                  "order_blocks": sorted(self.order_blocks)},
                 indent=1, default=str))
+            tmp.replace(self.state_file)
         except OSError:
             pass
 
     def _emit(self, event: str, text: str, z: dict | None, g: dict) -> dict:
-        bar_t = datetime.fromisoformat(g["time"])
         rec = {"event": event, "time": g["time"], "price": g["price"],
                "side": z["side"] if z else None, "kind": z["kind"] if z else None,
                "lo": z["lo"] if z else None, "hi": z["hi"] if z else None,
@@ -168,27 +170,26 @@ class Alerter:
             if len(self.order_blocks) > 512:
                 self.order_blocks = set(sorted(self.order_blocks)[-384:])
             label = "Bullish" if block["side"] == "bullish" else "Bearish"
+            ob_side = "long" if block["side"] == "bullish" else "short"
             message = (f"<b>📍 {label} order-block candidate · XAU/USD</b>\n"
                        f"Zone {_money(block['low'])}–{_money(block['high'])} · "
-                       f"{block['break_kind'].upper()} {block['side']} break · "
+                       f"{escape(str(block['break_kind']).upper())} {escape(str(block['side']))} break · "
                        f"{block['displacement_atr']:.2f}× ATR displacement\n"
                        "Descriptive chart context only; not a trade signal or order.")
             rec = self._emit("ORDER_BLOCK", message,
-                             {"side": block["side"], "kind": "order_block",
+                             {"side": ob_side, "kind": "order_block",
                               "lo": block["low"], "hi": block["high"]}, g)
             out.append(rec)
-        if out:
-            self._save()
         stamp = self.tg.stamp(b["time"])
         atr = g["atr"]
         price = g["price"]
 
         # -- mode change ---------------------------------------------------
         if self.mode is not None and g["mode"] != self.mode:
-            text = (f"<b>🔁 MODE</b> {MODE_LABEL.get(self.mode, self.mode)} → "
-                    f"<b>{MODE_LABEL.get(g['mode'], g['mode'])}</b>\n"
-                    + "\n".join("• " + r for r in g["reasons"][:3])
-                    + f"\nLast 5m close {_money(price)} · {stamp}")
+            text = (f"<b>🔁 MODE</b> {escape(str(MODE_LABEL.get(self.mode, self.mode)))} → "
+                    f"<b>{escape(str(MODE_LABEL.get(g['mode'], g['mode'])))}</b>\n"
+                    + "\n".join("• " + escape(str(r)) for r in g["reasons"][:3])
+                    + f"\nLast 5m close {_money(price)} · {escape(str(stamp))}")
             out.append(self._emit("MODE", text, None, g))
         self.mode = g["mode"]
 

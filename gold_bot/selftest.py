@@ -194,7 +194,7 @@ def run() -> Checker:
 
     def backtest_runs():
         from gold_bot import engine
-        b = engine.Broker(engine.load_bars())
+        b = engine.Broker(engine.load_bars(), trades_path=None)
         b.step(10 ** 9)
         if b.stats()["total_pnl"] != b.stats()["total_pnl"]:   # NaN check
             raise AssertionError("backtest produced NaN")

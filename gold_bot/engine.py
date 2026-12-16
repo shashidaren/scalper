@@ -130,15 +130,18 @@ def drop_partial_tail(bars: list[dict], now: datetime | None = None) -> list[dic
     return bars
 
 
+_UNSET = object()
+
+
 def load_bars(path: str | Path = DEFAULT_CSV,
-              now: datetime | None = None) -> list[dict]:
+              now: datetime | None | object = _UNSET) -> list[dict]:
     """Canonical CSV (time,open,high,low,close,tick_volume,spread).
 
-    In-progress candles are dropped: odd-second rows always, and (when `now`
-    is given) a trailing whole-minute bar that is still forming. The CSV
-    keeps them; the bot never decides on one. `now` defaults to the current
-    UTC clock, so a file written by an old refresh_data (which used to keep
-    the forming candle) is still safe to load.
+    In-progress candles are dropped: odd-second rows always, and (unless
+    `now=None` is passed explicitly) a trailing whole-minute bar that is still
+    forming. The CSV keeps them; the bot never decides on one. Omitting `now`
+    uses the current UTC clock, so a file written by an old refresh_data
+    (which used to keep the forming candle) is still safe to load.
     """
     bars = []
     bad = 0
@@ -161,8 +164,9 @@ def load_bars(path: str | Path = DEFAULT_CSV,
     if bad:
         print(f"load_bars: skipped {bad} malformed row(s) in {path}", flush=True)
     bars.sort(key=lambda b: b["time"])
-    return drop_partial_tail(bars, now or datetime.now(timezone.utc)
-                             .replace(tzinfo=None))
+    cutoff = (datetime.now(timezone.utc).replace(tzinfo=None)
+              if now is _UNSET else now)
+    return drop_partial_tail(bars, cutoff)  # type: ignore[arg-type]
 
 
 def size_ounces(balance: float, risk_pct: float, stop_distance: float) -> float:
@@ -275,13 +279,15 @@ class Position:
 class Broker:
     def __init__(self, bars: list[dict], balance: float = DEFAULT_BALANCE,
                  risk_pct: float = DEFAULT_RISK, auto: bool = True,
-                 threshold: int = DEFAULT_THRESHOLD):
+                 threshold: int = DEFAULT_THRESHOLD,
+                 trades_path: str | Path | None = None):
         self.bars = bars
         self.balance0 = balance
         self.balance = balance
         self.risk_pct = risk_pct
         self.auto = auto
         self.threshold = threshold
+        self.trades_path = Path(trades_path) if trades_path is not None else None
         self.i = -1                       # last processed bar index
         self.position: Position | None = None
         self.trades: list[Trade] = []     # one per closed position
@@ -375,7 +381,7 @@ class Broker:
         ev: list[dict] = []
         b, p = self.bars[self.i], self.position
         # weekend flat: never carry a scalp over the weekend gap
-        if p and b["time"].weekday() == 4 and b["time"].hour >= WEEKEND_FLAT_HOUR:
+        if p and weekend_blocked(b["time"]):
             ev.extend(self.close(how="weekend"))
             p = None
         if p:
@@ -529,7 +535,8 @@ class Broker:
         self._say(f"CLOSE {result} {how.upper()} {p.qty0} oz · "
                   f"{sign}{total:.2f} USD · {sign}{r:.2f}R "
                   f"({p.legs} leg{'s' if p.legs != 1 else ''})")
-        self.save_trades()
+        if self.trades_path is not None:
+            self.save_trades(self.trades_path)
         return [{"kind": how, "text": f"{how} {fill:.2f} {sign}{total:.2f}",
                  "trade": asdict(t)}]
 
@@ -604,4 +611,4 @@ class Broker:
 
     def reset(self) -> None:
         self.__init__(self.bars, self.balance0, self.risk_pct,
-                      self.auto, self.threshold)
+                      self.auto, self.threshold, self.trades_path)

@@ -103,8 +103,8 @@ class StructureBroker(engine.Broker):
 
 
 def run(bars: list[dict], balance: float, risk: float) -> engine.Broker:
-    b = StructureBroker(bars, balance=balance, risk_pct=risk, auto=False)
-    b.save_trades = lambda *a, **k: None      # a study must not rewrite the journal
+    b = StructureBroker(bars, balance=balance, risk_pct=risk, auto=False,
+                        trades_path=None)
     b.step(10 ** 9)
     return b
 

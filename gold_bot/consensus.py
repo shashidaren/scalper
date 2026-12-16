@@ -24,14 +24,20 @@ def _ema(values: list[float], period: int) -> float:
 
 
 def _rsi(closes: list[float], period: int = 14) -> float | None:
+    """Wilder's smoothed RSI over the available close history."""
     if len(closes) < period + 1:
         return None
-    changes = [closes[i] - closes[i - 1] for i in range(len(closes) - period, len(closes))]
-    gains = sum(max(x, 0.0) for x in changes) / period
-    losses = sum(max(-x, 0.0) for x in changes) / period
-    if losses == 0:
-        return 100.0 if gains else 50.0
-    rs = gains / losses
+    deltas = [closes[i] - closes[i - 1] for i in range(1, len(closes))]
+    avg_gain = sum(max(x, 0.0) for x in deltas[:period]) / period
+    avg_loss = sum(max(-x, 0.0) for x in deltas[:period]) / period
+    for delta in deltas[period:]:
+        gain = max(delta, 0.0)
+        loss = max(-delta, 0.0)
+        avg_gain = (avg_gain * (period - 1) + gain) / period
+        avg_loss = (avg_loss * (period - 1) + loss) / period
+    if avg_loss == 0:
+        return 100.0 if avg_gain else 50.0
+    rs = avg_gain / avg_loss
     return 100.0 - 100.0 / (1.0 + rs)
 
 
@@ -366,7 +372,7 @@ def analyze(bars: list[dict], index: int, quote: dict | None = None) -> dict:
         "neutral_votes": neutral, "total_votes": VOTE_COUNT,
         "majority_required": majority, "indication": indication, "lean": lean,
         "agreement_pct": round(max(buys, sells) / VOTE_COUNT * 100),
-        "atr": round(atr, 2), "levels": levels_out, "facts": facts,
+        "atr": round(atr, max(2, digits)), "levels": levels_out, "facts": facts,
         "last_candle": {"open": current["open"], "high": current["high"],
                         "low": current["low"], "close": current["close"]},
         "quote": quote,
@@ -399,7 +405,10 @@ def entry_timing(result: dict, bars: list[dict], live: dict) -> dict:
         return {"status": "WAIT — 1H CONFLICT", "side": side,
                 "reason": f"M5 majority conflicts with the {higher['direction']} 1H trend; wait for alignment or a clear reversal."}
     quote = result.get("quote") or {}
-    spread = float(quote.get("ask", 0)) - float(quote.get("bid", 0))
+    if quote.get("bid") is None or quote.get("ask") is None:
+        return {"status": "WAIT — QUOTE UNAVAILABLE", "side": side,
+                "reason": "Live bid/ask quote is unavailable."}
+    spread = float(quote["ask"]) - float(quote["bid"])
     atr = float(result["atr"])
     if spread <= 0 or spread > atr * 0.25:
         return {"status": "WAIT — SPREAD", "side": side,

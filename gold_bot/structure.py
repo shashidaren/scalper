@@ -71,13 +71,16 @@ def swings(bars: list[dict], strength: int = DEFAULT_STRENGTH) -> list[dict]:
     k = max(1, int(strength))
     out: list[dict] = []
     for i in range(k, n - k):
-        window = bars[i - k:i + k + 1]
         high, low = bars[i]["high"], bars[i]["low"]
-        if high >= max(b["high"] for b in window):
+        left = bars[i - k:i]
+        right = bars[i + 1:i + k + 1]
+        # Strict on the left, non-strict on the right: reports the first bar
+        # of a tied peak/trough once, and returns no pivots on a flat range.
+        if high > max(b["high"] for b in left) and high >= max(b["high"] for b in right):
             out.append({"kind": "high", "index": i, "price": high,
                         "time": bars[i]["time"], "confirmed_at": i + k,
                         "strength": k})
-        if low <= min(b["low"] for b in window):
+        if low < min(b["low"] for b in left) and low <= min(b["low"] for b in right):
             out.append({"kind": "low", "index": i, "price": low,
                         "time": bars[i]["time"], "confirmed_at": i + k,
                         "strength": k})
@@ -158,14 +161,17 @@ def _sweep(bars: list[dict], pivot: dict, index: int, side: str) -> dict | None:
 
 
 def _breaks(bars: list[dict], pivots: list[dict], index: int,
-            atr: float | None) -> tuple[list[dict], str]:
+            atr: float | None = None) -> tuple[list[dict], str]:
     """Walk forward from the earliest confirmed pivot, emitting breaks.
 
     Events are emitted in bar order so the *last* one is the current
-    structural state. A break is close-confirmed and displacement-filtered.
+    structural state. A break is close-confirmed and displacement-filtered
+    using the ATR as of the breaking bar (matching `order_blocks()` so
+    historical displacement flags never repaint as later volatility changes).
     """
     events: list[dict] = []
     known: list[dict] = []
+    broken_levels: set[tuple[str, float]] = set()
     seq = "mixed"
     next_p = 0
     for i in range(index + 1):
@@ -174,25 +180,30 @@ def _breaks(bars: list[dict], pivots: list[dict], index: int,
             next_p += 1
         if not known:
             continue
-        leg = _leg(known) if len(known) >= 4 else seq
         hi, lo = _last(known, "high"), _last(known, "low")
         b = bars[i]
-        body = abs(b["close"] - b["open"])
-        moved = atr is not None and body >= DISPLACEMENT_ATR * atr
         broke_up = hi is not None and i > hi["index"] and b["close"] > hi["price"]
         broke_dn = lo is not None and i > lo["index"] and b["close"] < lo["price"]
+        # Skip levels that were already broken earlier in the window.
+        if broke_up and ("high", round(hi["price"], 6)) in broken_levels:
+            broke_up = False
+        if broke_dn and ("low", round(lo["price"], 6)) in broken_levels:
+            broke_dn = False
         if not (broke_up or broke_dn):
             continue
-        # A level only breaks once: skip retests of a level already broken.
-        if any(e["level"] == (hi["price"] if broke_up else lo["price"]) and
-               e["index"] < i for e in events[-4:]):
-            continue
+        atr_at_bar = entries._atr(bars[max(0, i - entries.ATR_N):i + 1])
+        if atr_at_bar is None:
+            atr_at_bar = atr
+        body = abs(b["close"] - b["open"])
+        moved = atr_at_bar is not None and body >= DISPLACEMENT_ATR * atr_at_bar
         if broke_up:
             kind = "choch" if seq == "down" else "bos"
             level, label = hi["price"], "high"
+            broken_levels.add(("high", round(level, 6)))
         else:
             kind = "choch" if seq == "up" else "bos"
             level, label = lo["price"], "low"
+            broken_levels.add(("low", round(level, 6)))
         events.append({
             "kind": kind, "direction": "up" if broke_up else "down",
             "index": i, "time": b["time"], "level": level,
@@ -210,8 +221,8 @@ def fvgs(bars: list[dict], index: int, atr: float | None,
          limit: int = MAX_FVGS, lookback: int = 60) -> list[dict]:
     """Unfilled three-bar imbalances as of `index`, newest first.
 
-    Only the last `lookback` bars are scanned and the fill test walks forward
-    once per candidate gap, so the cost stays linear in the scan window.
+    Only the last `lookback` bars are scanned (worst-case O(lookback^2),
+    bounded by the small default lookback window).
     """
     out: list[dict] = []
     floor = max(MIN_GAP_ABS, (atr or 0.0) * MIN_GAP_ATR)
