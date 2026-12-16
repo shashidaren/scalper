@@ -976,13 +976,22 @@
       }
     }
 
-    // Recent live-alert markers on their closed M5 bars.
+    // Recent live-alert markers on their closed M5 bars (resolved by timestamp
+    // when available so markers never shift if the caller passes a wider slice).
     if (fresh && show.alerts && !isM1 && Array.isArray(spec.alertMarks)) {
+      const indexByTime = new Map();
+      bars.forEach((b, i) => {
+        if (b && typeof b.time === 'string') indexByTime.set(b.time, i);
+      });
       for (const a of spec.alertMarks) {
-        if (!a || !Number.isInteger(a.index) || a.index < 0 || a.index >= bars.length) continue;
+        if (!a) continue;
+        const idx = (typeof a.time === 'string' && indexByTime.has(a.time))
+          ? indexByTime.get(a.time)
+          : (typeof a.time === 'string' ? -1 : a.index);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= bars.length) continue;
         if (!isNum(a.price) || num(a.price) < lo || num(a.price) > hi) continue;
         const style = ALERT_STYLE[a.event] || {label: String(a.event || 'ALERT'), color: GOLD};
-        const x = xCenter(a.index);
+        const x = xCenter(idx);
         const yy = y(a.price);
         ctx.fillStyle = style.color;
         ctx.beginPath();

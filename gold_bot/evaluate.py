@@ -52,7 +52,8 @@ def run_with_config(bars: list[dict], cfg: dict):
     try:
         b = engine.Broker(bars,
                           threshold=cfg.get("THRESHOLD",
-                                            engine.DEFAULT_THRESHOLD))
+                                            engine.DEFAULT_THRESHOLD),
+                          trades_path=None)
         b.step(10 ** 9)
         return b
     finally:
@@ -113,7 +114,8 @@ def main() -> None:
             print(f"\n(no reference file at {a.reference} — provenance "
                   f"cannot be cross-checked)")
 
-    base = engine.Broker(bars, balance=a.balance, risk_pct=a.risk)
+    base = engine.Broker(bars, balance=a.balance, risk_pct=a.risk,
+                         trades_path=None)
     base.step(10 ** 9)
     ts = base.trades
     rs = [t.r for t in ts]

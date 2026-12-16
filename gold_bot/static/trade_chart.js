@@ -1,22 +1,20 @@
 (() => {
   const $ = id => document.getElementById(id);
   const TC = window.TradeChart;
+  const UI = window.GoldUI;
   let state = null, alertsState = null, fetching = false, alertsFetching = false;
+  let pollTimer = null;
   let timeframe = "M5";
   let hover = null;
   let raf = 0;
   const show = {plan: true, zones: true, structure: true, liquidity: true, alerts: true, quote: true};
 
-  const esc = v => String(v ?? "—").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
-  const number = (v, d = 2) => v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(d);
-  const priceDigits = () => {
-    const point = Number(state?.live_status?.point_size || 0.01);
-    const text = point.toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
-    return Math.max(0, Math.min(6, (text.split(".")[1] || "").length));
-  };
-  const price = v => v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(priceDigits());
-  const timeText = v => v ? String(v).replace("T", " ").slice(0, 19) : "—";
-  const signed = (v, d = 2) => v == null || !Number.isFinite(Number(v)) ? "—" : `${Number(v) >= 0 ? "+" : ""}${Number(v).toFixed(d)}`;
+  const esc = UI.esc;
+  const number = UI.number;
+  const priceDigits = () => UI.priceDigits(state?.live_status?.point_size);
+  const price = v => UI.formatPrice(v, state?.live_status?.point_size);
+  const timeText = UI.timeText;
+  const signed = UI.signed;
   const sourceLabel = s => s === "structure" ? "structure" : (s || "R-multiple");
   const guidanceLabels = {
     approach: "WAIT FOR PRICE", trigger: "WAIT FOR REJECTION",
@@ -319,7 +317,9 @@
     let emptyText = "Waiting for live MT5 closed bars…";
     if (timeframe === "M1" && !bars.length) emptyText = "M1 data unavailable — no replay substitute.";
     if (data && timeframe === "M5" && !bars.length) emptyText = "Waiting for closed M5 candles.";
-    const alertMarks = model.fresh ? TC.alertMarkers(alertsState?.feed, Array.isArray(data?.chart) ? data.chart : []) : [];
+    const alertMarks = (model.fresh && timeframe === "M5")
+      ? TC.alertMarkers(alertsState?.feed, bars)
+      : [];
     TC.drawChart(ctx, {
       width, height, bars, model, liquidity: liq, show, alertMarks,
       priceDigits: priceDigits(),
@@ -435,14 +435,26 @@
     const ro = new ResizeObserver(redraw);
     ro.observe($("trade-chart"));
   }
+  function scheduleUpdate() {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(async () => {
+      await update();
+      scheduleUpdate();
+    }, document.hidden ? 15000 : 2000);
+  }
+
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) { update(); updateAlerts(); tick(); }
+    if (!document.hidden) {
+      update();
+      updateAlerts();
+      tick();
+    }
+    scheduleUpdate();
   });
 
   tick();
-  update();
+  update().finally(scheduleUpdate);
   updateAlerts();
   setInterval(tick, 1000);
-  setInterval(update, document.hidden ? 15000 : 2000);
   setInterval(updateAlerts, 10000);
 })();

@@ -17,7 +17,7 @@ This module makes those three things measurable instead of arguable.
 Design constraints
 ------------------
 * **Standard library only.** The repo's runtime promise is "Python 3.11+ and
-  nothing else" (see requirements.txt); a validation tool that needs numpy
+  nothing else" (see requirements-dev.txt); a validation tool that needs numpy
   would not run where the bot runs.
 * **Data-agnostic.** Nothing here knows where the bars came from. `provenance`
   is an *input* you must supply, because the single most dangerous number in a
@@ -55,8 +55,61 @@ def _norm_cdf(z: float) -> float:
     return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
 
-def _two_sided_p(z: float) -> float:
-    return 2.0 * (1.0 - _norm_cdf(abs(z)))
+def _betacf(a: float, b: float, x: float) -> float:
+    """Continued fraction for the regularized incomplete beta function."""
+    max_iter, eps, fpmin = 200, 1e-12, 1e-300
+    qab, qap, qam = a + b, a + 1.0, a - 1.0
+    c = 1.0
+    d = 1.0 - qab * x / qap
+    if abs(d) < fpmin:
+        d = fpmin
+    d = 1.0 / d
+    h = d
+    for m in range(1, max_iter + 1):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) <= eps:
+            break
+    return h
+
+
+def _reg_inc_beta(a: float, b: float, x: float) -> float:
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    ln_bt = (math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+             + a * math.log(x) + b * math.log(1.0 - x))
+    bt = math.exp(ln_bt)
+    if x < (a + 1.0) / (a + b + 2.0):
+        return bt * _betacf(a, b, x) / a
+    return 1.0 - bt * _betacf(b, a, 1.0 - x) / b
+
+
+def _two_sided_t_p(t_stat: float, df: int) -> float:
+    """Two-sided Student's t p-value (matches the t-based 95% CI)."""
+    if df < 1:
+        return 1.0
+    x = df / (df + t_stat * t_stat)
+    return max(0.0, min(1.0, _reg_inc_beta(0.5 * df, 0.5, x)))
 
 
 def _t_crit95(df: int) -> float:
@@ -151,9 +204,11 @@ def audit_bars(bars: list[dict], provenance: str | None = None,
     interval = expected_interval_min or (round(typical * 60, 1) if typical else None)
 
     # Sessions actually present vs. sessions a weekday-rhythm sample implies.
+    from datetime import timedelta
     present = {t.date() for t in times}
+    start_day = start.date()
     weekday_span = sum(1 for i in range(days)
-                       if (start.date().toordinal() + i) % 7 not in (0, 5))
+                       if (start_day + timedelta(days=i)).weekday() < 5)
     missing = max(weekday_span - len(present), 0)
 
     if provenance is None:
@@ -233,7 +288,7 @@ def edge_report(rs: list[float], wins: int | None = None,
     sd = statistics.stdev(rs) if n > 1 else 0.0
     se = sd / math.sqrt(n) if n > 1 and sd > 0 else None
     t = mean / se if se else None
-    p = _two_sided_p(t) if t is not None else None
+    p = _two_sided_t_p(t, n - 1) if t is not None and n > 1 else None
     tc = _t_crit95(n - 1)
     ci = ((mean - tc * se, mean + tc * se) if se else (mean, mean))
 
@@ -542,6 +597,11 @@ def bootstrap(trade_pnls: list[float], balance0: float,
 
 # ------------------------------------------------------- trial accounting
 
+def _config_key(cfg: dict) -> str:
+    import json
+    return json.dumps(cfg, sort_keys=True, default=str)
+
+
 class TrialLedger:
     """Every configuration ever evaluated, and where it was evaluated.
 
@@ -554,17 +614,25 @@ class TrialLedger:
         import json
         from pathlib import Path
         self.path = Path(path) if path else None
-        self.rows: list[dict] = []
+        self._existing: list[dict] = []
+        self._new: list[dict] = []
         if self.path and self.path.exists():
             try:
-                self.rows = json.loads(self.path.read_text())
+                loaded = json.loads(self.path.read_text())
+                if isinstance(loaded, list):
+                    self._existing = loaded
             except (OSError, ValueError):
-                self.rows = []
+                self._existing = []
+
+    @property
+    def rows(self) -> list[dict]:
+        """All rows known to this ledger (existing on disk plus this session)."""
+        return self._existing + self._new
 
     def add(self, config: dict, score: float, segment: str,
             note: str = "") -> None:
         from datetime import datetime, timezone
-        self.rows.append({
+        self._new.append({
             "config": config, "score": score, "segment": segment,
             "note": note,
             "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -572,36 +640,40 @@ class TrialLedger:
 
     @property
     def n_trials(self) -> int:
-        """Independent-ish trials. Distinct configs, not repeat runs."""
-        seen = {tuple(sorted(r["config"].items())) for r in self.rows}
+        """Independent-ish trials. Distinct configs across loaded + new rows."""
+        seen = {_config_key(r["config"]) for r in self.rows}
         return len(seen)
 
     def save(self) -> None:
-        """Append this session's trials to what is already on disk.
+        """Append only this session's new trials to what is already on disk.
 
-        The point of the file is that it accumulates across sessions: N is a
-        property of the *research programme*, not of one run. Rewriting the
-        file each time would silently reset N to a self-flattering number.
+        Idempotent: calling save() twice does not duplicate rows already loaded
+        or already flushed. Re-reads the file on disk first so concurrent or
+        prior writers are preserved.
         """
         import json
-        if not self.path or not self.rows:
+        if not self.path or not self._new:
             return
         prev: list[dict] = []
         if self.path.exists():
             try:
-                prev = json.loads(self.path.read_text())
-                if not isinstance(prev, list):
-                    prev = []
+                loaded = json.loads(self.path.read_text())
+                if isinstance(loaded, list):
+                    prev = loaded
             except (OSError, ValueError):
                 prev = []
-        merged = prev + self.rows
+        merged = prev + self._new
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(merged, indent=1))
+        tmp = self.path.with_name(f".{self.path.name}.tmp")
+        tmp.write_text(json.dumps(merged, indent=1))
+        tmp.replace(self.path)
+        self._existing = merged
+        self._new = []
 
     @property
     def total_trials(self) -> int:
-        """Distinct configs across everything on disk, plus this session."""
-        merged = list(self.rows)
+        """Distinct configs across everything on disk, plus unsaved new rows."""
+        merged = list(self._new)
         if self.path and self.path.exists():
             try:
                 import json
@@ -610,7 +682,9 @@ class TrialLedger:
                     merged = prev + merged
             except (OSError, ValueError):
                 pass
-        seen = {tuple(sorted(r["config"].items())) for r in merged}
+        else:
+            merged = self._existing + merged
+        seen = {_config_key(r["config"]) for r in merged}
         return len(seen)
 
 
@@ -787,7 +861,8 @@ def walk_forward(bars: list[dict], run_fn, grid: list[dict],
     if not fold_reports:
         v = "no fold produced a usable configuration."
     elif pooled.expectancy_r is None:
-        v = "out-of-sample produced no trades — the rules do not fire on "
+        v = ("out-of-sample produced no trades — the rules do not fire on "
+             "unseen data.")
     elif pooled.expectancy_r > 0 and (pooled.ci95_r or [0])[0] > 0:
         v = ("out-of-sample is positive with a CI above zero — the strongest "
              "evidence this harness can produce.")
