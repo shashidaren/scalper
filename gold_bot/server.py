@@ -928,7 +928,10 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/mt5/status":
             self._json(self.desk.live_status())
             return
-        if path in ("/", "/index.html", "/consensus", "/guide"):
+        if path in ("/", "/index.html", "/consensus", "/guide", "/guide.html"):
+            # The old standalone guide page is replay-backed and its API was
+            # retired. Keep legacy bookmarks on the current live-only guide
+            # and checklist rather than serving a broken/stale page.
             self.path = "/consensus.html"
         if path in ("/chart", "/chart.html"):
             self.path = "/trade_chart.html"
