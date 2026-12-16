@@ -92,6 +92,12 @@ def test_consensus_page_and_endpoint(tmp_path):
         code, ctype, body = _get(base + "/consensus")
         assert code == 200 and "text/html" in ctype
         assert "Entry timing &amp; risk guide" in body
+        # Legacy /guide.html used to serve a retired replay-backed page that
+        # polled the removed /api/guide route. Keep it on the live-only view.
+        code, ctype, legacy = _get(base + "/guide.html")
+        assert code == 200 and "text/html" in ctype
+        assert "Entry timing &amp; risk guide" in legacy
+        assert "consensus.js" in legacy and "guide.js" not in legacy
     finally:
         httpd.shutdown()
 
