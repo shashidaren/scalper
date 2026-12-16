@@ -12,9 +12,7 @@ option only; automatic CSV backtests are disabled by default.
 """
 from __future__ import annotations
 
-import csv
 import hmac
-import io
 import json
 import math
 import os
@@ -27,7 +25,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import alerts, consensus, entries, guide, levels, mt5_import, live_guide, live_alerts, structure
+from . import alerts, consensus, entries, levels, live_guide, live_alerts, structure
 from . import engine, risk_estimate
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -36,6 +34,32 @@ CHANGELOG = ROOT / "CHANGELOG.md"
 WINDOW = 320          # bars sent to the browser
 EQUITY_MAX = 600      # downsampled equity points
 RELOAD_EVERY = 30     # seconds between CSV mtime checks (hot-load new bars)
+MAX_PRICE = 1_000_000.0
+MAX_VOLUME = 1e12
+MAX_SPREAD_POINTS = 100_000.0
+REJECT_SAVE_INTERVAL = 30.0
+
+
+def _as_float(value: object) -> float:
+    """Convert numeric input to float while rejecting booleans."""
+    if isinstance(value, bool):
+        raise ValueError("boolean is not a valid number")
+    return float(value)  # type: ignore[arg-type]
+
+
+def _as_int(value: object) -> int:
+    """Convert integer input to int while rejecting booleans and fractional floats."""
+    if isinstance(value, bool):
+        raise ValueError("boolean is not a valid integer")
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise ValueError("non-integer float is not a valid integer")
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        return int(value)
+    raise ValueError("invalid integer value")
 
 
 def build_info() -> dict:
@@ -69,7 +93,12 @@ class Desk:
                  autorun: bool = False):
         self.csv_path = csv_path
         self.sample_csv_path = csv_path
-        self.bars = engine.load_bars(csv_path)
+        load_warning: str | None = None
+        try:
+            self.bars = engine.load_bars(csv_path)
+        except (OSError, ValueError) as exc:
+            self.bars = []
+            load_warning = f"Could not load {csv_path}: {exc}"
         self.feed = {"kind": "csv", "label": Path(csv_path).name,
                      "symbol": None, "timezone": None, "rows": len(self.bars)}
         self.live_bars: list[dict] = []
@@ -79,13 +108,15 @@ class Desk:
         self.live_meta: dict | None = None
         self.live_risk_snapshot: dict | None = None
         self.lock = threading.Lock()
+        self._watch_stop = threading.Event()
+        self._watch_thread: threading.Thread | None = None
         self.speed = 4
         self.playing = False
         self.backtesting = False
         self.autorun = autorun
         self.info = build_info()
         self.data = {"mtime": self._mtime(), "last_reload": None,
-                     "reloads": 0, "added": 0, "warning": None}
+                     "reloads": 0, "added": 0, "warning": load_warning}
         # Diagnostics only (timestamps/result, no prices or IDs): survives a
         # restart so "the snapshot went missing after reboot" can be answered
         # by looking at when the EA last reached the server rather than guessed.
@@ -94,12 +125,22 @@ class Desk:
         self.ingest_state = self._load_ingest_state()
         self.ingest_attempts = 0
         self.ingest_rejects = 0
+        self._last_reject_save = 0.0
         self.alerter = alerts.Alerter()
         self.live_alerts = live_alerts.LiveAlerts(balance, risk_pct)
         self.build(balance, risk_pct)
         if autorun:
             self.control({"action": "backtest"})
-            threading.Thread(target=self._watch_csv, daemon=True).start()
+            self._watch_thread = threading.Thread(target=self._watch_csv, daemon=True)
+            self._watch_thread.start()
+
+    def close(self) -> None:
+        """Stop background threads cleanly."""
+        self._watch_stop.set()
+        if self._watch_thread and self._watch_thread.is_alive():
+            self._watch_thread.join(timeout=2.0)
+        if hasattr(self, "live_alerts"):
+            self.live_alerts.stop()
 
     # ---------------------------------------------------------- hot-load
 
@@ -120,8 +161,10 @@ class Desk:
             # 2026-12-08: this was the only path into a live trade.
             fresh = engine.load_bars(self.csv_path)
         except (OSError, ValueError) as e:
-            self.data["warning"] = f"could not read {self.csv_path}: {e}"
-            return {"added": 0, "warning": self.data["warning"]}
+            msg = f"could not read {self.csv_path}: {e}"
+            with self.lock:
+                self.data["warning"] = msg
+            return {"added": 0, "warning": msg}
         with self.lock:
             cur = self.bars
             n = len(cur)
@@ -130,9 +173,10 @@ class Desk:
                     and fresh[n - 1]["time"] == cur[n - 1]["time"]
                     and fresh[n // 2]["time"] == cur[n // 2]["time"])
             if not same:
-                self.data["warning"] = ("CSV history changed (not a pure append) — "
-                                        "restart the engine to load it")
-                return {"added": 0, "warning": self.data["warning"]}
+                msg = ("CSV history changed (not a pure append) — "
+                       "restart the engine to load it")
+                self.data["warning"] = msg
+                return {"added": 0, "warning": msg}
             add = fresh[n:]
             if add:
                 cur.extend(add)                 # broker.bars is this same list
@@ -145,29 +189,33 @@ class Desk:
                                         "text": f"DATA +{len(add)} new bar(s) "
                                                 f"to {add[-1]['time']:%m-%d %H:%M}"})
             self.data["mtime"] = self._mtime()
+            bars_snapshot = list(cur) if add else []
+            bal0, risk_pct = self.broker.balance0, self.broker.risk_pct
         if add and self.autorun and not self.backtesting:
             self.control({"action": "backtest"})   # step through the new bars
         # zone alerts run on NEW closed bars only — never on historical replay
         for j in range(n, n + len(add)):
             try:
-                self.alerter.observe(self.bars, j, balance=self.broker.balance0,
-                                     risk_pct=self.broker.risk_pct)
+                self.alerter.observe(bars_snapshot, j, balance=bal0,
+                                     risk_pct=risk_pct)
             except Exception as e:              # alerts must never break data
-                self.data["warning"] = f"alerts failed on bar {j}: {e}"
+                with self.lock:
+                    self.data["warning"] = f"alerts failed on bar {j}: {e}"
         return {"added": len(add), "warning": None}
 
     def _watch_csv(self) -> None:
-        while True:
-            time.sleep(RELOAD_EVERY)
+        while not self._watch_stop.wait(RELOAD_EVERY):
             try:
                 if self._mtime() != self.data["mtime"]:
                     self.reload_bars()
             except Exception as e:          # never let the watcher die
-                self.data["warning"] = f"reload failed: {e}"
+                with self.lock:
+                    self.data["warning"] = f"reload failed: {e}"
 
     def build(self, balance: float, risk_pct: float) -> None:
+        trades_path = engine.TRADES_JSON if self.autorun else None
         self.broker = engine.Broker(self.bars, balance=balance,
-                                    risk_pct=risk_pct)
+                                    risk_pct=risk_pct, trades_path=trades_path)
         self.broker.step(1)          # show the first bar immediately
 
     # ---------------------------------------------------------- payload
@@ -273,16 +321,6 @@ class Desk:
             "feed": self.feed,
         }
 
-    def guide(self) -> dict:
-        with self.lock:
-            b = self.broker
-            g = guide.compute(self.bars, b.i, balance=b.balance0,
-                              risk_pct=b.risk_pct)
-            g["build"] = self.info
-            g["idx"] = b.i
-            g["total"] = len(self.bars)
-            return g
-
     def _load_ingest_state(self) -> dict:
         """Persisted bridge diagnostics; never live data. Fails silent."""
         try:
@@ -304,24 +342,41 @@ class Desk:
         except OSError:
             pass                           # diagnostics must never break ingest
 
-    def record_ingest(self, result: str, reason: str = "") -> None:
-        """Record one accepted or rejected bridge attempt (no secrets stored)."""
+    def _record_ingest_unlocked(self, result: str, reason: str = "",
+                                meta: dict | None = None,
+                                bar_count: int | None = None) -> None:
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         clean = " ".join(str(reason).split())[:120] if reason else ""
+        prev_result = self.ingest_state.get("last_result")
+        self.ingest_attempts += 1
+        if result != "accepted":
+            self.ingest_rejects += 1
+        self.ingest_state.update(
+            last_attempt_at=now, last_result=result, last_reason=clean)
+        should_save = False
+        if result == "accepted":
+            m = meta or self.live_meta or {}
+            self.ingest_state.update(
+                last_accepted_at=now, last_reason="",
+                last_symbol=m.get("symbol"),
+                last_bars=bar_count if bar_count is not None else len(self.live_bars),
+                last_bar_utc=m.get("last_bar_utc"))
+            should_save = True
+        else:
+            now_mono = time.monotonic()
+            last_save = getattr(self, "_last_reject_save", 0.0)
+            if prev_result != "rejected" or (now_mono - last_save) >= REJECT_SAVE_INTERVAL:
+                self._last_reject_save = now_mono
+                should_save = True
+        if should_save:
+            self._save_ingest_state()
+
+    def record_ingest(self, result: str, reason: str = "") -> None:
+        """Record one accepted or rejected bridge attempt (no secrets stored)."""
         if not hasattr(self, "ingest_state"):
             return          # partial instance (tests) — nothing to record
         with self.lock:
-            self.ingest_attempts += 1
-            if result != "accepted":
-                self.ingest_rejects += 1
-            self.ingest_state.update(
-                last_attempt_at=now, last_result=result, last_reason=clean)
-            if result == "accepted":
-                self.ingest_state.update(last_accepted_at=now, last_reason="",
-                                         last_symbol=self.live_meta["symbol"],
-                                         last_bars=len(self.live_bars),
-                                         last_bar_utc=self.live_meta["last_bar_utc"])
-            self._save_ingest_state()
+            self._record_ingest_unlocked(result, reason)
 
     def _bridge_hint(self, configured: bool, connected: bool) -> str:
         """One actionable sentence for why the bridge is not delivering."""
@@ -432,15 +487,20 @@ class Desk:
             raise ValueError("M1 snapshot must contain 1–500 bars")
         by_time = {}
         for row in rows:
+            if not isinstance(row, dict):
+                raise ValueError("M1 snapshot contains invalid fields")
             try:
-                stamp = (datetime.fromtimestamp(int(row["time_server_epoch"]), timezone.utc)
+                stamp = (datetime.fromtimestamp(_as_int(row["time_server_epoch"]), timezone.utc)
                          - timedelta(minutes=offset)).replace(tzinfo=None)
-                o, h, l, c = (float(row[k]) for k in ("open", "high", "low", "close"))
-                volume, spread = float(row["tick_volume"]), float(row.get("spread_points", 0))
+                o, h, l, c = (_as_float(row[k]) for k in ("open", "high", "low", "close"))
+                volume = _as_float(row["tick_volume"])
+                spread = _as_float(row.get("spread_points", 0))
             except (TypeError, KeyError, ValueError, OverflowError, OSError):
                 raise ValueError("M1 snapshot contains invalid fields") from None
             if not all(math.isfinite(x) for x in (o, h, l, c, volume, spread)) or min(o, h, l, c) <= 0:
                 raise ValueError("M1 snapshot has non-finite or invalid prices")
+            if max(o, h, l, c) > MAX_PRICE or volume > MAX_VOLUME or spread > MAX_SPREAD_POINTS:
+                raise ValueError("M1 snapshot values exceed allowed bounds")
             if h < max(o, c, l) or l > min(o, c, h) or volume < 0 or spread < 0:
                 raise ValueError("M1 snapshot has inconsistent OHLC, volume or spread")
             if stamp.second or stamp.microsecond or stamp.replace(tzinfo=timezone.utc) + timedelta(minutes=1) > now:
@@ -476,7 +536,7 @@ class Desk:
             names = ("balance", "equity", "credit", "volume_min", "volume_max",
                      "volume_step", "tick_size", "buy_loss_per_tick_min_lot",
                      "sell_loss_per_tick_min_lot")
-            data = {name: float(value[name]) for name in names}
+            data = {name: _as_float(value[name]) for name in names}
         except (KeyError, TypeError, ValueError, OverflowError):
             raise ValueError("Incomplete account/spec snapshot") from None
         if not isinstance(currency, str) or not currency.isascii() or not currency.isalnum() or not 1 <= len(currency) <= 12:
@@ -513,20 +573,20 @@ class Desk:
         if timeframe != "M5":
             raise ValueError("Live consensus bridge accepts only M5 bars")
         try:
-            offset = int(body["utc_offset_minutes"])
-            point_size = float(body["point_size"])
+            offset = _as_int(body["utc_offset_minutes"])
+            point_size = _as_float(body["point_size"])
         except (KeyError, TypeError, ValueError):
             raise ValueError("Missing or invalid MT5 UTC offset / point size") from None
         if not -840 <= offset <= 840 or not math.isfinite(point_size) or not 0 < point_size <= 1:
             raise ValueError("MT5 UTC offset or point size is outside allowed bounds")
         try:
-            quote_epoch = int(body["quote_server_epoch"])
-            bid, ask = float(body["bid"]), float(body["ask"])
+            quote_epoch = _as_int(body["quote_server_epoch"])
+            bid, ask = _as_float(body["bid"]), _as_float(body["ask"])
             quote_time = (datetime.fromtimestamp(quote_epoch, timezone.utc)
                           - timedelta(minutes=offset))
         except (KeyError, TypeError, ValueError, OverflowError, OSError):
             raise ValueError("Live snapshot must include a valid bid/ask quote and timestamp") from None
-        if not math.isfinite(bid) or not math.isfinite(ask) or bid <= 0 or ask < bid:
+        if not math.isfinite(bid) or not math.isfinite(ask) or bid <= 0 or ask < bid or ask > MAX_PRICE:
             raise ValueError("MT5 bid/ask quote is invalid")
         rows = body.get("bars")
         if not isinstance(rows, list) or not consensus.MIN_BARS <= len(rows) <= 1500:
@@ -538,20 +598,22 @@ class Desk:
             if not isinstance(row, dict):
                 raise ValueError(f"bar {n} is not an object")
             try:
-                epoch = int(row["time_server_epoch"])
+                epoch = _as_int(row["time_server_epoch"])
                 stamp = (datetime.fromtimestamp(epoch, timezone.utc)
                          - timedelta(minutes=offset)).replace(tzinfo=None)
-                o, h, l, c = (float(row[k]) for k in ("open", "high", "low", "close"))
-                volume = float(row["tick_volume"])
-                spread_points = float(row.get("spread_points", 0))
+                o, h, l, c = (_as_float(row[k]) for k in ("open", "high", "low", "close"))
+                volume = _as_float(row["tick_volume"])
+                spread_points = _as_float(row.get("spread_points", 0))
             except (KeyError, TypeError, ValueError, OverflowError, OSError):
                 raise ValueError(f"bar {n} has missing or invalid fields") from None
             if not all(math.isfinite(x) for x in (o, h, l, c, volume, spread_points)):
                 raise ValueError(f"bar {n} contains a non-finite value")
             if min(o, h, l, c) <= 0 or h < max(o, c, l) or l > min(o, c, h):
                 raise ValueError(f"bar {n} has inconsistent OHLC")
-            if volume < 0 or spread_points < 0:
-                raise ValueError(f"bar {n} has negative volume or spread")
+            if max(o, h, l, c) > MAX_PRICE:
+                raise ValueError(f"bar {n} price exceeds allowed bound")
+            if volume < 0 or spread_points < 0 or volume > MAX_VOLUME or spread_points > MAX_SPREAD_POINTS:
+                raise ValueError(f"bar {n} has invalid volume or spread")
             if stamp.second or stamp.minute % 5:
                 raise ValueError(f"bar {n} is not aligned to a 5-minute timestamp")
             if stamp.replace(tzinfo=timezone.utc) + timedelta(minutes=5) > now + timedelta(minutes=2):
@@ -590,18 +652,21 @@ class Desk:
             if m1:
                 self.live_m1_watermark = m1[-1]["time"]
             self.live_m1_bars, self.live_m1_error = m1, m1_error
-            self.live_meta = {"symbol": symbol, "timeframe": timeframe,
-                              "point_size": point_size,
-                              "utc_offset_minutes": offset,
-                              "received_at": received,
-                              "last_bar_utc": last_bar_utc,
-                              "quote_time_utc": quote_time.replace(tzinfo=None).isoformat(),
-                              "bid": bid, "ask": ask}
+            meta = {"symbol": symbol, "timeframe": timeframe,
+                    "point_size": point_size,
+                    "utc_offset_minutes": offset,
+                    "received_at": received,
+                    "last_bar_utc": last_bar_utc,
+                    "quote_time_utc": quote_time.replace(tzinfo=None).isoformat(),
+                    "bid": bid, "ask": ask}
+            self.live_meta = meta
             self.live_alerts.submit(normalized, self._live_status_unlocked())
-        self.record_ingest("accepted")
+            if hasattr(self, "ingest_state"):
+                self._record_ingest_unlocked("accepted", meta=meta,
+                                             bar_count=len(normalized))
         return {"ok": True, "symbol": symbol, "timeframe": timeframe,
-                    "bars": len(normalized), "last_bar_utc": last_bar_utc,
-                    "received_at": received}
+                "bars": len(normalized), "last_bar_utc": last_bar_utc,
+                "received_at": received}
 
     def consensus(self) -> dict:
         """Live-MT5-only analysis; never substitutes a CSV or replay bar."""
@@ -618,56 +683,64 @@ class Desk:
                         "idx": None, "total": 0, "chart": [], "chart_m1": [],
                         "chart_wide": [], "chart_flow": [], "chart_m1_flow": [],
                         "build": self.info}
-            bars = self.live_bars
-            idx = len(bars) - 1
-            quote = {"bid": self.live_meta["bid"], "ask": self.live_meta["ask"],
-                     "point_size": self.live_meta["point_size"],
-                     "time_utc": self.live_meta["quote_time_utc"]}
-            result = consensus.analyze(bars, idx, quote=quote)
-            result["idx"] = idx
-            result["total"] = len(bars)
-            result["build"] = self.info
-            result["feed"] = {"kind": "live_mt5", "label": "Live MT5",
-                              **live_status}
-            result["live_status"] = live_status
-            result["account_risk"] = self._account_risk_unlocked(live_status)
-            result["timing"] = consensus.entry_timing(result, bars, live_status)
-            # Descriptive closed-bar structure (BOS / CHoCH / sweeps / FVGs).
-            # It is deliberately NOT part of the 7-vote majority or the entry
-            # timing gate: it is unvalidated context for a human to read.
-            result["structure"] = structure.read(bars, idx)
-            result["zone_guide"] = live_guide.compute(bars, live_status,
-                                                       self.broker.balance0, self.broker.risk_pct)
+            bars = list(self.live_bars)
+            m1_bars = list(self.live_m1_bars)
+            meta = dict(self.live_meta)
+            account_risk = self._account_risk_unlocked(live_status)
             m1_status = self._m1_status_unlocked(live_status)
-            result["m1_status"] = m1_status
-            result["chart_m1"] = [{"time": b["time"].isoformat(), "open": b["open"],
-                                   "high": b["high"], "low": b["low"], "close": b["close"]}
-                                  for b in self.live_m1_bars[-90:]] if m1_status["ready"] else []
-            result["chart"] = [{"time": b["time"].isoformat(), "open": b["open"],
-                                 "high": b["high"], "low": b["low"],
-                                 "close": b["close"]} for b in bars[-90:]]
-            # Wider closed-bar window for the dedicated trade-chart tab; the
-            # established 90-bar `chart` payload used by the guide stays as is.
-            result["chart_wide"] = [{"time": b["time"].isoformat(), "open": b["open"],
-                                      "high": b["high"], "low": b["low"],
-                                      "close": b["close"]} for b in bars[-240:]]
-            # Additive tick-volume and bar-spread series (already sent by the
-            # MT5 bridge) kept separate so existing chart OHLC shapes stay intact.
-            result["chart_flow"] = [{"time": b["time"].isoformat(), "volume": b["volume"],
-                                      "spread": round(b["spread"], 6)} for b in bars[-240:]]
-            result["chart_m1_flow"] = [{"time": b["time"].isoformat(), "volume": b["volume"],
-                                         "spread": round(b["spread"], 6)}
-                                        for b in self.live_m1_bars[-90:]] if m1_status["ready"] else []
-            key = levels.session_of(bars[-1]["time"])
-            if key:
-                session_bars = [b for b in bars if levels.session_of(b["time"]) == key]
-                point_text = f"{self.live_meta['point_size']:.8f}".rstrip("0").rstrip(".")
-                price_digits = max(0, min(6, len(point_text.partition(".")[2])))
-                result["session"] = {"name": key[0], "date": key[1].isoformat(),
-                                     "bars": len(session_bars),
-                                     "high": round(max(b["high"] for b in session_bars), price_digits),
-                                     "low": round(min(b["low"] for b in session_bars), price_digits)}
-            return result
+            bal0, risk_pct = self.broker.balance0, self.broker.risk_pct
+            build = self.info
+
+        # Run indicator, structure, and zone-guide math on copied snapshots
+        # outside self.lock so ingest and status requests never stall.
+        idx = len(bars) - 1
+        quote = {"bid": meta["bid"], "ask": meta["ask"],
+                 "point_size": meta["point_size"],
+                 "time_utc": meta["quote_time_utc"]}
+        result = consensus.analyze(bars, idx, quote=quote)
+        result["idx"] = idx
+        result["total"] = len(bars)
+        result["build"] = build
+        result["feed"] = {"kind": "live_mt5", "label": "Live MT5",
+                          **live_status}
+        result["live_status"] = live_status
+        result["account_risk"] = account_risk
+        result["timing"] = consensus.entry_timing(result, bars, live_status)
+        # Descriptive closed-bar structure (BOS / CHoCH / sweeps / FVGs).
+        # It is deliberately NOT part of the 7-vote majority or the entry
+        # timing gate: it is unvalidated context for a human to read.
+        result["structure"] = structure.read(bars, idx)
+        result["zone_guide"] = live_guide.compute(bars, live_status,
+                                                  bal0, risk_pct)
+        result["m1_status"] = m1_status
+        result["chart_m1"] = [{"time": b["time"].isoformat(), "open": b["open"],
+                               "high": b["high"], "low": b["low"], "close": b["close"]}
+                              for b in m1_bars[-90:]] if m1_status["ready"] else []
+        result["chart"] = [{"time": b["time"].isoformat(), "open": b["open"],
+                             "high": b["high"], "low": b["low"],
+                             "close": b["close"]} for b in bars[-90:]]
+        # Wider closed-bar window for the dedicated trade-chart tab; the
+        # established 90-bar `chart` payload used by the guide stays as is.
+        result["chart_wide"] = [{"time": b["time"].isoformat(), "open": b["open"],
+                                  "high": b["high"], "low": b["low"],
+                                  "close": b["close"]} for b in bars[-240:]]
+        # Additive tick-volume and bar-spread series (already sent by the
+        # MT5 bridge) kept separate so existing chart OHLC shapes stay intact.
+        result["chart_flow"] = [{"time": b["time"].isoformat(), "volume": b["volume"],
+                                  "spread": round(b["spread"], 6)} for b in bars[-240:]]
+        result["chart_m1_flow"] = [{"time": b["time"].isoformat(), "volume": b["volume"],
+                                     "spread": round(b["spread"], 6)}
+                                    for b in m1_bars[-90:]] if m1_status["ready"] else []
+        key = levels.session_of(bars[-1]["time"])
+        if key:
+            session_bars = [b for b in bars if levels.session_of(b["time"]) == key]
+            point_text = f"{meta['point_size']:.8f}".rstrip("0").rstrip(".")
+            price_digits = max(0, min(6, len(point_text.partition(".")[2])))
+            result["session"] = {"name": key[0], "date": key[1].isoformat(),
+                                 "bars": len(session_bars),
+                                 "high": round(max(b["high"] for b in session_bars), price_digits),
+                                 "low": round(min(b["low"] for b in session_bars), price_digits)}
+        return result
 
     def private_risk_estimate(self) -> dict:
         """Compute from one locked snapshot; never expose account values publicly."""
@@ -684,131 +757,28 @@ class Desk:
             availability = self._account_risk_unlocked(status)
             if not availability.get("available"):
                 return {"ok": False, "reason": availability["reason"]}
-            quote = {"bid": self.live_meta["bid"], "ask": self.live_meta["ask"],
-                     "point_size": self.live_meta["point_size"],
-                     "time_utc": self.live_meta["quote_time_utc"]}
-            analysis = consensus.analyze(self.live_bars, len(self.live_bars) - 1, quote=quote)
-            plan = analysis.get("levels")
-            if not plan or plan.get("side") not in ("long", "short"):
-                return {"ok": False, "reason": "No directional reference stop is available."}
-            side = plan["side"]
-            entry = quote["ask"] if side == "long" else quote["bid"]
-            result = risk_estimate.estimate(self.live_risk_snapshot, side, entry, plan["stop"], pct)
-            if result.get("ok"):
-                result.update(side=side, quote_time_utc=quote["time_utc"],
-                              received_at=self.live_meta["received_at"],
-                              disclaimer="Indicative only: one-tick broker estimate extrapolated to the stop; actual loss can exceed budget. Not trade approval.")
-            return result
-
-    @staticmethod
-    def _mt5_payload(body: dict) -> tuple[dict, dict]:
-        text = body.get("csv")
-        if not isinstance(text, str):
-            raise ValueError("Choose an MT5 CSV file first")
-        symbol = str(body.get("symbol") or "").strip()
-        if not symbol or len(symbol) > 40:
-            raise ValueError("Enter the MT5 symbol exactly as shown by your broker (for example XAUUSD)")
-        parsed = mt5_import.parse_export(
-            text, timezone_name=str(body.get("timezone") or ""),
-            point_size=body.get("point_size", 0.01))
-        # Apply the same forming-candle guard as the running bot. All importer
-        # timestamps are normalized to naive UTC before this check.
-        from datetime import datetime, timezone
-        bars = engine.drop_partial_tail(
-            parsed["bars"], datetime.now(timezone.utc).replace(tzinfo=None))
-        report = dict(parsed["report"])
-        report.update(symbol=symbol, closed_bars=len(bars),
-                      consensus_ready=len(bars) >= consensus.MIN_BARS,
-                      last_closed=(bars[-1]["time"].isoformat() if bars else None))
-        if len(bars) < consensus.MIN_BARS:
-            report["warning"] = (f"Only {len(bars)} closed bars remain; consensus needs "
-                                 f"at least {consensus.MIN_BARS} bars to warm up")
-        return parsed, report
-
-    def preview_mt5(self, body: dict) -> dict:
-        _, report = self._mt5_payload(body)
-        return {"ok": True, "report": report}
-
-    def activate_mt5(self, body: dict) -> dict:
-        parsed, report = self._mt5_payload(body)
-        from datetime import datetime, timezone
-        active_bars = engine.drop_partial_tail(
-            parsed["bars"], datetime.now(timezone.utc).replace(tzinfo=None))
-        if len(active_bars) < consensus.MIN_BARS:
-            raise ValueError(f"Need at least {consensus.MIN_BARS} closed bars; found {len(active_bars)}")
-
-        target = ROOT / "data" / "mt5_import.csv"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temp = target.with_suffix(".csv.tmp")
-        try:
-            temp.write_text(parsed["csv_text"], encoding="utf-8", newline="")
-            with self.lock:
-                if self.backtesting:
-                    raise ValueError("Wait for the current backtest to finish before switching data")
-                # Keep the original source untouched; activation switches the
-                # in-memory replay and preserves the normalized import beside it.
-                os.replace(temp, target)
-                self.csv_path = str(target)
-                self.bars = active_bars
-                old = self.broker
-                self.build(old.balance0, old.risk_pct)
-                self.broker.auto = old.auto
-                self.broker.threshold = old.threshold
-                self.alerter = alerts.Alerter()
-                self.feed = {"kind": "mt5", "label": target.name,
-                             "symbol": report["symbol"],
-                             "timezone": report["timezone"],
-                             "rows": len(active_bars),
-                             "imported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                             "point_size": report["point_size"]}
-                self.data.update(mtime=self._mtime(), last_reload=None,
-                                 reloads=0, added=0, warning=None)
-                idx = self.broker.i
-            if self.autorun:
-                self.control({"action": "backtest"})
-            return {"ok": True, "feed": self.feed, "report": report,
-                    "idx": idx, "backtesting": self.backtesting}
-        finally:
-            try:
-                temp.unlink()
-            except FileNotFoundError:
-                pass
-
-    def restore_sample(self) -> dict:
-        bars = engine.load_bars(self.sample_csv_path)
-        if not bars:
-            raise ValueError("Bundled sample data is empty")
-        with self.lock:
-            if self.backtesting:
-                raise ValueError("Wait for the current backtest to finish before switching data")
-            old = self.broker
-            self.csv_path = self.sample_csv_path
-            self.bars = bars
-            self.build(old.balance0, old.risk_pct)
-            self.broker.auto = old.auto
-            self.broker.threshold = old.threshold
-            self.alerter = alerts.Alerter()
-            self.feed = {"kind": "csv", "label": Path(self.sample_csv_path).name,
-                         "symbol": None, "timezone": None, "rows": len(bars)}
-            self.data.update(mtime=self._mtime(), last_reload=None,
-                             reloads=0, added=0, warning=None)
-        if self.autorun:
-            self.control({"action": "backtest"})
-        return {"ok": True, "feed": self.feed, "backtesting": self.backtesting}
+            bars = list(self.live_bars)
+            meta = dict(self.live_meta)
+            risk_snapshot = dict(self.live_risk_snapshot)
+        quote = {"bid": meta["bid"], "ask": meta["ask"],
+                 "point_size": meta["point_size"],
+                 "time_utc": meta["quote_time_utc"]}
+        analysis = consensus.analyze(bars, len(bars) - 1, quote=quote)
+        plan = analysis.get("levels")
+        if not plan or plan.get("side") not in ("long", "short"):
+            return {"ok": False, "reason": "No directional reference stop is available."}
+        side = plan["side"]
+        entry = quote["ask"] if side == "long" else quote["bid"]
+        result = risk_estimate.estimate(risk_snapshot, side, entry, plan["stop"], pct)
+        if result.get("ok"):
+            result.update(side=side, quote_time_utc=quote["time_utc"],
+                          received_at=meta["received_at"],
+                          disclaimer="Indicative only: one-tick broker estimate extrapolated to the stop; actual loss can exceed budget. Not trade approval.")
+        return result
 
     def health(self) -> dict:
         return {"ok": True, "build": self.info,
                 "live_mt5": self.live_status()}
-
-    def export_csv(self) -> str:
-        buf = io.StringIO()
-        w = csv.writer(buf)
-        w.writerow(["side", "qty_oz", "entry", "exit", "pnl_usd", "r",
-                    "opened_at", "closed_at", "how", "setup", "legs"])
-        for t in self.broker.trades:
-            w.writerow([t.side, t.qty, t.entry, t.exit, t.pnl, t.r,
-                        t.opened_at, t.closed_at, t.how, t.kind, t.legs])
-        return buf.getvalue()
 
     # ---------------------------------------------------------- actions
 
@@ -913,7 +883,10 @@ class Handler(SimpleHTTPRequestHandler):
                 self._json({"error": "Private risk access is not configured."}, 503)
                 return
             scheme, _, supplied = self.headers.get("Authorization", "").partition(" ")
-            if scheme.lower() != "bearer" or not supplied.isascii() or not hmac.compare_digest(supplied, expected):
+            if (scheme.lower() != "bearer"
+                    or not expected.isascii()
+                    or not supplied.isascii()
+                    or not hmac.compare_digest(supplied, expected)):
                 self._json({"error": "Unauthorized private risk access."}, 401)
                 return
             self._json(self.desk.private_risk_estimate())
@@ -942,38 +915,48 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path == "/api/mt5/ingest":
-            expected = os.environ.get("GOLD_MT5_INGEST_TOKEN", "")
-            if len(expected) < 32:
-                self.desk.record_ingest("rejected", "ingestion disabled: token not configured")
-                self._json({"error": "Live MT5 ingestion is disabled; configure a 32+ character GOLD_MT5_INGEST_TOKEN"}, 503)
-                return
-            scheme, _, supplied = self.headers.get("Authorization", "").partition(" ")
-            if scheme.lower() != "bearer" or not hmac.compare_digest(supplied, expected):
-                self.desk.record_ingest("rejected", "401 unauthorized bearer token")
-                self._json({"error": "Unauthorized MT5 bridge"}, 401)
-                return
+        if path != "/api/mt5/ingest":
+            self.send_error(404)
+            return
+        expected = os.environ.get("GOLD_MT5_INGEST_TOKEN", "")
+        if len(expected) < 32:
+            self.desk.record_ingest("rejected", "ingestion disabled: token not configured")
+            self._json({"error": "Live MT5 ingestion is disabled; configure a 32+ character GOLD_MT5_INGEST_TOKEN"}, 503)
+            return
+        scheme, _, supplied = self.headers.get("Authorization", "").partition(" ")
+        if (scheme.lower() != "bearer"
+                or not expected.isascii()
+                or not supplied.isascii()
+                or not hmac.compare_digest(supplied, expected)):
+            self.desk.record_ingest("rejected", "401 unauthorized bearer token")
+            self._json({"error": "Unauthorized MT5 bridge"}, 401)
+            return
         try:
-            n = int(self.headers.get("Content-Length") or 0)
-            max_body = 2 * 1024 * 1024 if path == "/api/mt5/ingest" else 22 * 1024 * 1024
-            if n < 0 or n > max_body:
-                self._json({"error": "Request exceeds the size limit"}, 413)
-                return
+            raw_len = self.headers.get("Content-Length")
+            n = int(raw_len) if raw_len is not None and raw_len != "" else 0
+        except ValueError:
+            self.desk.record_ingest("rejected", "invalid Content-Length")
+            self._json({"error": "Invalid Content-Length header"}, 400)
+            return
+        max_body = 2 * 1024 * 1024
+        if n < 0 or n > max_body:
+            self._json({"error": "Request exceeds the size limit"}, 413)
+            return
+        try:
             body = json.loads(self.rfile.read(n) or b"{}")
-            if not isinstance(body, dict):
-                self._json({"error": "Expected a JSON object"}, 400)
-                return
         except (ValueError, json.JSONDecodeError):
-            body = {}
+            self.desk.record_ingest("rejected", "malformed JSON body")
+            self._json({"error": "Malformed JSON body"}, 400)
+            return
+        if not isinstance(body, dict):
+            self.desk.record_ingest("rejected", "JSON body is not an object")
+            self._json({"error": "Expected a JSON object"}, 400)
+            return
         try:
-            if path == "/api/mt5/ingest":
-                self._json(self.desk.ingest_live_mt5(body))
-            else:
-                self.send_error(404)
+            self._json(self.desk.ingest_live_mt5(body))
         except (KeyError, ValueError, TypeError) as e:
-            if path == "/api/mt5/ingest":
-                self.desk.record_ingest("rejected", str(e))
-            self._json({"error": str(e)})
+            self.desk.record_ingest("rejected", str(e))
+            self._json({"error": str(e)}, 400)
 
     def log_message(self, fmt, *args):
         pass
@@ -981,12 +964,17 @@ class Handler(SimpleHTTPRequestHandler):
 
 def serve(host: str, port: int, csv_path: str, balance: float,
           risk_pct: float, autorun: bool = False) -> None:
-    Handler.desk = Desk(csv_path, balance, risk_pct, autorun=autorun)
+    desk = Desk(csv_path, balance, risk_pct, autorun=autorun)
+    Handler.desk = desk
     handler = partial(Handler, directory=str(STATIC))
     httpd = ThreadingHTTPServer((host, port), handler)
-    bridge = Handler.desk.live_status()["configured"]
+    bridge = desk.live_status()["configured"]
     print(f"Gold live trade guide on http://{host}:{port}  "
           f"(read-only MT5 bridge {'configured' if bridge else 'disabled'}, "
-          f"build {Handler.desk.info['commit']}, legacy simulator "
+          f"build {desk.info['commit']}, legacy simulator "
           f"{'enabled' if autorun else 'off'})", flush=True)
-    httpd.serve_forever()
+    try:
+        httpd.serve_forever()
+    finally:
+        httpd.server_close()
+        desk.close()

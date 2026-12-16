@@ -36,7 +36,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from . import entries, levels
+from . import engine, entries, levels
 
 NOFLY_ATR = 0.25          # buffer around a POC that is "chop"
 STOP_BUFFER_ATR = 0.5     # minimum buffer beyond a level for a stop
@@ -92,8 +92,8 @@ def lvn_zones(session_bars: list[dict], nbins: int = LVN_BINS,
     w = (hi - lo) / nbins
     vol = [0.0] * nbins
     for b in session_bars:
-        a = int((b["low"] - lo) // w)
-        z = min(nbins - 1, int((b["high"] - lo) // w))
+        a = max(0, min(nbins - 1, int((b["low"] - lo) // w)))
+        z = max(a, min(nbins - 1, int((b["high"] - lo) // w)))
         share = b["volume"] / (z - a + 1)
         for k in range(a, z + 1):
             vol[k] += share
@@ -519,8 +519,8 @@ def compute(bars: list[dict], i: int, balance: float = 200.0,
         {"ok": bool(armed) and size_ok,
          "text": f"Size = {risk_pct:.1f}% of ${balance:.0f} / stop distance, max 2 oz "
                  f"(0.1 oz floor respected)"},
-        {"ok": b["time"].weekday() < 4 or b["time"].hour < 20,
-         "text": "Not Friday after 20:00 UTC (weekend gap risk)"},
+        {"ok": not engine.weekend_blocked(b["time"]),
+         "text": "Not inside weekend flat window (Fri 20:00 - Sun 22:00 UTC)"},
     ]
     return {
         "ok": True,

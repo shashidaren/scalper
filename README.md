@@ -161,11 +161,15 @@ token` / `mt5 bridge delivering` line with the same diagnosis.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q
+python3 -m pytest -q
+node --check gold_bot/static/ui_helpers.js
+node --check gold_bot/static/zone_visuals.js
 node --check gold_bot/static/consensus.js
-node --check gold_bot/static/trade_chart.js
 node --check gold_bot/static/trade_chart_helpers.js
+node --check gold_bot/static/trade_chart.js
 node --test tests/js/zone_visuals.test.js tests/js/trade_chart.test.js
+bash -n scripts/*.sh
+python3 -m gold_bot.selftest
 ```
 
 Recent changes are recorded in [`CHANGELOG.md`](CHANGELOG.md). The API liveness

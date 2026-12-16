@@ -13,11 +13,31 @@ input int    InpTimeoutMs = 5000;
 
 string JsonEscape(string value)
 {
-   StringReplace(value, "\\", "\\\\");
-   StringReplace(value, "\"", "\\\"");
-   StringReplace(value, "\r", "\\r");
-   StringReplace(value, "\n", "\\n");
-   return value;
+   string out = "";
+   int n = StringLen(value);
+   for(int i = 0; i < n; i++)
+   {
+      ushort ch = StringGetCharacter(value, i);
+      if(ch == '\\')      out += "\\\\";
+      else if(ch == '"')  out += "\\\"";
+      else if(ch == '\b') out += "\\b";
+      else if(ch == '\f') out += "\\f";
+      else if(ch == '\n') out += "\\n";
+      else if(ch == '\r') out += "\\r";
+      else if(ch == '\t') out += "\\t";
+      else if(ch < 0x20)  out += StringFormat("\\u%04x", (int)ch);
+      else                out += ShortToString(ch);
+   }
+   return out;
+}
+
+bool IsLoopbackHttpEndpoint(string endpoint)
+{
+   string lower = endpoint;
+   StringToLower(lower);
+   return StringFind(lower, "http://127.0.0.1") == 0
+       || StringFind(lower, "http://localhost") == 0
+       || StringFind(lower, "http://[::1]") == 0;
 }
 
 int OnInit()
@@ -37,6 +57,24 @@ int OnInit()
       Print("GoldReadOnlyBridge: poll interval must be between 10 and 300 seconds.");
       return INIT_PARAMETERS_INCORRECT;
    }
+   if(InpTimeoutMs < 1000 || InpTimeoutMs > 30000)
+   {
+      Print("GoldReadOnlyBridge: timeout must be between 1000 and 30000 ms.");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpBarsToSend < 100 || InpBarsToSend > 1500)
+   {
+      Print("GoldReadOnlyBridge: InpBarsToSend must be between 100 and 1500 bars.");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   string lower_endpoint = InpEndpoint;
+   StringToLower(lower_endpoint);
+   if(StringFind(lower_endpoint, "http://") == 0 && !IsLoopbackHttpEndpoint(InpEndpoint))
+   {
+      Print("GoldReadOnlyBridge: WARNING - sending bearer token over non-loopback plain HTTP. Use HTTPS or a private VPN tunnel.");
+   }
+   // DST caveat: OnTimer computes a single UTC offset from TimeCurrent()-TimeGMT(),
+   // so older bars spanning a broker DST switch may shift by 1 hour.
    if(!EventSetTimer(InpPollSeconds))
    {
       Print("GoldReadOnlyBridge: could not start timer; error ", GetLastError());
@@ -190,12 +228,22 @@ void PublishClosedBars()
             ". Check the MT5 WebRequest allowlist and local dashboard service.");
       return;
    }
+   string resp_text = CharArrayToString(response_data, 0, WHOLE_ARRAY, CP_UTF8);
    if(status != 200)
    {
+      string detail = StringSubstr(resp_text, 0, 200);
       Print("GoldReadOnlyBridge: dashboard returned HTTP ", status,
+            (StringLen(detail) > 0 ? " (" + detail + ")" : ""),
             ". Check the bridge token, expected symbol, and server logs.");
       return;
    }
-   Print("GoldReadOnlyBridge: published ", copied, " closed GOLD M5 bars; UTC offset ",
+   if(StringFind(resp_text, "\"error\"") >= 0 || StringFind(resp_text, "\"ok\":false") >= 0 ||
+      StringFind(resp_text, "\"ok\": false") >= 0)
+   {
+      Print("GoldReadOnlyBridge: dashboard rejected payload in HTTP 200 body: ",
+            StringSubstr(resp_text, 0, 200));
+      return;
+   }
+   Print("GoldReadOnlyBridge: published ", copied, " closed ", InpSymbol, " M5 bars; UTC offset ",
          offset_minutes, " min; point ", DoubleToString(point_size, digits), ".");
 }

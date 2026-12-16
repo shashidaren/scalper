@@ -1,15 +1,12 @@
 (() => {
   const $ = id => document.getElementById(id);
+  const UI = window.GoldUI;
   let state = null, fetching = false, chartTimeframe = "M5";
-  const esc = v => String(v ?? "—").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
-  const number = (v, d = 2) => v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(d);
-  const priceDigits = () => {
-    const point = Number(state?.live_status?.point_size || 0.01);
-    const text = point.toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
-    return Math.max(0, Math.min(6, (text.split(".")[1] || "").length));
-  };
-  const price = v => v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(priceDigits());
-  const timeText = v => v ? String(v).replace("T", " ").slice(0, 19) : "—";
+  const esc = UI.esc;
+  const number = UI.number;
+  const priceDigits = () => UI.priceDigits(state?.live_status?.point_size);
+  const price = v => UI.formatPrice(v, state?.live_status?.point_size);
+  const timeText = UI.timeText;
 
   function renderStatus(data) {
     const s = data.live_status || {};
@@ -388,8 +385,23 @@
     } finally { clearTimeout(timeout); }
   };
 
+  let pollTimer = null;
+  function scheduleUpdate() {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(async () => {
+      await update();
+      scheduleUpdate();
+    }, document.hidden ? 15000 : 2000);
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) { update(); updateAlerts(); }
+    scheduleUpdate();
+  });
+
   $("chart-m5").onclick = () => { chartTimeframe = "M5"; drawChart(state || {}); };
   $("chart-m1").onclick = () => { chartTimeframe = "M1"; drawChart(state || {}); };
-  window.addEventListener("resize",()=>state&&drawChart(state));
-  update();setInterval(update,2000); updateAlerts();setInterval(updateAlerts,10000);
+  window.addEventListener("resize", () => state && drawChart(state));
+  update().finally(scheduleUpdate);
+  updateAlerts();
+  setInterval(updateAlerts, 10000);
 })();

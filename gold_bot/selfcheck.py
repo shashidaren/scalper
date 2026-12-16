@@ -47,9 +47,17 @@ DATA = ROOT / "data"
 # Files the running bot must have. Missing one is not a warning.
 REQUIRED = [
     "gold_bot/engine.py", "gold_bot/sources.py", "gold_bot/levels.py",
-    "gold_bot/entries.py", "gold_bot/guide.py", "gold_bot/alerts.py",
+    "gold_bot/entries.py", "gold_bot/guide.py", "gold_bot/live_guide.py",
+    "gold_bot/alerts.py", "gold_bot/live_alerts.py", "gold_bot/consensus.py",
+    "gold_bot/consensus_eval.py", "gold_bot/structure.py",
+    "gold_bot/structure_eval.py", "gold_bot/risk_estimate.py",
     "gold_bot/server.py", "gold_bot/notify.py", "gold_bot/validate.py",
-    "gold_bot/evaluate.py", "data/GOLD_M5.csv", "data/xauusd_annual.csv",
+    "gold_bot/evaluate.py",
+    "gold_bot/static/consensus.html", "gold_bot/static/consensus.js",
+    "gold_bot/static/trade_chart.html", "gold_bot/static/trade_chart.js",
+    "gold_bot/static/trade_chart_helpers.js", "gold_bot/static/zone_visuals.js",
+    "gold_bot/static/ui_helpers.js",
+    "data/GOLD_M5.csv", "data/xauusd_annual.csv",
     "CHANGELOG.md", "README.md",
 ]
 
@@ -139,8 +147,12 @@ def check_compiles(rep: Report) -> None:
 
 
 def check_imports(rep: Report) -> None:
-    mods = ["engine", "sources", "levels", "entries", "guide", "alerts",
-            "server", "notify", "validate", "evaluate"]
+    mods = [
+        "engine", "sources", "levels", "entries", "guide", "live_guide",
+        "alerts", "live_alerts", "consensus", "consensus_eval", "structure",
+        "structure_eval", "risk_estimate", "server", "notify", "validate",
+        "evaluate",
+    ]
     bad = []
     for m in mods:
         try:
@@ -148,7 +160,7 @@ def check_imports(rep: Report) -> None:
         except Exception as exc:                      # noqa: BLE001
             bad.append(f"{m}: {type(exc).__name__}: {exc}")
     rep.add("modules import", ok=not bad,
-            detail="all ten import" if not bad else "\n".join(bad),
+            detail=f"all {len(mods)} import" if not bad else "\n".join(bad),
             fix="an import error means a missing dependency or a broken module")
 
 
@@ -177,21 +189,22 @@ def check_git(rep: Report) -> None:
 
 
 def check_live_data(rep: Report) -> None:
-    """The file the bot actually replays must be fresh and well-formed."""
+    """Inspect the legacy bundled CSV fixture (live dashboard uses MT5 only)."""
     path = DATA / "GOLD_M5.csv"
     if not path.exists():
-        rep.add("live CSV exists", ok=False, detail=str(path),
+        rep.add("legacy fixture CSV exists", ok=False, detail=str(path),
                 fix="run scripts/refresh_data.sh or restore the file")
         return
     try:
         from . import engine
         bars = engine.load_bars(path)
     except Exception as exc:                          # noqa: BLE001
-        rep.add("live CSV loads", ok=False, detail=f"{type(exc).__name__}: {exc}",
+        rep.add("legacy fixture CSV loads", ok=False, detail=f"{type(exc).__name__}: {exc}",
                 fix="the file is corrupt; re-download with refresh_data.sh")
         return
 
-    rep.add("live CSV loads", ok=True, detail=f"{len(bars)} usable bars")
+    rep.add("legacy fixture CSV loads", ok=True,
+            detail=f"{len(bars)} usable bars (legacy fixture; live UI uses MT5 bridge)")
 
     if len(bars) < MIN_LIVE_BARS:
         rep.add("enough history to trade", ok=False,
@@ -270,9 +283,11 @@ def check_server(rep: Report) -> None:
                 detail=f"{url}: {type(exc).__name__}",
                 fix="is the bot running? scripts/restart_engine.sh")
         return
+    live = body.get("live_mt5") or {}
+    bars_count = live.get("bars", body.get("bars", "?"))
     rep.add("server responding", ok=True,
             detail=f"build {body.get('build', {}).get('commit', '?')}, "
-                   f"{body.get('bars', '?')} bars")
+                   f"{bars_count} live bars")
     try:
         head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
                               capture_output=True, text=True, timeout=5).stdout.strip()
@@ -372,6 +387,42 @@ def check_tests(rep: Report) -> None:
 
     rep.add("test suite", ok=(out.returncode == 0), detail=tail,
             fix="do not deploy on a red suite")
+
+
+def check_js_tests(rep: Report) -> None:
+    """Run JavaScript syntax and unit tests when node is available."""
+    js_files = [
+        "gold_bot/static/ui_helpers.js",
+        "gold_bot/static/zone_visuals.js",
+        "gold_bot/static/consensus.js",
+        "gold_bot/static/trade_chart_helpers.js",
+        "gold_bot/static/trade_chart.js",
+    ]
+    try:
+        for path in js_files:
+            chk = subprocess.run(["node", "--check", path], cwd=str(ROOT),
+                                 capture_output=True, text=True, timeout=30)
+            if chk.returncode != 0:
+                rep.add("javascript tests", ok=False,
+                        detail=f"node --check failed on {path}: {(chk.stderr or chk.stdout).strip()}",
+                        fix="fix JS syntax errors before deploying")
+                return
+        out = subprocess.run(
+            ["node", "--test", "tests/js/zone_visuals.test.js", "tests/js/trade_chart.test.js"],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+    except FileNotFoundError:
+        rep.add("javascript tests", ok=True, fatal=False,
+                detail="skipped — node is not installed",
+                fix="install Node.js to execute JS syntax and unit tests")
+        return
+    except subprocess.TimeoutExpired:
+        rep.add("javascript tests", ok=False, detail="timed out after 60s",
+                fix="check for a hanging JS test")
+        return
+    tail = ((out.stdout or "") + "\n" + (out.stderr or "")).strip().splitlines()
+    rep.add("javascript tests", ok=(out.returncode == 0),
+            detail=tail[-1] if tail else "ok",
+            fix="do not deploy on failing JS tests")
 
 
 def check_engine_instances(rep: Report) -> None:
@@ -580,6 +631,7 @@ def run(network: bool = False, with_tests: bool = True) -> Report:
     check_cron(rep)
     if with_tests:
         check_tests(rep)
+        check_js_tests(rep)
     check_server(rep)
     return rep
 

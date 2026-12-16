@@ -114,7 +114,7 @@ def test_json_output_is_valid_and_complete():
     assert set(doc) >= {"ok", "generated", "checks"}
     names = {c["name"] for c in doc["checks"]}
     assert "modules compile" in names
-    assert "live CSV loads" in names
+    assert "legacy fixture CSV loads" in names
 
 
 def test_exit_code_reflects_sanity():

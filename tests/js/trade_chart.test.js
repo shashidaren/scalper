@@ -402,3 +402,52 @@ test('drawChart renders liquidity sub-pane and sweep markers when fresh and hide
   const staleTexts = staleCtx.calls.filter(c => c.name === 'fillText').map(c => c.text).join(' | ');
   assert.ok(!/Tick vol|SWEEP/.test(staleTexts));
 });
+
+test('alertMarkers align accurately on chart_wide and drawChart resolves by timestamp', () => {
+  const UI = require('../../gold_bot/static/ui_helpers.js');
+  const ZV = require('../../gold_bot/static/zone_visuals.js');
+  assert.equal(UI.esc('<a&"b">'), '&lt;a&amp;&quot;b&quot;&gt;');
+  assert.equal(UI.priceDigits(0.001), 3);
+  assert.equal(UI.formatPrice(2650.1234, 0.001), '2650.123');
+  assert.equal(UI.signed(1.5, 2), '+1.50');
+
+  const wide = [];
+  for (let i = 0; i < 240; i++) {
+    const t = new Date(Date.UTC(2026, 11, 14, 12, 0) + i * 5 * 60000).toISOString().slice(0, 19);
+    wide.push({time: t, open: 2650, high: 2652, low: 2648, close: 2651});
+  }
+  const shortChart = wide.slice(-90);
+  const targetBar = wide[200];
+  const feed = [{event: 'TRIGGER', time: targetBar.time, price: 2651, side: 'long', kind: 'POC'}];
+
+  // With chart_wide passed directly, index points to bar 200 (not shifted to 50).
+  const marksWide = TC.alertMarkers(feed, wide);
+  assert.equal(marksWide.length, 1);
+  assert.equal(marksWide[0].index, 200);
+  assert.equal(marksWide[0].time, targetBar.time);
+
+  // Even if someone passes markers built from the shorter chart slice, drawChart
+  // resolves by `a.time` so the rendered pill lands on bar 200's x coordinate.
+  const marksShort = TC.alertMarkers(feed, shortChart);
+  assert.equal(marksShort[0].index, 50);
+  const ctxWide = mockCtx();
+  const ctxMisaligned = mockCtx();
+  const d = base();
+  const model = TC.overlayModel(d);
+  const show = {plan: false, zones: false, structure: false, liquidity: false, alerts: true, quote: false};
+  TC.drawChart(ctxWide, {width: 900, height: 420, bars: wide, model, show, alertMarks: marksWide, priceDigits: 2});
+  TC.drawChart(ctxMisaligned, {width: 900, height: 420, bars: wide, model, show, alertMarks: marksShort, priceDigits: 2});
+  const xWide = ctxWide.calls.find(c => c.name === 'fillText' && c.text === 'TRIGGER')?.x;
+  const xMis = ctxMisaligned.calls.find(c => c.name === 'fillText' && c.text === 'TRIGGER')?.x;
+  assert.ok(Number.isFinite(xWide));
+  assert.equal(xWide, xMis);
+
+  // zone_visuals formats structure levels using live_status.point_size digits.
+  const pipe = ZV.pipeline({
+    live_status: {active: true, connected: true, quote_fresh: true, market_data_stale: false, point_size: 0.001, bid: 2650.1, ask: 2650.2},
+    structure: {ready: true, trend: 'bullish', choppy: false, state: 'uptrend', last_event: {kind: 'bos', direction: 'up', level: 2651.234, displacement: true}},
+  });
+  const stStage = pipe.stages.find(s => s.id === 'structure');
+  assert.match(stStage.headline, /2651\.234/);
+});
+

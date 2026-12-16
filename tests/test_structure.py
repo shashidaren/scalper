@@ -63,9 +63,10 @@ def test_short_history_is_not_forced_into_a_read():
 # ------------------------------------------------------------------ breaks
 
 def test_close_above_the_last_swing_high_is_a_bos_in_an_up_sequence():
-    # up (HH/HL) -> pullback -> break above the prior high
-    bars = _series(_zigzag([(4010, 4), (4002, 3), (4030, 6), (4015, 3)]))
-    out = structure.read(bars, 16)
+    # up (HH/HL) with 4+ distinct pivots -> pullback -> break above prior high
+    bars = _series(_zigzag([(3992, 4), (4010, 4), (4002, 4), (4030, 6), (4015, 4)]))
+    out = structure.read(bars, len(bars) - 1)
+    assert out["ready"] is True
     assert out["trend"] == "bullish"
     kinds = [e["kind"] for e in out["events"]]
     assert "bos" in kinds
@@ -87,25 +88,28 @@ def test_close_above_the_last_swing_high_after_a_down_sequence_is_a_choch():
 
 
 def test_a_wick_through_the_swing_is_not_a_break():
-    bars = _series(_zigzag([(4022, 6), (3998, 6), (4012, 5)]))
+    bars = _series(_zigzag([(3992, 4), (4008, 4), (3996, 4), (4022, 6), (3998, 6), (4012, 5)]))
     top = max(b["high"] for b in bars)
     # a bar whose high clears the swing but which closes back below it
     t = bars[-1]["time"] + timedelta(minutes=5)
     close = top - 2.0
     bars.append(_bar(t, close + 0.2, top + 3.0, close - 0.4, close))
     out = structure.read(bars, len(bars) - 1)
+    assert out["ready"] is True
     assert not any(e["index"] == len(bars) - 1 for e in out["events"])
     # ...but it is a sweep of that high, which is the honest label
     assert [s for s in out["sweeps"] if s["index"] == len(bars) - 1]
 
 
 def test_a_marginal_close_is_a_break_but_is_flagged_as_no_displacement():
-    bars = _series(_zigzag([(4010, 5), (3999, 4), (4004, 3)]))
-    level = max(b["high"] for b in bars[:9])
-    # tiny body that still closes just above the level
+    bars = _series(_zigzag([(3992, 4), (4005, 4), (3996, 4), (4010, 5), (3999, 4), (4004, 4)]))
+    pivots = structure.swings(bars, structure.DEFAULT_STRENGTH)
+    level = [p for p in pivots if p["kind"] == "high"][-1]["price"]
+    # tiny body that still closes just above the last confirmed swing high
     t = bars[-1]["time"] + timedelta(minutes=5)
     bars.append(_bar(t, level + 0.05, level + 0.2, level - 0.4, level + 0.1))
     out = structure.read(bars, len(bars) - 1)
+    assert out["ready"] is True
     last = out["last_event"]
     assert last is not None and last["level"] == round(level, 2)
     assert last["displacement"] is False
@@ -114,24 +118,28 @@ def test_a_marginal_close_is_a_break_but_is_flagged_as_no_displacement():
 # ------------------------------------------------------------------ sweeps
 
 def test_raid_of_a_swing_low_that_closes_back_inside_is_a_sweep():
-    bars = _series(_zigzag([(4000, 6), (4016, 6), (4002, 4)]))
-    low = min(b["low"] for b in bars[:7])
+    bars = _series(_zigzag([(4010, 4), (3996, 4), (4014, 4), (4000, 6), (4016, 6), (4002, 4)]))
+    pivots = structure.swings(bars, structure.DEFAULT_STRENGTH)
+    low = [p for p in pivots if p["kind"] == "low"][-1]["price"]
     t = bars[-1]["time"] + timedelta(minutes=5)
     bars.append(_bar(t, bars[-1]["close"], bars[-1]["close"] + 0.4,
                      low - 1.5, bars[-1]["close"] + 0.2))
     out = structure.read(bars, len(bars) - 1)
+    assert out["ready"] is True
     sweeps = [s for s in out["sweeps"] if s["kind"] == "sweep_low"]
     assert sweeps and sweeps[-1]["index"] == len(bars) - 1
     assert sweeps[-1]["direction"] == "up"
 
 
 def test_a_real_break_below_the_low_is_not_reported_as_a_sweep():
-    bars = _series(_zigzag([(4000, 6), (4016, 6), (4002, 4)]))
-    low = min(b["low"] for b in bars[:7])
+    bars = _series(_zigzag([(4010, 4), (3996, 4), (4014, 4), (4000, 6), (4016, 6), (4002, 4)]))
+    pivots = structure.swings(bars, structure.DEFAULT_STRENGTH)
+    low = [p for p in pivots if p["kind"] == "low"][-1]["price"]
     t = bars[-1]["time"] + timedelta(minutes=5)
     bars.append(_bar(t, bars[-1]["close"], bars[-1]["close"] + 0.4,
                      low - 4.0, low - 3.0))
     out = structure.read(bars, len(bars) - 1)
+    assert out["ready"] is True
     assert not [s for s in out["sweeps"] if s["index"] == len(bars) - 1]
 
 
@@ -242,7 +250,7 @@ def test_structure_read_with_open_fvg_is_json_serializable():
 
 def test_vote_follows_the_current_sequence_and_flags_chop():
     bars = _series(
-        _zigzag([(3990, 5), (3975, 4), (4010, 6), (3985, 4), (4005, 4)]))
+        _zigzag([(4008, 4), (3990, 5), (4006, 4), (3975, 4), (4010, 6), (3985, 4), (4005, 4)]))
     out = structure.read(bars, len(bars) - 1)
     assert out["ready"] is True
     assert out["vote"] in {"BUY", "SELL", "NEUTRAL"}

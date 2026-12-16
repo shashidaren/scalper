@@ -61,12 +61,20 @@
       Number.isFinite(e.level) && typeof e.kind === 'string' && String(e.time || '') >= first);
   }
 
-  function _fmtPrice(v) {
-    return Number.isFinite(v) ? Number(v).toFixed(2) : '—';
+  function _priceDigits(pointSize) {
+    const point = Number(pointSize || 0.01);
+    if (!Number.isFinite(point) || point <= 0) return 2;
+    const text = point.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
+    return Math.max(0, Math.min(6, (text.split('.')[1] || '').length));
+  }
+
+  function _fmtPrice(v, digits = 2) {
+    return Number.isFinite(v) ? Number(v).toFixed(digits) : '—';
   }
 
   function _structureStage(data) {
     const st = data?.structure;
+    const digits = _priceDigits(data?.live_status?.point_size);
     if (!st || !st.ready) {
       return {id: 'structure', label: '1. Market structure', state: 'off',
         headline: 'Waiting for swings',
@@ -74,8 +82,8 @@
     }
     const last = st.last_event;
     let headline;
-    if (last && last.kind === 'choch') headline = `CHoCH ${last.direction === 'up' ? 'up' : 'down'} @ ${_fmtPrice(last.level)}`;
-    else if (last && last.kind === 'bos') headline = `BOS ${last.direction === 'up' ? 'up' : 'down'} @ ${_fmtPrice(last.level)}`;
+    if (last && last.kind === 'choch') headline = `CHoCH ${last.direction === 'up' ? 'up' : 'down'} @ ${_fmtPrice(last.level, digits)}`;
+    else if (last && last.kind === 'bos') headline = `BOS ${last.direction === 'up' ? 'up' : 'down'} @ ${_fmtPrice(last.level, digits)}`;
     else if (st.trend === 'bullish') headline = 'Bullish sequence (HH/HL)';
     else if (st.trend === 'bearish') headline = 'Bearish sequence (LH/LL)';
     else headline = 'Ranging / mixed sequence';
@@ -101,6 +109,7 @@
 
   function _zoneStage(data) {
     const s = data?.live_status, g = data?.zone_guide, t = data?.timing;
+    const digits = _priceDigits(s?.point_size);
     const liveOk = s?.active === true && s?.connected === true && s?.quote_fresh === true && s?.market_data_stale === false;
     if (!liveOk) return {id: 'zone', label: '2. Zone / location', state: 'off', headline: 'Feed not ready', detail: 'Needs fresh MT5 bars and quote.'};
     if (!g?.ok) return {id: 'zone', label: '2. Zone / location', state: 'off', headline: 'Zones unavailable', detail: g?.reason || 'Waiting for complete session history.'};
@@ -127,27 +136,27 @@
     if (inConfirmed) {
       return {id: 'zone', label: '2. Zone / location', state: 'ok',
         headline: `Inside ${side === 'long' ? 'buy' : 'sell'} zone`,
-        detail: `${inConfirmed.kind} ${_fmtPrice(inConfirmed.lo)}–${_fmtPrice(inConfirmed.hi)} · rejection confirmed on last closed bar.`, side};
+        detail: `${inConfirmed.kind} ${_fmtPrice(inConfirmed.lo, digits)}–${_fmtPrice(inConfirmed.hi, digits)} · rejection confirmed on last closed bar.`, side};
     }
     if (inReady) {
       return {id: 'zone', label: '2. Zone / location', state: 'ok',
         headline: `${side === 'long' ? 'Buy' : 'Sell'} zone confirmed`,
-        detail: `${inReady.kind} ${_fmtPrice(inReady.lo)}–${_fmtPrice(inReady.hi)} · confirmed, but quote is outside the zone.`, side};
+        detail: `${inReady.kind} ${_fmtPrice(inReady.lo, digits)}–${_fmtPrice(inReady.hi, digits)} · confirmed, but quote is outside the zone.`, side};
     }
     if (confirmed.length) {
       return {id: 'zone', label: '2. Zone / location', state: 'warn',
         headline: 'Confirmed zone, price outside',
-        detail: `${confirmed[0].kind} ${_fmtPrice(confirmed[0].lo)}–${_fmtPrice(confirmed[0].hi)} confirmed; wait for price to return to zone.`, side};
+        detail: `${confirmed[0].kind} ${_fmtPrice(confirmed[0].lo, digits)}–${_fmtPrice(confirmed[0].hi, digits)} confirmed; wait for price to return to zone.`, side};
     }
     if (approaching.length) {
       const z = approaching[0];
       return {id: 'zone', label: '2. Zone / location', state: 'warn', headline: 'Approaching zone',
-        detail: `${z.kind} ${_fmtPrice(z.lo)}–${_fmtPrice(z.hi)} · ${z.guidance_state === 'trigger' ? 'price in zone, waiting for rejection' : 'waiting for touch/rejection'}.`, side};
+        detail: `${z.kind} ${_fmtPrice(z.lo, digits)}–${_fmtPrice(z.hi, digits)} · ${z.guidance_state === 'trigger' ? 'price in zone, waiting for rejection' : 'waiting for touch/rejection'}.`, side};
     }
     if (relevant.length) {
       const z = relevant[0];
       return {id: 'zone', label: '2. Zone / location', state: 'warn', headline: 'Zone identified',
-        detail: `${z.kind} ${_fmtPrice(z.lo)}–${_fmtPrice(z.hi)} · ${z.action || 'no rejection confirmation yet'}.`, side};
+        detail: `${z.kind} ${_fmtPrice(z.lo, digits)}–${_fmtPrice(z.hi, digits)} · ${z.action || 'no rejection confirmation yet'}.`, side};
     }
     if (zones.length) {
       return {id: 'zone', label: '2. Zone / location', state: 'off', headline: 'Opposite-side zones only',

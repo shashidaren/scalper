@@ -13,8 +13,12 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
-class ImportError(ValueError):
+class MT5ImportError(ValueError):
     """An MT5 export cannot be safely normalized."""
+
+
+# Backwards-compatible alias; prefer MT5ImportError in new code.
+ImportError = MT5ImportError
 
 
 def _header(value: str) -> str:
