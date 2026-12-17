@@ -12,3 +12,9 @@
 6. Check that the file has rows spanning the requested interval. Broker history availability varies by symbol/server; zero rows or a shorter range means XM did not provide that requested history to this terminal. Preserve the original CSV unchanged when transferring it to the research host.
 
 The input date values must be entered as UTC. Check XM's server/history timezone and compare exported epoch timestamps with known MT5 chart times before combining files. The exporter requests quote-information ticks in hourly chunks to limit memory use; it does not guarantee uninterrupted broker history. Gaps, empty periods, invalid quotes, and any incomplete export must be audited before research. The raw tick CSV is **not** directly accepted by `consensus_eval`; a separate validated conversion/replay step is needed. Do not substitute estimated spreads for missing Bid/Ask data.
+
+## Export M5 bars to diagnose alert timestamps
+
+`mt5/ExportM5Bars.mq5` exports the most recent closed M5 bars from the same MT5 terminal. It writes both the raw broker/server bar time and the UTC-normalized time, plus OHLC, tick volume, spread points, symbol point size, and the offset used. The conversion uses the same current `TimeTradeServer() - TimeGMT()` calculation as `GoldReadOnlyBridge`; it does not infer historical offsets, so use it for recent bars that do not cross a broker DST change.
+
+Copy the script into the terminal's active `MQL5/Scripts` folder, compile it in MetaEditor, then run it on the exact broker GOLD symbol. The default exports the latest 200 **closed** M5 bars to `gold_m5_diag.csv` in MT5's shared `Common\\Files` folder. The Experts log prints the first/last server and UTC timestamps, offset, row count, and file path. `bar_utc_time` is the candle's open time; its M5 close is five minutes later.
