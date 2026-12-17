@@ -16,6 +16,7 @@ Always read-only analysis; never verifies account sizing or places orders.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from html import escape
 import math
 
@@ -25,6 +26,7 @@ from .notify import Telegram
 DEFAULT_MIN_VOTES = 5
 DEFAULT_COOLDOWN_BARS = 3
 KEEP = 30
+_SEND_TIME_TOKEN = "__CONSENSUS_SEND_TIME__"
 
 
 def parse_bool(raw: str | None, default: bool = True) -> bool:
@@ -344,6 +346,11 @@ class ConsensusAlerter:
         targets = lv.get("targets") or []
         votes_for = (result.get("buy_votes", 0) if side == "BUY"
                      else result.get("sell_votes", 0) if side == "SELL" else 0)
+        # Stamp immediately before the Telegram dispatch, while retaining the
+        # closed M5 candle's open time separately in the message footer.
+        text = text.replace(
+            _SEND_TIME_TOKEN, self.tg.stamp(datetime.now(timezone.utc))
+        )
         sent = False
         if self.send_enabled and self.tg.enabled:
             sent = self.tg.send(text, silent=silent)
@@ -412,7 +419,8 @@ class ConsensusAlerter:
         if timing is None:
             timing = consensus.entry_timing(result, bars, status)
 
-        stamp = self.tg.stamp(bars[-1]["time"])
+        bar_stamp = self.tg.stamp(bars[-1]["time"])
+        stamp = f"Sent {_SEND_TIME_TOKEN} · M5 bar opened {bar_stamp}"
         majority = result["indication"]
         votes_for = (result["buy_votes"] if majority == "BUY"
                      else result["sell_votes"] if majority == "SELL" else 0)

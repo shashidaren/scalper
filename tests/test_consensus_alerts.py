@@ -160,6 +160,8 @@ def test_consensus_option_a_lifecycle_and_cooldown():
     assert [r["event"] for r in out] == ["CONSENSUS_WAIT"]
     pullback_msg, pullback_silent = tg.msgs[-1]
     assert pullback_silent is True
+    assert "Sent " in pullback_msg
+    assert "M5 bar opened 16 Dec 23:05 Asia/Kuala_Lumpur" in pullback_msg
     assert "WAIT FOR PULLBACK" in pullback_msg and "BUY bias (5/7 · extended +2.52×ATR)" in pullback_msg
     assert "VERY STRONG" not in pullback_msg and "STRONG" not in pullback_msg
     assert "Entry ref" not in pullback_msg
