@@ -15,6 +15,10 @@ corrected, when there was one).
   PRs (#173–#179), immediate live verification steps, server hygiene, ongoing
   research/journal collection, conflicting open PRs to triage (#166, #158,
   #119), and optional future backlog items.
+- Fixed the day-of-week clock flake in
+  `tests/test_depth.py::test_weekend_only_window_is_not_mistaken_for_truncation`
+  (which failed mid-week once `[now-3d, now]` stopped crossing a weekend) so
+  CI is green on every day of the week.
 
 ---
 
