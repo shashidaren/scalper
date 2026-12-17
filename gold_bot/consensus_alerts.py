@@ -91,7 +91,7 @@ def _strength_label(votes_for: int) -> str:
     return "MODERATE"
 
 
-def _zone_confluence(side: str, guide_result: dict | None) -> str | None:
+def _zone_confluence(side: str, guide_result: dict | None, atr: float = 0.0) -> str | None:
     if not guide_result or not guide_result.get("ok"):
         return None
     want = "long" if side == "BUY" else "short"
@@ -104,16 +104,67 @@ def _zone_confluence(side: str, guide_result: dict | None) -> str | None:
     ]
     for z in active:
         if z.get("side") == want and z.get("ready"):
+            far = z["lo"] if want == "long" else z["hi"]
+            wide = (atr > 0 and (float(z["hi"]) - float(z["lo"])) > atr)
+            note = "; wide zone (>1×ATR)" if wide else ""
             return (f"Prior-value zone TRIGGERED in same direction "
-                    f"({_money(z['lo'])}–{_money(z['hi'])}, {z['kind']}) — A+ confluence.")
+                    f"({_money(z['lo'])}–{_money(z['hi'])}, {z['kind']}; "
+                    f"far edge {_money(far)}{note}) — A+ confluence.")
     for z in active:
         if z.get("side") == want:
+            far = z["lo"] if want == "long" else z["hi"]
+            wide = (atr > 0 and (float(z["hi"]) - float(z["lo"])) > atr)
+            note = "; wide zone (>1×ATR)" if wide else ""
             return (f"Prior-value zone aligns "
-                    f"({_money(z['lo'])}–{_money(z['hi'])}, {z['kind']}).")
+                    f"({_money(z['lo'])}–{_money(z['hi'])}, {z['kind']}; "
+                    f"far edge {_money(far)}{note}).")
     for z in active:
         if z.get("side") == opp and z.get("ready"):
             return (f"Caution: opposing prior-value zone triggered "
                     f"({_money(z['lo'])}–{_money(z['hi'])}, {z['kind']}).")
+    return None
+
+
+def _pullback_zone_line(result: dict, side: str) -> str | None:
+    facts = result.get("facts") or {}
+    vwap = facts.get("vwap")
+    atr = float(result.get("atr") or 0.0)
+    if vwap is None or atr <= 0:
+        return None
+    v = float(vwap)
+    if side == "BUY":
+        lo, hi = v, v + 1.5 * atr
+        span = "VWAP to +1.5×ATR"
+    elif side == "SELL":
+        lo, hi = v - 1.5 * atr, v
+        span = "-1.5×ATR to VWAP"
+    else:
+        return None
+    return (f"Pullback zone: {_money(lo)}–{_money(hi)} ({span}); "
+            "SL/TP recalculate once price resets.")
+
+
+def _entry_discipline_line(result: dict, side: str) -> str | None:
+    """Compute 1.5R preferred fill and 1.0R hard no-chase cap to TP1."""
+    lv = result.get("levels") or {}
+    targets = lv.get("targets") or []
+    if not targets or lv.get("stop") is None or lv.get("entry") is None:
+        return None
+    entry = float(lv["entry"])
+    stop = float(lv["stop"])
+    tp1 = float(targets[0])
+    if side == "BUY" and tp1 > stop:
+        cap = (tp1 + stop) / 2.0
+        pref = (tp1 + 1.5 * stop) / 2.5
+        warn = " (current ref above 1.0R cap — consider skipping)" if entry > cap else ""
+        return (f"Entry discipline (BUY): aim ≤ {_money(pref)} (1.5R to TP1) · "
+                f"hard cap {_money(cap)} (1.0R) — skip above{warn}.")
+    if side == "SELL" and stop > tp1:
+        cap = (tp1 + stop) / 2.0
+        pref = (tp1 + 1.5 * stop) / 2.5
+        warn = " (current ref below 1.0R cap — consider skipping)" if entry < cap else ""
+        return (f"Entry discipline (SELL): aim ≥ {_money(pref)} (1.5R to TP1) · "
+                f"hard cap {_money(cap)} (1.0R) — skip below{warn}.")
     return None
 
 
@@ -171,7 +222,8 @@ def _levels_lines(result: dict, side: str) -> list[str]:
 def format_consensus(event: str, result: dict, timing: dict, tg_stamp: str, *,
                      side: str | None = None, wait_kind: str | None = None,
                      reason: str = "", confluence: str | None = None,
-                     prev_stop: float | None = None) -> str:
+                     prev_stop: float | None = None,
+                     prev_phase: str | None = None) -> str:
     side = side or result.get("indication") or "HOLD"
     opp = "SELL" if side == "BUY" else "BUY"
     votes_for = result.get("buy_votes", 0) if side == "BUY" else result.get("sell_votes", 0)
@@ -180,6 +232,16 @@ def format_consensus(event: str, result: dict, timing: dict, tg_stamp: str, *,
     side_tag = "🟢 BUY" if side == "BUY" else "🔴 SELL" if side == "SELL" else side
 
     if event == "CONSENSUS_INVALID":
+        if prev_phase == "wait":
+            lines = [
+                f"<b>⚪ WAIT CANCELLED · {escape(side)} · XAU/USD</b>",
+                "Never turned READY — no setup was triggered.",
+                f"Reason: {escape(reason)}",
+                f"Last M5 close {_money(result['price'])}",
+                "Stand aside until a new consensus setup aligns.",
+                f"<i>{escape(str(tg_stamp))}</i>",
+            ]
+            return "\n".join(lines)
         lines = [
             f"<b>❌ SETUP INVALID · {escape(side)} · XAU/USD</b>",
             f"Reason: {escape(reason)}",
@@ -194,10 +256,29 @@ def format_consensus(event: str, result: dict, timing: dict, tg_stamp: str, *,
 
     if event == "CONSENSUS_WAIT":
         label = "WAIT FOR PULLBACK" if wait_kind == "PULLBACK" else "WAIT FOR CONFIRMATION"
+        ext_tag = ""
+        if wait_kind == "PULLBACK":
+            facts = result.get("facts") or {}
+            vwap = facts.get("vwap")
+            atr = float(result.get("atr") or 0.0)
+            quote = result.get("quote") or {}
+            if vwap is not None and atr > 0:
+                ref = float(result["price"])
+                if quote.get("bid") is not None and quote.get("ask") is not None:
+                    ref = float(quote["ask"] if side == "BUY" else quote["bid"])
+                ext_tag = f" · extended {(ref - float(vwap)) / atr:+.2f}×ATR"
+            detail_lines = [
+                x for x in (_pullback_zone_line(result, side),) if x
+            ]
+        else:
+            detail_lines = [
+                *_levels_lines(result, side),
+                *[x for x in (_entry_discipline_line(result, side),) if x],
+            ]
         lines = [
-            f"<b>⏳ {label} · {side_tag} ({votes_for}/{total} {strength}) · XAU/USD</b>",
+            f"<b>⏳ {label} · {side_tag} bias ({votes_for}/{total}{ext_tag}) · XAU/USD</b>",
             escape(str(timing.get("reason") or reason)),
-            *_levels_lines(result, side),
+            *detail_lines,
             _context_line(result, side),
             f"Votes: {result.get('buy_votes', 0)} BUY / {result.get('sell_votes', 0)} SELL / {result.get('neutral_votes', 0)} NEUTRAL",
             f"<i>{escape(str(tg_stamp))}</i>",
@@ -209,10 +290,12 @@ def format_consensus(event: str, result: dict, timing: dict, tg_stamp: str, *,
     agree = [v["name"] for v in votes if v.get("vote") == side]
     dissent = [v["name"] for v in votes if v.get("vote") == opp]
     neutral = [v["name"] for v in votes if v.get("vote") == "NEUTRAL"]
+    discipline = _entry_discipline_line(result, side)
     lines = [
         f"<b>🚨 {strength} · {side_tag} ({votes_for}/{total}) · XAU/USD</b>",
         "<i>Technical checks passed — verify risk independently</i>",
         *_levels_lines(result, side),
+        *([discipline] if discipline else []),
         _context_line(result, side),
         f"Votes: {result.get('buy_votes', 0)} BUY / {result.get('sell_votes', 0)} SELL / {result.get('neutral_votes', 0)} NEUTRAL",
     ]
@@ -289,14 +372,17 @@ class ConsensusAlerter:
     def _invalidate(self, cur_side: str, reason: str, result: dict,
                     timing: dict, stamp: str) -> dict:
         prev = self.active or {}
-        was_ready = prev.get("phase") == "ready"
+        prev_phase = prev.get("phase", "wait")
+        was_ready = prev_phase == "ready"
         text = format_consensus(
             "CONSENSUS_INVALID", result, timing, stamp,
-            side=cur_side, reason=reason, prev_stop=prev.get("stop"),
+            side=cur_side, reason=reason,
+            prev_stop=prev.get("stop") if was_ready else None,
+            prev_phase=prev_phase,
         )
         rec = self._emit(
             "CONSENSUS_INVALID", text, result, side=cur_side,
-            label=f"consensus invalid ({prev.get('phase', 'wait')})",
+            label=f"consensus invalid ({prev_phase})",
             silent=not was_ready,
         )
         self.active = None
@@ -340,13 +426,13 @@ class ConsensusAlerter:
             if majority == "HOLD":
                 return [self._invalidate(
                     cur_side,
-                    f"Lost 4-of-7 majority ({result['buy_votes']} BUY / {result['sell_votes']} SELL).",
+                    f"Lost 4-of-7 majority ({result['buy_votes']} BUY / {result['sell_votes']} SELL / {result['neutral_votes']} NEUTRAL).",
                     result, timing, stamp,
                 )]
             if majority != cur_side:
                 return [self._invalidate(
                     cur_side,
-                    f"Consensus flipped to {majority} ({result['buy_votes']} BUY / {result['sell_votes']} SELL).",
+                    f"Consensus flipped to {majority} ({result['buy_votes']} BUY / {result['sell_votes']} SELL / {result['neutral_votes']} NEUTRAL).",
                     result, timing, stamp,
                 )]
             if phase == "ready" and stop is not None:
@@ -366,7 +452,9 @@ class ConsensusAlerter:
 
             if phase == "wait":
                 if kind == "READY" and votes_for >= self.min_votes:
-                    confluence = _zone_confluence(cur_side, guide_result)
+                    confluence = _zone_confluence(
+                        cur_side, guide_result, atr=float(result.get("atr") or 0.0)
+                    )
                     text = format_consensus(
                         "CONSENSUS_READY", result, timing, stamp,
                         side=cur_side, confluence=confluence,
@@ -404,7 +492,9 @@ class ConsensusAlerter:
             return []
 
         if kind == "READY":
-            confluence = _zone_confluence(majority, guide_result)
+            confluence = _zone_confluence(
+                majority, guide_result, atr=float(result.get("atr") or 0.0)
+            )
             text = format_consensus(
                 "CONSENSUS_READY", result, timing, stamp,
                 side=majority, confluence=confluence,
