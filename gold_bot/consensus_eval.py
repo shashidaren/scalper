@@ -24,7 +24,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import consensus, engine, validate as V
+from . import consensus, engine, structure, validate as V
+from .entries import _atr
 
 MIN_SAMPLE_DAYS = 60
 MIN_CLOSED_TRADES = 30
@@ -47,6 +48,7 @@ class TradeResult:
     r: float
     exit_reason: str
     bars_held: int
+    fvg_confluence: bool = False
 
 
 @dataclass
@@ -132,6 +134,25 @@ def _exit_on_bar(position: dict, bar: dict, slip: float,
         if target_hit:
             return _exit_fill(target, bar, side, slip, spread_mult), "TP1"
     return None
+
+
+def fvg_confluence_at(bars: list[dict], index: int, side: str) -> bool:
+    """Whether a live, same-direction FVG is being touched at decision close.
+
+    This is a predeclared observational tag, not a trade filter: long signals
+    need an unfilled bullish gap touched by the current candle; shorts need a
+    touched bearish gap. ``structure.fvgs`` only scans through ``index`` so
+    this cannot see future bars. A positive tag is FVG confluence, not proof
+    that FVGs add predictive value.
+    """
+    if side not in ("long", "short") or not 0 <= index < len(bars):
+        return False
+    atr = _atr(bars[max(0, index - 80):index + 1])
+    gaps = structure.fvgs(bars, index, atr)
+    wanted = "bullish" if side == "long" else "bearish"
+    bar = bars[index]
+    return any(g["side"] == wanted and bar["low"] <= g["hi"]
+               and bar["high"] >= g["lo"] for g in gaps)
 
 
 def run(bars: list[dict], *, market_slip: float = DEFAULT_MARKET_SLIP,
@@ -267,7 +288,8 @@ def run(bars: list[dict], *, market_slip: float = DEFAULT_MARKET_SLIP,
             entry_time=entry_bar["time"].isoformat(),
             exit_time=bars[exit_i]["time"].isoformat(),
             side=side, entry=entry, exit=exit_px, stop=stop, target=target,
-            r=result_r, exit_reason=reason, bars_held=exit_i - (i + 1) + 1))
+            r=result_r, exit_reason=reason, bars_held=exit_i - (i + 1) + 1,
+            fvg_confluence=fvg_confluence_at(bars, i, side)))
         cooldown_until = exit_i + engine.AUTO_COOLDOWN
         i = exit_i + 1
     return RunResult(trades, skipped)
@@ -295,6 +317,26 @@ def _report_run(name: str, result: RunResult) -> tuple[V.EdgeReport, V.SplitRepo
     outcomes = dict(sorted(Counter(t.exit_reason for t in result.trades).items()))
     print("  exit outcomes  " + (str(outcomes) if outcomes else "none"))
     return edge, split
+
+
+def _report_fvg_slices(result: RunResult, name: str) -> None:
+    """Report matched trade outcomes split by decision-time FVG tag."""
+    tagged = [t for t in result.trades if t.fvg_confluence]
+    untagged = [t for t in result.trades if not t.fvg_confluence]
+    print(f"\\n{name} · FVG CONTEXT (same baseline trades; observational only)")
+    print(f"  touched, direction-aligned unfilled FVG: {len(tagged)}/{len(result.trades)} signals")
+    for label, rows in (("FVG-tagged", tagged), ("No FVG tag", untagged)):
+        edge = V.edge_report([t.r for t in rows])
+        if edge.expectancy_r is None:
+            print(f"  {label}: n=0; no estimate")
+        else:
+            ci = edge.ci95_r
+            ci_text = f"[{ci[0]:+.3f}, {ci[1]:+.3f}]" if ci else "unavailable"
+            print(f"  {label}: n={len(rows)} · expectancy {edge.expectancy_r:+.3f}R "
+                  f"(95% CI {ci_text}) · win rate {edge.win_rate:.1%}")
+    print("  Tag: same-direction unfilled 3-bar FVG touched by the signal candle; "
+          "levels use closed bars through signal time only.")
+    print("  This is a post-hoc slice of the unchanged baseline, not an FVG-filter backtest.")
 
 
 def evaluate(bars: list[dict], provenance: str | None,
@@ -333,6 +375,7 @@ def evaluate(bars: list[dict], provenance: str | None,
     base = run(bars, market_slip=market_slip, stop_slip=stop_slip,
                from_time=cutoff)
     edge, split = _report_run("HOLDOUT · BASE COSTS", base)
+    _report_fvg_slices(base, "HOLDOUT · BASE COSTS")
     stress = run(bars, market_slip=market_slip, stop_slip=stop_slip,
                  spread_multiplier=2.0, from_time=cutoff)
     stress_edge, _ = _report_run("HOLDOUT · 2x COST STRESS", stress)

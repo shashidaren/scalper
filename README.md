@@ -222,4 +222,12 @@ TP1/stop/timeouts; feed gaps and restarts are marked unknown. Run
 The journal is not trade approval or evidence of a trading edge; read
 [`docs/signal-journal.md`](docs/signal-journal.md) for limitations and
 responsible interpretation.
+
+The historical consensus evaluator also reports an **observational FVG
+confluence breakdown** on the holdout: it compares the unchanged baseline
+trades tagged with versus without a touched, direction-aligned unfilled FVG at
+the signal bar. This does not add an FVG filter to the engine; see
+[`docs/fvg-evaluation.md`](docs/fvg-evaluation.md) before interpreting subgroup
+results.
+
 speakers. The beep is attention only, not trade approval.

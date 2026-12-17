@@ -9,6 +9,16 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-17 · FVG confluence holdout analysis
+
+- Extended the consensus historical evaluator with a **read-only observational
+  breakdown** comparing unchanged baseline holdout trades that did and did not
+  have a touched, direction-aligned unfilled FVG at the decision bar. Includes
+  coverage and subgroup expectancy/uncertainty; no filter or live signal logic
+  changed. Documented the definition and limits in `docs/fvg-evaluation.md`.
+
+---
+
 ## 2026-12-17 · Hypothetical signal journal
 
 - Added an opt-in Telegram journal for hypothetical `CONSENSUS_READY` and zone
