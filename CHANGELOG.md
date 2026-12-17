@@ -9,6 +9,27 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-17 · Liquidity beep — audible attention for liquidity warnings
+
+- Added an optional **browser beep** for the liquidity warnings that were
+  previously visual-only: on `/chart`, 1 beep when the proxy level escalates to
+  WATCH and 3 beeps when it escalates to HIGH; on the guide page, 1 beep when a
+  new liquidity sweep completes. Shared `gold_bot/static/liquidity_beep.js`
+  (pure `liquidityBeepDecision` + Web Audio player) with a 🔔 toggle and Test
+  beep button on both pages; the on/off choice is remembered per device via
+  `localStorage` and defaults to off.
+- The beep fires **only on escalation or a genuinely new sweep** — never on
+  every 2s poll, never on the first snapshot after load/reconnect, and never
+  while the feed is withheld — with a 60s cooldown against flicker spam. The
+  `/chart` liquidity strip flashes when a beep plays. Browsers require one
+  click to unlock `AudioContext`; the toggle/Test click does that, and any
+  later click unlocks a previously-enabled beep after reload.
+- No MT5 EA or server changes; read-only and not trade approval. Covered by
+  `tests/js/liquidity_beep.test.js` (decision table, sweep identity, player
+  cooldown/persistence with a fake AudioContext).
+
+---
+
 ## 2026-12-15 · Liquidity & spread proxy warnings on Live trade chart (`/chart`)
 
 - Added practical **liquidity-risk warning proxies** to `/chart` with **no MT5 EA

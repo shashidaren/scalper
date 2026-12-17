@@ -2,11 +2,14 @@
   const $ = id => document.getElementById(id);
   const TC = window.TradeChart;
   const UI = window.GoldUI;
+  const Beep = window.GoldLiquidityBeep;
   let state = null, alertsState = null, fetching = false, alertsFetching = false;
   let pollTimer = null;
   let timeframe = "M5";
   let hover = null;
   let raf = 0;
+  let prevLiq = null;
+  const beepPlayer = Beep ? Beep.createPlayer() : null;
   const show = {plan: true, zones: true, structure: true, liquidity: true, alerts: true, quote: true};
 
   const esc = UI.esc;
@@ -330,6 +333,37 @@
     });
   }
 
+  // ------------------------------------------------------- liquidity beep
+
+  function renderBeepControls() {
+    const toggle = $("tc-beep-toggle");
+    const status = $("tc-beep-status");
+    if (!toggle || !status) return;
+    const on = !!(beepPlayer && beepPlayer.isEnabled());
+    toggle.setAttribute("aria-pressed", String(on));
+    toggle.textContent = on ? "🔔 Beep: On" : "🔔 Beep: Off";
+    status.textContent = on
+      ? "On · 1 beep = WATCH · 3 beeps = HIGH (escalation or new sweep only)"
+      : "Off · click to enable · 1 beep = WATCH · 3 beeps = HIGH";
+  }
+
+  function maybeBeepLiquidity(nextLiq) {
+    if (!nextLiq) { prevLiq = null; return; }
+    if (Beep && beepPlayer) {
+      const decision = Beep.liquidityBeepDecision(prevLiq, nextLiq);
+      if (decision.beeps > 0 && beepPlayer.play(decision.beeps)) {
+        const strip = $("tc-liq-strip");
+        if (strip) {
+          strip.classList.remove("beep-flash");
+          void strip.offsetWidth; // restart the flash animation
+          strip.classList.add("beep-flash");
+          setTimeout(() => strip.classList.remove("beep-flash"), 1200);
+        }
+      }
+    }
+    prevLiq = nextLiq;
+  }
+
   // ---------------------------------------------------------------- update
 
   function render() {
@@ -343,6 +377,7 @@
     renderAsOf(data);
     renderPlanSide(data, model);
     renderLiquiditySide(data, model, liq);
+    maybeBeepLiquidity(liq);
     renderZonesSide(data, model);
     renderStructureSide(data, model);
     tick();
@@ -378,6 +413,7 @@
       $("tc-overlay-note").className = "note warn";
       $("tc-overlay-note").textContent = "Dashboard unavailable — overlays withheld; stand aside.";
       state = null;
+      prevLiq = null; // reconnect must not beep for state we did not watch arrive
       $("tc-plan").innerHTML = '<div class="empty"><b>Dashboard unavailable</b>Stand aside.</div>';
       $("tc-tracker").innerHTML = '<div class="empty">No reference plan.</div>';
       $("tc-liq-strip").className = "liq-strip withheld";
@@ -421,6 +457,25 @@
 
   $("tc-m5").onclick = () => { timeframe = "M5"; render(); };
   $("tc-m1").onclick = () => { timeframe = "M1"; render(); };
+
+  const beepToggle = $("tc-beep-toggle");
+  if (beepToggle) {
+    beepToggle.addEventListener("click", () => {
+      if (!beepPlayer) return;
+      beepPlayer.setEnabled(!beepPlayer.isEnabled());
+      renderBeepControls();
+    });
+  }
+  const beepTest = $("tc-beep-test");
+  if (beepTest) {
+    beepTest.addEventListener("click", () => {
+      if (beepPlayer) beepPlayer.test();
+    });
+  }
+  // Browsers keep AudioContext suspended until a gesture: unlock on any
+  // first interaction when the beep was left enabled from a previous visit.
+  document.addEventListener("pointerdown", () => { if (beepPlayer) beepPlayer.unlock(); }, {passive: true});
+  renderBeepControls();
 
   document.querySelectorAll(".toggle[data-layer]").forEach(btn => {
     btn.addEventListener("click", () => {

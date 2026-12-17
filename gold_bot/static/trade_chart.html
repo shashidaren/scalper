@@ -37,6 +37,11 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
 .liq-pill.high{color:var(--down);border-color:rgba(255,101,122,.5);background:rgba(255,101,122,.1)}
 .liq-flag{border-top:1px solid var(--line);padding:6px 0;font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}.liq-flag:first-child{border-top:none;padding-top:0}
 .liq-flag b{color:var(--text)}.liq-flag.high b{color:var(--down)}.liq-flag.watch b{color:var(--gold2)}
+.beep-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.beep-row button{background:#0b1118;border:1px solid var(--line);border-radius:6px;color:var(--muted);padding:5px 10px;font:inherit;font-size:11px;cursor:pointer;font-weight:700}
+.beep-row button[aria-pressed="true"]{color:var(--gold2);border-color:var(--gold)}
+.liq-strip.beep-flash{animation:beep-flash .6s ease-in-out 2}
+@keyframes beep-flash{0%,100%{box-shadow:none}50%{box-shadow:0 0 0 2px var(--gold) inset,0 0 14px rgba(240,180,41,.5)}}
 .countdown{font-size:11px;color:var(--gold2);font-weight:800;letter-spacing:.04em;border:1px solid rgba(240,180,41,.35);border-radius:99px;padding:4px 10px;background:rgba(240,180,41,.07);white-space:nowrap}.countdown.overdue{color:var(--down);border-color:rgba(255,101,122,.45);background:rgba(255,101,122,.08)}
 #trade-chart{width:100%;height:620px;display:block;cursor:crosshair;touch-action:none}
 .quote-bar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
@@ -129,6 +134,12 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
       <section class="card" aria-label="Liquidity and spread risk proxies">
         <h2>Liquidity warnings · proxies only</h2>
         <div id="tc-liquidity"><div class="empty">Waiting for fresh live MT5 data.</div></div>
+        <div class="beep-row">
+          <button type="button" id="tc-beep-toggle" aria-pressed="false">🔔 Beep: Off</button>
+          <button type="button" id="tc-beep-test">Test beep</button>
+          <span class="note" id="tc-beep-status" aria-live="polite">Off · click to enable · 1 beep = WATCH · 3 beeps = HIGH</span>
+        </div>
+        <div class="note" style="margin-top:6px">Beep fires only when liquidity escalates to WATCH/HIGH or a new sweep completes — not on every poll (60s cooldown). Sound needs one click to unlock in the browser; the choice is remembered on this device.</div>
       </section>
       <section class="card" aria-label="Prior-value zones">
         <h2>Prior-value zones · distance from live mid</h2>
@@ -147,8 +158,9 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
   </div>
   <div class="footer"><span>Read-only feed · no trade execution · overlays are not orders or trade approval</span><span id="tc-build">Build —</span></div>
 </main>
-<script src="ui_helpers.js?v=20261216-fixes"></script>
-<script src="trade_chart_helpers.js?v=20261216-fixes"></script>
-<script src="trade_chart.js?v=20261216-fixes"></script>
+<script src="ui_helpers.js?v=20261217-beep"></script>
+<script src="trade_chart_helpers.js?v=20261217-beep"></script>
+<script src="liquidity_beep.js?v=20261217-beep"></script>
+<script src="trade_chart.js?v=20261217-beep"></script>
 </body>
 </html>

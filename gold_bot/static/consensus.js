@@ -1,7 +1,10 @@
 (() => {
   const $ = id => document.getElementById(id);
   const UI = window.GoldUI;
+  const Beep = window.GoldLiquidityBeep;
   let state = null, fetching = false, chartTimeframe = "M5";
+  let prevSweepModel = null;
+  const beepPlayer = Beep ? Beep.createPlayer() : null;
   const esc = UI.esc;
   const number = UI.number;
   const priceDigits = () => UI.priceDigits(state?.live_status?.point_size);
@@ -310,6 +313,31 @@
     } catch (_) { $("alert-status").textContent = "Alert status unavailable"; }
   }
 
+  // Liquidity beep on this page: 1 beep when a new sweep completes.
+  // Shares the same on/off choice as /chart (same localStorage key).
+  function renderBeepControls() {
+    const toggle = $("beep-toggle");
+    const status = $("beep-status");
+    if (!toggle || !status) return;
+    const on = !!(beepPlayer && beepPlayer.isEnabled());
+    toggle.setAttribute("aria-pressed", String(on));
+    toggle.textContent = on ? "🔔 Beep: On" : "🔔 Beep: Off";
+    status.textContent = on
+      ? "On · 1 beep per new liquidity sweep"
+      : "Off · click to enable · 1 beep per new liquidity sweep";
+  }
+
+  function maybeBeepSweep(data) {
+    const st = data && data.structure;
+    const sweeps = st && st.ready && Array.isArray(st.sweeps) ? st.sweeps : [];
+    const next = {fresh: !!(st && st.ready), level: sweeps.length ? "watch" : "ok", sweeps, headline: ""};
+    if (Beep && beepPlayer) {
+      const decision = Beep.liquidityBeepDecision(prevSweepModel, next);
+      if (decision.beeps > 0) beepPlayer.play(decision.beeps);
+    }
+    prevSweepModel = next;
+  }
+
   function render(data) {
     state = data;
     const combined = ZoneVisuals.summary(data);
@@ -321,6 +349,7 @@
     renderDecision(data);
     renderZones(data);
     renderStructure(data);
+    maybeBeepSweep(data);
     drawChart(data);
   }
 
@@ -350,6 +379,7 @@
       $("combined-title").textContent = "WAIT · DASHBOARD UNAVAILABLE";
       $("combined-reason").textContent = "Cannot verify fresh data or either checklist.";
       state = null;
+      prevSweepModel = null; // reconnect must not beep for state we did not watch arrive
       drawChart({chart: []});
     }finally{fetching=false;}
   }
@@ -400,6 +430,26 @@
 
   $("chart-m5").onclick = () => { chartTimeframe = "M5"; drawChart(state || {}); };
   $("chart-m1").onclick = () => { chartTimeframe = "M1"; drawChart(state || {}); };
+
+  const beepToggle = $("beep-toggle");
+  if (beepToggle) {
+    beepToggle.addEventListener("click", () => {
+      if (!beepPlayer) return;
+      beepPlayer.setEnabled(!beepPlayer.isEnabled());
+      renderBeepControls();
+    });
+  }
+  const beepTest = $("beep-test");
+  if (beepTest) {
+    beepTest.addEventListener("click", () => {
+      if (beepPlayer) beepPlayer.test();
+    });
+  }
+  // Browsers keep AudioContext suspended until a gesture: unlock on any
+  // first interaction when the beep was left enabled from a previous visit.
+  document.addEventListener("pointerdown", () => { if (beepPlayer) beepPlayer.unlock(); }, {passive: true});
+  renderBeepControls();
+
   window.addEventListener("resize", () => state && drawChart(state));
   update().finally(scheduleUpdate);
   updateAlerts();

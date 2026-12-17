@@ -116,6 +116,12 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
         <div><h3>Order-block candidates · not signals</h3><ul class="struct-list" id="structure-order-blocks"><li>None confirmed on recent closed bars.</li></ul></div>
       </div>
       <p class="struct-hint" id="structure-hint">A CHoCH is a hypothesis that the character changed, not a reversal signal. Nothing here places an order, and this read is excluded from the 4-of-7 majority.</p>
+      <div class="beep-row" style="margin-top:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <button type="button" id="beep-toggle" aria-pressed="false" style="background:#0b1118;border:1px solid var(--line);border-radius:6px;color:var(--muted);padding:5px 10px;font:inherit;font-size:11px;cursor:pointer;font-weight:700">🔔 Beep: Off</button>
+        <button type="button" id="beep-test" style="background:#0b1118;border:1px solid var(--line);border-radius:6px;color:var(--muted);padding:5px 10px;font:inherit;font-size:11px;cursor:pointer;font-weight:700">Test beep</button>
+        <span class="struct-hint" id="beep-status" aria-live="polite" style="margin:0">Off · click to enable · 1 beep per new liquidity sweep</span>
+      </div>
+      <p class="struct-hint">The beep fires only when a new liquidity sweep completes on a closed bar — not on every poll (60s cooldown). Sound needs one click to unlock in the browser; the choice is shared with the <a href="/chart" style="color:var(--cyan)">Live trade chart</a> (where WATCH = 1 beep, HIGH = 3 beeps).</p>
       <p class="struct-hint"><b style="color:var(--text)">Evidence note.</b> The rule was backtested on the bundled 2-year H1 fixture with the same honest harness as the rest of this repo (spread, slippage, split sample, bootstrap): 66 trades, expectancy +0.06R, 95% CI [-0.24, +0.37] — still straddling zero, so the harness returns <code>FAIL: not enough evidence to justify risking money</code>. Treat the structure panel as context for your own read, not as a validated edge. Re-run with your own verified export: <code>python -m gold_bot.structure_eval --csv … --provenance "…"</code>.</p>
     </section>
     <section class="card method">
@@ -125,8 +131,9 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
   </div>
   <div class="footer"><span id="feed-note">Read-only feed · no trade execution</span><span id="build">Build —</span></div>
 </main>
-<script src="ui_helpers.js?v=20261216-fixes"></script>
-<script src="zone_visuals.js?v=20261216-fixes"></script>
-<script src="consensus.js?v=20261216-fixes"></script>
+<script src="ui_helpers.js?v=20261217-beep"></script>
+<script src="zone_visuals.js?v=20261217-beep"></script>
+<script src="liquidity_beep.js?v=20261217-beep"></script>
+<script src="consensus.js?v=20261217-beep"></script>
 </body>
 </html>
