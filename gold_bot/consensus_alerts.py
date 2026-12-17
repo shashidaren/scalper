@@ -238,6 +238,9 @@ def format_consensus(event: str, result: dict, timing: dict, tg_stamp: str, *,
                 "Never turned READY — no setup was triggered.",
                 f"Reason: {escape(reason)}",
                 f"Last M5 close {_money(result['price'])}",
+                ("This withdraws the technical watch only; price may still reach "
+                 "the prior zone. It is not an active entry signal and does not "
+                 "place or cancel broker orders."),
                 "Stand aside until a new consensus setup aligns.",
                 f"<i>{escape(str(tg_stamp))}</i>",
             ]
