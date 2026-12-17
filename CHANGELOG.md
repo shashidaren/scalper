@@ -9,6 +9,17 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-17 · Prospective market-data capture
+
+- Persisted fresh Bid/Ask quote samples and newly closed M5 OHLCV bars from
+  the existing read-only bridge to gitignored local JSONL files. Capture is
+  market-only; no account data, credentials, or trade actions are stored.
+- Added a canonical CSV exporter using median sampled spread per M5 bucket;
+  missing spreads are omitted, never imputed. Documented limitations and the
+  120-day sample requirement in `docs/prospective-market-data.md`.
+
+---
+
 ## 2026-12-17 · FVG confluence holdout analysis
 
 - Extended the consensus historical evaluator with a **read-only observational

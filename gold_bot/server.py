@@ -27,6 +27,7 @@ from urllib.parse import urlparse
 
 from . import alerts, consensus, entries, levels, live_guide, live_alerts, structure
 from . import engine, risk_estimate
+from .research_capture import ResearchCapture
 
 STATIC = Path(__file__).resolve().parent / "static"
 ROOT = STATIC.parent.parent
@@ -123,6 +124,8 @@ class Desk:
         self.ingest_state_path = (Path(csv_path).resolve().parent
                                   / "mt5_ingest_state.json")
         self.ingest_state = self._load_ingest_state()
+        self.research_capture = ResearchCapture(
+            self.ingest_state_path.parent / "research_capture")
         self.ingest_attempts = 0
         self.ingest_rejects = 0
         self._last_reject_save = 0.0
@@ -435,6 +438,9 @@ class Desk:
                     "ingest_attempts_since_start": getattr(self, "ingest_attempts", 0),
                     "ingest_rejects_since_start": getattr(self, "ingest_rejects", 0),
                     "hint": self._bridge_hint(configured, False),
+                    "research_capture": (self.research_capture.status()
+                                         if hasattr(self, "research_capture")
+                                         else {"enabled": False}),
                     "expected_symbol":
                     os.environ.get("GOLD_MT5_SYMBOL", "GOLD")}
         now = datetime.now(timezone.utc)
@@ -474,7 +480,10 @@ class Desk:
                 "quote_age_seconds": quote_age,
                 "quote_fresh": -60 <= quote_age <= 120,
                 "bid": meta["bid"], "ask": meta["ask"],
-                "spread": round(meta["ask"] - meta["bid"], 4)}
+                "spread": round(meta["ask"] - meta["bid"], 4),
+                "research_capture": (self.research_capture.status()
+                                     if hasattr(self, "research_capture")
+                                     else {"enabled": False})}
 
     def live_status(self) -> dict:
         with self.lock:
@@ -660,6 +669,11 @@ class Desk:
                     "quote_time_utc": quote_time.replace(tzinfo=None).isoformat(),
                     "bid": bid, "ask": ask}
             self.live_meta = meta
+            self.research_capture.record(
+                symbol=symbol,
+                received_at=datetime.fromisoformat(received).replace(tzinfo=timezone.utc),
+                quote_time=quote_time.replace(tzinfo=timezone.utc),
+                bid=bid, ask=ask, bars=normalized)
             self.live_alerts.submit(normalized, self._live_status_unlocked())
             if hasattr(self, "ingest_state"):
                 self._record_ingest_unlocked("accepted", meta=meta,
