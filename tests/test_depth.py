@@ -173,13 +173,22 @@ def test_find_limit_survives_a_total_outage():
     assert "NOTHING servable" in D.limit_report(r)
 
 
-def test_weekend_only_window_is_not_mistaken_for_truncation():
+def test_weekend_only_window_is_not_mistaken_for_truncation(monkeypatch):
     """A 3-day window over a weekend legitimately holds ~1 day of bars.
 
     Comparing span to the request called this truncation and reported
     "0 days of history"; the truncation test must look at how late the FIRST
     bar is, not how much of the window is populated.
     """
+    class _FixedMonday(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            # Fix to Monday so the 3-day window [Fri, Mon] always spans a weekend.
+            base = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+            return base if tz is not None else base.replace(tzinfo=None)
+
+    monkeypatch.setattr(D, "datetime", _FixedMonday)
+
     def weekend_only(a, b):
         out, t = [], a
         while t < b:

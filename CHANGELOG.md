@@ -9,6 +9,19 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-17 · Execution plan
+
+- Added [`docs/execution-plan.md`](docs/execution-plan.md) tracking completed
+  PRs (#173–#179), immediate live verification steps, server hygiene, ongoing
+  research/journal collection, conflicting open PRs to triage (#166, #158,
+  #119), and optional future backlog items.
+- Fixed the day-of-week clock flake in
+  `tests/test_depth.py::test_weekend_only_window_is_not_mistaken_for_truncation`
+  (which failed mid-week once `[now-3d, now]` stopped crossing a weekend) so
+  CI is green on every day of the week.
+
+---
+
 ## 2026-12-17 · Prospective market-data capture
 
 - Persisted fresh Bid/Ask quote samples and newly closed M5 OHLCV bars from
