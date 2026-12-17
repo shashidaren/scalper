@@ -105,6 +105,15 @@ is intentional. Obtain a verified export from your broker before drawing
 conclusions. This test harness does not change the live rules or prove a
 trading edge.
 
+For prospective data when the broker has no older tick history, the live
+read-only MT5 bridge now stores fresh Bid/Ask samples and newly closed M5 bars
+locally under gitignored `data/research_capture/`. Run
+`python3 -m gold_bot.research_capture` after collecting data to produce a
+canonical CSV using median sampled spread per M5 bucket; this is not a complete
+tick tape. Capture must run long enough to meet the same 60-day pre-holdout and
+60-day holdout requirements. See
+[`docs/prospective-market-data.md`](docs/prospective-market-data.md).
+
 ## Market structure (BOS / CHoCH) — descriptive only
 
 `gold_bot/structure.py` labels confirmed swing pivots on closed M5 bars

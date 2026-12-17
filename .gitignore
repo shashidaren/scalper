@@ -5,6 +5,8 @@ out/
 *.pyc
 data/trades.json
 data/journal.jsonl
+data/research_capture/
+data/GOLD_M5_CAPTURED.csv
 data/mt5_import.csv
 .env
 data/alerts_state.json
