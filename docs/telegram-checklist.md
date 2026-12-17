@@ -140,6 +140,11 @@ alerts until that history exists — usually the next full session.
 - **CONSENSUS_INVALID (buzz if previously READY, silent if WAIT)** — drops below
   4/7 majority, flips side, 1H turns opposing, or a closed M5 breaks the ref SL.
 
+Consensus Telegram footers show both the send/dispatch time and the opening time
+of the M5 bar used for that alert, in `TELEGRAM_TIMEZONE`. The M5 open time is
+not the notification send time; closed-bar checks are evaluated only after the
+bar completes.
+
 **Prior-value zone alerts (high-signal defaults):**
 - **STALK** — recorded in the dashboard feed; muted on Telegram by default.
 - **TRIGGER (buzz)** — a previously stalked zone met the guide's closed-bar
