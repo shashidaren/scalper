@@ -210,4 +210,16 @@ after load/reconnect, and never while the feed is withheld (60s cooldown).
 Enable it with the 🔔 toggle in the Liquidity card on `/chart` (or the
 structure card on the guide); the choice is remembered on that device only.
 Browsers require one click to unlock sound — use **Test beep** to check
+
+The optional **hypothetical signal journal** logs BUY/SELL `CONSENSUS_READY` and
+zone `TRIGGER` calls (not real MT5 positions) to local `data/journal.jsonl` and
+sends one Telegram message at entry and one at outcome. Enable it separately
+with `GOLD_JOURNAL=1`; Telegram journal messages use the configured Telegram
+credentials and do not require the live alert opt-in. WAIT/STALK/INVALID/CANCEL
+stay silent in the journal. Outcomes use subsequent closed M5 bars and resolve
+TP1/stop/timeouts; feed gaps and restarts are marked unknown. Run
+`python3 -m gold_bot.journal_report` to review descriptive R-based statistics.
+The journal is not trade approval or evidence of a trading edge; read
+[`docs/signal-journal.md`](docs/signal-journal.md) for limitations and
+responsible interpretation.
 speakers. The beep is attention only, not trade approval.

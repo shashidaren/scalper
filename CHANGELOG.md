@@ -9,6 +9,22 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-17 · Hypothetical signal journal
+
+- Added an opt-in Telegram journal for hypothetical `CONSENSUS_READY` and zone
+  `TRIGGER` BUY/SELL calls. Each gets an entry message and an outcome message;
+  WAIT/STALK/INVALID/CANCEL do not create journal entries. Nothing reads real
+  MT5 fills or places orders.
+- Outcome tracking evaluates subsequent closed M5 bars for TP1, stop, or a
+  12-bar timeout, records R/MFE/MAE, uses conservative stop-first ordering when
+  one candle hits both levels, and marks gaps/restarts unknown. The append-only
+  local `data/journal.jsonl` is gitignored. Set `GOLD_JOURNAL=1` to enable;
+  review descriptive stats with `python -m gold_bot.journal_report`.
+- Documented limitations and interpretation in `docs/signal-journal.md`; a
+  report does not establish an edge or justify live-rule changes by itself.
+
+---
+
 ## 2026-12-17 · Liquidity beep — audible attention for liquidity warnings
 
 - Added an optional **browser beep** for the liquidity warnings that were
