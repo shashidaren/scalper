@@ -1,6 +1,6 @@
 # Read-only MT5 historical tick export
 
-`mt5/ExportHistoricalTicks.mq5` is a standalone MQL5 **script**, not an EA. It calls `CopyTicksRange` for the selected broker symbol and writes valid Bid/Ask quote ticks (plus epoch milliseconds, Last, volume and flags) to CSV. It contains no trade/order/position calls. The output timestamp column is epoch milliseconds; it is not a formatted/local-time string.
+`mt5/ExportHistoricalTicks.mq5` is a standalone MQL5 **script**, not an EA. It calls `CopyTicksRange` for the selected broker symbol and writes valid Bid/Ask quote ticks (raw MQL epoch milliseconds, formatted raw timestamps, an offset-adjusted candidate, Last, volume, flags, and the sampled server offset) to CSV. It contains no trade/order/position calls. `time_msc_raw`/`time_raw` preserve the timestamp returned by MT5; `time_msc_minus_server_offset`/`time_minus_server_offset` are a comparison candidate only—not verified UTC. Keep both representations until the broker/time convention has been confirmed against the M5 export and alert timestamp.
 
 ## Run it in the connected MT5 desktop
 
@@ -11,7 +11,7 @@
 5. The script writes to MT5's shared `Common\Files` folder. It prints the full path, exported-row count, date range and any failure/cap warning in the **Experts** tab. If it stops at `InpMaxTicks`, raise the cap and rerun with a new filename; a capped or failed file is incomplete and must not be analyzed as complete.
 6. Check that the file has rows spanning the requested interval. Broker history availability varies by symbol/server; zero rows or a shorter range means XM did not provide that requested history to this terminal. Preserve the original CSV unchanged when transferring it to the research host.
 
-The input date values must be entered as UTC. Check XM's server/history timezone and compare exported epoch timestamps with known MT5 chart times before combining files. The exporter requests quote-information ticks in hourly chunks to limit memory use; it does not guarantee uninterrupted broker history. Gaps, empty periods, invalid quotes, and any incomplete export must be audited before research. The raw tick CSV is **not** directly accepted by `consensus_eval`; a separate validated conversion/replay step is needed. Do not substitute estimated spreads for missing Bid/Ask data.
+Enter the requested range as UTC. The output intentionally does not label either timestamp representation as UTC: the source convention is still being checked. Compare `time_raw` and its offset-adjusted candidate with the M5 diagnostic's `bar_server_time` and `bar_utc_time`, using known matching prices as a clue rather than proof of UTC. The sampled offset is current, so the adjusted candidate must not be applied across a historical broker DST transition. Version 1.00 used the misleading `time_msc_utc` header for the raw MT5 timestamp; do not assume that older column is verified UTC. The exporter requests quote-information ticks in hourly chunks to limit memory use; it does not guarantee uninterrupted broker history. Gaps, empty periods, invalid quotes, and any incomplete export must be audited before research. The raw tick CSV is **not** directly accepted by `consensus_eval`; a separate validated conversion/replay step is needed. Do not substitute estimated spreads for missing Bid/Ask data.
 
 ## Export M5 bars to diagnose alert timestamps
 

@@ -5,8 +5,8 @@
 //+------------------------------------------------------------------+
 #property strict
 #property script_show_inputs
-#property version   "1.00"
-#property description "Read-only historical Bid/Ask tick exporter"
+#property version   "1.01"
+#property description "Read-only historical Bid/Ask tick exporter with raw and offset-adjusted timestamps"
 
 input string   InpSymbol       = "GOLD"; // exact broker symbol (check suffix)
 input datetime InpFromUTC      = D'2026.08.01 00:00:00';
@@ -71,6 +71,16 @@ void OnStart()
      }
    int digits = (int)digits_value;
 
+   // Preserve the timestamp exactly as returned in MqlTick.time_msc and also
+   // provide a separate offset-adjusted candidate for comparison. The recent
+   // exports show a timestamp convention mismatch, but do not establish which
+   // representation is UTC. Never treat the adjusted candidate as verified
+   // UTC, especially across historical broker DST transitions.
+   long offset_seconds = (long)(TimeTradeServer() - TimeGMT());
+   int offset_minutes = (int)MathRound((double)offset_seconds / 60.0);
+   offset_seconds = (long)offset_minutes * 60;
+   long offset_milliseconds = offset_seconds * 1000;
+
    ResetLastError();
    int file = FileOpen(InpOutputFile,
                        FILE_WRITE | FILE_CSV | FILE_ANSI | FILE_COMMON,
@@ -81,10 +91,13 @@ void OnStart()
       return;
      }
 
-   FileWrite(file, "time_msc_utc", "bid", "ask", "last", "volume", "flags");
+   FileWrite(file, "time_msc_raw", "time_raw",
+             "time_msc_minus_server_offset", "time_minus_server_offset",
+             "server_offset_minutes_at_export", "bid", "ask", "last", "volume", "flags");
    long cursor = from_msc;
    long total_ticks = 0;
    long written = 0;
+   datetime first_raw_time = 0, last_raw_time = 0;
    bool failed = false;
    bool capped = false;
 
@@ -114,8 +127,20 @@ void OnStart()
             ticks[i].ask < ticks[i].bid)
             continue;
 
+         long raw_time_msc = (long)ticks[i].time_msc;
+         long adjusted_time_msc = raw_time_msc - offset_milliseconds;
+         datetime raw_time = (datetime)(raw_time_msc / 1000);
+         datetime adjusted_time = (datetime)(adjusted_time_msc / 1000);
+         if(written == 0)
+            first_raw_time = raw_time;
+         last_raw_time = raw_time;
+
          FileWrite(file,
-                   (string)ticks[i].time_msc,
+                   (string)raw_time_msc,
+                   TimeToString(raw_time, TIME_DATE | TIME_SECONDS),
+                   (string)adjusted_time_msc,
+                   TimeToString(adjusted_time, TIME_DATE | TIME_SECONDS),
+                   offset_minutes,
                    DoubleToString(ticks[i].bid, digits),
                    DoubleToString(ticks[i].ask, digits),
                    DoubleToString(ticks[i].last, digits),
@@ -141,13 +166,16 @@ void OnStart()
 
    string full_path = TerminalInfoString(TERMINAL_COMMONDATA_PATH) +
                       "\\Files\\" + InpOutputFile;
-   PrintFormat("Tick export %s. Symbol=%s, range UTC=%s through %s, "
-               "ticks returned=%I64d, valid Bid/Ask rows=%I64d, file=%s",
+   PrintFormat("Tick export %s. Symbol=%s, requested range=%s through %s (inputs UTC), "
+               "server offset at export=%d min, returned=%I64d, valid Bid/Ask rows=%I64d, "
+               "first raw time=%s, last raw time=%s, file=%s",
                failed ? "INCOMPLETE" : (capped ? "STOPPED AT SAFETY CAP" : "finished"),
                symbol,
                TimeToString(InpFromUTC, TIME_DATE | TIME_SECONDS),
                TimeToString(InpToUTC, TIME_DATE | TIME_SECONDS),
-               total_ticks, written, full_path);
+               offset_minutes, total_ticks, written,
+               TimeToString(first_raw_time, TIME_DATE | TIME_SECONDS),
+               TimeToString(last_raw_time, TIME_DATE | TIME_SECONDS), full_path);
    if(capped)
       Print("Safety cap reached. This file is incomplete; raise InpMaxTicks and export again.");
    if(written == 0)
