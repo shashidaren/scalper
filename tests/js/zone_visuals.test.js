@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const {summary, chartZones, structureMarks, pipeline} = require('../../gold_bot/static/zone_visuals.js');
+const {summary, chartZones, structureMarks, pipeline, chochModel} = require('../../gold_bot/static/zone_visuals.js');
 
 function base() {
   return {live_status: {configured:true, active:true, connected:true, quote_fresh:true, market_data_stale:false,
@@ -245,4 +245,86 @@ test('pipeline risk stage reports configured/fresh/risk states', () => {
   p = pipeline(d);
   assert.equal(p.stages[3].state, 'ok');
   assert.match(p.stages[3].headline, /risk verified/i);
+});
+
+
+// --- CHoCH reversal card model -------------------------------------------
+
+function chochBase() {
+  return {
+    live_status: {point_size: 0.01, active: true, connected: true, quote_fresh: true, market_data_stale: false},
+    choch: {
+      ready: true, state: 'CHOCH_CONFIRMED', direction: 'up', side: 'long',
+      poi: {id: 'x', tf: 'H1', kind: 'fvg', side: 'bullish', lo: 4008, hi: 4012, mitigation: 'touched', age_bars: 11},
+      sweep: {level: 3999.5, extreme: 3999, source: 'external swing low'},
+      choch: {level: 4012.5, body_atr: 2.95, has_fvg: true, bars_after_sweep: 1},
+      entry_zone: {kind: 'fvg', lo: 4008.5, hi: 4011, mid: 4009.75, retest: 'waiting'},
+      invalidation: {price: 3998.39, basis: 'sweep extreme - 0.15 ATR'},
+      targets: [{price: 4020.5, basis: 'opposing swing high', r: 0.95}],
+      checks: {location: true, right_level: true, body_close: true, displacement: true},
+      missing: [], alertable: true, bars_to_expiry: 40,
+      alerts: {enabled: false, events: ['CHOCH_CONFIRMED']},
+    },
+  };
+}
+
+test('choch model reports an unavailable block as off, never as ready', () => {
+  const m = chochModel({});
+  assert.equal(m.state, 'off');
+  assert.equal(m.step, -1);
+  assert.match(m.headline, /not reporting/);
+  assert.deepEqual(m.checks, []);
+});
+
+test('choch model maps the lifecycle onto five steps', () => {
+  const d = chochBase();
+  let m = chochModel(d);
+  assert.equal(m.step, 3);
+  assert.equal(m.tone, 'BUY');
+  assert.equal(m.label, 'CHOCH CONFIRMED');
+  assert.deepEqual(m.steps.map(s => s.done), [true, true, true, true, false]);
+  assert.deepEqual(m.steps.map(s => s.current), [false, false, false, true, false]);
+  assert.equal(m.checks.length, 4);
+  assert.ok(m.checks.every(c => c.passed));
+  assert.equal(m.plan.stop, 3998.39);
+  assert.equal(m.targets[0].r, 0.95);
+  assert.match(m.detail, /2\.95× ATR/);
+  assert.match(m.alertText, /off/);
+
+  d.choch.state = 'RETEST_ZONE';
+  m = chochModel(d);
+  assert.equal(m.step, 4);
+  assert.match(m.detail, /returned into/);
+});
+
+test('choch model fails closed on idle, invalid and missing checks', () => {
+  const d = chochBase();
+  d.choch.state = 'IDLE';
+  d.choch.reason = 'No higher-timeframe point of interest within reach.';
+  let m = chochModel(d);
+  assert.equal(m.step, 0);
+  assert.equal(m.tone, 'NEUTRAL');
+  assert.match(m.detail, /point of interest/);
+
+  d.choch.state = 'INVALIDATED';
+  d.choch.missing = ['closed through the sweep extreme'];
+  m = chochModel(d);
+  assert.equal(m.tone, 'NEUTRAL');
+  assert.match(m.headline, /invalidated/);
+
+  d.choch = {...chochBase().choch, state: 'SWEPT', checks: {}};
+  d.choch.sweep = {level: 3999.5, extreme: 3999, source: 'prior london low'};
+  m = chochModel(d);
+  assert.ok(m.checks.every(c => !c.passed));
+  assert.match(m.detail, /prior london low/);
+});
+
+test('choch model exposes alert switches without inventing a signal', () => {
+  const d = chochBase();
+  d.choch.alerts = {enabled: true, events: ['CHOCH_CONFIRMED', 'CHOCH_RETEST']};
+  const m = chochModel(d);
+  assert.match(m.alertText, /on/);
+  assert.match(m.alertText, /CHOCH_CONFIRMED/);
+  assert.equal(m.alertable, true);
+  assert.ok(!('direction' in m) || typeof m.side === 'string');
 });

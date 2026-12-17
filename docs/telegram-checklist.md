@@ -92,6 +92,7 @@ curl -s localhost:8080/api/live-alerts | python3 -m json.tool
 | `feed_fresh` | the MT5 feed is delivering bars interesting enough to evaluate |
 | `zone_telegram_events` | zone events pushed to Telegram (default `TRIGGER,STOP,TARGET,INVALID`; dashboard feed keeps all events) |
 | `consensus` | 7-vote consensus alert monitor state (`enabled`, `min_votes`, `send_wait`, `cooldown_bars`, `active`, `cooldown`, `feed`) |
+| `choch` | CHoCH-reversal state machine (`enabled`, `send_enabled`, `events`, `min_r`, `displacement_atr`, `state`, `dashboard`, `feed`) — the `dashboard` block is what the card shows even with pushes off |
 | `last_processed` | last closed M5 bar the monitor evaluated; `null` means it never got a usable bar |
 | `warning` | why tracking was reset or paused: stale feed, gap, queue overflow, or zone-guide reason |
 | `feed` | recent alerts (combined consensus + zone feed) with `sent: true/false` |
@@ -105,6 +106,10 @@ curl -s localhost:8080/api/live-alerts | python3 -m json.tool
 | `GOLD_CONSENSUS_SEND_WAIT` | `1` | Send silent `WAIT FOR PULLBACK` / `WAIT FOR CONFIRMATION` updates (`0` disables) |
 | `GOLD_CONSENSUS_COOLDOWN_BARS` | `3` | M5 bars to suppress a side after invalidation (default 15 min; `0..24`) |
 | `GOLD_ZONE_TELEGRAM_EVENTS` | `TRIGGER,STOP,TARGET,INVALID` | Zone events sent to Telegram (`ALL` restores `ORDER_BLOCK`, `MODE`, `STALK`, `CANCEL`; `NONE` mutes zone pushes) |
+| `GOLD_CHOCH_ALERTS` | `0` | CHoCH-reversal pushes (`1` enables **after** `GOLD_LIVE_ALERTS=1`; the card is shown either way) |
+| `GOLD_CHOCH_MIN_R` | `1.2` | First-target reward gate; a setup under it is shown but never pushed (clamped `0.5..5.0`) |
+| `GOLD_CHOCH_DISPLACEMENT_ATR` | `1.2` | CHoCH body force required, in ATR (clamped `1.0..2.0`) |
+| `GOLD_CHOCH_TELEGRAM_EVENTS` | `CHOCH_CONFIRMED,CHOCH_RETEST,CHOCH_INVALID` | Which CHoCH events push (`ALL` adds `POI_TOUCHED`/`SWEPT`; `NONE` mutes) |
 
 Consensus alerts run **independently** of `zone_guide` so an incomplete prior RTH
 session pauses only prior-value zone alerts, never fresh 7-vote consensus alerts.
@@ -155,8 +160,22 @@ bar completes.
 - **ORDER_BLOCK / MODE / CANCEL** — dashboard feed only by default; re-enable
   via `GOLD_ZONE_TELEGRAM_EVENTS=ALL`.
 
+**CHoCH-reversal alerts (off by default):**
+- **CHOCH_CONFIRMED (buzz)** — a sweep at a higher-timeframe POI was followed by
+  a body close through the external swing, with displacement. Only sent when TP1
+  clears `GOLD_CHOCH_MIN_R`; a poor-R setup stays on the card instead.
+- **CHOCH_RETEST (buzz)** — price came back and held inside the entry zone.
+- **CHOCH_INVALID** — sent only if that setup's confirmation was announced.
+- **POI_TOUCHED / SWEPT** — dashboard feed only by default (silent if enabled);
+  re-enable via `GOLD_CHOCH_TELEGRAM_EVENTS=ALL`.
+- The event time is the closed bar's time, not the send time, and the machine
+  always evaluates the bar *after* it closed — so a message can never describe a
+  still-forming candle.
+
 Nothing here knows your broker position. A real fill you took by hand will
 never produce an alert — these are guide-zone alerts, not trade confirmations.
+A CHoCH alert is a hypothesis that character changed; it is not an entry
+instruction and no order is ever placed.
 
 ## 5. Expected "silence" that is not a bug
 
@@ -168,6 +187,9 @@ never produce an alert — these are guide-zone alerts, not trade confirmations.
   a `warning`; the next new bar starts again.
 - Weekend / market holiday: no new bars, no alerts.
 - `mode` is `wait` or `pre-market`, or price sits in a POC no-fly zone.
+- The CHoCH machine is `IDLE` (no POI in reach), or its `feed` shows records with
+  `sent: false` and a `blocked_reason` such as `alerts disabled
+  (GOLD_CHOCH_ALERTS)`, `TP1 under the R gate` or `setup was never announced`.
 
 ## If all five pass and it is still silent
 

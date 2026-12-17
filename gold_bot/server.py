@@ -696,6 +696,9 @@ class Desk:
                             "reason": "Live MT5 feed is not connected."},
                         "idx": None, "total": 0, "chart": [], "chart_m1": [],
                         "chart_wide": [], "chart_flow": [], "chart_m1_flow": [],
+                        # Read-only CHoCH lifecycle state: advances only on new
+                        # closed bars in the alert worker, never in this request.
+                        "choch": self.live_alerts.choch_status(),
                         "build": self.info}
             bars = list(self.live_bars)
             m1_bars = list(self.live_m1_bars)
@@ -724,6 +727,10 @@ class Desk:
         # It is deliberately NOT part of the 7-vote majority or the entry
         # timing gate: it is unvalidated context for a human to read.
         result["structure"] = structure.read(bars, idx)
+        # CHoCH reversal state machine. Descriptive/read-only: it is NOT part of
+        # the 4-of-7 majority, the entry-timing gate, or any order path. Its
+        # Telegram pushes are off unless GOLD_CHOCH_ALERTS=1.
+        result["choch"] = self.live_alerts.choch_status()
         result["zone_guide"] = live_guide.compute(bars, live_status,
                                                   bal0, risk_pct)
         result["m1_status"] = m1_status

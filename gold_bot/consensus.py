@@ -91,6 +91,16 @@ def _aggregate(bars: list[dict], minutes: int) -> list[dict]:
     return out
 
 
+def aggregate_closed(bars: list[dict], minutes: int) -> list[dict]:
+    """Public alias for `_aggregate`: complete, closed buckets only.
+
+    Shared with `gold_bot.poi` so higher-timeframe point-of-interest detection
+    uses the exact same completeness rule as the 15m/1H trend context — a
+    forming higher-timeframe candle can never leak into a structure read.
+    """
+    return _aggregate(bars, minutes)
+
+
 def _timeframe_trend(bars: list[dict], minutes: int) -> dict:
     grouped = _aggregate(bars, minutes)
     if len(grouped) < 50:

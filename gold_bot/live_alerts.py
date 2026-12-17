@@ -4,7 +4,7 @@ import queue
 import threading
 from datetime import datetime, timedelta, timezone
 
-from . import alerts, consensus_alerts, live_guide, notify
+from . import alerts, choch, choch_alerts, consensus_alerts, live_guide, notify
 from .journal import Journal, journal_enabled_from_env
 
 
@@ -47,6 +47,27 @@ class LiveAlerts:
             os.environ.get("GOLD_CONSENSUS_COOLDOWN_BARS"),
             consensus_alerts.DEFAULT_COOLDOWN_BARS, 0, 24,
         )
+        choch_enabled = choch_alerts.parse_bool(
+            os.environ.get("GOLD_CHOCH_ALERTS"), False
+        )
+        choch_min_r = choch_alerts.parse_float(
+            os.environ.get("GOLD_CHOCH_MIN_R"), choch.MIN_R, 0.5, 5.0
+        )
+        choch_displacement = choch_alerts.parse_float(
+            os.environ.get("GOLD_CHOCH_DISPLACEMENT_ATR"),
+            choch.DISPLACEMENT_STRONG, 1.0, 2.0,
+        )
+        choch_events = choch_alerts.parse_events(
+            os.environ.get("GOLD_CHOCH_TELEGRAM_EVENTS")
+        )
+        self.choch_alerter = choch_alerts.ChochAlerter(
+            telegram=self.alerter.tg,
+            enabled=choch_enabled,
+            send=self.send_enabled and choch_enabled,
+            min_r=choch_min_r,
+            displacement=choch_displacement,
+            events=choch_events,
+        )
         self.consensus_alerter = consensus_alerts.ConsensusAlerter(
             telegram=self.alerter.tg,
             enabled=consensus_enabled,
@@ -75,7 +96,9 @@ class LiveAlerts:
         self._worker_thread.start()
 
     def _combined_feed(self):
-        combined = list(self.alerter.feed[-15:]) + list(self.consensus_alerter.feed[-15:])
+        combined = (list(self.alerter.feed[-15:])
+                    + list(self.consensus_alerter.feed[-15:])
+                    + list(self.choch_alerter.feed[-15:]))
         # Reverse first so equal-timestamp entries keep the most recent emission first.
         combined.reverse()
         combined.sort(key=lambda item: str(item.get("time") or ""), reverse=True)
@@ -93,6 +116,7 @@ class LiveAlerts:
                     if self.alerter.telegram_events is not None else "ALL"
                 ),
                 "consensus": self.consensus_alerter.status(),
+                "choch": self.choch_alerter.status(),
                 "journal": self.journal.status(),
                 "last_processed": self.last_processed, "warning": self.error,
                 "feed": self._combined_feed()}
@@ -149,6 +173,7 @@ class LiveAlerts:
                         self.alerter.zones.clear()
                         self.alerter.mode = None
                         self.consensus_alerter.reset()
+                        self.choch_alerter.reset("Alert queue overflow; tracking reset.")
                         self.journal.close_unknown("Alert queue overflow; bars were missed")
                         self.error = "Alert queue overflow; tracking reset."
                         self._publish_status()
@@ -160,6 +185,7 @@ class LiveAlerts:
                         self.alerter.zones.clear()
                         self.alerter.mode = None
                         self.consensus_alerter.reset()
+                        self.choch_alerter.reset("Feed gap or stale feed; tracking reset.")
                         self.journal.close_unknown("Feed gap or stale feed; outcome is unknown")
                         self.error = "Tracking reset after a gap or stale feed; waiting for a new bar."
                         self._publish_status()
@@ -186,6 +212,9 @@ class LiveAlerts:
                         bars, status, guide_result=g)
                     self.journal.open_from_records(
                         consensus_records, "CONSENSUS_READY")
+                    # CHoCH reversal lifecycle: independent of the 4-of-7 vote,
+                    # read-only, off unless GOLD_CHOCH_ALERTS=1.
+                    self.choch_alerter.observe(bars, len(bars) - 1)
                     self.last_processed = bars[-1]["time"].isoformat()
                     if zone_warning and self.consensus_alerter.enabled:
                         self.error = f"Prior-value zone alerts paused ({zone_warning}); consensus alerts active."
@@ -197,12 +226,17 @@ class LiveAlerts:
                     self.alerter.zones.clear()
                     self.alerter.mode = None
                     self.consensus_alerter.reset()
+                    self.choch_alerter.reset("Alert processing error; tracking reset.")
                     self.journal.close_unknown(
                         f"Alert processing error ({type(exc).__name__}); outcome unknown")
                     self.error = f"Live alert processing failed: {type(exc).__name__}"
                     self._publish_status()
             finally:
                 self.jobs.task_done()
+
+    def choch_status(self) -> dict:
+        """Dashboard-shaped CHoCH block for `/api/consensus` (lock-free read)."""
+        return self.choch_alerter.dashboard_status()
 
     def status(self):
         # Always serve a snapshot protected only by status_lock so slow
@@ -211,6 +245,7 @@ class LiveAlerts:
         with self.status_lock:
             snap = self._status_snapshot
             cons = snap["consensus"]
+            choch = snap["choch"]
             return {
                 **snap,
                 "telegram": dict(snap["telegram"]),
@@ -225,5 +260,6 @@ class LiveAlerts:
                     "cooldown": dict(cons["cooldown"]),
                     "feed": list(cons["feed"]),
                 },
+                "choch": {**choch, "feed": list(choch["feed"])},
                 "feed": list(snap["feed"]),
             }

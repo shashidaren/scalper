@@ -51,6 +51,7 @@ REQUIRED = [
     "gold_bot/alerts.py", "gold_bot/live_alerts.py", "gold_bot/consensus.py",
     "gold_bot/consensus_eval.py", "gold_bot/structure.py",
     "gold_bot/structure_eval.py", "gold_bot/risk_estimate.py",
+    "gold_bot/sessions.py", "gold_bot/poi.py", "gold_bot/choch.py",
     "gold_bot/server.py", "gold_bot/notify.py", "gold_bot/validate.py",
     "gold_bot/evaluate.py",
     "gold_bot/static/consensus.html", "gold_bot/static/consensus.js",
@@ -151,7 +152,7 @@ def check_imports(rep: Report) -> None:
         "engine", "sources", "levels", "entries", "guide", "live_guide",
         "alerts", "live_alerts", "consensus", "consensus_eval", "structure",
         "structure_eval", "risk_estimate", "server", "notify", "validate",
-        "evaluate",
+        "evaluate", "sessions", "poi", "choch",
     ]
     bad = []
     for m in mods:
@@ -591,6 +592,36 @@ def check_bridge(rep: Report) -> None:
                     "Retry: curl -s localhost:%d/api/mt5/status" % port)
 
 
+# Order-execution symbols that must never appear in the read-only EA. The
+# bridge may read rates/ticks and POST to the dashboard — nothing else.
+FORBIDDEN_EA_SYMBOLS = (
+    "OrderSend", "OrderSendAsync", "OrderModify", "OrderClose",
+    "OrderCloseBy", "OrderDelete", "PositionOpen", "PositionModify",
+    "PositionClose", "CTrade", "Trade\\Trade.mqh", "OnTradeTransaction",
+)
+
+
+def check_bridge_read_only(rep: Report) -> None:
+    """Static guarantee that the MT5 EA still has no order-execution path."""
+    path = ROOT / "mt5" / "GoldReadOnlyBridge.mq5"
+    if not path.exists():
+        rep.add("mt5 EA is read-only", ok=False, fatal=False, detail=str(path),
+                fix="restore mt5/GoldReadOnlyBridge.mq5; the dashboard needs it")
+        return
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        rep.add("mt5 EA is read-only", ok=False, fatal=False,
+                detail=f"{type(exc).__name__}: {exc}")
+        return
+    found = [symbol for symbol in FORBIDDEN_EA_SYMBOLS if symbol in text]
+    rep.add("mt5 EA is read-only", ok=not found,
+            detail=("no order-execution symbols in GoldReadOnlyBridge.mq5"
+                    if not found else "found: " + ", ".join(found)),
+            fix="the EA must only read rates/ticks and POST to the dashboard; "
+                "remove the order path before deploying anything")
+
+
 def check_network(rep: Report, enabled: bool) -> None:
     if not enabled:
         rep.add("feed reachable", ok=True, fatal=False,
@@ -628,6 +659,7 @@ def run(network: bool = False, with_tests: bool = True) -> Report:
     check_engine_instances(rep)
     check_telegram(rep)
     check_bridge(rep)
+    check_bridge_read_only(rep)
     check_cron(rep)
     if with_tests:
         check_tests(rep)
