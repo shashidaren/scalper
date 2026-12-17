@@ -152,14 +152,18 @@ def test_consensus_option_a_lifecycle_and_cooldown():
         timing=_timing("WAIT — SPREAD", passed=False),
     ) == []
 
-    # 5/7 extended -> silent WAIT FOR PULLBACK.
+    # 5/7 extended -> silent WAIT FOR PULLBACK (no strength hype, no chasing Entry ref).
     out = ca.observe(
         [_bar(offset_min=5)], {}, result=_result(buys=5, sells=0, vwap=3650.0),
         timing=_timing("WAIT — EXTENDED", passed=False, reason="Extended above VWAP; wait for pullback."),
     )
     assert [r["event"] for r in out] == ["CONSENSUS_WAIT"]
-    assert tg.msgs[-1][1] is True and "WAIT FOR PULLBACK" in tg.msgs[-1][0]
-    assert "TP1" in tg.msgs[-1][0] and "SL" in tg.msgs[-1][0]
+    pullback_msg, pullback_silent = tg.msgs[-1]
+    assert pullback_silent is True
+    assert "WAIT FOR PULLBACK" in pullback_msg and "BUY bias (5/7 · extended +2.52×ATR)" in pullback_msg
+    assert "VERY STRONG" not in pullback_msg and "STRONG" not in pullback_msg
+    assert "Entry ref" not in pullback_msg
+    assert "Pullback zone: $3,650.00–$3,656.00 (VWAP to +1.5×ATR)" in pullback_msg
 
     # Repeated PULLBACK stays silent.
     assert ca.observe(
@@ -167,15 +171,18 @@ def test_consensus_option_a_lifecycle_and_cooldown():
         timing=_timing("WAIT — EXTENDED", passed=False),
     ) == []
 
-    # Transition PULLBACK -> CONFIRMATION emits 1 silent update.
+    # Transition PULLBACK -> CONFIRMATION emits 1 silent update with levels + discipline cap.
     out = ca.observe(
         [_bar(offset_min=15)], {}, result=_result(buys=5),
         timing=_timing("WAIT — BUY CONFIRMATION", passed=False, reason="Wait for bullish close."),
     )
     assert [r["event"] for r in out] == ["CONSENSUS_WAIT"]
-    assert tg.msgs[-1][1] is True and "WAIT FOR CONFIRMATION" in tg.msgs[-1][0]
+    conf_msg, conf_silent = tg.msgs[-1]
+    assert conf_silent is True and "WAIT FOR CONFIRMATION" in conf_msg
+    assert "STRONG" not in conf_msg and "Entry ref" in conf_msg
+    assert "Entry discipline (BUY): aim ≤ $3,659.00 (1.5R to TP1) · hard cap $3,660.00 (1.0R)" in conf_msg
 
-    # Upgrade to 6/7 READY -> BUZZ with VERY STRONG + confluence + vote names.
+    # Upgrade to 6/7 READY -> BUZZ with VERY STRONG + confluence + far edge + vote names.
     guide_res = {
         "ok": True,
         "zones": [{"side": "long", "kind": "prev <VAL>", "lo": 3657.0, "hi": 3659.0,
@@ -191,7 +198,9 @@ def test_consensus_option_a_lifecycle_and_cooldown():
     assert silent is False
     assert "VERY STRONG" in msg and "(6/7)" in msg
     assert "Agree:" in msg and "Dissent:" in msg
-    assert "A+ confluence" in msg and "&lt;VAL&gt;" in msg
+    assert "A+ confluence" in msg and "&lt;VAL&gt;" in msg and "far edge $3,657.00" in msg
+    assert "Entry discipline (BUY): aim ≤ $3,659.00 (1.5R to TP1) · hard cap $3,660.00 (1.0R)" in msg
+    assert "current ref above 1.0R cap" in msg
     assert "1.0R" in msg or "0.9R" in msg  # computed from list[float] targets
 
     # Holding READY (even 6/7 -> 7/7) does not re-buzz.
@@ -200,13 +209,15 @@ def test_consensus_option_a_lifecycle_and_cooldown():
         timing=_timing("WAIT — RISK NOT VERIFIED", passed=True),
     ) == []
 
-    # Closed M5 breaks reference stop -> buzz INVALID + cooldown=3 bars.
+    # Closed M5 breaks reference stop -> buzz INVALID + Prior ref SL + cooldown=3 bars.
     out = ca.observe(
         [_bar(close=3654.5, offset_min=30)], {}, result=_result(buys=5, sells=0, price=3654.5),
         timing=_timing("WAIT — RISK NOT VERIFIED", passed=True),
     )
     assert [r["event"] for r in out] == ["CONSENSUS_INVALID"]
-    assert tg.msgs[-1][1] is False and "broke reference stop" in tg.msgs[-1][0]
+    assert tg.msgs[-1][1] is False and "SETUP INVALID" in tg.msgs[-1][0]
+    assert "Prior ref SL $3,655.00" in tg.msgs[-1][0]
+    assert "broke reference stop" in tg.msgs[-1][0]
 
     # Next 2 bars (cooldown 2, 1) stay suppressed; 3rd bar can re-arm.
     assert ca.observe([_bar(offset_min=35)], {}, result=_result(buys=6), timing=_timing()) == []
@@ -227,7 +238,29 @@ def test_consensus_wait_invalidation_is_silent_and_send_wait_false_skips_wait():
         timing=_timing("WAIT FOR ALIGNMENT", passed=False),
     )
     assert [r["event"] for r in out] == ["CONSENSUS_INVALID"]
-    assert tg.msgs[-1][1] is True  # silent because it was only WAIT
+    inv_msg, inv_silent = tg.msgs[-1]
+    assert inv_silent is True  # silent because it was only WAIT
+    assert "WAIT CANCELLED" in inv_msg and "Never turned READY" in inv_msg
+    assert "Prior ref SL" not in inv_msg
+    assert "3 BUY / 2 SELL / 2 NEUTRAL" in inv_msg
+
+    # SELL-side pullback zone, wide-zone flag, and 1.5R/1.0R entry discipline.
+    sell_res = _result(
+        side="SELL", buys=0, sells=6, price=3670.0, stop=3685.0,
+        targets=[3675.0, 3670.0, 3665.0], vwap=3680.0, atr=4.0,
+        bid=3679.5, ask=3680.0,
+    )
+    pb_line = consensus_alerts._pullback_zone_line(sell_res, "SELL")
+    assert pb_line == "Pullback zone: $3,674.00–$3,680.00 (-1.5×ATR to VWAP); SL/TP recalculate once price resets."
+    disc_line = consensus_alerts._entry_discipline_line(sell_res, "SELL")
+    assert disc_line == "Entry discipline (SELL): aim ≥ $3,681.00 (1.5R to TP1) · hard cap $3,680.00 (1.0R) — skip below (current ref below 1.0R cap — consider skipping)."
+    conf = consensus_alerts._zone_confluence(
+        "SELL",
+        {"ok": True, "zones": [{"side": "short", "kind": "LVN rip-sell", "lo": 3677.0,
+                                "hi": 3683.0, "status": "armed", "tradeable": True, "ready": False}]},
+        atr=4.0,
+    )
+    assert "far edge $3,683.00" in conf and "wide zone (>1×ATR)" in conf
 
     tg2 = FakeTG()
     ca2 = consensus_alerts.ConsensusAlerter(telegram=tg2, min_votes=5, send_wait=False)

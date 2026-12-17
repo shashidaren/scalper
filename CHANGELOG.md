@@ -9,6 +9,23 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-17 · Consensus alert entry discipline & calmer WAIT wording
+
+- Dropped `STRONG` / `VERY STRONG` labels from `CONSENSUS_WAIT` alerts and
+  replaced the chasing `Entry ref` on `WAIT FOR PULLBACK` with the `VWAP` to
+  `VWAP ± 1.5×ATR` pullback zone (plus extension in ATR in the header).
+- Added an `Entry discipline` line on `CONSENSUS_READY` (and
+  `WAIT FOR CONFIRMATION`) showing the `1.5R` preferred fill, the `1.0R` hard
+  no-chase cap `(SL + TP1) / 2`, and a warning if the live ref is already past
+  the cap.
+- Added the aligned prior-value zone's far edge (and a `wide zone (>1×ATR)`
+  flag when applicable) to the confluence note.
+- Relabelled `WAIT → INVALID` as `WAIT CANCELLED (never turned READY)` without
+  a misleading `Prior ref SL`, and added `NEUTRAL` counts to invalidation
+  reasons (`BUY / SELL / NEUTRAL`).
+
+---
+
 ## 2026-12-17 · Execution plan
 
 - Added [`docs/execution-plan.md`](docs/execution-plan.md) tracking completed
