@@ -255,6 +255,9 @@ class ConsensusAlerter:
               side: str, label: str, silent: bool) -> dict:
         lv = result.get("levels") or {}
         entry = lv.get("entry")
+        targets = lv.get("targets") or []
+        votes_for = (result.get("buy_votes", 0) if side == "BUY"
+                     else result.get("sell_votes", 0) if side == "SELL" else 0)
         sent = False
         if self.send_enabled and self.tg.enabled:
             sent = self.tg.send(text, silent=silent)
@@ -266,6 +269,15 @@ class ConsensusAlerter:
             "kind": label,
             "lo": entry,
             "hi": entry,
+            "entry": entry,
+            "stop": lv.get("stop"),
+            "t1": targets[0] if len(targets) > 0 else None,
+            "t2": targets[1] if len(targets) > 1 else None,
+            "t3": targets[2] if len(targets) > 2 else None,
+            "risk": lv.get("risk"),
+            "votes_for": votes_for,
+            "total_votes": result.get("total_votes"),
+            "strength": _strength_label(votes_for) if votes_for else None,
             "text": text,
             "sent": sent,
             "silent": silent,

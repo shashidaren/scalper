@@ -5,6 +5,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from . import alerts, consensus_alerts, live_guide, notify
+from .journal import Journal, journal_enabled_from_env
 
 
 class _MemoryAlerter(alerts.Alerter):
@@ -54,6 +55,13 @@ class LiveAlerts:
             send_wait=consensus_send_wait,
             cooldown_bars=consensus_cooldown,
         )
+        self.journal = Journal(
+            telegram=self.alerter.tg,
+            enabled=journal_enabled_from_env(),
+            send_telegram=True,
+        )
+        if self.journal.open_trades:
+            self.journal.close_unknown("Service restarted; bars during downtime are unobserved")
         self.lock = threading.Lock()
         self.status_lock = threading.Lock()
         self.jobs = queue.Queue(maxsize=4)
@@ -85,6 +93,7 @@ class LiveAlerts:
                     if self.alerter.telegram_events is not None else "ALL"
                 ),
                 "consensus": self.consensus_alerter.status(),
+                "journal": self.journal.status(),
                 "last_processed": self.last_processed, "warning": self.error,
                 "feed": self._combined_feed()}
 
@@ -140,6 +149,7 @@ class LiveAlerts:
                         self.alerter.zones.clear()
                         self.alerter.mode = None
                         self.consensus_alerter.reset()
+                        self.journal.close_unknown("Alert queue overflow; bars were missed")
                         self.error = "Alert queue overflow; tracking reset."
                         self._publish_status()
                         continue
@@ -150,15 +160,21 @@ class LiveAlerts:
                         self.alerter.zones.clear()
                         self.alerter.mode = None
                         self.consensus_alerter.reset()
+                        self.journal.close_unknown("Feed gap or stale feed; outcome is unknown")
                         self.error = "Tracking reset after a gap or stale feed; waiting for a new bar."
                         self._publish_status()
                         continue
                     g = live_guide.compute(bars, status, self.balance, self.risk_pct)
+                    # Update already-open hypothetical signals before evaluating
+                    # this bar for new entries, so the signal bar never counts.
+                    self.journal.check_outcomes(bars, len(bars) - 1)
                     # Run observe() without holding status_lock so HTTP status reads
                     # never stall behind Telegram network timeouts.
                     if g.get("ok"):
-                        self.alerter.observe(bars, len(bars) - 1, g=g,
-                                             balance=self.balance, risk_pct=self.risk_pct)
+                        zone_records = self.alerter.observe(
+                            bars, len(bars) - 1, g=g,
+                            balance=self.balance, risk_pct=self.risk_pct)
+                        self.journal.open_from_records(zone_records, "ZONE_TRIGGER")
                         zone_warning = None
                     else:
                         self.alerter.zones.clear()
@@ -166,7 +182,10 @@ class LiveAlerts:
                         zone_warning = g.get("reason")
                     # Run consensus alerts independently so an incomplete prior RTH
                     # session never blocks strong 7-vote consensus alerts.
-                    self.consensus_alerter.observe(bars, status, guide_result=g)
+                    consensus_records = self.consensus_alerter.observe(
+                        bars, status, guide_result=g)
+                    self.journal.open_from_records(
+                        consensus_records, "CONSENSUS_READY")
                     self.last_processed = bars[-1]["time"].isoformat()
                     if zone_warning and self.consensus_alerter.enabled:
                         self.error = f"Prior-value zone alerts paused ({zone_warning}); consensus alerts active."
@@ -178,6 +197,8 @@ class LiveAlerts:
                     self.alerter.zones.clear()
                     self.alerter.mode = None
                     self.consensus_alerter.reset()
+                    self.journal.close_unknown(
+                        f"Alert processing error ({type(exc).__name__}); outcome unknown")
                     self.error = f"Live alert processing failed: {type(exc).__name__}"
                     self._publish_status()
             finally:

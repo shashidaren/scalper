@@ -162,6 +162,12 @@ class Alerter:
         rec = {"event": event, "time": g["time"], "price": g["price"],
                "side": z["side"] if z else None, "kind": z["kind"] if z else None,
                "lo": z["lo"] if z else None, "hi": z["hi"] if z else None,
+               "entry": z.get("entry") if z else None,
+               "stop": z.get("stop") if z else None,
+               "t1": z.get("t1") if z else None,
+               "t2": z.get("t2") if z else None,
+               "t3": z.get("t3") if z else None,
+               "risk": z.get("risk") if z else None,
                "text": text, "sent": False}
         allowed = (self.telegram_events is None or event in self.telegram_events)
         if self.send_enabled and self.tg.enabled and send_telegram and allowed:

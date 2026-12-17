@@ -1,0 +1,21 @@
+# Hypothetical Telegram signal journal
+
+The journal evaluates **the engine's signals, not your real MT5 trades**. The dashboard is read-only and does not place orders or verify fills. Do not treat any journal statistic as a promise of profit, a trading edge, or an approval to trade.
+
+## Enable it
+
+Set `GOLD_JOURNAL=1` in the service environment (or its private `.env`) and restart the service. Journal storage is append-only at `data/journal.jsonl`, which is gitignored and remains local to the service host. Telegram entry/outcome messages use the existing `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`; no live-alert opt-in is needed just for journaling. To send messages, Telegram credentials must be configured. If `GOLD_JOURNAL` is off, neither file records nor journal messages are created.
+
+## What gets recorded
+
+Only BUY/SELL `CONSENSUS_READY` and prior-value zone `TRIGGER` events create entries. WAIT, STALK, INVALID and CANCEL do not create new entries. Each signal records signal time, source, side, entry reference, stop, TP1–3 where available, risk per ounce and available consensus strength. A single open message is sent at entry and a single close message at outcome. These are hypothetical reference levels — not fills or position-sizing instructions.
+
+Outcome tracking processes subsequent closed M5 bars: the first target (TP1), stop, or timeout after 12 bars. If a bar touches both stop and TP1, stop is counted first (conservative ordering). Timeout exits at that bar's close. MFE/MAE and R-multiple are tracked from the reference entry and risk. A feed gap, stale feed, queue overflow, or process restart marks any still-open signal `unknown_gap`, not as a win/loss; on restart, stale open records are closed unknown before any new signal can be evaluated. Signals missing entry/stop/TP1 or valid risk are skipped rather than guessed.
+
+## Review results
+
+Run `python -m gold_bot.journal_report` to see totals, TP1 rate, expectancy and total R overall and by side, source and consensus strength. Use `--json` for machine-readable output, or `--path FILE` for an alternate JSONL file. These are descriptive observations, not causal evidence. A small or selected sample is especially unreliable: require enough fresh, unseen signals across different market conditions and report uncertainty before considering any changes. Compare against a holdout/backtest and paper forward-test proposed changes; do not change production rules or trade live based only on this report.
+
+## Trust and limitations
+
+The journal uses the same alert levels and closed M5 data as the dashboard, but cannot model slippage, spread at actual execution, broker rules, partial fills, commissions, missed alerts, or real account exposure. A stop and target can both be crossed inside one candle; the conservative stop-first convention avoids overstating results but does not reconstruct tick order. `unknown_gap` closes are excluded from TP1 rate and R expectancy. Storage failures are intentionally non-fatal to the live alert worker. Back up or export the local JSONL file before replacing the service host.
