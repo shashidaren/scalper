@@ -226,6 +226,33 @@ def test_consensus_option_a_lifecycle_and_cooldown():
     assert [r["event"] for r in out] == ["CONSENSUS_READY"]
 
 
+def test_ready_sell_stop_breach_is_reported_before_majority_loss():
+    tg = FakeTG()
+    ca = consensus_alerts.ConsensusAlerter(telegram=tg, min_votes=5)
+
+    # Arm a READY SELL with a protective stop above its entry reference.
+    out = ca.observe(
+        [_bar(close=3674.0)], {},
+        result=_result(side="SELL", buys=0, sells=5, price=3674.0,
+                       t="2026-12-17T08:35:00", stop=3676.54),
+        timing=_timing("WAIT — RISK NOT VERIFIED", side="SELL", passed=True),
+    )
+    assert [r["event"] for r in out] == ["CONSENSUS_READY"]
+
+    # Reproduce the reported invalidation: no majority and close above the
+    # stored SELL stop. The stop breach must not be hidden by the HOLD branch.
+    out = ca.observe(
+        [_bar(close=3677.19, offset_min=5)], {},
+        result=_result(side="SELL", buys=1, sells=3, price=3677.19,
+                       t="2026-12-17T08:40:00", stop=3676.54),
+        timing=_timing("WAIT FOR ALIGNMENT", side="SELL", passed=False),
+    )
+    assert [r["event"] for r in out] == ["CONSENSUS_INVALID"]
+    text = tg.msgs[-1][0]
+    assert "Closed M5 ($3,677.19) broke reference stop ($3,676.54)" in text
+    assert "also lost 4-of-7 majority (1 BUY / 3 SELL / 3 NEUTRAL)" in text
+
+
 def test_consensus_wait_invalidation_is_silent_and_send_wait_false_skips_wait():
     tg = FakeTG()
     ca = consensus_alerts.ConsensusAlerter(telegram=tg, min_votes=5, send_wait=True)
