@@ -9,6 +9,15 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-17 · Execution plan
+
+- Added [`docs/execution-plan.md`](docs/execution-plan.md) tracking completed
+  PRs (#173–#179), immediate live verification steps, server hygiene, ongoing
+  research/journal collection, conflicting open PRs to triage (#166, #158,
+  #119), and optional future backlog items.
+
+---
+
 ## 2026-12-17 · Prospective market-data capture
 
 - Persisted fresh Bid/Ask quote samples and newly closed M5 OHLCV bars from
