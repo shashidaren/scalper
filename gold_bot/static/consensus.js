@@ -278,6 +278,58 @@
     $("structure-hint").textContent = st.hint;
   }
 
+  function renderChoch(data) {
+    const model = ZoneVisuals.chochModel ? ZoneVisuals.chochModel(data) : null;
+    if (!model) return;
+    const c = data.choch || {};
+    const terminal = model.state === "INVALIDATED" || model.state === "EXPIRED";
+    const badge = $("choch-state");
+    if (badge) {
+      badge.className = `badge ${model.tone || "NEUTRAL"}`;
+      badge.textContent = model.label || "IDLE";
+    }
+    $("choch-note").textContent = model.detail
+      ? `${model.headline} · ${model.detail}` : model.headline;
+    $("choch-steps").innerHTML = model.steps.map(step =>
+      `<span class="choch-step${step.current ? " current" : step.done ? " done" : ""}${terminal ? " dead" : ""}">${esc(step.label)}</span>`
+    ).join("");
+    const plan = model.plan;
+    const targets = model.targets || [];
+    $("choch-facts").innerHTML = [
+      metric("State", model.label || "—", model.side ? `${model.side.toUpperCase()} setup` : "no direction"),
+      metric("POI", c.poi ? `${c.poi.tf} ${c.poi.kind}` : "—",
+        c.poi ? `${price(c.poi.lo)}–${price(c.poi.hi)} · ${esc(c.poi.mitigation)} · ${esc(c.poi.age_bars)} bars old` : "none armed"),
+      metric("Entry zone", plan ? `${price(plan.lo)}–${price(plan.hi)}` : "—",
+        plan ? (plan.kind === "fvg" ? "fresh FVG from the CHoCH leg" : "broken CHoCH level") : "not confirmed"),
+      metric("Invalidation", plan && plan.stop != null ? price(plan.stop) : "—",
+        plan ? esc(plan.stopBasis || "beyond the sweep extreme") : "no setup"),
+      metric("TP1", targets[0] ? price(targets[0].price) : "—",
+        targets[0] ? `${esc(targets[0].basis)} · ${number(targets[0].r, 2)}R` : "no opposing liquidity"),
+      metric("Bars to expiry", c.bars_to_expiry != null ? `${c.bars_to_expiry} M5 bars` : "—",
+        c.expires_in_bars != null ? `lifecycle limit ${c.expires_in_bars} bars` : "no live setup"),
+    ].join("");
+    $("choch-checks").innerHTML = model.checks.length
+      ? model.checks.map(check =>
+          `<li class="${check.passed ? "up" : "dim"}"><b>${check.passed ? "✓" : "·"} ${esc(check.name)}</b></li>`).join("")
+      : '<li>Not evaluated yet.</li>';
+    const planRows = [];
+    if (plan) {
+      planRows.push(`<li class="${model.side === "long" ? "up" : "down"}"><b>Entry zone ${price(plan.lo)}–${price(plan.hi)}</b> · mid ${price(plan.mid)} · retest ${esc(plan.retest || "waiting")}</li>`);
+      planRows.push(`<li><b>Stop ${plan.stop != null ? price(plan.stop) : "—"}</b> · ${esc(plan.stopBasis || "beyond the sweep extreme")}</li>`);
+      targets.forEach((target, i) => planRows.push(
+        `<li class="dim"><b>TP${i + 1} ${price(target.price)}</b> · ${esc(target.basis)} · ${number(target.r, 2)}R</li>`));
+    }
+    $("choch-plan").innerHTML = planRows.length ? planRows.join("")
+      : '<li>No confirmed setup — nothing to plan.</li>';
+    if (plan && !model.alertable) {
+      $("choch-plan").innerHTML += '<li class="dim"><b>Not alertable</b> · TP1 is under the R gate, so this stays on the dashboard and is not pushed.</li>';
+    }
+    $("choch-missing").innerHTML = model.missing.length
+      ? model.missing.map(item => `<li class="dim">${esc(item)}</li>`).join("")
+      : '<li class="dim">Nothing missing for the current state.</li>';
+    $("choch-hint").textContent = [model.hint, model.alertText].filter(Boolean).join(" ");
+  }
+
   function renderZones(data) {
     const g = data.zone_guide;
     if (!g || !g.ok) {
@@ -349,6 +401,7 @@
     renderDecision(data);
     renderZones(data);
     renderStructure(data);
+    renderChoch(data);
     maybeBeepSweep(data);
     drawChart(data);
   }
@@ -371,6 +424,7 @@
       $("timing-state").textContent="NO TRADE";$("timing-reason").textContent=error.message;
       $("zone-guide").innerHTML = '<div class="empty">Dashboard unavailable — stand aside.</div>';
       renderStructure({structure: null});
+      renderChoch({choch: null});
       renderGauge({live_status:{configured:true, active:false, connected:false, quote_fresh:false, market_data_stale:true},
                    timing:{status:"NO TRADE", reason:error.message},
                    zone_guide:{ok:false, reason:"Dashboard unavailable."},

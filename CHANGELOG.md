@@ -9,6 +9,97 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-17 · CHoCH reversal wired into the dashboard + Telegram (still read-only)
+
+- `gold_bot/live_alerts.py` now owns a `ChochObserver` (via
+  `choch_alerts.ChochAlerter`) and observes the newest closed M5 bar right after
+  the consensus journal step. The state machine always runs, even with pushes
+  off, so the card can be compared with the tape before anyone enables alerts —
+  `enabled` gates delivery only. Resets on queue overflow, feed gap and errors
+  follow the existing monitor rules; `status()["choch"]` and `choch_status()`
+  expose it.
+- `/api/consensus` and `/api/live-alerts` carry a `choch` block: `state`,
+  `direction`/`side`, `poi`, `sweep`, `choch`, `entry_zone`, `invalidation`,
+  `targets` (with R), `checks`, `missing`, `alertable`, `best_r`,
+  `bars_to_expiry`, `hint` and an `alerts` summary. Read-only: a request reads
+  the snapshot and never advances it, and the block is excluded from the 7-vote
+  majority and the entry-timing gate.
+- New dashboard card *CHoCH reversal · read-only state machine*: five lifecycle
+  steps, the four checks, the plan (entry zone / invalidation / TP1 R) and what
+  is still missing. `zone_visuals.js` gained `chochModel()` (pure; fails closed
+  to "off" when the block is absent, keeps the badge neutral in idle/terminal
+  states) so the card is testable without a DOM.
+- `gold_bot/choch_alerts.py`: five `CHOCH_*` events, state-change only, behind
+  `GOLD_CHOCH_ALERTS=0`. `GOLD_CHOCH_MIN_R` (1.2, clamped 0.5–5.0) and
+  `GOLD_CHOCH_DISPLACEMENT_ATR` (1.2, clamped 1.0–2.0) are read at process
+  start; `GOLD_CHOCH_TELEGRAM_EVENTS` defaults to
+  `CHOCH_CONFIRMED,CHOCH_RETEST,CHOCH_INVALID`. POI/SWEPT are silent by default,
+  poor-R setups are never pushed ("TP1 under the R gate"), and `CHOCH_INVALID`
+  is sent only for a setup whose confirmation was announced. Sends still require
+  `GOLD_LIVE_ALERTS` **and** Telegram credentials.
+- Static asset versions bumped (`?v=20261217-choch`) so a cached
+  `zone_visuals.js` cannot hide the new card.
+- Tests: 16 for the alert gates and message, 1 for the always-on `choch` block,
+  3 new server assertions, 4 for `chochModel`; `pytest` 403 → 420 and
+  `node --test tests/js/zone_visuals.test.js` 13 → 17. No order path, no EA
+  change.
+
+---
+
+## 2026-12-17 · CHoCH reversal state machine (core, default-off)
+
+- Added `gold_bot/sessions.py`: Asian / London / New York session windows
+  resolved through `zoneinfo` (no fixed UTC offset), completed-session and
+  prior-trading-day extremes. Overlap bars (13:30–16:00 UTC) count for **both**
+  London and New York; a running session is exposed only as `developing`, never
+  as a level. NY is 09:30–17:00 America/New_York to match `levels.RTH_OPEN/CLOSE`
+  — two definitions of "New York" in one dashboard would be a trap. 9 tests.
+- Added `structure.external_swings()`, `structure.swing_origin()`,
+  `structure.is_external()` and a public `structure.events()` alias: a 3-bar
+  pivot is **not** automatically "the swing that produced the last high/low",
+  and the difference is what the CHoCH right-level check needs. Purely additive;
+  the descriptive card, the 0.25×ATR flag and every existing test are unchanged.
+- Added `gold_bot/poi.py` (M15/H1 points of interest: unmitigated FVGs, active
+  order-block candidates, session and prior-day extremes, with mitigation and
+  priority) and `consensus.aggregate_closed()` so POIs share the exact
+  complete-bucket rule the 15m/1H trend context already uses. H4 is deliberately
+  absent: 1,200 M5 bars make ~26 H4 bars, which is not a structure read.
+- Added `gold_bot/choch.py`: `IDLE → POI_TOUCHED → SWEPT → CHOCH_CONFIRMED →
+  RETEST_ZONE` with all four checks (location, right level, body close,
+  displacement) reported individually, frozen levels, invalidation, expiry and a
+  burned-POI set. `evaluate()` is pure; `ChochObserver` guarantees one
+  evaluation per closed bar so polling cannot re-fire. Defaults: 1.2×ATR
+  displacement (0.8× when a fresh FVG is left), 8-bar CHoCH window, 20-bar sweep
+  window, stop 0.15×ATR beyond the sweep wick, TP1 = nearest opposing liquidity,
+  and an `alertable` gate requiring TP1 ≥ 1.2R.
+- Nothing was wired in that change: no `/api/consensus` field, no dashboard card,
+  no Telegram event, no env flag (wiring landed in the entry above). 37 new
+  tests; `pytest` 366 → 403.
+- `selfcheck` now requires the three modules, imports them, and greps
+  `mt5/GoldReadOnlyBridge.mq5` for `OrderSend` / `CTrade` / `OnTradeTransaction`
+  style symbols (`mt5 EA is read-only`). The EA itself is untouched.
+
+---
+
+## 2026-12-17 · CHoCH reversal audit + read-only implementation plan
+
+- Added [`docs/choch-reversal-plan.md`](docs/choch-reversal-plan.md): a
+  rule-by-rule audit of the requested SMC "Change of Character reversal" against
+  the current code, and a phased, default-off design for implementing it as a
+  read-only dashboard/Telegram module.
+- Finding: swings, body-close BOS/CHoCH, sweeps, FVGs, order-block candidates
+  and an ATR displacement flag already exist (`gold_bot/structure.py`), but the
+  *setup* does not — there is no per-POI lifecycle, no Asian/London/NY session
+  extremes (`levels.session_of` is RTH/ON only), no HTF POI registry, no
+  external-vs-internal swing test, no 1.2–1.5×ATR displacement or
+  FVG-left-behind requirement, and no CHoCH alert events.
+- Also documents the data constraint: the bridge posts closed M5 (+ optional
+  180 M1) only, so M15/H1 POIs are derivable by aggregation but **H4 swings are
+  not** (≈26 H4 bars from 1,200 M5 bars; the server caps at 1,500).
+- No code path changed: no new endpoint, no EA change, no order execution.
+
+---
+
 ## 2026-12-17 · PR #187 — Show alert dispatch and M5 bar timestamps
 
 - Consensus Telegram footers now distinguish the dispatch time from the opening

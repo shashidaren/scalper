@@ -145,6 +145,57 @@ enough evidence to justify risking money** (the 6-day M5 fixture even flips
 sign across the split: noise). The README above still stands: this is a
 decision-support tool, and no signal guarantees an outcome.
 
+### CHoCH reversal setup — on the dashboard, Telegram off by default
+
+A full SMC "CHoCH reversal" (HTF POI → liquidity sweep → displacement CHoCH →
+retest zone) now runs as a **read-only state machine** and is shown as its own
+card on the live dashboard. It is decision support: it never votes, never sizes
+a position and never sends an order. The descriptive building blocks — confirmed
+swings, close-confirmed BOS/CHoCH, sweeps, FVGs, order-block candidates, ATR
+displacement — already existed in `structure.py`; the *lifecycle* did not.
+
+Three modules implement it (`IDLE → POI_TOUCHED → SWEPT → CHOCH_CONFIRMED →
+RETEST_ZONE`), and `consensus.py`/`live_alerts.py`/`server.py` wire it in:
+
+* `gold_bot/sessions.py` — Asian / London / New York windows (DST-correct) and
+  completed-session + prior-day extremes. A running session is reported as
+  `developing` and is never a level.
+* `gold_bot/poi.py` — M15/H1 points of interest (unmitigated FVGs, order-block
+  candidates, session and prior-day extremes) with mitigation, priority and
+  distance. H4 is deliberately absent: 1,200 M5 bars cannot build it.
+* `gold_bot/choch.py` — the four-check state machine, a pure `evaluate()` plus a
+  stateful `ChochObserver` (one armed POI per direction, one shot per level,
+  reset on restart).
+* `gold_bot/choch_alerts.py` — the five `CHOCH_*` Telegram events, state-change
+  only, with an announced-set so a withdrawal never arrives for a setup nobody
+  heard about.
+
+The dashboard card shows the five-step lifecycle, the four checks
+*(location, right level, body close, displacement)*, the read-only plan (entry
+zone, invalidation, TP1 and its R) and exactly **what is missing**. Everything is
+evaluated on confirmed closed M5 bars, so nothing repaints; a request only reads
+the snapshot and cannot advance it. The block rides along in `/api/consensus` and
+in `/api/live-alerts` as `choch`, and is excluded from the 7-vote majority and
+the entry-timing gate.
+
+**Telegram is off by default.** Set `GOLD_CHOCH_ALERTS=1` (with
+`GOLD_LIVE_ALERTS=1` and Telegram credentials) to receive
+`CHOCH_CONFIRMED` (buzz) and `CHOCH_RETEST` (buzz) plus `CHOCH_INVALID` for a
+setup that was announced. `POI_TOUCHED`/`SWEPT` are recorded on the card but
+muted unless you add them to `GOLD_CHOCH_TELEGRAM_EVENTS`. A setup whose **TP1
+pays under 1.2R is shown but never pushed** — the alert is a hypothesis that
+character changed, never an instruction.
+
+Proven by `tests/test_sessions.py`, `tests/test_poi.py`, `tests/test_choch.py`,
+`tests/test_choch_alerts.py` (53 Python tests, plus 4 `chochModel` cases in
+`tests/js/zone_visuals.test.js`) — anchoring, wick-only rejection,
+internal-vs-external swing rejection, expiry, the R gate and the announced-set
+rule. The design, the locked
+decisions and the two open PRs (evidence, optional H4 POIs) are in
+[`docs/choch-reversal-plan.md`](docs/choch-reversal-plan.md).
+`GoldReadOnlyBridge.mq5` is unchanged and `selfcheck` greps it for every
+order-execution symbol.
+
 ## If the dashboard is blank after a reboot
 
 The MT5 snapshot lives in memory only, so a restart leaves it empty until the
@@ -203,6 +254,8 @@ missing bars, stale data, or errors. Its feed is visible on the dashboard.
 Telegram delivery is **off by default**, even if Telegram is configured; to opt
 in, add `GOLD_LIVE_ALERTS=1` to the server's existing environment and restart
 the service (a `.env` value is honoured too — it is read before the opt-in).
+The CHoCH-reversal card is always visible; its own pushes need the separate
+`GOLD_CHOCH_ALERTS=1` opt-in described below.
 Verify with `python3 -m gold_bot.notify --test` and
 `python3 -m gold_bot.selfcheck --no-tests` (two `telegram` lines). If no
 message arrived, `docs/telegram-checklist.md` names the gate that blocked it.

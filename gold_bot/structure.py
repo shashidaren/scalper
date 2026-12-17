@@ -448,3 +448,79 @@ def read(bars: list[dict], index: int,
                     "timeframe the structure read is choppy, so weight it "
                     "lightly." if choppy else "")),
     }
+
+# ------------------------------------------------- external swing structure
+EXTERNAL_SPAN = 6      # bars each side that must not exceed the pivot
+
+
+def is_external(bars: list[dict], pivot: dict, index: int,
+                span: int = EXTERNAL_SPAN) -> bool:
+    """Whether `pivot` is the extreme of its whole ±`span` neighbourhood.
+
+    A 3-bar pivot is only a *local* turn; "the swing that produced the most
+    recent high/low" needs a wider test or every micro-dip qualifies. The
+    neighbourhood has to be fully observed (``index`` must be past it), so a
+    pivot too close to the right edge is never labelled external yet.
+    """
+    k = max(1, int(span))
+    i = pivot["index"]
+    if i - k < 0 or i + k > index:
+        return False
+    segment = bars[i - k:i + k + 1]
+    if pivot["kind"] == "high":
+        return pivot["price"] >= max(b["high"] for b in segment)
+    return pivot["price"] <= min(b["low"] for b in segment)
+
+
+def external_swings(bars: list[dict], index: int,
+                    strength: int = DEFAULT_STRENGTH,
+                    span: int = EXTERNAL_SPAN) -> list[dict]:
+    """Confirmed pivots that also clear the external (`is_external`) test.
+
+    `confirmed_at` is widened to `index + span`, because the external label is
+    not knowable until the right-hand neighbourhood has printed. Only bars up
+    to `index` are read.
+    """
+    index = min(index, len(bars) - 1)
+    if index < 0:
+        return []
+    out: list[dict] = []
+    for pivot in swings(bars[:index + 1], strength):
+        if is_external(bars, pivot, index, span):
+            out.append({**pivot, "external": True,
+                        "confirmed_at": pivot["index"] + max(int(strength), int(span))})
+    return out
+
+
+def swing_origin(pivots: list[dict], index: int, direction: str) -> dict | None:
+    """The confirmed swing the CHoCH has to break — not an internal micro-dip.
+
+    `direction="up"` (bullish CHoCH): the confirmed swing **high** that produced
+    the most recent confirmed swing low. `direction="down"`: the confirmed swing
+    **low** that produced the most recent confirmed swing high. Returns the
+    origin pivot plus the anchoring swing that followed it, or None when either
+    is missing.
+    """
+    if direction not in ("up", "down"):
+        return None
+    known = [p for p in pivots if p["confirmed_at"] <= index and p["index"] <= index]
+    if not known:
+        return None
+    anchor_kind, origin_kind = ("low", "high") if direction == "up" else ("high", "low")
+    anchors = [p for p in known if p["kind"] == anchor_kind]
+    if not anchors:
+        return None
+    anchor = anchors[-1]
+    origins = [p for p in known if p["kind"] == origin_kind and p["index"] < anchor["index"]]
+    if not origins:
+        return None
+    origin = origins[-1]
+    return {"pivot": origin, "anchor": anchor,
+            "level": origin["price"], "anchor_level": anchor["price"],
+            "kind": origin["kind"]}
+
+
+def events(bars: list[dict], pivots: list[dict], index: int,
+           atr: float | None = None) -> tuple[list[dict], str]:
+    """Public alias for the close-confirmed break walk (`_breaks`)."""
+    return _breaks(bars, pivots, index, atr)

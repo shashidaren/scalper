@@ -269,5 +269,97 @@
     return {stages, readyCount, side};
   }
 
-  return {chartZones, summary, structureMarks, pipeline};
+  // CHoCH reversal lifecycle: a pure view model for the dashboard card. It
+  // describes the read-only state machine (IDLE -> POI -> SWEPT -> CHoCH ->
+  // RETEST) and never derives a trade, a size, or an order.
+  const CHOCH_STEPS = [
+    {key: 'IDLE', label: '1 · Idle'},
+    {key: 'POI_TOUCHED', label: '2 · POI touched'},
+    {key: 'SWEPT', label: '3 · Swept'},
+    {key: 'CHOCH_CONFIRMED', label: '4 · CHoCH confirmed'},
+    {key: 'RETEST_ZONE', label: '5 · Retest'},
+  ];
+  const CHOCH_CHECK_NAMES = {
+    location: 'Location: after the sweep, at the POI',
+    right_level: 'Right level: the external swing that made the last high/low',
+    body_close: 'Body close beyond that level (not a wick)',
+    displacement: 'Force: body ≥ displacement × ATR, or a fresh FVG',
+  };
+
+  function chochModel(data) {
+    const c = data && data.choch;
+    const digits = _priceDigits(data?.live_status?.point_size);
+    const fmt = v => _fmtPrice(v, digits);
+    const steps = CHOCH_STEPS.map(step => ({...step, done: false, current: false}));
+    const base = {steps, checks: [], targets: [], missing: [], plan: null,
+                  side: null, tone: 'NEUTRAL', alerts: null, alertText: '',
+                  alertable: false, hint: '', price: fmt, headline: '', detail: ''};
+    if (!c || typeof c.state !== 'string') {
+      return {...base, state: 'off', step: -1, label: 'UNAVAILABLE',
+        headline: 'CHoCH module not reporting',
+        detail: 'The server did not include a CHoCH block; nothing is armed.'};
+    }
+    const state = c.state;
+    const side = c.side === 'long' ? 'long' : c.side === 'short' ? 'short' : null;
+    const terminal = state === 'INVALIDATED' || state === 'EXPIRED';
+    const index = CHOCH_STEPS.findIndex(step => step.key === state);
+    steps.forEach((step, i) => {
+      step.done = index >= 0 && i <= index;
+      step.current = index >= 0 && i === index;
+    });
+    const checks = Object.keys(CHOCH_CHECK_NAMES).map(key => ({
+      key, name: CHOCH_CHECK_NAMES[key],
+      passed: !!(c.checks && c.checks[key] === true),
+    }));
+    const targets = Array.isArray(c.targets)
+      ? c.targets.map(t => ({price: t.price, basis: t.basis, r: t.r})).slice(0, 3) : [];
+    const plan = c.entry_zone ? {
+      lo: c.entry_zone.lo, hi: c.entry_zone.hi, mid: c.entry_zone.mid,
+      kind: c.entry_zone.kind, retest: c.entry_zone.retest,
+      stop: c.invalidation ? c.invalidation.price : null,
+      stopBasis: c.invalidation ? c.invalidation.basis : null,
+    } : null;
+    // A direction only colours the badge while a setup is live. Idle and
+    // terminal states stay neutral: a failed long is not a short.
+    let tone = 'NEUTRAL';
+    if (side && !terminal && state !== 'IDLE') tone = side === 'long' ? 'BUY' : 'SELL';
+    const alerts = c.alerts || null;
+    const events = alerts && Array.isArray(alerts.events) ? alerts.events : [];
+    let headline, detail;
+    if (state === 'IDLE') {
+      headline = 'Not armed';
+      detail = c.reason || 'No higher-timeframe point of interest in reach.';
+    } else if (terminal) {
+      headline = state === 'EXPIRED' ? 'Setup expired' : 'Setup invalidated';
+      detail = (c.missing && c.missing[0]) || 'The lifecycle ended without a retest.';
+    } else if (state === 'RETEST_ZONE') {
+      headline = 'Retest zone reached';
+      detail = `Price returned into ${fmt(plan && plan.lo)}–${fmt(plan && plan.hi)} and closed back inside.`;
+    } else if (state === 'CHOCH_CONFIRMED') {
+      headline = 'CHoCH confirmed · waiting for the retest';
+      detail = `Body ${Number(c.choch && c.choch.body_atr || 0).toFixed(2)}× ATR closed beyond ${fmt(c.choch && c.choch.level)}`
+        + (c.choch && c.choch.has_fvg ? ' and left a fresh FVG.' : '.');
+    } else if (state === 'SWEPT') {
+      headline = 'Liquidity swept · waiting for the CHoCH';
+      detail = `${(c.sweep && c.sweep.source) || 'level'} ${fmt(c.sweep && c.sweep.level)} raided to `
+        + `${fmt(c.sweep && c.sweep.extreme)}, closed back inside.`;
+    } else {
+      headline = 'POI touched · detector armed';
+      detail = `${(c.poi && c.poi.tf) || ''} ${(c.poi && c.poi.kind) || ''} `
+        + `${fmt(c.poi && c.poi.lo)}–${fmt(c.poi && c.poi.hi)} is in reach.`;
+    }
+    return {...base, state, step: index,
+      label: terminal ? state : state.replace(/_/g, ' '),
+      tone, headline, detail, checks, targets, plan, side, alerts,
+      missing: Array.isArray(c.missing) ? c.missing.slice(0, 4) : [],
+      alertable: c.alertable === true,
+      alertText: alerts
+        ? (alerts.enabled
+            ? `Telegram: on (${events.length ? events.join(', ') : 'no events selected'})`
+            : 'Telegram: off — set GOLD_CHOCH_ALERTS=1 to enable')
+        : '',
+      hint: c.hint || ''};
+  }
+
+  return {chartZones, summary, structureMarks, pipeline, chochModel};
 });

@@ -22,7 +22,7 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
 .smc-gauge{grid-column:1/-1}.gauge-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:stretch}.gauge-stage{background:#0c1219;border:1px solid var(--line);border-top:3px solid var(--flat);border-radius:10px;padding:12px;min-width:0;display:flex;flex-direction:column;gap:6px}.gauge-stage.ok{border-top-color:var(--up)}.gauge-stage.warn{border-top-color:var(--gold)}.gauge-stage.bad{border-top-color:var(--down)}.gauge-stage.off{border-top-color:var(--flat);opacity:.9}.gauge-step{font-size:9px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);font-weight:700}.gauge-head{font-size:16px;font-weight:800;line-height:1.2;overflow-wrap:anywhere}.gauge-stage.ok .gauge-head{color:var(--up)}.gauge-stage.warn .gauge-head{color:var(--gold2)}.gauge-stage.bad .gauge-head{color:var(--down)}.gauge-stage.off .gauge-head{color:#b8c4d3}.gauge-detail{font-size:11px;color:var(--muted);overflow-wrap:anywhere;line-height:1.45}.gauge-badge{display:inline-block;align-self:flex-start;font-size:9px;font-weight:800;letter-spacing:.08em;padding:3px 6px;border-radius:5px;background:rgba(147,161,178,.12);color:var(--muted)}.gauge-stage.ok .gauge-badge{color:var(--up);background:rgba(54,211,154,.12)}.gauge-stage.warn .gauge-badge{color:var(--gold2);background:rgba(240,180,41,.12)}.gauge-stage.bad .gauge-badge{color:var(--down);background:rgba(255,101,122,.12)}.gauge-foot{margin:11px 0 0;color:var(--muted);font-size:11px}
 @media(max-width:1100px){.gauge-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.gauge-grid{grid-template-columns:1fr}}
-</style>
+.choch-steps{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.choch-step{font-size:10px;letter-spacing:.06em;padding:4px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}.choch-step.done{color:var(--text);border-color:rgba(54,211,154,.35)}.choch-step.current{background:rgba(54,211,154,.12);color:var(--up);border-color:var(--up);font-weight:800}.choch-step.dead{background:rgba(255,101,122,.12);color:var(--down);border-color:var(--down)}.choch-card h2 .badge{margin-left:6px;vertical-align:middle}</style>
 </head>
 <body>
 <header>
@@ -124,6 +124,18 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
       <p class="struct-hint">The beep fires only when a new liquidity sweep completes on a closed bar — not on every poll (60s cooldown). Sound needs one click to unlock in the browser; the choice is shared with the <a href="/chart" style="color:var(--cyan)">Live trade chart</a> (where WATCH = 1 beep, HIGH = 3 beeps).</p>
       <p class="struct-hint"><b style="color:var(--text)">Evidence note.</b> The rule was backtested on the bundled 2-year H1 fixture with the same honest harness as the rest of this repo (spread, slippage, split sample, bootstrap): 66 trades, expectancy +0.06R, 95% CI [-0.24, +0.37] — still straddling zero, so the harness returns <code>FAIL: not enough evidence to justify risking money</code>. Treat the structure panel as context for your own read, not as a validated edge. Re-run with your own verified export: <code>python -m gold_bot.structure_eval --csv … --provenance "…"</code>.</p>
     </section>
+    <section class="card structure choch-card">
+      <h2>CHoCH reversal · read-only state machine <span id="choch-state" class="badge NEUTRAL">IDLE</span></h2>
+      <div class="zone-note" id="choch-note">Waiting for a live MT5 snapshot.</div>
+      <div class="choch-steps" id="choch-steps"></div>
+      <div class="metrics struct-metrics" id="choch-facts"></div>
+      <div class="struct-grid">
+        <div><h3>Four checks · all must pass</h3><ul class="struct-list" id="choch-checks"><li>Not evaluated yet.</li></ul></div>
+        <div><h3>Read-only plan · reference only</h3><ul class="struct-list" id="choch-plan"><li>No confirmed setup.</li></ul></div>
+        <div><h3>What is still missing</h3><ul class="struct-list" id="choch-missing"><li>No armed POI.</li></ul></div>
+      </div>
+      <p class="struct-hint" id="choch-hint">State machine on closed M5 bars only. A confirmed CHoCH is a hypothesis that character changed, not a reversal signal. Read-only: no order is placed, and this is excluded from the 4-of-7 majority and the entry-timing gate.</p>
+    </section>
     <section class="card method">
       <h2>How to read this guide</h2>
       <p><b style="color:var(--text)">TECHNICAL CHECKS PASSED · RISK UNVERIFIED</b> means only that a 4-of-7 majority, aligned strong close on the latest completed M5 candle, fresh quote, 50 complete closed H1 buckets without opposing trend, acceptable spread (≤ 0.25 ATR), and VWAP-distance check passed. The dashboard deliberately returns <b>WAIT — RISK NOT VERIFIED</b>, never an entry approval: it cannot establish your account equity, open exposure, broker contract, risk budget, or actual-fill loss. Reference levels use live ask/bid and chart structure where available, but are not validated targets. These are unproven technical heuristics, not a probability, a promise, or an instruction to trade.</p>
@@ -132,8 +144,8 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
   <div class="footer"><span id="feed-note">Read-only feed · no trade execution</span><span id="build">Build —</span></div>
 </main>
 <script src="ui_helpers.js?v=20261217-beep"></script>
-<script src="zone_visuals.js?v=20261217-beep"></script>
+<script src="zone_visuals.js?v=20261217-choch"></script>
 <script src="liquidity_beep.js?v=20261217-beep"></script>
-<script src="consensus.js?v=20261217-beep"></script>
+<script src="consensus.js?v=20261217-choch"></script>
 </body>
 </html>

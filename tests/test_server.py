@@ -199,6 +199,7 @@ def test_consensus_is_live_only_until_mt5_snapshot_arrives(tmp_path):
         assert result["ready"] is False
         assert result["feed"]["kind"] == "live_mt5"
         assert result["timing"]["status"] == "NO TRADE"
+        assert result["choch"]["state"] == "IDLE"
         assert "Replay data is disabled" in result["reason"]
     finally:
         httpd.shutdown()
@@ -234,6 +235,11 @@ def test_live_mt5_ingest_is_authenticated_and_drives_consensus(tmp_path, monkeyp
         assert consensus_result["total_votes"] == 7
         assert "structure" in consensus_result
         assert consensus_result["structure"]["ready"] in (True, False)
+        # The CHoCH lifecycle rides along, is read-only, and is off by default.
+        assert consensus_result["choch"]["state"] in (
+            "IDLE", "POI_TOUCHED", "SWEPT", "CHOCH_CONFIRMED", "RETEST_ZONE",
+            "INVALIDATED", "EXPIRED")
+        assert consensus_result["choch"]["alerts"]["enabled"] is False
         code, _, body = _get(base + "/api/mt5/status")
         status = json.loads(body)
         assert code == 200 and status["connected"] is True
@@ -448,6 +454,7 @@ def test_live_alert_worker_uses_new_mt5_bar_not_replay(tmp_path, monkeypatch):
         state = json.loads(_get(base + '/api/live-alerts')[2])
         assert state['last_processed'] == expected
         assert state['feed_fresh'] and not state['warning']
+        assert state['choch']['enabled'] is False
         assert not state['telegram_enabled']
         _post(base + '/api/mt5/ingest', p, headers)
         monitor.jobs.join()

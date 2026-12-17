@@ -108,3 +108,19 @@ def test_any_non_one_value_keeps_alerts_off(monkeypatch, tmp_path):
     for value in ('true', 'yes', '2', ''):
         monkeypatch.setenv('GOLD_LIVE_ALERTS', value)
         assert live_alerts.LiveAlerts(200, 1).status()['telegram_opt_in'] is False
+
+
+def test_choch_block_is_present_even_when_its_alerts_are_off(monkeypatch):
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    monkeypatch.setenv('GOLD_CHOCH_ALERTS', '0')
+    monitor = live_alerts.LiveAlerts(200, 1)
+    try:
+        status = monitor.status()
+        assert 'choch' in status
+        assert status['choch']['enabled'] is False
+        assert status['choch']['dashboard']['state'] == 'IDLE'
+        assert monitor.choch_status()['alerts']['enabled'] is False
+        # The dashboard block is served even though pushes are off.
+        assert monitor.choch_status()['state'] == 'IDLE'
+    finally:
+        monitor.stop()
