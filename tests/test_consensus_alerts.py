@@ -268,6 +268,9 @@ def test_consensus_wait_invalidation_is_silent_and_send_wait_false_skips_wait():
     inv_msg, inv_silent = tg.msgs[-1]
     assert inv_silent is True  # silent because it was only WAIT
     assert "WAIT CANCELLED" in inv_msg and "Never turned READY" in inv_msg
+    assert "price may still reach the prior zone" in inv_msg
+    assert "not an active entry signal" in inv_msg
+    assert "does not place or cancel broker orders" in inv_msg
     assert "Prior ref SL" not in inv_msg
     assert "3 BUY / 2 SELL / 2 NEUTRAL" in inv_msg
 
