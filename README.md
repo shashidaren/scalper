@@ -167,7 +167,8 @@ node --check gold_bot/static/zone_visuals.js
 node --check gold_bot/static/consensus.js
 node --check gold_bot/static/trade_chart_helpers.js
 node --check gold_bot/static/trade_chart.js
-node --test tests/js/zone_visuals.test.js tests/js/trade_chart.test.js
+node --check gold_bot/static/liquidity_beep.js
+node --test tests/js/zone_visuals.test.js tests/js/trade_chart.test.js tests/js/liquidity_beep.test.js
 bash -n scripts/*.sh
 python3 -m gold_bot.selftest
 ```
@@ -200,3 +201,13 @@ The Telegram credentials remain in the existing private env file;
 do not put them in the repository or share them. A rejection alert concerns a
 previously stalked prior-value zone, not an order or actual position. Any
 subsequent target/stop alerts are hypothetical and cannot track your fills.
+
+An optional **liquidity beep** (browser sound, off by default) plays when the
+`/chart` liquidity proxies escalate — 1 beep for WATCH, 3 beeps for HIGH — or
+when a new liquidity sweep completes (1 beep on the guide page). It fires only
+on escalation/new sweeps, never on every poll, never on the first snapshot
+after load/reconnect, and never while the feed is withheld (60s cooldown).
+Enable it with the 🔔 toggle in the Liquidity card on `/chart` (or the
+structure card on the guide); the choice is remembered on that device only.
+Browsers require one click to unlock sound — use **Test beep** to check
+speakers. The beep is attention only, not trade approval.
