@@ -423,6 +423,23 @@ class ConsensusAlerter:
             phase = self.active["phase"]
             stop = self.active.get("stop")
 
+            # A READY setup's reference stop is the more important invalidation
+            # to report than a simultaneous vote collapse/flip. Check it first;
+            # otherwise a HOLD result masks the fact that price closed through
+            # the prior stop (as happened on some SELL invalidations).
+            if phase == "ready" and stop is not None:
+                broke = (close <= stop) if cur_side == "BUY" else (close >= stop)
+                if broke:
+                    reason = f"Closed M5 ({_money(close)}) broke reference stop ({_money(stop)})."
+                    if majority == "HOLD":
+                        reason += (f" Consensus also lost 4-of-7 majority "
+                                   f"({result['buy_votes']} BUY / {result['sell_votes']} SELL / "
+                                   f"{result['neutral_votes']} NEUTRAL).")
+                    elif majority != cur_side:
+                        reason += (f" Consensus also flipped to {majority} "
+                                   f"({result['buy_votes']} BUY / {result['sell_votes']} SELL / "
+                                   f"{result['neutral_votes']} NEUTRAL).")
+                    return [self._invalidate(cur_side, reason, result, timing, stamp)]
             if majority == "HOLD":
                 return [self._invalidate(
                     cur_side,
@@ -435,14 +452,6 @@ class ConsensusAlerter:
                     f"Consensus flipped to {majority} ({result['buy_votes']} BUY / {result['sell_votes']} SELL / {result['neutral_votes']} NEUTRAL).",
                     result, timing, stamp,
                 )]
-            if phase == "ready" and stop is not None:
-                broke = (close <= stop) if cur_side == "BUY" else (close >= stop)
-                if broke:
-                    return [self._invalidate(
-                        cur_side,
-                        f"Closed M5 ({_money(close)}) broke reference stop ({_money(stop)}).",
-                        result, timing, stamp,
-                    )]
             if kind == "H1_CONFLICT":
                 return [self._invalidate(
                     cur_side,
