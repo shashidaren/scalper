@@ -9,6 +9,15 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-17 · PR #187 — Show alert dispatch and M5 bar timestamps
+
+- Consensus Telegram footers now distinguish the dispatch time from the opening
+  timestamp of the M5 bar used for evaluation. Closed-bar evaluation behavior is
+  unchanged; this removes ambiguity when the notification is sent after the bar
+  has closed.
+
+---
+
 ## 2026-12-17 · Consensus alert entry discipline & calmer WAIT wording
 
 - Dropped `STRONG` / `VERY STRONG` labels from `CONSENSUS_WAIT` alerts and
