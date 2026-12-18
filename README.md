@@ -449,7 +449,7 @@ TP1/stop/timeouts; feed gaps and restarts are marked unknown. Run
 `python3 -m gold_bot.journal_report` to review descriptive R-based statistics.
 The journal is not trade approval or evidence of a trading edge; read
 [`docs/signal-journal.md`](docs/signal-journal.md) for limitations and
-responsible interpretation.
+responsible interpretation. The dashboard's **Today** tab (`/today`) lists today's journal trades (your local day) with outcomes and net R for a quick same-day read.
 
 The historical consensus evaluator also reports an **observational FVG
 confluence breakdown** on the holdout: it compares the unchanged baseline

@@ -58,7 +58,7 @@ REQUIRED = [
     "gold_bot/server.py", "gold_bot/notify.py", "gold_bot/validate.py",
     "gold_bot/evaluate.py",
     "gold_bot/static/consensus.html", "gold_bot/static/consensus.js",
-    "gold_bot/static/trade_chart.html", "gold_bot/static/trade_chart.js",
+    "gold_bot/static/today.html", "gold_bot/static/trade_chart.html", "gold_bot/static/trade_chart.js",
     "gold_bot/static/trade_chart_helpers.js", "gold_bot/static/zone_visuals.js",
     "gold_bot/static/ui_helpers.js",
     "data/GOLD_M5.csv", "data/xauusd_annual.csv",

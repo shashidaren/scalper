@@ -9,6 +9,17 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-18 · Today tab — today's journal trades at a glance
+
+- New `/today` tab (nav on every page) for quick reading: the day's
+  hypothetical journal trades opened that day (the reader's local day, via a
+  UTC offset), each merged with its outcome \u2014 TP1 / stop / timeout /
+  still open \u2014 plus R, and a summary strip (opened / closed / still open /
+  net R). Backed by `GET /api/today` and a pure `journal.today_view` filter
+  over `data/journal.jsonl`; read-only, no new recording behaviour, and the
+  page says so when `GOLD_JOURNAL` is off. The journal records the bot's own
+  signals only \u2014 never manual trades.
+
 ## 2026-12-18 · Quick-test dummy-money simulation harness
 
 - `gold_bot/quicktest_eval.py` answers "would the quick-test panel have made
