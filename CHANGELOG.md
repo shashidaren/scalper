@@ -17,7 +17,9 @@ corrected, when there was one).
   honest version shipped instead: directly under the liquidity strip at the
   top of the chart — the same vicinity as the level headline, after feedback
   that a panel down in a card is useless at speed — a **Quick-test timing**
-  panel with a per-second countdown to the next M5 close (the
+  panel — with a plain-language “Potential buy-side/sell-side reaction”
+  line so the side context needs no jargon-decoding, still always paired
+  with “not a signal” — with a per-second countdown to the next M5 close (the
   earliest a sweep is knowable — the lag itself, made visible) and a
   checklist of the ingredients such ideas claim: fresh feed, liquidity risk
   not HIGH, a recent sweep with its buy-/sell-side context and age in
