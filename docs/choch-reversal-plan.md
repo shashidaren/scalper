@@ -112,7 +112,10 @@ python3 -m gold_bot.tick_import <Common/Files/*.csv> \
 range exists, under a "not evidence" banner, and always exits 1. It also reports
 *why* each dead lifecycle died — which of location / right level / body close /
 displacement ever passed — because "0 confirmations" is otherwise
-indistinguishable from a detector that is mis-tuned:
+indistinguishable from a detector that is mis-tuned. It also prints a
+`SAMPLE BUDGET`: lifecycles per day, the funnel, and the implied retests per day,
+so the predeclared 30-retest gate can be checked for reachability before months
+are spent waiting for it:
 
 ```bash
 python3 -m gold_bot.choch_eval --csv data/GOLD_M5_TICKS.csv --provenance "..." --explore
