@@ -140,6 +140,9 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
           <span class="note" id="tc-beep-status" aria-live="polite">Off · click to enable · 1 beep = WATCH · 3 beeps = HIGH</span>
         </div>
         <div class="note" style="margin-top:6px">Beep fires only when liquidity escalates to WATCH/HIGH or a new sweep completes — not on every poll (60s cooldown). Sound needs one click to unlock in the browser; the choice is remembered on this device.</div>
+        <h2 style="margin-top:14px">Quick-test timing · hypothesis only</h2>
+        <div id="tc-quick-test"><div class="empty">Waiting for fresh live MT5 data.</div></div>
+        <div class="note" style="margin-top:6px">Countdown = time to the next M5 close — the earliest moment a sweep is even knowable, which is why screen reactions beat alerts. This card never says “press buy/sell” and cannot know the most profitable time; it lists the ingredients so a screen-reaction idea can be tested and logged honestly. Entries still need confirmation and independently verified risk.</div>
       </section>
       <section class="card" aria-label="Prior-value zones">
         <h2>Prior-value zones · distance from live mid</h2>
@@ -159,8 +162,8 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
   <div class="footer"><span>Read-only feed · no trade execution · overlays are not orders or trade approval</span><span id="tc-build">Build —</span></div>
 </main>
 <script src="ui_helpers.js?v=20261217-beep"></script>
-<script src="trade_chart_helpers.js?v=20261217-beep"></script>
+<script src="trade_chart_helpers.js?v=20261218-quicktest"></script>
 <script src="liquidity_beep.js?v=20261217-beep"></script>
-<script src="trade_chart.js?v=20261217-beep"></script>
+<script src="trade_chart.js?v=20261218-quicktest"></script>
 </body>
 </html>

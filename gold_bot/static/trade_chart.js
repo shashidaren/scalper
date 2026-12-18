@@ -366,6 +366,36 @@
 
   // ---------------------------------------------------------------- update
 
+  function renderQuickTest(data, liq) {
+    const box = $("tc-quick-test");
+    if (!box) return;
+    const qt = TC.quickTestModel(data, liq, Date.now());
+    if (!qt.fresh) {
+      box.innerHTML = `<div class="empty">${esc(qt.headline)}</div>`;
+      return;
+    }
+    // One-glance layout for fast scanning: big state word + countdown first,
+    // everything else compressed to single lines. Detail stays in the
+    // Liquidity card above; this panel is only the at-a-glance summary.
+    const shortName = {fresh_feed: "Feed", level_not_high: "Risk", sweep_recent: "Sweep",
+                       consensus_agrees: "Vote", timing_ready: "Timing"};
+    const missing = qt.checks.filter(c => !c.ok).map(c => shortName[c.id] || c.id);
+    const big = qt.state === "context-present" ? "🧪 ALL PRESENT — log your test"
+      : qt.state === "blocked-high" ? "🛑 NO-TEST · HIGH risk — wait"
+      : `⏳ WAIT — missing ${missing.join(", ")}`;
+    const compact = qt.checks.map(c => `${c.ok ? "✓" : "✗"} ${esc(shortName[c.id] || c.id)}`).join(" · ");
+    const sw = qt.latestSweep;
+    const sweepTxt = sw
+      ? `${esc(sw.sideContext || sw.kind)} · ${price(sw.price)} · wick ${price(sw.extreme)} · ${sw.ageMin != null ? `${number(sw.ageMin, 1)} min ago` : "—"}`
+      : "no recent sweep";
+    box.innerHTML = `
+      <div style="font-size:16px;font-weight:800;margin-bottom:2px">${esc(big)}</div>
+      <div style="font-size:14px;margin-bottom:4px">Next M5 close: <b><span id="tc-quick-countdown">${esc(qt.countdownText)}</span></b></div>
+      <div>${compact}</div>
+      <div class="note" style="margin-top:2px">Sweep: ${sweepTxt} · Consensus: ${esc(qt.indication || "—")}${qt.votesFor != null ? ` (${qt.votesFor}/7)` : ""} · Risk: ${esc(qt.level === "high" ? "HIGH (thin/wide)" : qt.level)}</div>
+      <div class="note">Hypothesis to log — not a buy/sell signal. Missing/HIGH = wait.</div>`;
+  }
+
   function render() {
     const data = state || {};
     const model = data.live_status ? TC.overlayModel(data) : {fresh: false, withheldReason: "Waiting for the live MT5 feed.", plan: null, zones: [], orderBlocks: [], fvgs: [], events: [], swings: {high: null, low: null}, structureReady: false};
@@ -377,6 +407,7 @@
     renderAsOf(data);
     renderPlanSide(data, model);
     renderLiquiditySide(data, model, liq);
+    renderQuickTest(data, liq);
     maybeBeepLiquidity(liq);
     renderZonesSide(data, model);
     renderStructureSide(data, model);
@@ -390,6 +421,8 @@
     const c = TC.countdown(s?.last_bar_utc, Date.now(), 5);
     el.textContent = s?.last_bar_utc ? TC.formatCountdown(c) : "Next close —";
     el.classList.toggle("overdue", !!(c.ok && c.overdue));
+    const quickEl = $("tc-quick-countdown");
+    if (quickEl) quickEl.textContent = s?.last_bar_utc ? TC.formatCountdown(c) : "—";
   }
 
   async function update() {
@@ -419,6 +452,7 @@
       $("tc-liq-strip").className = "liq-strip withheld";
       $("tc-liq-strip").innerHTML = '<span class="liq-dot"></span><span><b>LIQUIDITY PROXIES</b> · withheld (dashboard unavailable)</span>';
       $("tc-liquidity").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
+      { const q = $("tc-quick-test"); if (q) q.innerHTML = '<div class="empty">Dashboard unavailable.</div>'; }
       $("tc-zones").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
       $("tc-structure").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
       redraw();

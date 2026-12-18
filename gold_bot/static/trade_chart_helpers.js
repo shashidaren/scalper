@@ -365,6 +365,82 @@
     };
   }
 
+  // Quick-test timing model: the ingredients a screen-based quick-reaction
+  // idea claims to use, shown side by side with the bar-close countdown so the
+  // idea can be tested and logged honestly. This is NOT a buy/sell trigger and
+  // cannot know the "most profitable" moment — no closed-bar model can. It
+  // never says "press buy/sell"; at most it reports that every listed
+  // ingredient happens to be present right now, with the usual disclaimer
+  // that entries still need confirmation and independently verified risk.
+  // `liq` is a liquidityModel() result (pass the renderer's, or null to compute).
+  const QUICK_TEST_SWEEP_WINDOW_MIN = 15;
+  function quickTestModel(data, liq, nowMs) {
+    const model = isObject(liq) ? liq : liquidityModel(data, 'M5');
+    const now = isNum(nowMs) ? num(nowMs) : NaN;
+    const s = (data && data.live_status) || {};
+    const cd = countdown(s.last_bar_utc, now, 5);
+    const fresh = freshFeed(data) && model.fresh === true && model.level !== 'withheld';
+    const metrics = isObject(model.metrics) ? model.metrics : {};
+    const sweeps = Array.isArray(model.sweeps) ? model.sweeps : [];
+    const latest = sweeps.length ? sweeps[sweeps.length - 1] : null;
+    let sideContext = null;
+    let sideVote = null;
+    let sweepAgeMin = null;
+    if (latest) {
+      if (latest.kind === 'sweep_low') { sideContext = 'buy-side'; sideVote = 'BUY'; }
+      else if (latest.kind === 'sweep_high') { sideContext = 'sell-side'; sideVote = 'SELL'; }
+      const closeMs = isoMs(latest.time) + 5 * 60000;
+      if (Number.isFinite(closeMs) && Number.isFinite(now)) {
+        sweepAgeMin = Math.round(((now - closeMs) / 60000) * 10) / 10;
+      }
+    }
+    const indication = typeof data?.indication === 'string' ? data.indication : null;
+    const votesFor = sideVote === 'BUY' ? data?.buy_votes : sideVote === 'SELL' ? data?.sell_votes : null;
+    const timing = isObject(data?.timing) ? data.timing : {};
+    const sweepRecent = sweepAgeMin != null && sweepAgeMin >= -1 &&
+      sweepAgeMin <= QUICK_TEST_SWEEP_WINDOW_MIN;
+    const checks = [
+      {id: 'fresh_feed', label: 'Fresh live feed', ok: fresh},
+      {id: 'level_not_high', label: 'Liquidity risk not HIGH (HIGH = thin/wide — stand aside)', ok: fresh && model.level !== 'high'},
+      {id: 'sweep_recent', label: sideContext
+        ? `Recent ${sideContext} sweep (≤${QUICK_TEST_SWEEP_WINDOW_MIN} min since its bar closed)`
+        : 'Recent sweep (buy-side or sell-side)', ok: fresh && sweepRecent},
+      {id: 'consensus_agrees', label: 'Consensus majority agrees with the sweep side',
+       ok: fresh && sideVote != null && indication === sideVote && isNum(votesFor) && num(votesFor) >= 4},
+      {id: 'timing_ready', label: 'Timing gate: technical checks passed (still risk-not-verified)',
+       ok: fresh && timing.technical_checks_passed === true},
+    ];
+    let state;
+    let headline;
+    if (!fresh) {
+      state = 'withheld';
+      headline = 'Withheld — stale feed; no timing read';
+    } else if (model.level === 'high') {
+      state = 'blocked-high';
+      headline = 'NO-TEST WINDOW · liquidity risk HIGH (thin/wide) — wait';
+    } else if (checks.every(c => c.ok)) {
+      state = 'context-present';
+      headline = 'All test ingredients present right now — your hypothesis to log, not an instruction';
+    } else {
+      state = 'waiting';
+      const missing = checks.filter(c => !c.ok).map(c => c.label);
+      headline = `Waiting — missing: ${missing.join('; ')}`;
+    }
+    return {
+      fresh, state, headline, checks,
+      countdown: cd, countdownText: formatCountdown(cd),
+      level: model.level || 'withheld',
+      spreadGateBlocked: metrics.spreadGateBlocked === true,
+      latestSweep: latest ? {
+        kind: latest.kind, time: latest.time, price: latest.price,
+        extreme: latest.extreme, sideContext, sideVote, ageMin: sweepAgeMin,
+      } : null,
+      sweepWindowMin: QUICK_TEST_SWEEP_WINDOW_MIN,
+      indication, votesFor: isNum(votesFor) ? num(votesFor) : null,
+      timingStatus: typeof timing.status === 'string' ? timing.status : null,
+    };
+  }
+
   // Same freshness gate as ZoneVisuals.chartZones / the guide chart: overlays
   // are only visible when the authenticated live MT5 feed is live and fresh.
   function freshFeed(data) {
@@ -1216,6 +1292,6 @@
   return {
     freshFeed, chartZones, planModel, overlayModel, alertMarkers,
     median, sessionLiquidityWindow, alignFlowSeries, flowSummary, liquidityModel,
-    countdown, formatCountdown, layoutTags, drawChart,
+    countdown, formatCountdown, layoutTags, drawChart, quickTestModel,
   };
 });

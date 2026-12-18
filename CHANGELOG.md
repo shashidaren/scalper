@@ -9,6 +9,25 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-18 · Quick-test timing panel on `/chart` (countdown + ingredient checklist)
+
+- A user testing quick screen-reaction trades asked for a “press buy/sell at
+  the most profitable time” countdown. No closed-bar model can know that
+  moment, and the bot never labels anything a buy/sell instruction — so the
+  honest version shipped instead: in the Liquidity card, a **Quick-test
+  timing** panel with a per-second countdown to the next M5 close (the
+  earliest a sweep is knowable — the lag itself, made visible) and a
+  checklist of the ingredients such ideas claim: fresh feed, liquidity risk
+  not HIGH, a recent sweep with its buy-/sell-side context and age in
+  minutes, a consensus majority agreeing with that side, and the timing
+  gate's technical checks. HIGH risk (thin/wide) blocks the test window
+  outright; “all ingredients present” is framed as a hypothesis to log with
+  spread and outcome, never a signal or proof of edge.
+- Pure client-side (`quickTestModel` in `trade_chart_helpers.js`, 2 new JS
+  tests, cache-bust bumped); no server, gate or Telegram change.
+
+---
+
 ## 2026-12-18 · Liquidity alerts now label buy-/sell-side context
 
 - Users read a sweep message as a trade instruction ("which do I buy/sell?"),
