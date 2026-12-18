@@ -363,6 +363,70 @@ test('sessionLiquidityWindow flags transition windows in ET/UTC accurately', () 
   assert.deepEqual(TC.sessionLiquidityWindow(NaN), []);
 });
 
+test('quickTestModel lists ingredients and only reports context when all align', () => {
+  const d = base();
+  d.live_status.quote_time_utc = '2026-12-15T09:11:00';
+  d.live_status.bid = 100.0; d.live_status.ask = 100.10; // spread 0.10 on ATR 1.0 via below
+  d.atr = 1.0;
+  d.indication = 'BUY'; d.buy_votes = 5; d.sell_votes = 1;
+  d.timing = {status: 'WAIT — RISK NOT VERIFIED', technical_checks_passed: true};
+  d.structure.sweeps = [{kind:'sweep_low', direction:'up', price:99.0, extreme:98.8,
+    time:'2026-12-15T09:00:00', detail:'took the 99.00 low'}];
+  d.chart_flow = flowBars(12, Date.UTC(2026, 11, 15, 8, 5), 5, () => 100, () => 0.15);
+  // Sweep bar opened 09:00, closed 09:05; "now" 09:11 -> 6 minutes since close.
+  const now = Date.UTC(2026, 11, 15, 9, 11);
+  const qt = TC.quickTestModel(d, TC.liquidityModel(d, 'M5'), now);
+  assert.equal(qt.fresh, true);
+  assert.equal(qt.state, 'context-present');
+  assert.equal(qt.latestSweep.sideContext, 'buy-side');
+  assert.equal(qt.latestSweep.sideVote, 'BUY');
+  assert.equal(qt.latestSweep.ageMin, 6);
+  assert.ok(qt.checks.every(c => c.ok), JSON.stringify(qt.checks));
+  assert.match(qt.countdownText, /Next close|Overdue|Closed/);
+
+  // HIGH liquidity risk blocks the test window even with sweep+consensus+timing.
+  const hot = JSON.parse(JSON.stringify(d));
+  hot.live_status.bid = 100.0; hot.live_status.ask = 100.35; // 0.35x ATR -> spread gate
+  hot.timing = {status: 'WAIT — SPREAD'};
+  const hqt = TC.quickTestModel(hot, TC.liquidityModel(hot, 'M5'), now);
+  assert.equal(hqt.state, 'blocked-high');
+  assert.equal(hqt.checks.find(c => c.id === 'level_not_high').ok, false);
+
+  // No recent sweep -> waiting, with the missing ingredient named.
+  const calm = base();
+  calm.atr = 1.0;
+  calm.live_status.bid = 100.0; calm.live_status.ask = 100.10;
+  calm.live_status.quote_time_utc = '2026-12-15T12:00:00';
+  calm.indication = 'HOLD'; calm.buy_votes = 3; calm.sell_votes = 3;
+  calm.timing = {status: 'WAIT FOR ALIGNMENT'};
+  calm.chart_flow = flowBars(12, Date.UTC(2026, 11, 15, 8, 5), 5, () => 100, () => 0.15);
+  const cqt = TC.quickTestModel(calm, TC.liquidityModel(calm, 'M5'), Date.UTC(2026, 11, 15, 12, 0));
+  assert.equal(cqt.state, 'waiting');
+  assert.match(cqt.headline, /missing:/);
+  assert.equal(cqt.checks.find(c => c.id === 'sweep_recent').ok, false);
+
+  // Stale feed withholds everything.
+  const stale = base();
+  stale.live_status.quote_fresh = false;
+  assert.equal(TC.quickTestModel(stale, null, now).state, 'withheld');
+});
+
+test('quickTestModel mirrors sell-side context for a high sweep', () => {
+  const d = base();
+  d.live_status.quote_time_utc = '2026-12-15T09:08:00';
+  d.live_status.bid = 100.0; d.live_status.ask = 100.10;
+  d.atr = 1.0;
+  d.indication = 'SELL'; d.buy_votes = 1; d.sell_votes = 6;
+  d.timing = {status: 'WAIT — RISK NOT VERIFIED', technical_checks_passed: true};
+  d.structure.sweeps = [{kind:'sweep_high', direction:'down', price:101.0, extreme:101.3,
+    time:'2026-12-15T09:00:00', detail:'took the 101.00 high'}];
+  d.chart_flow = flowBars(12, Date.UTC(2026, 11, 15, 8, 5), 5, () => 100, () => 0.15);
+  const qt = TC.quickTestModel(d, TC.liquidityModel(d, 'M5'), Date.UTC(2026, 11, 15, 9, 8));
+  assert.equal(qt.state, 'context-present');
+  assert.equal(qt.latestSweep.sideContext, 'sell-side');
+  assert.equal(qt.latestSweep.ageMin, 3);
+});
+
 test('drawChart renders liquidity sub-pane and sweep markers when fresh and hides them on stale/M1', () => {
   const d = base();
   d.live_status.quote_time_utc = '2026-12-15T12:00:00';
