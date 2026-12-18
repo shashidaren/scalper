@@ -265,6 +265,11 @@ def test_message_shows_flags_metrics_and_the_disclaimer():
     assert "Spread gate blocked" in text
     assert "Spread $0.350 (0.35×ATR, 2.3× median)" in text
     assert "Mid $100.17" in text
+    # A HIGH is a conditions warning, never a side instruction.
+    assert "Direction: NONE" in text and "Not a buy or sell signal" in text
+    # ...and HIGH names the risk level (thin/wide), never plentiful liquidity.
+    assert "HIGH = risk level is high" in text
+    assert "NOT plentiful" in text
     assert "Liquidity proxies only" in text
     assert "not trade approval" in text and "no order" in text
     assert "15 Dec 20:00 MYT" in text                      # send stamp
@@ -275,11 +280,37 @@ def test_sweep_message_names_the_raided_level():
     tg = _FakeTelegram()
     alerter = _alerter(tg)
     _observe(alerter)
-    _observe(alerter, structure=_structure([SWEEP_A]))
+    records = _observe(alerter, structure=_structure([SWEEP_A]))
     text = tg.sent[-1]["text"]
-    assert "NEW LIQUIDITY SWEEP" in text
+    assert "NEW LIQUIDITY SWEEP" in text and "BUY-SIDE" in text
     assert "low level $99.00 raided, wick $98.80" in text
     assert "took the 99.00 low" in text
+    # A low sweep is buy-side *context*, explicitly not a buy instruction.
+    assert "Direction context: BUY-side" in text
+    assert "NOT a buy signal/instruction" in text
+    sweep_record = [r for r in records if r["event"] == "LIQUIDITY_SWEEP"][0]
+    assert sweep_record["direction_context"] == "buy-side"
+
+
+def test_high_sweep_is_labelled_sell_side_not_a_sell_instruction():
+    tg = _FakeTelegram()
+    alerter = _alerter(tg)
+    _observe(alerter)
+    records = _observe(alerter, structure=_structure([SWEEP_B]))
+    text = tg.sent[-1]["text"]
+    assert "SELL-SIDE" in text
+    assert "high level $101.00 raided, wick $101.20" in text
+    assert "Direction context: SELL-side" in text
+    assert "NOT a sell signal/instruction" in text
+    sweep_record = [r for r in records if r["event"] == "LIQUIDITY_SWEEP"][0]
+    assert sweep_record["direction_context"] == "sell-side"
+
+
+def test_level_records_carry_no_direction_context():
+    alerter = _alerter(_FakeTelegram())
+    _observe(alerter)
+    records = _observe(alerter, ask=100.35)
+    assert records[0]["direction_context"] is None
 
 
 def test_message_escapes_html_from_upstream_text():

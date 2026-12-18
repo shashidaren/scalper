@@ -27,6 +27,19 @@ Anti-spam rules, inherited from the beep and from the other alerters:
 * one record per transition per bar (an escalation and a new sweep on the
   same bar are two distinct facts and produce two records).
 
+Direction labelling (added after users read a sweep as a trade instruction):
+only sweeps carry any side context at all — a `sweep_low` (low raided, close
+back above) is labelled buy-side context and a `sweep_high` (high raided,
+close back below) sell-side context, always with "not a buy/sell signal".
+WATCH/HIGH/OK messages state explicitly `Direction: NONE` — proximity to a
+swing or a wide spread says nothing about which way to trade. They also spell
+out that HIGH/WATCH name the *risk* level: high risk means conditions are
+thin/wide right now, the opposite of plentiful market liquidity — a naming
+trap at least one user hit ("unless there's very high liquidity I might have
+time to react?"). Reaction delay is unaffected by the level either way: it
+comes from closed-bar evaluation, so a sweep is only known at that bar's
+close, up to ~5 minutes after the wick printed inside it.
+
 Read-only analysis. Liquidity proxies are reactive heuristics, not a signal
 and not trade approval. No order is placed, modified, or closed anywhere.
 """
@@ -113,6 +126,31 @@ def _money(value) -> str:
         return "—"
 
 
+DIRECTION_BUY_SIDE = "buy-side"
+DIRECTION_SELL_SIDE = "sell-side"
+DIRECTION_MIXED = "mixed"
+
+
+def _direction_context(event: str, sweeps) -> str | None:
+    """Side context for a sweep record, or None for non-sweep events.
+
+    A low sweep (raid below a swing low, close back above) is a buy-side
+    *reaction*; a high sweep (raid above a swing high, close back below) is
+    sell-side. Both in one bar is mixed. Levels (watch/high/ok) have no
+    direction at all — they describe conditions, not sides.
+    """
+    if event != EVENT_SWEEP:
+        return None
+    kinds = {s.get("kind") for s in (sweeps or []) if isinstance(s, dict)}
+    if kinds == {"sweep_low"}:
+        return DIRECTION_BUY_SIDE
+    if kinds == {"sweep_high"}:
+        return DIRECTION_SELL_SIDE
+    if kinds & {"sweep_low", "sweep_high"}:
+        return DIRECTION_MIXED
+    return None
+
+
 def _money3(value) -> str:
     try:
         return f"${float(value):.3f}"
@@ -130,12 +168,37 @@ def format_liquidity(record: dict, model: dict, stamp: str) -> str:
     level = str(model.get("level") or record.get("level") or "")
     prev_level = str(record.get("prev_level") or "")
 
+    context = record.get("direction_context") or _direction_context(
+        event, record.get("new_sweeps") or [])
+    if event == EVENT_SWEEP and context in (DIRECTION_BUY_SIDE, DIRECTION_SELL_SIDE):
+        header = f"{header} · {context.upper()}"
     lines = [f"<b>{header} · XAU/USD</b>"]
     if event == EVENT_OK:
         lines.append("Liquidity proxies are back to normal — no elevated flags"
                      + (f" (was {escape(prev_level.upper())})." if prev_level else "."))
     elif model.get("headline"):
         lines.append(escape(str(model["headline"])))
+
+    if event == EVENT_SWEEP:
+        if context == DIRECTION_BUY_SIDE:
+            lines.append("Direction context: BUY-side — low swept and reclaimed "
+                         "(buyers defended the low). Context only: NOT a buy "
+                         "signal/instruction; needs confirmation elsewhere.")
+        elif context == DIRECTION_SELL_SIDE:
+            lines.append("Direction context: SELL-side — high swept and rejected "
+                         "(sellers defended the high). Context only: NOT a sell "
+                         "signal/instruction; needs confirmation elsewhere.")
+        elif context == DIRECTION_MIXED:
+            lines.append("Direction context: MIXED — both a high and a low were "
+                         "swept; no single-side read. Not a trade instruction.")
+    else:
+        lines.append("Direction: NONE — conditions/risk warning only "
+                     "(near a swing or a wide spread ≠ buy/sell). "
+                     "Not a buy or sell signal.")
+        if level in ("watch", "high"):
+            lines.append(f"Note: {level.upper()} = risk level is {level} — "
+                         "liquidity is thin/wide right now, NOT plentiful. "
+                         "OK = no elevated flags (normal conditions).")
 
     if event == EVENT_SWEEP:
         for sweep in (record.get("new_sweeps") or [])[:3]:
@@ -290,6 +353,7 @@ class LiquidityAlerter:
             "price": price,
             "side": None,
             "kind": f"liquidity {model.get('level')}",
+            "direction_context": _direction_context(event, fresh_sweeps),
             "level": model.get("level"),
             "prev_level": prev_model.get("level"),
             "headline": model.get("headline"),
