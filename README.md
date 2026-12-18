@@ -219,6 +219,25 @@ python3 -m gold_bot.choch_eval --csv data/GOLD_M5_TICKS.csv \
     --provenance "XM ticks, 2026-12-06..12-17" --explore
 ```
 
+The EA overwrites those tick files, so archive them before they roll over —
+`scripts/archive_ticks.sh` copies (never moves) them into
+`data/research_capture/ticks/<UTC date>/`, skips files whose bytes are already
+archived, and records a sha256 manifest so the research CSV can be traced back to
+exact inputs. It is safe to run repeatedly, and a cron entry is enough:
+
+```bash
+bash scripts/archive_ticks.sh            # add --dry-run to see what it would do
+# 15 4 * * * cd /root/scalper-app && bash scripts/archive_ticks.sh >> data/research_capture/archive.log 2>&1
+```
+
+`GOLD_MT5_FILES` overrides the terminal folder, `GOLD_TICK_ARCHIVE` the
+destination. Rebuild from the whole archive when it is long enough:
+
+```bash
+python3 -m gold_bot.tick_import data/research_capture/ticks/*/*.csv \
+    --server-offset-minutes 120 --output data/GOLD_M5_TICKS.csv --force
+```
+
 `tick_import` aggregates every tick file given (overlaps de-duplicated) into
 closed M5 UTC bars: OHLC from **bid** (what MT5 charts), `tick_volume` = tick
 count, `spread` = median ask−bid per bucket. It reads this EA's three layouts,
