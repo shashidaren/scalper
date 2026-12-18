@@ -202,6 +202,13 @@ python3 -m gold_bot.choch_eval --csv data/GOLD_M5_real.csv \
     --holdout-start 2026-01-01
 ```
 
+The export stays local (`data/*_real.csv` is gitignored). Converting an MT5
+history export is a check, not a formality: `gold_bot.mt5_import.parse_export`
+normalises the 8-column layout and reports whether the file even *has* a spread
+column. If it does not — or the column is all zeros — stop there; that file
+cannot support a cost estimate, and imputing one would fake the result the
+screen exists to test.
+
 **Current verdict: cannot be evaluated on anything in this repository.** The
 bundled `data/GOLD_M5.csv` has no observed spread (the loader refuses to invent
 one) and spans 15 days; the predeclared gates need 20 holdout days and 30
