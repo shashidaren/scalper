@@ -12,3 +12,4 @@ data/mt5_import.csv
 data/alerts_state.json
 data/trials.json
 data/mt5_ingest_state.json
+data/*_real.csv
