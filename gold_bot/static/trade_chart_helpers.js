@@ -410,6 +410,17 @@
       {id: 'timing_ready', label: 'Timing gate: technical checks passed (still risk-not-verified)',
        ok: fresh && timing.technical_checks_passed === true},
     ];
+    // Plain-language side label for non-technical scanning: "potential
+    // buy-side/sell-side reaction" says what a sweep contextually favours in
+    // everyday words, without ever becoming a buy/sell instruction (the
+    // render always pairs it with "not a signal").
+    const potentialShort = sideContext === 'buy-side' ? 'Potential BUY-side'
+      : sideContext === 'sell-side' ? 'Potential SELL-side' : 'No buy/sell potential';
+    const potentialLabel = sideContext === 'buy-side'
+      ? 'Potential buy-side reaction — low swept & reclaimed'
+      : sideContext === 'sell-side'
+        ? 'Potential sell-side reaction — high swept & rejected'
+        : 'No buy/sell potential right now';
     let state;
     let headline;
     if (!fresh) {
@@ -436,6 +447,7 @@
         extreme: latest.extreme, sideContext, sideVote, ageMin: sweepAgeMin,
       } : null,
       sweepWindowMin: QUICK_TEST_SWEEP_WINDOW_MIN,
+      potentialShort, potentialLabel,
       indication, votesFor: isNum(votesFor) ? num(votesFor) : null,
       timingStatus: typeof timing.status === 'string' ? timing.status : null,
     };

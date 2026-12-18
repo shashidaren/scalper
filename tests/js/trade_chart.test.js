@@ -379,6 +379,8 @@ test('quickTestModel lists ingredients and only reports context when all align',
   assert.equal(qt.fresh, true);
   assert.equal(qt.state, 'context-present');
   assert.equal(qt.latestSweep.sideContext, 'buy-side');
+  assert.equal(qt.potentialShort, 'Potential BUY-side');
+  assert.match(qt.potentialLabel, /Potential buy-side reaction/);
   assert.equal(qt.latestSweep.sideVote, 'BUY');
   assert.equal(qt.latestSweep.ageMin, 6);
   assert.ok(qt.checks.every(c => c.ok), JSON.stringify(qt.checks));
@@ -404,6 +406,7 @@ test('quickTestModel lists ingredients and only reports context when all align',
   assert.equal(cqt.state, 'waiting');
   assert.match(cqt.headline, /missing:/);
   assert.equal(cqt.checks.find(c => c.id === 'sweep_recent').ok, false);
+  assert.equal(cqt.potentialShort, 'No buy/sell potential');
 
   // Stale feed withholds everything.
   const stale = base();
@@ -424,6 +427,8 @@ test('quickTestModel mirrors sell-side context for a high sweep', () => {
   const qt = TC.quickTestModel(d, TC.liquidityModel(d, 'M5'), Date.UTC(2026, 11, 15, 9, 8));
   assert.equal(qt.state, 'context-present');
   assert.equal(qt.latestSweep.sideContext, 'sell-side');
+  assert.equal(qt.potentialShort, 'Potential SELL-side');
+  assert.match(qt.potentialLabel, /Potential sell-side reaction/);
   assert.equal(qt.latestSweep.ageMin, 3);
 });
 

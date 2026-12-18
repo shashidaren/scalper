@@ -370,8 +370,9 @@
     const box = $("tc-quick-test");
     if (!box) return;
     const qt = TC.quickTestModel(data, liq, Date.now());
+    box.className = `quick-test ${qt.state}`;
     if (!qt.fresh) {
-      box.innerHTML = `<div class="empty">${esc(qt.headline)}</div>`;
+      box.innerHTML = `<span class="note">🧪 Quick-test · ${esc(qt.headline)}</span>`;
       return;
     }
     // One-glance layout for fast scanning: big state word + countdown first,
@@ -380,7 +381,7 @@
     const shortName = {fresh_feed: "Feed", level_not_high: "Risk", sweep_recent: "Sweep",
                        consensus_agrees: "Vote", timing_ready: "Timing"};
     const missing = qt.checks.filter(c => !c.ok).map(c => shortName[c.id] || c.id);
-    const big = qt.state === "context-present" ? "🧪 ALL PRESENT — log your test"
+    const big = qt.state === "context-present" ? `🧪 ALL PRESENT · ${qt.potentialShort} — log your test`
       : qt.state === "blocked-high" ? "🛑 NO-TEST · HIGH risk — wait"
       : `⏳ WAIT — missing ${missing.join(", ")}`;
     const compact = qt.checks.map(c => `${c.ok ? "✓" : "✗"} ${esc(shortName[c.id] || c.id)}`).join(" · ");
@@ -388,9 +389,13 @@
     const sweepTxt = sw
       ? `${esc(sw.sideContext || sw.kind)} · ${price(sw.price)} · wick ${price(sw.extreme)} · ${sw.ageMin != null ? `${number(sw.ageMin, 1)} min ago` : "—"}`
       : "no recent sweep";
+    const plain = qt.latestSweep && qt.potentialShort.startsWith("Potential")
+      ? `${qt.potentialLabel} — not a ${qt.latestSweep.sideContext === "buy-side" ? "buy" : "sell"} signal`
+      : "No buy/sell potential right now";
     box.innerHTML = `
       <div style="font-size:16px;font-weight:800;margin-bottom:2px">${esc(big)}</div>
-      <div style="font-size:14px;margin-bottom:4px">Next M5 close: <b><span id="tc-quick-countdown">${esc(qt.countdownText)}</span></b></div>
+      <div style="font-size:14px;font-weight:700;margin-bottom:2px">👉 ${esc(plain)}</div>
+      <div style="font-size:13px;margin-bottom:4px">Next M5 close: <b><span id="tc-quick-countdown">${esc(qt.countdownText)}</span></b></div>
       <div>${compact}</div>
       <div class="note" style="margin-top:2px">Sweep: ${sweepTxt} · Consensus: ${esc(qt.indication || "—")}${qt.votesFor != null ? ` (${qt.votesFor}/7)` : ""} · Risk: ${esc(qt.level === "high" ? "HIGH (thin/wide)" : qt.level)}</div>
       <div class="note">Hypothesis to log — not a buy/sell signal. Missing/HIGH = wait.</div>`;
@@ -452,7 +457,7 @@
       $("tc-liq-strip").className = "liq-strip withheld";
       $("tc-liq-strip").innerHTML = '<span class="liq-dot"></span><span><b>LIQUIDITY PROXIES</b> · withheld (dashboard unavailable)</span>';
       $("tc-liquidity").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
-      { const q = $("tc-quick-test"); if (q) q.innerHTML = '<div class="empty">Dashboard unavailable.</div>'; }
+      { const q = $("tc-quick-test"); if (q) { q.className = "quick-test withheld"; q.innerHTML = '<span class="note">🧪 Quick-test · dashboard unavailable</span>'; } }
       $("tc-zones").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
       $("tc-structure").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
       redraw();

@@ -31,6 +31,10 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
 .liq-strip.watch{border-color:rgba(240,180,41,.45);background:rgba(240,180,41,.07);color:var(--gold2)}.liq-strip.watch .liq-dot{background:var(--gold)}
 .liq-strip.high{border-color:rgba(255,101,122,.55);background:rgba(255,101,122,.1);color:var(--down)}.liq-strip.high .liq-dot{background:var(--down);box-shadow:0 0 8px var(--down)}
 .liq-strip.withheld{border-color:rgba(240,180,41,.3);color:var(--muted)}.liq-strip.withheld .liq-dot{background:var(--gold)}
+.quick-test{margin:8px 16px 0;padding:8px 12px;border-radius:8px;border:1px dashed rgba(240,180,41,.45);background:rgba(240,180,41,.05);font-size:12px;color:var(--muted)}
+.quick-test.context-present{border:1px solid rgba(54,211,154,.55);background:rgba(54,211,154,.08);color:var(--text)}
+.quick-test.blocked-high{border:1px solid rgba(255,101,122,.55);background:rgba(255,101,122,.09);color:var(--text)}
+.quick-test.withheld{border-style:solid}
 .liq-pill{display:inline-flex;align-items:center;gap:6px;font-weight:800;font-size:10px;letter-spacing:.1em;text-transform:uppercase;padding:3px 9px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
 .liq-pill.ok{color:var(--up);border-color:rgba(54,211,154,.4);background:rgba(54,211,154,.08)}
 .liq-pill.watch{color:var(--gold2);border-color:rgba(240,180,41,.45);background:rgba(240,180,41,.09)}
@@ -102,6 +106,7 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
         <button type="button" class="toggle" data-layer="alerts" aria-pressed="true">Alert markers</button>
       </div>
       <div class="liq-strip withheld" id="tc-liq-strip" role="status" aria-live="polite"><span class="liq-dot"></span><span><b>LIQUIDITY PROXIES</b> · waiting for fresh live MT5 feed</span></div>
+      <div class="quick-test withheld" id="tc-quick-test" role="status" aria-label="Quick-test timing, hypothesis only"><span class="note">🧪 Quick-test · waiting for fresh live MT5 data</span></div>
       <canvas id="trade-chart" aria-label="Live GOLD candlestick chart with reference plan levels, prior-value zones, market structure, liquidity proxies and alert markers"></canvas>
       <div class="quote-bar">
         <div class="qbox"><label>Live mid</label><b id="tc-mid" class="blue">—</b></div>
@@ -140,9 +145,7 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
           <span class="note" id="tc-beep-status" aria-live="polite">Off · click to enable · 1 beep = WATCH · 3 beeps = HIGH</span>
         </div>
         <div class="note" style="margin-top:6px">Beep fires only when liquidity escalates to WATCH/HIGH or a new sweep completes — not on every poll (60s cooldown). Sound needs one click to unlock in the browser; the choice is remembered on this device.</div>
-        <h2 style="margin-top:14px">Quick-test timing · hypothesis only</h2>
-        <div id="tc-quick-test"><div class="empty">Waiting for fresh live MT5 data.</div></div>
-        <div class="note" style="margin-top:6px">Countdown = time to the next M5 close — the earliest moment a sweep is even knowable, which is why screen reactions beat alerts. This card never says “press buy/sell” and cannot know the most profitable time; it lists the ingredients so a screen-reaction idea can be tested and logged honestly. Entries still need confirmation and independently verified risk.</div>
+        <div class="note" style="margin-top:6px">Quick-test timing lives directly under the liquidity strip at the top of the chart (same vicinity as the level headline) for fast reference; its countdown is the time to the next M5 close — the earliest moment a sweep is even knowable, which is why screen reactions beat alerts. It never says “press buy/sell” and cannot know the most profitable time.</div>
       </section>
       <section class="card" aria-label="Prior-value zones">
         <h2>Prior-value zones · distance from live mid</h2>
@@ -164,6 +167,6 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
 <script src="ui_helpers.js?v=20261217-beep"></script>
 <script src="trade_chart_helpers.js?v=20261218-quicktest"></script>
 <script src="liquidity_beep.js?v=20261217-beep"></script>
-<script src="trade_chart.js?v=20261218-quicktest"></script>
+<script src="trade_chart.js?v=20261218-quicktop"></script>
 </body>
 </html>

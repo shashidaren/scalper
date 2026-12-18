@@ -377,13 +377,16 @@ Enable it with the 🔔 toggle in the Liquidity card on `/chart` (or the
 structure card on the guide); the choice is remembered on that device only.
 Browsers require one click to unlock sound — use **Test beep** to check
 
-The `/chart` Liquidity card also carries a **Quick-test timing** panel for
+Directly under the `/chart` liquidity strip (same vicinity as the level
+headline, for fast reference) sits a **Quick-test timing** panel for
 users testing a screen-reaction idea (quick entries off live price action).
 It puts a live **countdown to the next M5 close** next to the checklist of
 ingredients such an idea usually claims — fresh feed, liquidity risk not
 HIGH, a recent sweep and which side it contextually favours, a consensus
 majority agreeing with that side, and the timing gate's technical checks —
-and says plainly which ingredient is missing. It deliberately never says
+and says plainly which ingredient is missing, including a plain-language
+“Potential buy-side/sell-side reaction” line for the latest sweep (paired
+with “not a buy/sell signal”). It deliberately never says
 “press buy/sell” and cannot know the most profitable moment: the countdown
 is also the proof of the lag (a sweep is only knowable at bar close, long
 after a screen watcher saw the wick). Treat “all ingredients present” as a
