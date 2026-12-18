@@ -374,22 +374,26 @@
       box.innerHTML = `<div class="empty">${esc(qt.headline)}</div>`;
       return;
     }
-    const checksHtml = qt.checks.map(c =>
-      `<div>${c.ok ? "✓" : "✗"} ${esc(c.label)}</div>`).join("");
+    // One-glance layout for fast scanning: big state word + countdown first,
+    // everything else compressed to single lines. Detail stays in the
+    // Liquidity card above; this panel is only the at-a-glance summary.
+    const shortName = {fresh_feed: "Feed", level_not_high: "Risk", sweep_recent: "Sweep",
+                       consensus_agrees: "Vote", timing_ready: "Timing"};
+    const missing = qt.checks.filter(c => !c.ok).map(c => shortName[c.id] || c.id);
+    const big = qt.state === "context-present" ? "🧪 ALL PRESENT — log your test"
+      : qt.state === "blocked-high" ? "🛑 NO-TEST · HIGH risk — wait"
+      : `⏳ WAIT — missing ${missing.join(", ")}`;
+    const compact = qt.checks.map(c => `${c.ok ? "✓" : "✗"} ${esc(shortName[c.id] || c.id)}`).join(" · ");
     const sw = qt.latestSweep;
     const sweepTxt = sw
-      ? `${esc(sw.sideContext || sw.kind)} · level ${price(sw.price)} · wick ${price(sw.extreme)} · bar closed ${sw.ageMin != null ? `${number(sw.ageMin, 1)} min ago` : "—"}`
-      : "none recent";
+      ? `${esc(sw.sideContext || sw.kind)} · ${price(sw.price)} · wick ${price(sw.extreme)} · ${sw.ageMin != null ? `${number(sw.ageMin, 1)} min ago` : "—"}`
+      : "no recent sweep";
     box.innerHTML = `
-      <div style="margin-bottom:6px"><b>${qt.state === "context-present" ? "🧪" : "⏳"} ${esc(qt.headline)}</b></div>
-      <dl class="kv">
-        <dt>Next M5 close</dt><dd><span id="tc-quick-countdown">${esc(qt.countdownText)}</span></dd>
-        <dt>Liquidity risk</dt><dd>${esc(qt.level === "high" ? "HIGH (thin/wide)" : qt.level)}${qt.spreadGateBlocked ? " · spread gate blocked" : ""}</dd>
-        <dt>Latest sweep</dt><dd>${sweepTxt}</dd>
-        <dt>Consensus</dt><dd>${esc(qt.indication || "—")}${qt.votesFor != null ? ` (${qt.votesFor}/7 for sweep side)` : ""} · ${esc(qt.timingStatus || "—")}</dd>
-      </dl>
-      <div style="margin-top:6px">${checksHtml}</div>
-      <div class="note" style="margin-top:6px">“All ingredients present” is your test hypothesis to log (entry, spread, outcome), not a buy/sell instruction or proof of edge. HIGH risk or a missing ingredient = wait.</div>`;
+      <div style="font-size:16px;font-weight:800;margin-bottom:2px">${esc(big)}</div>
+      <div style="font-size:14px;margin-bottom:4px">Next M5 close: <b><span id="tc-quick-countdown">${esc(qt.countdownText)}</span></b></div>
+      <div>${compact}</div>
+      <div class="note" style="margin-top:2px">Sweep: ${sweepTxt} · Consensus: ${esc(qt.indication || "—")}${qt.votesFor != null ? ` (${qt.votesFor}/7)` : ""} · Risk: ${esc(qt.level === "high" ? "HIGH (thin/wide)" : qt.level)}</div>
+      <div class="note">Hypothesis to log — not a buy/sell signal. Missing/HIGH = wait.</div>`;
   }
 
   function render() {
