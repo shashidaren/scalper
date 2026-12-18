@@ -36,6 +36,19 @@ corrected, when there was one).
 - `selfcheck` requires and imports `tick_import`.
 - 13 new tests (10 tick aggregation/layout/dedup/guards, 3 explore/CLI);
   `pytest` 444 → 457. No order path, no EA change.
+- `--explore` now explains a silent run instead of just reporting it. Every
+  lifecycle that ends without a retest is recorded with the checks that ever
+  passed, printed as `location n/N · right_level n/N · body_close n/N ·
+  displacement n/N`, so "no CHoCH candidate formed" is distinguishable from
+  "the break was a wick" and from "the body never cleared the ATR". This came
+  from a real run: 38 sweeps produced **0** confirmations over 10.7 days of XM
+  ticks, against 7 confirmations / 6 retests on the bundled 15-day M5 fixture
+  covering the same dates — a difference worth diagnosing rather than assuming.
+- Explore also accepts a file with no observed spread now (the state machine
+  never reads it) and omits every priced number, so detector diagnostics can be
+  run on the bundled fixture. `load_research_bars(require_spread=False)` is the
+  only door, and it is unreachable from an evidence run.
+- 2 more tests; `pytest` 457 → 459.
 
 ---
 

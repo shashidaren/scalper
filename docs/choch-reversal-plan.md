@@ -109,7 +109,10 @@ python3 -m gold_bot.tick_import <Common/Files/*.csv> \
 ```
 
 `--explore` on the evaluator describes what the detector printed on whatever
-range exists, under a "not evidence" banner, and always exits 1:
+range exists, under a "not evidence" banner, and always exits 1. It also reports
+*why* each dead lifecycle died — which of location / right level / body close /
+displacement ever passed — because "0 confirmations" is otherwise
+indistinguishable from a detector that is mis-tuned:
 
 ```bash
 python3 -m gold_bot.choch_eval --csv data/GOLD_M5_TICKS.csv --provenance "..." --explore

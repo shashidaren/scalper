@@ -228,6 +228,14 @@ guesses a timezone from the clock. `--explore` prints the full report under a
 "descriptive only, not evidence" banner and exits 1; it exists so a short
 capture can be watched before the 40-day gate is reachable.
 
+`--explore` also answers the question a zero invites: *why did nothing
+confirm?* Every lifecycle that ends without a retest is recorded with which of
+the four checks ever passed, so the output separates "no CHoCH candidate formed"
+from "the break was a wick" from "the body was too small for the ATR":
+`checks that ever passed: location 53/60 · right_level 39/60 · body_close 20/60 ·
+displacement 24/60`. It runs on files with no observed spread too (the state
+machine never reads the spread) and simply omits every priced number.
+
 Both files stay local (`data/*_real.csv` is gitignored). The converter is a gate,
 not a formality: MT5 exports often have a `SPREAD` column that is entirely zero,
 and `gold_bot.mt5_import` substitutes the engine's **$0.30 default** in that case

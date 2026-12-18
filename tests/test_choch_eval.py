@@ -172,7 +172,7 @@ def _poi_provider(lo=4008.0, hi=4012.0):
 
 def test_collect_plans_books_the_machines_retest_levels():
     bars = _fixture()
-    plans, stats = choch_eval.collect_plans(bars, poi_provider=_poi_provider())
+    plans, stats, _ = choch_eval.collect_plans(bars, poi_provider=_poi_provider())
     assert len(plans) == 1
     plan = plans[0]
     assert plan.index == len(bars) - 1          # the retest is the last bar
@@ -183,19 +183,19 @@ def test_collect_plans_books_the_machines_retest_levels():
 
 def test_collect_plans_drops_the_lifecycle_on_a_feed_gap():
     bars = _fixture(gap_before=timedelta(hours=5))
-    plans, stats = choch_eval.collect_plans(bars, poi_provider=_poi_provider())
+    plans, stats, _ = choch_eval.collect_plans(bars, poi_provider=_poi_provider())
     assert plans == []
     assert stats["gap resets"] >= 1
 
 
 def test_collect_plans_never_reads_a_future_bar():
     bars = _fixture()
-    full, _ = choch_eval.collect_plans(bars, poi_provider=_poi_provider())
+    full, _, _ = choch_eval.collect_plans(bars, poi_provider=_poi_provider())
     truncated = _fixture()[:-1]                 # drop the retest bar
-    partial, _ = choch_eval.collect_plans(truncated, poi_provider=_poi_provider())
+    partial, _, _ = choch_eval.collect_plans(truncated, poi_provider=_poi_provider())
     assert partial == []
     # the identical history must produce the identical plan once the bar closes
-    assert [p for p in full] == choch_eval.collect_plans(bars, poi_provider=_poi_provider())[0]
+    assert full == choch_eval.collect_plans(bars, poi_provider=_poi_provider())[0]
 
 
 # --------------------------------------------------------------------- guard
@@ -238,8 +238,8 @@ def test_cli_rejects_a_useless_window(monkeypatch, tmp_path, capsys):
 
 def test_min_r_parameter_changes_only_alertability_not_the_detection():
     bars = _fixture()
-    strict, _ = choch_eval.collect_plans(bars, poi_provider=_poi_provider())
-    loose, _ = choch_eval.collect_plans(bars, poi_provider=_poi_provider(),
+    strict, _, _ = choch_eval.collect_plans(bars, poi_provider=_poi_provider())
+    loose, _, _ = choch_eval.collect_plans(bars, poi_provider=_poi_provider(),
                                         min_r=choch.MIN_R)
     assert [p.alertable for p in strict] == [p.alertable for p in loose]
 
@@ -250,7 +250,7 @@ def test_explore_mode_refuses_to_be_a_verdict(monkeypatch, capsys):
         bar["time"] = START + timedelta(minutes=5 * i)
     plan = _plan(100)
     monkeypatch.setattr(choch_eval, "collect_plans",
-                        lambda *a, **k: ([plan], {"retests": 1}))
+                        lambda *a, **k: ([plan], {"retests": 1}, []))
     monkeypatch.setattr(choch_eval, "run",
                         lambda *a, **k: choch_eval.RunResult([], [plan], {}, {}))
     assert choch_eval.explore(bars, "unit test") is False
@@ -277,3 +277,56 @@ def test_cli_needs_a_holdout_unless_exploring(monkeypatch, tmp_path, capsys):
     except SystemExit as exc:
         assert exc.code == 2
     assert "--holdout-start is required" in capsys.readouterr().err
+
+
+def _canned_evaluate(monkeypatch, *, checks_first=None):
+    """Drive collect_plans with a scripted two-step lifecycle."""
+    calls = {"n": 0}
+
+    def fake_evaluate(bars, index, *, setup=None, poi_result=None, exclude=None,
+                      min_r=None, displacement=None):
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            return {"setup": None, "transitions": [],
+                    "status": {"state": choch.IDLE, "checks": {}}}
+        if calls["n"] == 1:
+            armed = {"poi": {"id": "H1|fvg|bullish|4008.00|4012.00|x", "tf": "H1",
+                             "kind": "fvg"}, "side": "long", "state": choch.POI_TOUCHED,
+                    "index": 0, "direction": "up"}
+            return {"setup": armed, "transitions": [
+                        {"event": choch.EVENT_POI, "state": choch.POI_TOUCHED, "reason": None}],
+                    "status": {"state": choch.POI_TOUCHED, "checks": {}, "poi": armed["poi"]}}
+        dead = {"poi": {"id": "H1|fvg|bullish|4008.00|4012.00|x", "tf": "H1", "kind": "fvg"},
+                "side": "long", "state": choch.INVALIDATED, "index": 0, "direction": "up"}
+        checks = dict(checks_first or {})
+        return {"setup": dead, "transitions": [
+                    {"event": choch.EVENT_INVALID, "state": choch.INVALIDATED,
+                     "reason": "closed through the sweep extreme"}],
+                "status": {"state": choch.INVALIDATED, "checks": checks,
+                           "poi": dead["poi"], "side": "long"}}
+
+    monkeypatch.setattr(choch_eval.choch, "evaluate", fake_evaluate)
+
+
+def test_collect_plans_explains_each_dead_lifecycle(monkeypatch):
+    _canned_evaluate(monkeypatch, checks_first={"location": True, "body_close": True})
+    bars = [_bar(i) for i in range(4)]
+    plans, stats, deaths = choch_eval.collect_plans(bars, explain=True)
+    assert plans == []
+    assert stats["touch"] == 1 and stats["invalidated"] == 1
+    assert len(deaths) == 1
+    death = deaths[0]
+    assert death["state"] == choch.INVALIDATED
+    assert death["reason"] == "closed through the sweep extreme"
+    assert death["checks"]["location"] is True
+    assert death["checks"]["displacement"] is False
+    assert death["tf"] == "H1"
+
+
+def test_explore_runs_without_a_spread_but_prices_nothing(monkeypatch, capsys):
+    bars = [_bar(i, spread=0.0) for i in range(400)]
+    assert choch_eval.explore(bars, "unit test") is False
+    out = capsys.readouterr().out
+    assert "no observed spread" in out
+    assert "DETECTOR ACTIVITY" in out
+    assert "BASE COSTS" not in out
