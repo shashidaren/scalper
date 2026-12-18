@@ -91,10 +91,18 @@ Run the evidence screen when a real export exists (the holdout date is declared
 *before* the run; the CLI exits 1 on FAIL):
 
 ```bash
+python3 -m gold_bot.mt5_research_import <MT5 export> \
+    --timezone Europe/Athens --holdout-start 2026-06-01
 python3 -m gold_bot.choch_eval --csv data/GOLD_M5_real.csv \
     --provenance "IC Markets MT5 export, 2025-01-01..2026-06-30, downloaded 2026-12-17" \
-    --holdout-start 2026-01-01
+    --holdout-start 2026-06-01
 ```
+
+`mt5_research_import` is the gate in front of the screen: it converts the MT5
+export to canonical form and refuses it when the spread is missing or all zeros
+(the parser would otherwise substitute the engine's $0.30 default and hand the
+evaluator a fabricated cost), when the file is not M5, when it is under 500 bars,
+or when the holdout date leaves less than 20 days of warm-up or of holdout.
 
 `gold_bot/selfcheck.py` gained a `mt5 EA is read-only` line that greps the EA
 for every `OrderSend` / `CTrade` / `OnTradeTransaction` symbol, and the new

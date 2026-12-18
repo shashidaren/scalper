@@ -171,6 +171,7 @@ def parse_export(text: str, *, timezone_name: str = "", point_size: float = 0.01
 
     bars_by_time: dict[datetime, dict] = {}
     source_times: list[datetime] = []
+    spread_points_seen = False
     errors: list[str] = []
     data_rows = 0
     for line_no, row in enumerate(reader, start=first_line):
@@ -196,6 +197,12 @@ def parse_export(text: str, *, timezone_name: str = "", point_size: float = 0.01
                 raise ImportError("Spread cannot be negative")
             if stamp.second or stamp.microsecond:
                 raise ImportError("Bar timestamp must be on a whole minute")
+            if spread_points:
+                # Remember whether the file actually carried a spread. A column
+                # of zeros is indistinguishable from a missing column after the
+                # fallback below, and research must never mistake the engine's
+                # $0.30 default for broker-observed cost.
+                spread_points_seen = True
             spread_price = spread_points * point_size if spread_points else 0.30
             if stamp in bars_by_time:
                 raise ImportError(f"Duplicate timestamp {stamp.isoformat(sep=' ')}")
@@ -254,8 +261,13 @@ def parse_export(text: str, *, timezone_name: str = "", point_size: float = 0.01
                    "header_mode": ("inferred 8-column MT5 order" if headerless else "named columns"),
                    "point_size": point_size,
                    "spread_column": bool(cols["spread"]),
-                   "spread_assumption": (f"spread points × ${point_size:g} per point"
-                                         if cols["spread"] else "no spread column; engine default $0.30"),
+                   "spread_observed": spread_points_seen,
+                   "spread_assumption": (
+                       f"spread points × ${point_size:g} per point"
+                       if spread_points_seen else
+                       ("spread column is present but every value is zero; "
+                        "engine default $0.30 used" if cols["spread"] else
+                        "no spread column; engine default $0.30 used")),
                    "spread_median_price": quantile(spreads, 0.5),
                    "spread_p99_price": quantile(spreads, 0.99),
                    "spread_max_price": spreads[-1],
