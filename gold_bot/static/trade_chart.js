@@ -370,8 +370,9 @@
     const box = $("tc-quick-test");
     if (!box) return;
     const qt = TC.quickTestModel(data, liq, Date.now());
+    box.className = `quick-test ${qt.state}`;
     if (!qt.fresh) {
-      box.innerHTML = `<div class="empty">${esc(qt.headline)}</div>`;
+      box.innerHTML = `<span class="note">🧪 Quick-test · ${esc(qt.headline)}</span>`;
       return;
     }
     // One-glance layout for fast scanning: big state word + countdown first,
@@ -452,7 +453,7 @@
       $("tc-liq-strip").className = "liq-strip withheld";
       $("tc-liq-strip").innerHTML = '<span class="liq-dot"></span><span><b>LIQUIDITY PROXIES</b> · withheld (dashboard unavailable)</span>';
       $("tc-liquidity").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
-      { const q = $("tc-quick-test"); if (q) q.innerHTML = '<div class="empty">Dashboard unavailable.</div>'; }
+      { const q = $("tc-quick-test"); if (q) { q.className = "quick-test withheld"; q.innerHTML = '<span class="note">🧪 Quick-test · dashboard unavailable</span>'; } }
       $("tc-zones").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
       $("tc-structure").innerHTML = '<div class="empty">Dashboard unavailable.</div>';
       redraw();

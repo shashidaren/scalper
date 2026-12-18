@@ -14,8 +14,10 @@ corrected, when there was one).
 - A user testing quick screen-reaction trades asked for a “press buy/sell at
   the most profitable time” countdown. No closed-bar model can know that
   moment, and the bot never labels anything a buy/sell instruction — so the
-  honest version shipped instead: in the Liquidity card, a **Quick-test
-  timing** panel with a per-second countdown to the next M5 close (the
+  honest version shipped instead: directly under the liquidity strip at the
+  top of the chart — the same vicinity as the level headline, after feedback
+  that a panel down in a card is useless at speed — a **Quick-test timing**
+  panel with a per-second countdown to the next M5 close (the
   earliest a sweep is knowable — the lag itself, made visible) and a
   checklist of the ingredients such ideas claim: fresh feed, liquidity risk
   not HIGH, a recent sweep with its buy-/sell-side context and age in
