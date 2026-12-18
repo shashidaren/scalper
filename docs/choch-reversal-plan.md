@@ -98,6 +98,23 @@ python3 -m gold_bot.choch_eval --csv data/GOLD_M5_real.csv \
     --holdout-start 2026-06-01
 ```
 
+A deployed EA may have no bar export at all — only tick files written to the
+terminal's `Common/Files` folder. `gold_bot/tick_import.py` builds the canonical
+M5 bars from those (bid OHLC, tick-count volume, median ask−bid per bucket),
+handles the three column layouts this EA has written, and de-duplicates overlaps:
+
+```bash
+python3 -m gold_bot.tick_import <Common/Files/*.csv> \
+    --server-offset-minutes 120 --output data/GOLD_M5_TICKS.csv
+```
+
+`--explore` on the evaluator describes what the detector printed on whatever
+range exists, under a "not evidence" banner, and always exits 1:
+
+```bash
+python3 -m gold_bot.choch_eval --csv data/GOLD_M5_TICKS.csv --provenance "..." --explore
+```
+
 `mt5_research_import` is the gate in front of the screen: it converts the MT5
 export to canonical form and refuses it when the spread is missing or all zeros
 (the parser would otherwise substitute the engine's $0.30 default and hand the

@@ -206,6 +206,28 @@ python3 -m gold_bot.choch_eval --csv data/GOLD_M5_real.csv \
     --holdout-start 2026-06-01
 ```
 
+If your broker stores no historical spread but the EA has been writing **tick**
+files (the MT5 terminal's `Common/Files` folder), build the bars from ticks
+instead — the spread is then observed per tick rather than inferred:
+
+```bash
+python3 -m gold_bot.tick_import <ticks1.csv> <ticks2.csv> ... \
+    --server-offset-minutes 120 --output data/GOLD_M5_TICKS.csv
+# have real spreads but only a few weeks? describe the detector without
+# pretending it is evidence (always exits 1):
+python3 -m gold_bot.choch_eval --csv data/GOLD_M5_TICKS.csv \
+    --provenance "XM ticks, 2026-12-06..12-17" --explore
+```
+
+`tick_import` aggregates every tick file given (overlaps de-duplicated) into
+closed M5 UTC bars: OHLC from **bid** (what MT5 charts), `tick_volume` = tick
+count, `spread` = median ask−bid per bucket. It reads this EA's three layouts,
+including the legacy `time_msc_utc` column that actually holds **server** time —
+it subtracts the server offset rather than trusting the column name, and never
+guesses a timezone from the clock. `--explore` prints the full report under a
+"descriptive only, not evidence" banner and exits 1; it exists so a short
+capture can be watched before the 40-day gate is reachable.
+
 Both files stay local (`data/*_real.csv` is gitignored). The converter is a gate,
 not a formality: MT5 exports often have a `SPREAD` column that is entirely zero,
 and `gold_bot.mt5_import` substitutes the engine's **$0.30 default** in that case
