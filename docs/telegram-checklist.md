@@ -181,12 +181,22 @@ bar completes.
 **Liquidity-state alerts (off by default):**
 - **LIQUIDITY_WATCH (buzz)** — the proxies entered WATCH (spread nearing its
   ATR limit or widening vs median, tick-volume watch, near a confirmed swing,
-  a recent sweep, or a session-clock transition window).
+  a recent sweep, or a session-clock transition window). WATCH/HIGH/OK carry
+  no direction at all — the message says `Direction: NONE`. Near a swing
+  *low* does not mean sell, and near a swing *high* does not mean buy; it only
+  marks where stops may cluster.
 - **LIQUIDITY_HIGH (buzz)** — escalated to HIGH (spread gate blocked, spread
   ≥2× median, or tick-volume spike).
 - **LIQUIDITY_SWEEP (buzz)** — a new closed-bar liquidity sweep completed
-  (raided level, wick extreme and bar time in the message). A sweep arriving
-  on the same bar as an escalation sends both messages.
+  (raided level, wick extreme and bar time in the message). The header labels
+  the side context: `BUY-SIDE` for a low sweep (low raided, closed back above —
+  buyers defended it) and `SELL-SIDE` for a high sweep (high raided, closed
+  back below — sellers defended it), always followed by "not a buy/sell
+  signal/instruction". A high sweep is **not** an instruction to sell and a
+  low sweep is **not** an instruction to buy; both are reactive context that
+  still needs dashboard confirmation (consensus + timing) before it means
+  anything tradable. A sweep arriving on the same bar as an escalation sends
+  both messages.
 - **LIQUIDITY_OK (silent, opt-in via `=ALL`)** — proxies returned to normal.
 - Evaluated once per new closed M5 bar in the alert worker — never on every
   poll, never from a stale/withheld feed, and the first fresh bar after a

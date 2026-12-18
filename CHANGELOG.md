@@ -9,6 +9,19 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-18 · Liquidity alerts now label buy-/sell-side context
+
+- Users read a sweep message as a trade instruction ("which do I buy/sell?"),
+  so sweep alerts now carry an explicit side label: `BUY-SIDE` for a low sweep
+  (raided and reclaimed) and `SELL-SIDE` for a high sweep (raided and
+  rejected), each followed by "context only — not a buy/sell signal". WATCH,
+  HIGH and OK messages state `Direction: NONE` — proximity to a swing or a
+  wide spread must never read as a side. Feed records gain a
+  `direction_context` field (`buy-side`/`sell-side`/`mixed`/null).
+- No behaviour change: same events, gates, anti-spam and selection env vars.
+
+---
+
 ## 2026-12-18 · Liquidity states can now reach Telegram
 
 - Ported the `/chart` liquidity-proxy model to the server

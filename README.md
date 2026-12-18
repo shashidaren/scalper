@@ -385,7 +385,11 @@ once per new closed M5 bar with the same proxy model the `/chart` card shows
 the two produce the same level/flags for the same inputs): `LIQUIDITY_WATCH`
 when the proxies enter WATCH, `LIQUIDITY_HIGH` (buzz) when they escalate to
 HIGH, `LIQUIDITY_SWEEP` when a new closed-bar liquidity sweep completes, and
-`LIQUIDITY_OK` when they return to normal. Defaults send WATCH/HIGH/SWEEP and
+`LIQUIDITY_OK` when they return to normal. Sweep messages label their side
+context explicitly — buy-side for a low sweep (raided and reclaimed),
+sell-side for a high sweep (raided and rejected), always as *context, not a
+buy/sell signal* — while WATCH/HIGH/OK state `Direction: NONE` (conditions
+warnings only; being near a swing low is not a sell). Defaults send WATCH/HIGH/SWEEP and
 leave OK out; `GOLD_LIQUIDITY_TELEGRAM_EVENTS` selects (`ALL` adds the silent
 OK recovery, `NONE` mutes). Like the beep, the first fresh snapshot after a
 start or reconnect only baselines the state — an already-HIGH feed is shown
