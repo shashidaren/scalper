@@ -16,7 +16,11 @@ corrected, when there was one).
   (raided and reclaimed) and `SELL-SIDE` for a high sweep (raided and
   rejected), each followed by "context only — not a buy/sell signal". WATCH,
   HIGH and OK messages state `Direction: NONE` — proximity to a swing or a
-  wide spread must never read as a side. Feed records gain a
+  wide spread must never read as a side — and WATCH/HIGH spell out that they
+  name the *risk* level (thin/wide now), not plentiful liquidity: a user
+  reasonably read "liquidity high" as "lots of liquidity, so I might have time
+  to react", when the delay actually comes from closed-bar timing and is
+  unaffected by the level. Feed records gain a
   `direction_context` field (`buy-side`/`sell-side`/`mixed`/null).
 - No behaviour change: same events, gates, anti-spam and selection env vars.
 
