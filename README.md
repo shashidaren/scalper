@@ -186,12 +186,35 @@ muted unless you add them to `GOLD_CHOCH_TELEGRAM_EVENTS`. A setup whose **TP1
 pays under 1.2R is shown but never pushed** — the alert is a hypothesis that
 character changed, never an instruction.
 
+### Does the CHoCH reversal actually work? Not established
+
+`gold_bot/choch_eval.py` is the evidence screen: it replays the live loop bar by
+bar (same 1,500-bar window, same gap reset, same state machine — no bespoke
+research detector), takes every retest the machine printed, fills at the next
+bar's open with half the observed spread plus adverse slippage, resolves
+stop-first, keeps one position at a time, and reports expectancy with its CI, a
+split-sample check, a bootstrap and a 2× cost stress run on a predeclared
+holdout. It exits non-zero unless every gate passes, so it can gate a deploy.
+
+```bash
+python3 -m gold_bot.choch_eval --csv data/GOLD_M5_real.csv \
+    --provenance "broker, symbol, feed, date range, export date" \
+    --holdout-start 2026-01-01
+```
+
+**Current verdict: cannot be evaluated on anything in this repository.** The
+bundled `data/GOLD_M5.csv` has no observed spread (the loader refuses to invent
+one) and spans 15 days; the predeclared gates need 20 holdout days and 30
+retests. The screen therefore fails closed — which is the correct answer, not a
+bug. Until a real export is run against a holdout chosen in advance, treat every
+CHoCH card as an untested hypothesis and leave `GOLD_CHOCH_ALERTS=0`.
+
 Proven by `tests/test_sessions.py`, `tests/test_poi.py`, `tests/test_choch.py`,
-`tests/test_choch_alerts.py` (53 Python tests, plus 4 `chochModel` cases in
-`tests/js/zone_visuals.test.js`) — anchoring, wick-only rejection,
-internal-vs-external swing rejection, expiry, the R gate and the announced-set
-rule. The design, the locked
-decisions and the two open PRs (evidence, optional H4 POIs) are in
+`tests/test_choch_alerts.py`, `tests/test_choch_eval.py` (68 Python tests, plus
+4 `chochModel` cases in `tests/js/zone_visuals.test.js`) — anchoring, wick-only
+rejection, internal-vs-external swing rejection, expiry, the R gate, the
+announced-set rule, fill/resolution accounting and the holdout guards. The
+design, the locked decisions and the one remaining optional PR (H4 POIs) are in
 [`docs/choch-reversal-plan.md`](docs/choch-reversal-plan.md).
 `GoldReadOnlyBridge.mq5` is unchanged and `selfcheck` greps it for every
 order-execution symbol.

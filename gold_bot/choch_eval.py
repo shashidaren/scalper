@@ -1,0 +1,487 @@
+"""python -m gold_bot.choch_eval --csv ... --provenance "..." --holdout-start 2026-01-01
+
+Does the CHoCH reversal lifecycle actually pay for itself?
+
+This is the evidence half of the CHoCH-reversal work (PR G in
+``docs/choch-reversal-plan.md``). The detector, the dashboard card and the
+Telegram contract all shipped first; none of them prove the setup is worth
+watching. This harness answers the only question that matters — *if you had
+taken every retest the state machine printed, with costs charged, would the
+expectancy clear zero on a holdout you did not choose after seeing the results?*
+
+How it stays honest:
+
+* **Predeclared holdout.** ``--holdout-start`` is required and is applied before
+  anything is printed. Nothing here tunes a parameter on the holdout.
+* **The machine is the machine.** Every bar is passed to
+  ``choch.evaluate()`` exactly as ``live_alerts`` does, on a rolling window of
+  the same size the live server holds (1,500 M5 bars) and with the same
+  reset-on-gap rule. No bespoke "research" detector.
+* **Closed bars only.** Bar *i* decides; the fill is bar *i+1*'s open, never
+  the bar that produced the signal.
+* **Costs are charged, not inherited.** Half the observed spread plus adverse
+  slippage on entry, spread plus stop slippage on exit, and stop-first
+  resolution when a bar touches both levels. A 2× cost stress run must also
+  clear zero.
+* **One position at a time**, so overlapping plans cannot inflate the sample.
+* **No order path.** Nothing here talks to the bridge, and the bridge stays
+  read-only; this is a report.
+
+Exit code is 0 when the evidence passes, 1 when it does not, 2 for bad input —
+so it can gate a deploy, exactly like ``consensus_eval``.
+
+Runtime: the replay is ~30 ms per M5 bar with the default 1,500-bar window
+(the cost is the same per-bar work the live server does), so a 2-month export
+takes a few minutes and a 6-month one closer to twenty. ``--window`` trades
+fidelity for speed if you are only interested in whether the detector fires at
+all; the holdout verdict should always be produced at the default.
+
+Honest limitation: OHLC bars cannot reveal intrabar path, queue position or
+your broker's actual fills. A PASS here is a licence to paper-forward-test, not
+a promise that the setup works.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from . import choch, engine, poi, validate as V
+from .consensus_eval import (DEFAULT_MARKET_SLIP, DEFAULT_STOP_SLIP,
+                             _entry_fill, _exit_fill, _exit_on_bar,
+                             load_research_bars)
+
+# Predeclared before any data was inspected. They are deliberately conservative:
+# a 20-day M5 holdout is ~5,700 bars, which is the smallest sample in which a
+# dozen retests could plausibly mean anything.
+MIN_HOLDOUT_DAYS = 20
+MIN_CLOSED_TRADES = 30
+MIN_HALF_TRADES = 15
+MAX_HOLD_BARS = 48          # 4 hours on M5; a reversal that has not worked by then is dead
+HISTORY_BARS = 1500         # the live server's own cap, so the replay matches the card
+
+
+@dataclass(frozen=True)
+class Plan:
+    """One retest the state machine printed, with its frozen levels."""
+
+    index: int
+    time: str
+    side: str
+    stop: float
+    target: float
+    poi_id: str | None
+    tf: str | None
+    kind: str | None
+    alertable: bool
+    best_r: float | None
+
+
+@dataclass(frozen=True)
+class TradeResult:
+    signal_time: str
+    entry_time: str
+    exit_time: str
+    side: str
+    entry: float
+    exit: float
+    stop: float
+    target: float
+    r: float
+    exit_reason: str
+    bars_held: int
+    alertable: bool
+    poi_id: str | None
+
+
+@dataclass
+class RunResult:
+    trades: list[TradeResult]
+    plans: list[Plan]
+    stats: dict[str, int]
+    skipped: dict[str, int]
+
+
+def _blank_stats() -> Counter:
+    return Counter({"touch": 0, "sweeps": 0, "confirmed": 0, "retests": 0,
+                    "invalidated": 0, "expired": 0, "gap resets": 0})
+
+
+def collect_plans(bars: list[dict], *, window: int = HISTORY_BARS,
+                  min_r: float = choch.MIN_R,
+                  displacement: float = choch.DISPLACEMENT_STRONG,
+                  poi_provider=None, progress=None) -> tuple[list[Plan], dict[str, int]]:
+    """Replay the live loop bar by bar; return every retest it printed.
+
+    `poi_provider` exists so tests can supply a fixed POI snapshot; production
+    passes `poi.build`, which is what `live_alerts` uses.
+
+    The loop is deliberately the live one, minus `ChochObserver`'s
+    "same index never evaluates twice" guard: a rolling window keeps the array
+    length constant, so index-based de-duplication would freeze the replay.
+    """
+    provider = poi_provider or poi.build
+    stats = _blank_stats()
+    plans: list[Plan] = []
+    seen: set[str] = set()
+    setup = None
+    burned: set[str] = set()
+    previous = None
+    total = len(bars)
+    report_every = max(1, total // 10)
+    for i, bar in enumerate(bars):
+        if progress is not None and total >= 500 and i and i % report_every == 0:
+            progress(i, total)
+        if previous is not None and bar["time"] - previous > timedelta(minutes=engine.GAP_MINUTES):
+            # The live monitor drops its lifecycle on a feed gap rather than
+            # pretending the missing bars were observed.
+            if setup is not None:
+                stats["gap resets"] += 1
+            setup = None
+        previous = bar["time"]
+        window_bars = bars[max(0, i - window + 1):i + 1]
+        local = len(window_bars) - 1
+        result = choch.evaluate(window_bars, local, setup=setup,
+                                poi_result=provider(window_bars, local),
+                                exclude=frozenset(burned), min_r=min_r,
+                                displacement=displacement)
+        setup = result["setup"]
+        for step in result["transitions"]:
+            event = step["event"]
+            if event == choch.EVENT_POI:
+                stats["touch"] += 1
+            elif event == choch.EVENT_SWEPT:
+                stats["sweeps"] += 1
+            elif event == choch.EVENT_CONFIRMED:
+                stats["confirmed"] += 1
+            elif event == choch.EVENT_INVALID:
+                # expiry is reported through the same event, with its own state
+                if step["state"] == choch.EXPIRED:
+                    stats["expired"] += 1
+                else:
+                    stats["invalidated"] += 1
+            elif event == choch.EVENT_RETEST:
+                stats["retests"] += 1
+                status = result["status"]
+                zone = status.get("entry_zone") or {}
+                targets = status.get("targets") or []
+                stop = (status.get("invalidation") or {}).get("price")
+                poi_id = (status.get("poi") or {}).get("id")
+                if not zone or not targets or stop is None:
+                    continue
+                key = f"{poi_id}|{bar['time'].isoformat()}"
+                if key in seen:
+                    continue
+                seen.add(key)
+                plans.append(Plan(
+                    index=i, time=bar["time"].isoformat(),
+                    side=status.get("side"), stop=float(stop),
+                    target=float(targets[0]["price"]), poi_id=poi_id,
+                    tf=(status.get("poi") or {}).get("tf"),
+                    kind=(status.get("poi") or {}).get("kind"),
+                    alertable=bool(status.get("alertable")),
+                    best_r=status.get("best_r")))
+        if setup is not None and setup["state"] in (choch.INVALIDATED, choch.EXPIRED):
+            burned.add(setup["poi"]["id"])
+            setup = None
+    return plans, dict(stats)
+
+
+def resolve(plans: list[Plan], bars: list[dict], *,
+            market_slip: float = DEFAULT_MARKET_SLIP,
+            stop_slip: float = DEFAULT_STOP_SLIP,
+            spread_multiplier: float = 1.0,
+            max_hold: int = MAX_HOLD_BARS) -> tuple[list[TradeResult], dict[str, int]]:
+    """Resolve plans into cost-adjusted R outcomes, one position at a time."""
+    if market_slip < 0 or stop_slip < 0 or spread_multiplier < 1:
+        raise ValueError("slippage must be non-negative and spread multiplier >= 1")
+    trades: list[TradeResult] = []
+    skipped: Counter = Counter()
+    busy_until = -1
+    for plan in sorted(plans, key=lambda p: p.index):
+        if plan.index <= busy_until:
+            skipped["overlaps an open position"] += 1
+            continue
+        entry_i = plan.index + 1
+        if entry_i >= len(bars):
+            skipped["signal at end of data"] += 1
+            continue
+        if plan.side not in ("long", "short"):
+            skipped["no directional side"] += 1
+            continue
+        entry_bar = bars[entry_i]
+        if engine.weekend_blocked(entry_bar["time"]):
+            skipped["weekend boundary"] += 1
+            continue
+        if (entry_bar["time"] - bars[plan.index]["time"]
+                > timedelta(minutes=engine.GAP_MINUTES)):
+            skipped["feed gap at the fill"] += 1
+            continue
+        entry = _entry_fill(entry_bar, plan.side, market_slip * spread_multiplier,
+                            spread_multiplier)
+        stop, target = plan.stop, plan.target
+        risk = entry - stop if plan.side == "long" else stop - entry
+        reward = target - entry if plan.side == "long" else entry - target
+        if risk <= 0 or reward <= 0:
+            skipped["next-open gap invalidated plan"] += 1
+            continue
+        position = {"side": plan.side, "entry": entry, "stop": stop,
+                    "target": target, "risk": risk, "entry_i": entry_i}
+        exit_info = None
+        exit_i = entry_i
+        last_i = min(len(bars) - 1, entry_i + max_hold - 1)
+        for j in range(entry_i, last_i + 1):
+            bar = bars[j]
+            if (j > entry_i and bar["time"] - bars[j - 1]["time"]
+                    > timedelta(minutes=engine.GAP_MINUTES)):
+                prior = bars[j - 1]
+                exit_info = (_exit_fill(prior["close"], prior, plan.side,
+                                        market_slip * spread_multiplier,
+                                        spread_multiplier), "gap flat")
+                exit_i = j - 1
+                break
+            if engine.weekend_blocked(bar["time"]):
+                exit_info = (_exit_fill(bar["open"], bar, plan.side,
+                                        market_slip * spread_multiplier,
+                                        spread_multiplier), "weekend flat")
+                exit_i = j
+                break
+            exit_info = _exit_on_bar(position, bar, stop_slip * spread_multiplier,
+                                     spread_multiplier)
+            if exit_info:
+                exit_i = j
+                break
+            if j - entry_i + 1 >= max_hold:
+                exit_info = (_exit_fill(bar["close"], bar, plan.side,
+                                        market_slip * spread_multiplier,
+                                        spread_multiplier), "time exit")
+                exit_i = j
+                break
+        if not exit_info:
+            bar = bars[last_i]
+            exit_info = (_exit_fill(bar["close"], bar, plan.side,
+                                    market_slip * spread_multiplier,
+                                    spread_multiplier), "end of data")
+            exit_i = last_i
+        exit_px, reason = exit_info
+        pnl = exit_px - entry if plan.side == "long" else entry - exit_px
+        trades.append(TradeResult(
+            signal_time=plan.time, entry_time=entry_bar["time"].isoformat(),
+            exit_time=bars[exit_i]["time"].isoformat(), side=plan.side,
+            entry=entry, exit=exit_px, stop=stop, target=target,
+            r=pnl / risk, exit_reason=reason, bars_held=exit_i - entry_i + 1,
+            alertable=plan.alertable, poi_id=plan.poi_id))
+        busy_until = exit_i
+    return trades, dict(skipped)
+
+
+def _holdout_plans(plans: list[Plan], cutoff: datetime) -> list[Plan]:
+    return [p for p in plans if datetime.fromisoformat(p.time) >= cutoff]
+
+
+def run(bars: list[dict], *, window: int = HISTORY_BARS,
+        market_slip: float = DEFAULT_MARKET_SLIP,
+        stop_slip: float = DEFAULT_STOP_SLIP, spread_multiplier: float = 1.0,
+        min_r: float = choch.MIN_R,
+        displacement: float = choch.DISPLACEMENT_STRONG,
+        from_time: datetime | None = None,
+        poi_provider=None, progress=None,
+        plans: list[Plan] | None = None) -> RunResult:
+    """Collect every retest from `from_time`, then resolve them to R.
+
+    Pass `plans` to resolve an already-collected list (the base and stressed
+    runs must judge the *same* plans, and detecting twice is the expensive part).
+    """
+    stats: dict[str, int] = {}
+    if plans is None:
+        plans, stats = collect_plans(bars, window=window, min_r=min_r,
+                                     displacement=displacement,
+                                     poi_provider=poi_provider,
+                                     progress=progress)
+    if from_time is not None:
+        cutoff = (from_time.astimezone(timezone.utc).replace(tzinfo=None)
+                  if from_time.tzinfo else from_time)
+        plans = _holdout_plans(plans, cutoff)
+    trades, skipped = resolve(plans, bars, market_slip=market_slip,
+                              stop_slip=stop_slip,
+                              spread_multiplier=spread_multiplier)
+    return RunResult(trades, plans, stats, skipped)
+
+
+def _report(name: str, result: RunResult) -> tuple[V.EdgeReport, V.SplitReport]:
+    rs = [t.r for t in result.trades]
+    edge = V.edge_report(rs)
+    split = V.split_sample(rs)
+    print(f"\n{name}: {len(rs)} closed trades from {len(result.plans)} retests")
+    if edge.expectancy_r is None:
+        print("  No estimate: no closed trades.")
+    else:
+        print(f"  net expectancy  {edge.expectancy_r:+.3f} R/trade")
+        print(f"  95% CI          [{edge.ci95_r[0]:+.3f}, {edge.ci95_r[1]:+.3f}] R")
+        print(f"  win rate        {edge.win_rate:.1%} "
+              f"(95% interval {edge.win_rate_ci95[0]:.1%}–{edge.win_rate_ci95[1]:.1%})")
+        print(f"  profit factor   {edge.profit_factor}")
+        print(f"  split sample    {split.verdict}")
+        if len(rs) >= 2:
+            print("  bootstrap       "
+                  + V.bootstrap(rs, 100.0, iters=2000).summary().replace("\n", " | "))
+            print("                  normalized 1R=$1 / $100 start, IID resampling; "
+                  "not an account forecast")
+    outcomes = dict(sorted(Counter(t.exit_reason for t in result.trades).items()))
+    print("  exit outcomes  " + (str(outcomes) if outcomes else "none"))
+    return edge, split
+
+
+def _report_alertable_slice(result: RunResult) -> None:
+    """The pushed subset, reported as a post-hoc slice of the same trades."""
+    pushed = [t for t in result.trades if t.alertable]
+    print("\nALERTABLE SLICE (post-hoc; the R gate the Telegram contract uses)")
+    edge = V.edge_report([t.r for t in pushed])
+    if edge.expectancy_r is None:
+        print(f"  {len(pushed)}/{len(result.trades)} trades would have been pushed; no estimate")
+        return
+    ci = edge.ci95_r
+    print(f"  {len(pushed)}/{len(result.trades)} trades would have been pushed · "
+          f"expectancy {edge.expectancy_r:+.3f}R (95% CI [{ci[0]:+.3f}, {ci[1]:+.3f}])")
+    print("  Same trades, split by the alert gate the dashboard already applies —")
+    print("  not a second backtest, and not evidence the gate adds edge.")
+
+
+def evaluate(bars: list[dict], provenance: str | None,
+             holdout_start: datetime | str,
+             market_slip: float = DEFAULT_MARKET_SLIP,
+             stop_slip: float = DEFAULT_STOP_SLIP,
+             window: int = HISTORY_BARS) -> bool:
+    """Screen the CHoCH lifecycle on a predeclared chronological holdout."""
+    try:
+        cutoff = (datetime.fromisoformat(holdout_start)
+                  if isinstance(holdout_start, str) else holdout_start)
+    except ValueError:
+        raise ValueError("holdout start must be an ISO UTC date or timestamp") from None
+    if cutoff.tzinfo:
+        cutoff = cutoff.astimezone(timezone.utc).replace(tzinfo=None)
+    if not provenance or not provenance.strip():
+        print("FATAL: describe the source and export; provenance is not "
+              "independently authenticated.")
+        return False
+    audit = V.audit_bars(bars, provenance=provenance, expected_interval_min=5)
+    first_oos = next((i for i, b in enumerate(bars) if b["time"] >= cutoff), len(bars))
+    if first_oos == 0 or first_oos >= len(bars):
+        print("FATAL: holdout start must leave both prior history and holdout bars.")
+        return False
+    oos_bars = bars[first_oos:]
+    oos_audit = V.audit_bars(oos_bars, provenance=provenance,
+                            expected_interval_min=5)
+    train_days = (bars[first_oos - 1]["time"] - bars[0]["time"]).days
+    print("FULL DATA AUDIT (provenance is user-supplied, not independently authenticated)")
+    print(audit.summary())
+    print(f"\nPREDECLARED HOLDOUT: {cutoff.isoformat()} UTC")
+    print(f"  first available holdout bar {bars[first_oos]['time'].isoformat()} UTC")
+    print(f"  preceding history {train_days} calendar days")
+    print(oos_audit.summary())
+    if any(b["spread"] <= 0 for b in bars):
+        print("FATAL: at least one bar has no observed spread; refusing performance "
+              "estimates. The bundled GOLD_M5.csv fixture is one of these files.")
+        return False
+
+    def progress(done: int, total: int) -> None:
+        print(f"  ... {done * 100 // total}% of {total} bars", file=sys.stderr)
+
+    print("\nReplaying the live loop (one bar at a time, "
+          f"window {window} bars) ...", file=sys.stderr)
+    all_plans, stats = collect_plans(bars, window=window, progress=progress)
+    oos_plans = _holdout_plans(all_plans, cutoff)
+    base = run(bars, market_slip=market_slip, stop_slip=stop_slip,
+               plans=oos_plans)
+    print("\nDETECTOR ACTIVITY (whole file, so the holdout numbers have context)")
+    print("  " + " · ".join(f"{k} {v}" for k, v in stats.items()))
+    edge, split = _report("HOLDOUT · BASE COSTS", base)
+    _report_alertable_slice(base)
+    print("\nSKIPPED PLANS (base costs): " + (str(dict(sorted(base.skipped.items())))
+                                              if base.skipped else "none"))
+    stress = run(bars, market_slip=market_slip, stop_slip=stop_slip,
+                 spread_multiplier=2.0, plans=oos_plans)
+    stress_edge, _ = _report("HOLDOUT · 2x COST STRESS", stress)
+
+    reasons = []
+    if not audit.trustworthy or not oos_audit.trustworthy:
+        reasons.append("data provenance missing or data audit fatal")
+    if audit.zero_volume_bars:
+        reasons.append(f"{audit.zero_volume_bars} zero-volume bars make the volume "
+                       "rules untrustworthy")
+    if audit.weekend_bars:
+        reasons.append(f"{audit.weekend_bars} weekend bars indicate invalid market "
+                       "timestamps")
+    if train_days < MIN_HOLDOUT_DAYS:
+        reasons.append(f"need at least {MIN_HOLDOUT_DAYS} days of history before the "
+                       f"holdout for warm-up; have {train_days}")
+    if oos_audit.days < MIN_HOLDOUT_DAYS:
+        reasons.append(f"need at least {MIN_HOLDOUT_DAYS} holdout days; have {oos_audit.days}")
+    if len(base.plans) < MIN_CLOSED_TRADES:
+        reasons.append(f"need at least {MIN_CLOSED_TRADES} retests in the holdout; "
+                       f"have {len(base.plans)}")
+    if len(base.trades) < MIN_CLOSED_TRADES:
+        reasons.append(f"need at least {MIN_CLOSED_TRADES} closed trades; "
+                       f"have {len(base.trades)}")
+    half = len(base.trades) // 2
+    if half < MIN_HALF_TRADES:
+        reasons.append(f"each chronological holdout half needs {MIN_HALF_TRADES} "
+                       f"trades; have {half}")
+    if edge.ci95_r is None or edge.ci95_r[0] <= 0:
+        reasons.append("holdout expectancy 95% CI does not clear zero")
+    if (split.first.expectancy_r is None or split.second.expectancy_r is None
+            or split.first.expectancy_r <= 0 or split.second.expectancy_r <= 0):
+        reasons.append("chronological holdout halves are not both positive")
+    if stress_edge.ci95_r is None or stress_edge.ci95_r[0] <= 0:
+        reasons.append("2x holdout cost-stress expectancy 95% CI does not clear zero")
+
+    print("\nSCREENING VERDICT")
+    if reasons:
+        print("  FAIL — not enough evidence to risk money")
+        for reason in reasons:
+            print("  - " + reason)
+        return False
+    print("  PASS — screening gates only; a paper forward-test is still required")
+    return True
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="python -m gold_bot.choch_eval")
+    ap.add_argument("--csv", required=True,
+                    help="canonical GOLD M5 broker export with an observed spread on every row")
+    ap.add_argument("--provenance", required=True,
+                    help="broker, symbol, account/feed, date range and export date")
+    ap.add_argument("--holdout-start", required=True,
+                    help="predeclared OOS start date/time in UTC; do not choose it "
+                         "after inspecting results")
+    ap.add_argument("--window", type=int, default=HISTORY_BARS,
+                    help=f"bars the detector may see (default {HISTORY_BARS}, the live "
+                         "server's own cap; smaller is faster and less faithful)")
+    ap.add_argument("--market-slip", type=float, default=DEFAULT_MARKET_SLIP,
+                    help="adverse price slippage per market fill, in USD (default: 0.05)")
+    ap.add_argument("--stop-slip", type=float, default=DEFAULT_STOP_SLIP,
+                    help="adverse price slippage per stop fill, in USD (default: 0.10)")
+    a = ap.parse_args()
+    if a.window < 300:
+        print("Invalid evaluation settings: --window must be at least 300 bars",
+              file=sys.stderr)
+        raise SystemExit(2)
+    try:
+        bars = load_research_bars(a.csv)
+    except (OSError, ValueError) as exc:
+        print(f"Cannot evaluate data: {exc}", file=sys.stderr)
+        raise SystemExit(2)
+    try:
+        passed = evaluate(bars, a.provenance, a.holdout_start,
+                          a.market_slip, a.stop_slip, a.window)
+    except ValueError as exc:
+        print(f"Invalid evaluation settings: {exc}", file=sys.stderr)
+        raise SystemExit(2)
+    raise SystemExit(0 if passed else 1)
+
+
+if __name__ == "__main__":
+    main()
