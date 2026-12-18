@@ -34,7 +34,8 @@ a file boundary keeps its honest tick count, and the evaluator's volume audit is
 free to complain about it.
 
 Exit codes: 0 wrote bars · 2 bad usage/input · 3 the ticks cannot support an
-estimate (no usable rows, no positive spread, or under 500 bars).
+estimate (no usable rows, no positive spread, or under 500 bars) · 4 the
+`--cross-check` comparison disagreed with the terminal's own bars.
 """
 
 from __future__ import annotations
@@ -250,14 +251,15 @@ def cross_check(bars: list[dict], diag: dict[datetime, dict]) -> dict:
     return result
 
 
-def _report_cross_check(result: dict) -> bool:
+def _report_cross_check(result: dict) -> bool | None:
+    """True = agrees, False = differs, None = nothing to compare."""
     print("\nCROSS-CHECK vs the EA's own bars")
     print(f"  terminal bars   {result['diag_bars']} · tick bars {result['bars']} · "
           f"overlap {result['overlap']}")
     if not result["overlap"]:
         print("  no overlap: the two sources cover different times, so nothing is "
               "verified (this is not a failure, just no evidence)")
-        return False
+        return None
     def p50(values):
         values = sorted(values)
         return values[len(values) // 2] if values else 0.0
@@ -294,7 +296,8 @@ def _largest_gap_hours(bars: list[dict]) -> float:
 def convert(paths: list[Path], output: Path, *, server_offset_minutes: int | None = None,
             legacy_utc_column: str = "server", start: str | None = None,
             end: str | None = None, force: bool = False,
-            cross_check_path: Path | None = None) -> int:
+            cross_check_path: Path | None = None,
+            accept_mismatch: bool = False) -> int:
     start_ms = end_ms = None
     try:
         if start:
@@ -357,7 +360,14 @@ def convert(paths: list[Path], output: Path, *, server_offset_minutes: int | Non
         except (OSError, ValueError) as exc:
             print(f"\nSTOP: cannot read the cross-check file: {exc}", file=sys.stderr)
             return 2
-        _report_cross_check(cross_check(bars, diag))
+        agreed = _report_cross_check(cross_check(bars, diag))
+        if agreed is False and not accept_mismatch:
+            print("\nSTOP: the tick-derived bars disagree with the terminal's own "
+                  "bars, so this file would describe a market the dashboard never "
+                  "showed. Nothing written. Explain the difference first, or pass "
+                  "--accept-mismatch to write it anyway and label it clearly.",
+                  file=sys.stderr)
+            return 4
 
     if len(bars) < MIN_BARS:
         print(f"\nSTOP: {len(bars)} bars is under the {MIN_BARS}-bar floor; the "
@@ -410,6 +420,9 @@ def main(argv=None) -> int:
     ap.add_argument("--cross-check", metavar="DIAG_CSV", default=None,
                     help="EA bar log (gold_m5_diag.csv) to compare the tick-derived "
                          "bars against; reports per-field deltas on the overlap")
+    ap.add_argument("--accept-mismatch", action="store_true",
+                    help="write the file even when --cross-check disagrees; the "
+                         "result is then not evidence of the dashboard's market")
     ap.add_argument("--force", action="store_true", help="overwrite --output")
     a = ap.parse_args(argv)
     if a.server_offset_minutes is not None and not -1440 < a.server_offset_minutes < 1440:
@@ -420,7 +433,8 @@ def main(argv=None) -> int:
                        server_offset_minutes=a.server_offset_minutes,
                        legacy_utc_column=a.legacy_utc_column,
                        start=a.start, end=a.end, force=a.force,
-                       cross_check_path=(Path(a.cross_check) if a.cross_check else None))
+                       cross_check_path=(Path(a.cross_check) if a.cross_check else None),
+                       accept_mismatch=a.accept_mismatch)
     except KeyboardInterrupt:
         return 130
 

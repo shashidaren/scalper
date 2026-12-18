@@ -205,10 +205,14 @@ def test_cross_check_flags_bars_that_disagree(tmp_path, capsys):
     diag = tmp_path / "gold_m5_diag.csv"
     diag.write_text(_diag_csv(shifted))
     out = tmp_path / "o.csv"
-    tick_import.convert([path], out, cross_check_path=diag)
+    assert tick_import.convert([path], out, cross_check_path=diag) == 4
     printed = capsys.readouterr().out
     assert "VERDICT: DIFFERS" in printed
     assert "worst closes" in printed
+    assert not out.exists(), "a file that disagrees with the terminal must not be written"
+
+    assert tick_import.convert([path], out, cross_check_path=diag,
+                               accept_mismatch=True) in (0, 3)
 
 
 def test_cross_check_without_overlap_says_so(tmp_path, capsys):
@@ -216,10 +220,11 @@ def test_cross_check_without_overlap_says_so(tmp_path, capsys):
     diag = tmp_path / "gold_m5_diag.csv"
     diag.write_text(_diag_csv([{"time": datetime(2020, 1, 1), "open": 1, "high": 1,
                                 "low": 1, "close": 1, "volume": 1}]))
-    tick_import.convert([path], tmp_path / "o.csv", cross_check_path=diag)
+    code = tick_import.convert([path], tmp_path / "o.csv", cross_check_path=diag)
     printed = capsys.readouterr().out
     assert "no overlap" in printed
     assert "VERDICT" not in printed
+    assert code in (0, 3), "a source with no overlap is unverified, not a disagreement"
 
 
 def test_cross_check_rejects_a_file_that_is_not_a_bar_log(tmp_path, capsys):

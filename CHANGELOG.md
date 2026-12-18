@@ -83,6 +83,11 @@ corrected, when there was one).
   screen has been studying a different market than the dashboard, which is
   exactly what a "0 confirmations" result invites you to suspect.
 - 4 more tests; `pytest` 461 → 465.
+- The cross-check now gates instead of only reporting: a DIFFERS verdict writes
+  nothing and exits 4, so a cron job cannot quietly produce a research CSV that
+  disagrees with the terminal. `--accept-mismatch` writes it anyway for the case
+  where the difference has been explained. "No overlap" stays unverified rather
+  than being counted as agreement.
 
 ---
 
