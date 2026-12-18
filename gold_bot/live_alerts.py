@@ -4,7 +4,8 @@ import queue
 import threading
 from datetime import datetime, timedelta, timezone
 
-from . import alerts, choch, choch_alerts, consensus_alerts, live_guide, notify
+from . import (alerts, choch, choch_alerts, consensus_alerts,
+               liquidity_alerts, live_guide, notify)
 from .journal import Journal, journal_enabled_from_env
 
 
@@ -68,6 +69,18 @@ class LiveAlerts:
             displacement=choch_displacement,
             events=choch_events,
         )
+        liquidity_enabled = liquidity_alerts.parse_bool(
+            os.environ.get("GOLD_LIQUIDITY_ALERTS"), False
+        )
+        liquidity_events = liquidity_alerts.parse_events(
+            os.environ.get("GOLD_LIQUIDITY_TELEGRAM_EVENTS")
+        )
+        self.liquidity_alerter = liquidity_alerts.LiquidityAlerter(
+            telegram=self.alerter.tg,
+            enabled=liquidity_enabled,
+            send=self.send_enabled and liquidity_enabled,
+            events=liquidity_events,
+        )
         self.consensus_alerter = consensus_alerts.ConsensusAlerter(
             telegram=self.alerter.tg,
             enabled=consensus_enabled,
@@ -98,7 +111,8 @@ class LiveAlerts:
     def _combined_feed(self):
         combined = (list(self.alerter.feed[-15:])
                     + list(self.consensus_alerter.feed[-15:])
-                    + list(self.choch_alerter.feed[-15:]))
+                    + list(self.choch_alerter.feed[-15:])
+                    + list(self.liquidity_alerter.feed[-15:]))
         # Reverse first so equal-timestamp entries keep the most recent emission first.
         combined.reverse()
         combined.sort(key=lambda item: str(item.get("time") or ""), reverse=True)
@@ -117,6 +131,7 @@ class LiveAlerts:
                 ),
                 "consensus": self.consensus_alerter.status(),
                 "choch": self.choch_alerter.status(),
+                "liquidity": self.liquidity_alerter.status(),
                 "journal": self.journal.status(),
                 "last_processed": self.last_processed, "warning": self.error,
                 "feed": self._combined_feed()}
@@ -174,6 +189,7 @@ class LiveAlerts:
                         self.alerter.mode = None
                         self.consensus_alerter.reset()
                         self.choch_alerter.reset("Alert queue overflow; tracking reset.")
+                        self.liquidity_alerter.reset("Alert queue overflow; tracking reset.")
                         self.journal.close_unknown("Alert queue overflow; bars were missed")
                         self.error = "Alert queue overflow; tracking reset."
                         self._publish_status()
@@ -186,6 +202,7 @@ class LiveAlerts:
                         self.alerter.mode = None
                         self.consensus_alerter.reset()
                         self.choch_alerter.reset("Feed gap or stale feed; tracking reset.")
+                        self.liquidity_alerter.reset("Feed gap or stale feed; tracking reset.")
                         self.journal.close_unknown("Feed gap or stale feed; outcome is unknown")
                         self.error = "Tracking reset after a gap or stale feed; waiting for a new bar."
                         self._publish_status()
@@ -215,6 +232,10 @@ class LiveAlerts:
                     # CHoCH reversal lifecycle: independent of the 4-of-7 vote,
                     # read-only, off unless GOLD_CHOCH_ALERTS=1.
                     self.choch_alerter.observe(bars, len(bars) - 1)
+                    # Liquidity-proxy states: same model as the /chart card,
+                    # read-only, off unless GOLD_LIQUIDITY_ALERTS=1. Runs on
+                    # this closed bar only, so quote flicker cannot spam.
+                    self.liquidity_alerter.observe(bars, status)
                     self.last_processed = bars[-1]["time"].isoformat()
                     if zone_warning and self.consensus_alerter.enabled:
                         self.error = f"Prior-value zone alerts paused ({zone_warning}); consensus alerts active."
@@ -227,6 +248,7 @@ class LiveAlerts:
                     self.alerter.mode = None
                     self.consensus_alerter.reset()
                     self.choch_alerter.reset("Alert processing error; tracking reset.")
+                    self.liquidity_alerter.reset("Alert processing error; tracking reset.")
                     self.journal.close_unknown(
                         f"Alert processing error ({type(exc).__name__}); outcome unknown")
                     self.error = f"Live alert processing failed: {type(exc).__name__}"
@@ -238,6 +260,10 @@ class LiveAlerts:
         """Dashboard-shaped CHoCH block for `/api/consensus` (lock-free read)."""
         return self.choch_alerter.dashboard_status()
 
+    def liquidity_status(self) -> dict:
+        """Dashboard-shaped liquidity block for `/api/consensus` (lock-free)."""
+        return self.liquidity_alerter.dashboard_status()
+
     def status(self):
         # Always serve a snapshot protected only by status_lock so slow
         # Telegram HTTP requests inside _worker() cannot block /api/live_mt5
@@ -246,6 +272,7 @@ class LiveAlerts:
             snap = self._status_snapshot
             cons = snap["consensus"]
             choch = snap["choch"]
+            liq = snap["liquidity"]
             return {
                 **snap,
                 "telegram": dict(snap["telegram"]),
@@ -261,5 +288,7 @@ class LiveAlerts:
                     "feed": list(cons["feed"]),
                 },
                 "choch": {**choch, "feed": list(choch["feed"])},
+                "liquidity": {**liq, "dashboard": dict(liq["dashboard"]),
+                              "feed": list(liq["feed"])},
                 "feed": list(snap["feed"]),
             }

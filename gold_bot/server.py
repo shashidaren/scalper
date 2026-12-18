@@ -699,6 +699,7 @@ class Desk:
                         # Read-only CHoCH lifecycle state: advances only on new
                         # closed bars in the alert worker, never in this request.
                         "choch": self.live_alerts.choch_status(),
+                        "liquidity": self.live_alerts.liquidity_status(),
                         "build": self.info}
             bars = list(self.live_bars)
             m1_bars = list(self.live_m1_bars)
@@ -731,6 +732,12 @@ class Desk:
         # the 4-of-7 majority, the entry-timing gate, or any order path. Its
         # Telegram pushes are off unless GOLD_CHOCH_ALERTS=1.
         result["choch"] = self.live_alerts.choch_status()
+        # Liquidity-proxy state, advanced only on new closed bars in the
+        # alert worker (never in this request). The /chart card recomputes
+        # the same model live from this payload; this block is the worker's
+        # last bar-close state plus its Telegram switches (off unless
+        # GOLD_LIQUIDITY_ALERTS=1). Additive: older clients ignore it.
+        result["liquidity"] = self.live_alerts.liquidity_status()
         result["zone_guide"] = live_guide.compute(bars, live_status,
                                                   bal0, risk_pct)
         result["m1_status"] = m1_status

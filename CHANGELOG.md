@@ -9,6 +9,33 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-18 · Liquidity states can now reach Telegram
+
+- Ported the `/chart` liquidity-proxy model to the server
+  (`gold_bot/liquidity.py`, same thresholds/flags/headline as the browser
+  `liquidityModel`) and added `gold_bot/liquidity_alerts.py`: evaluated once
+  per new closed M5 bar in the live-alert worker, it pushes `LIQUIDITY_WATCH`,
+  `LIQUIDITY_HIGH` and `LIQUIDITY_SWEEP` to Telegram, with the silent
+  `LIQUIDITY_OK` recovery available via `GOLD_LIQUIDITY_TELEGRAM_EVENTS=ALL`.
+  The browser beep only ever existed while a tab was open; this is its
+  phone-side twin, with the same anti-spam rules (first fresh snapshot after
+  start/reconnect baselines silently, a withheld feed never sends, one
+  message per transition per bar).
+- **Off by default**, like the CHoCH pushes: set `GOLD_LIQUIDITY_ALERTS=1`
+  alongside `GOLD_LIVE_ALERTS=1` and restart. The state itself is always
+  visible — `/api/live-alerts` gains a `liquidity` block and `/api/consensus`
+  a `liquidity` field (worker bar-close state plus switches; the `/chart`
+  card still recomputes live client-side from the same payload). Records
+  join the combined dashboard feed; `selfcheck` gains a third Telegram line
+  for the opt-in and requires/imports the two new modules.
+- Still proxies only: spread vs ATR/median, tick-volume, swing proximity,
+  reactive sweeps and static session-clock windows. No DOM/ticks/news feed,
+  no prediction, no order path. 38 new tests (model parity with the JS
+  fixtures, transition/gate/formatting/wiring); `README` and
+  `docs/telegram-checklist.md` document the flags.
+
+---
+
 ## 2026-12-18 · Archive the EA's tick files before they roll over
 
 - Added `scripts/archive_ticks.sh`: copies the terminal's tick CSVs (never

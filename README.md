@@ -357,9 +357,11 @@ Telegram delivery is **off by default**, even if Telegram is configured; to opt
 in, add `GOLD_LIVE_ALERTS=1` to the server's existing environment and restart
 the service (a `.env` value is honoured too — it is read before the opt-in).
 The CHoCH-reversal card is always visible; its own pushes need the separate
-`GOLD_CHOCH_ALERTS=1` opt-in described below.
+`GOLD_CHOCH_ALERTS=1` opt-in described below. Liquidity-state pushes likewise
+need their own `GOLD_LIQUIDITY_ALERTS=1` opt-in (see the liquidity paragraph
+below).
 Verify with `python3 -m gold_bot.notify --test` and
-`python3 -m gold_bot.selfcheck --no-tests` (two `telegram` lines). If no
+`python3 -m gold_bot.selfcheck --no-tests` (the `telegram` lines). If no
 message arrived, `docs/telegram-checklist.md` names the gate that blocked it.
 The Telegram credentials remain in the existing private env file;
 do not put them in the repository or share them. A rejection alert concerns a
@@ -374,6 +376,25 @@ after load/reconnect, and never while the feed is withheld (60s cooldown).
 Enable it with the 🔔 toggle in the Liquidity card on `/chart` (or the
 structure card on the guide); the choice is remembered on that device only.
 Browsers require one click to unlock sound — use **Test beep** to check
+
+The same liquidity states can also be **sent to Telegram** (off by default).
+Set `GOLD_LIQUIDITY_ALERTS=1` together with `GOLD_LIVE_ALERTS=1` and Telegram
+credentials, and the alert worker pushes one message per transition, evaluated
+once per new closed M5 bar with the same proxy model the `/chart` card shows
+(`gold_bot/liquidity.py` is the server-side port of the browser model, and
+the two produce the same level/flags for the same inputs): `LIQUIDITY_WATCH`
+when the proxies enter WATCH, `LIQUIDITY_HIGH` (buzz) when they escalate to
+HIGH, `LIQUIDITY_SWEEP` when a new closed-bar liquidity sweep completes, and
+`LIQUIDITY_OK` when they return to normal. Defaults send WATCH/HIGH/SWEEP and
+leave OK out; `GOLD_LIQUIDITY_TELEGRAM_EVENTS` selects (`ALL` adds the silent
+OK recovery, `NONE` mutes). Like the beep, the first fresh snapshot after a
+start or reconnect only baselines the state — an already-HIGH feed is shown
+but never pushed as if watched arriving — and a withheld (stale) feed never
+sends. The current state and switches are visible at
+`/api/live-alerts` → `liquidity` and in `/api/consensus` → `liquidity` even
+with pushes off. These remain **proxies only**: reactive heuristics from the
+live quote, the closed-bar spread/volume baseline and swing sweeps — not a
+signal, not trade approval, and no order is placed.
 
 The optional **hypothetical signal journal** logs BUY/SELL `CONSENSUS_READY` and
 zone `TRIGGER` calls (not real MT5 positions) to local `data/journal.jsonl` and

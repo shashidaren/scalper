@@ -53,6 +53,7 @@ REQUIRED = [
     "gold_bot/structure_eval.py", "gold_bot/risk_estimate.py",
     "gold_bot/sessions.py", "gold_bot/poi.py", "gold_bot/choch.py",
     "gold_bot/choch_alerts.py", "gold_bot/choch_eval.py",
+    "gold_bot/liquidity.py", "gold_bot/liquidity_alerts.py",
     "gold_bot/mt5_research_import.py", "gold_bot/tick_import.py",
     "gold_bot/server.py", "gold_bot/notify.py", "gold_bot/validate.py",
     "gold_bot/evaluate.py",
@@ -155,6 +156,7 @@ def check_imports(rep: Report) -> None:
         "alerts", "live_alerts", "consensus", "consensus_eval", "structure",
         "structure_eval", "risk_estimate", "server", "notify", "validate",
         "evaluate", "sessions", "poi", "choch", "choch_alerts", "choch_eval",
+        "liquidity", "liquidity_alerts",
         "mt5_research_import", "tick_import",
     ]
     bad = []
@@ -555,6 +557,14 @@ def check_telegram(rep: Report) -> None:
                    "GOLD_LIVE_ALERTS is unset or not 1 — live alerts never send",
             fix="set GOLD_LIVE_ALERTS=1 in the same environment the service "
                 "runs in, then restart the engine (scripts/restart_engine.sh)")
+    liq_opt_in = os.environ.get("GOLD_LIQUIDITY_ALERTS", "0") == "1"
+    rep.add("liquidity telegram alerts opted in", ok=liq_opt_in, fatal=False,
+            detail="GOLD_LIQUIDITY_ALERTS=1" if liq_opt_in else
+                   "GOLD_LIQUIDITY_ALERTS is unset or not 1 — liquidity-state "
+                   "pushes never send (the /chart card still shows the state)",
+            fix="set GOLD_LIQUIDITY_ALERTS=1 alongside GOLD_LIVE_ALERTS=1 in "
+                "the same environment the service runs in, then restart the "
+                "engine (scripts/restart_engine.sh)")
 
 
 def check_bridge(rep: Report) -> None:
