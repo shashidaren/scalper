@@ -197,17 +197,25 @@ split-sample check, a bootstrap and a 2× cost stress run on a predeclared
 holdout. It exits non-zero unless every gate passes, so it can gate a deploy.
 
 ```bash
+# 1. convert the broker export (refuses files that cannot carry a cost)
+python3 -m gold_bot.mt5_research_import <export.csv> \
+    --timezone Europe/Athens --holdout-start 2026-06-01
+# 2. screen it on the predeclared holdout
 python3 -m gold_bot.choch_eval --csv data/GOLD_M5_real.csv \
     --provenance "broker, symbol, feed, date range, export date" \
-    --holdout-start 2026-01-01
+    --holdout-start 2026-06-01
 ```
 
-The export stays local (`data/*_real.csv` is gitignored). Converting an MT5
-history export is a check, not a formality: `gold_bot.mt5_import.parse_export`
-normalises the 8-column layout and reports whether the file even *has* a spread
-column. If it does not — or the column is all zeros — stop there; that file
-cannot support a cost estimate, and imputing one would fake the result the
-screen exists to test.
+Both files stay local (`data/*_real.csv` is gitignored). The converter is a gate,
+not a formality: MT5 exports often have a `SPREAD` column that is entirely zero,
+and `gold_bot.mt5_import` substitutes the engine's **$0.30 default** in that case
+— fine for the simulator, fatal for research, because the evaluator would then
+charge a made-up spread and call it broker-observed. `mt5_research_import`
+checks the parser's `spread_observed` flag and stops (exit 3), and it also
+refuses non-M5 files, files under 500 bars, and holdout dates that leave under
+20 days of warm-up or under 20 days of data after them. `--timezone` is the
+**broker server** timezone: MT5 stamps bars in server time, and the session and
+POI logic assumes UTC.
 
 **Current verdict: cannot be evaluated on anything in this repository.** The
 bundled `data/GOLD_M5.csv` has no observed spread (the loader refuses to invent

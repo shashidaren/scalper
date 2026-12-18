@@ -53,6 +53,7 @@ REQUIRED = [
     "gold_bot/structure_eval.py", "gold_bot/risk_estimate.py",
     "gold_bot/sessions.py", "gold_bot/poi.py", "gold_bot/choch.py",
     "gold_bot/choch_alerts.py", "gold_bot/choch_eval.py",
+    "gold_bot/mt5_research_import.py",
     "gold_bot/server.py", "gold_bot/notify.py", "gold_bot/validate.py",
     "gold_bot/evaluate.py",
     "gold_bot/static/consensus.html", "gold_bot/static/consensus.js",
@@ -154,6 +155,7 @@ def check_imports(rep: Report) -> None:
         "alerts", "live_alerts", "consensus", "consensus_eval", "structure",
         "structure_eval", "risk_estimate", "server", "notify", "validate",
         "evaluate", "sessions", "poi", "choch", "choch_alerts", "choch_eval",
+        "mt5_research_import",
     ]
     bad = []
     for m in mods:

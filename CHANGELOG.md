@@ -9,6 +9,31 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-17 · MT5 export gate for the research CSV (before choch_eval can run)
+
+- Added `gold_bot/mt5_research_import.py`: converts an MT5 history export into
+  the canonical M5 CSV the evaluators read, and **refuses** the export when it
+  cannot support a cost estimate. MT5 routinely stores a `SPREAD` column that is
+  all zeros (or none at all); `mt5_import` substitutes the engine's $0.30
+  default in that case, which is right for the simulator and wrong for research —
+  the evaluator would charge a fabricated spread and report it as observed. The
+  gate checks the new `spread_observed` flag and stops (exit 3).
+- Same gate rejects non-M5 intervals (the state machine is M5-only), files under
+  500 bars, and a `--holdout-start` that leaves under 20 days of warm-up history
+  or under 20 days of holdout, so a run cannot be silently impossible.
+- `mt5_import.parse_export` now reports `spread_observed` and says explicitly
+  when it is substituting the default (`"spread column is present but every
+  value is zero"` / `"no spread column"`). Additive; existing output unchanged.
+- `--timezone` is required and named: MT5 stamps bars in broker-server time while
+  the session/POI logic assumes UTC, and a fixed offset is wrong across a DST
+  change.
+- `selfcheck` requires and imports the new module.
+- 9 new tests (zero spread, missing spread, non-M5, short files, holdout outside
+  the range, overwrite guard, missing file, required timezone, parser honesty);
+  `pytest` 435 → 444. No order path, no EA change.
+
+---
+
 ## 2026-12-17 · CHoCH reversal evidence screen — and why it cannot pass yet (PR G)
 
 - Added `gold_bot/choch_eval.py`: replays the **live** loop bar by bar — the same
