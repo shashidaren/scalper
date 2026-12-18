@@ -75,6 +75,14 @@ corrected, when there was one).
   observed ~0.15–0.2 retests/day, 30 retests is months of capture, which is a
   property of the rule set the screen now makes visible instead of surprising.
 - 2 more tests; `pytest` 457 → 459.
+- `tick_import --cross-check <gold_m5_diag.csv>`: the live card runs on MT5 bars
+  while research runs on tick-derived bars, so the two are compared directly on
+  their overlap — median and worst close/high/low delta plus the spread delta,
+  then PASS or DIFFERS with the worst offenders listed. This is the last
+  unverified link in the chain: a disagreement here would mean the research
+  screen has been studying a different market than the dashboard, which is
+  exactly what a "0 confirmations" result invites you to suspect.
+- 4 more tests; `pytest` 461 → 465.
 
 ---
 

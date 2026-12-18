@@ -194,6 +194,98 @@ def to_csv_text(bars: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def load_diag_bars(path: Path) -> dict[datetime, dict]:
+    """Read the EA's own `gold_m5_diag.csv` (bar_utc_epoch + OHLC + spread_points)."""
+    out: dict[datetime, dict] = {}
+    with path.open(newline="", encoding="utf-8-sig", errors="replace") as handle:
+        reader = csv.reader(handle)
+        try:
+            fields = _header(next(reader))
+        except StopIteration:
+            return out
+        index = {name: i for i, name in enumerate(fields)}
+        required = ("bar_utc_epoch", "open", "high", "low", "close")
+        missing = [name for name in required if name not in index]
+        if missing:
+            raise ValueError(f"{path.name}: not an EA bar log (missing {', '.join(missing)})")
+        spread_col = index.get("spread_points")
+        for line, row in enumerate(reader, 2):
+            if not row or len(row) <= max(index[name] for name in required):
+                continue
+            try:
+                stamp = datetime.fromtimestamp(
+                    int(_number(row[index["bar_utc_epoch"]], "bar_utc_epoch", line)),
+                    timezone.utc).replace(tzinfo=None)
+                o, h, l, c = (_number(row[index[name]], name, line)
+                              for name in ("open", "high", "low", "close"))
+            except ValueError:
+                continue
+            spread = None
+            if spread_col is not None and len(row) > spread_col:
+                try:
+                    spread = _number(row[spread_col], "spread_points", line) / 100.0
+                except ValueError:
+                    spread = None
+            out[stamp] = {"time": stamp, "open": o, "high": h, "low": l, "close": c,
+                          "spread": spread}
+    return out
+
+
+def cross_check(bars: list[dict], diag: dict[datetime, dict]) -> dict:
+    """Compare tick-derived bars with the terminal's own bars on their overlap."""
+    shared = sorted(set(bar["time"] for bar in bars) & set(diag))
+    result = {"diag_bars": len(diag), "bars": len(bars), "overlap": len(shared),
+              "close": [], "high": [], "low": [], "spread": [],
+              "worst": []}
+    by_time = {bar["time"]: bar for bar in bars}
+    for stamp in shared:
+        mine, theirs = by_time[stamp], diag[stamp]
+        for field in ("close", "high", "low"):
+            result[field].append(abs(mine[field] - theirs[field]))
+        if mine["spread"] and theirs["spread"]:
+            result["spread"].append(abs(mine["spread"] - theirs["spread"]))
+        result["worst"].append((abs(mine["close"] - theirs["close"]), stamp,
+                                mine["close"], theirs["close"]))
+    result["worst"].sort(reverse=True)
+    return result
+
+
+def _report_cross_check(result: dict) -> bool:
+    print("\nCROSS-CHECK vs the EA's own bars")
+    print(f"  terminal bars   {result['diag_bars']} · tick bars {result['bars']} · "
+          f"overlap {result['overlap']}")
+    if not result["overlap"]:
+        print("  no overlap: the two sources cover different times, so nothing is "
+              "verified (this is not a failure, just no evidence)")
+        return False
+    def p50(values):
+        values = sorted(values)
+        return values[len(values) // 2] if values else 0.0
+    ok = True
+    for field in ("close", "high", "low"):
+        values = result[field]
+        worst = max(values) if values else 0.0
+        print(f"  {field:<6} delta   median {p50(values):.3f} · max {worst:.3f}")
+        if worst > 0.50:
+            ok = False
+    if result["spread"]:
+        print(f"  spread delta   median {p50(result['spread']):.3f} · "
+              f"max {max(result['spread']):.3f}")
+        if max(result["spread"]) > 0.30:
+            ok = False
+    if not ok:
+        print("  worst closes:")
+        for delta, stamp, mine, theirs in result["worst"][:5]:
+            print(f"    {stamp.isoformat(sep=' ')} UTC  mine {mine:.2f}  "
+                  f"terminal {theirs:.2f}  (Δ {delta:.2f})")
+    print("  VERDICT: " + ("PASS — tick-derived bars reproduce the terminal's own "
+                           "bars to within a fraction of a dollar"
+                           if ok else
+                           "DIFFERS — do not treat tick-derived results as the "
+                           "dashboard's market until this is explained"))
+    return ok
+
+
 def _largest_gap_hours(bars: list[dict]) -> float:
     return max(((bars[i]["time"] - bars[i - 1]["time"]).total_seconds() / 3600.0
                 for i in range(1, len(bars))), default=0.0)
@@ -201,7 +293,8 @@ def _largest_gap_hours(bars: list[dict]) -> float:
 
 def convert(paths: list[Path], output: Path, *, server_offset_minutes: int | None = None,
             legacy_utc_column: str = "server", start: str | None = None,
-            end: str | None = None, force: bool = False) -> int:
+            end: str | None = None, force: bool = False,
+            cross_check_path: Path | None = None) -> int:
     start_ms = end_ms = None
     try:
         if start:
@@ -258,6 +351,14 @@ def convert(paths: list[Path], output: Path, *, server_offset_minutes: int | Non
     spreads = sorted(bar["spread"] for bar in bars)
     print(f"spread median   {spreads[len(spreads) // 2]:.2f} "
           f"(p99 {spreads[min(len(spreads) - 1, int(len(spreads) * 0.99))]:.2f})")
+    if cross_check_path is not None:
+        try:
+            diag = load_diag_bars(cross_check_path)
+        except (OSError, ValueError) as exc:
+            print(f"\nSTOP: cannot read the cross-check file: {exc}", file=sys.stderr)
+            return 2
+        _report_cross_check(cross_check(bars, diag))
+
     if len(bars) < MIN_BARS:
         print(f"\nSTOP: {len(bars)} bars is under the {MIN_BARS}-bar floor; the "
               "evaluator needs far more than this anyway. Nothing written.",
@@ -306,6 +407,9 @@ def main(argv=None) -> int:
                          "because this folder's legacy exports are server time)")
     ap.add_argument("--from", dest="start", help="only ticks at/after this ISO UTC time")
     ap.add_argument("--to", dest="end", help="only ticks at/before this ISO UTC time")
+    ap.add_argument("--cross-check", metavar="DIAG_CSV", default=None,
+                    help="EA bar log (gold_m5_diag.csv) to compare the tick-derived "
+                         "bars against; reports per-field deltas on the overlap")
     ap.add_argument("--force", action="store_true", help="overwrite --output")
     a = ap.parse_args(argv)
     if a.server_offset_minutes is not None and not -1440 < a.server_offset_minutes < 1440:
@@ -315,7 +419,8 @@ def main(argv=None) -> int:
         return convert([Path(p) for p in a.ticks], Path(a.output),
                        server_offset_minutes=a.server_offset_minutes,
                        legacy_utc_column=a.legacy_utc_column,
-                       start=a.start, end=a.end, force=a.force)
+                       start=a.start, end=a.end, force=a.force,
+                       cross_check_path=(Path(a.cross_check) if a.cross_check else None))
     except KeyboardInterrupt:
         return 130
 

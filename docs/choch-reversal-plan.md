@@ -127,6 +127,12 @@ are spent waiting for it:
 python3 -m gold_bot.choch_eval --csv data/GOLD_M5_TICKS.csv --provenance "..." --explore
 ```
 
+`--cross-check gold_m5_diag.csv` compares the tick-derived bars with the
+terminal's own bars on their overlap (median/worst delta per field, plus spread)
+and prints PASS or DIFFERS. The dashboard trades MT5 bars; the screen trades
+tick-derived ones. If those two sources disagree, every research number is about
+a market the card never showed.
+
 `mt5_research_import` is the gate in front of the screen: it converts the MT5
 export to canonical form and refuses it when the spread is missing or all zeros
 (the parser would otherwise substitute the engine's $0.30 default and hand the
