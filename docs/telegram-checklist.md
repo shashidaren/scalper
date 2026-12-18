@@ -14,12 +14,15 @@ that machine.
 python3 -m gold_bot.selfcheck --no-tests
 ```
 
-Look for the two Telegram lines:
+Look for the Telegram lines:
 
 - `telegram credentials` — PASS needs both `TELEGRAM_BOT_TOKEN` and
   `TELEGRAM_CHAT_ID` (environment, or `.env` at the repo root since
   2026-12-10; `.env` values are loaded before the opt-in is read).
 - `telegram alerts opted in` — PASS needs `GOLD_LIVE_ALERTS=1`.
+- `liquidity telegram alerts opted in` — PASS needs the separate
+  `GOLD_LIQUIDITY_ALERTS=1` (liquidity-state pushes stay off even when the
+  other alerts are on).
   **Defaults to off even with valid credentials.** Put the flag in the
   server's environment (e.g. the same file `scripts/restart_engine.sh` sources,
   `/etc/gold-scalper/mt5-bridge.env`) and restart the engine.
@@ -93,6 +96,7 @@ curl -s localhost:8080/api/live-alerts | python3 -m json.tool
 | `zone_telegram_events` | zone events pushed to Telegram (default `TRIGGER,STOP,TARGET,INVALID`; dashboard feed keeps all events) |
 | `consensus` | 7-vote consensus alert monitor state (`enabled`, `min_votes`, `send_wait`, `cooldown_bars`, `active`, `cooldown`, `feed`) |
 | `choch` | CHoCH-reversal state machine (`enabled`, `send_enabled`, `events`, `min_r`, `displacement_atr`, `state`, `dashboard`, `feed`) — the `dashboard` block is what the card shows even with pushes off |
+| `liquidity` | Liquidity-proxy state machine (`enabled`, `send_enabled`, `events`, `state`, `dashboard`, `feed`) — `dashboard` is the last bar-close proxy model (level/flags/metrics) plus its switches, shown even with pushes off; levels are `ok`/`watch`/`high`/`withheld` |
 | `last_processed` | last closed M5 bar the monitor evaluated; `null` means it never got a usable bar |
 | `warning` | why tracking was reset or paused: stale feed, gap, queue overflow, or zone-guide reason |
 | `feed` | recent alerts (combined consensus + zone feed) with `sent: true/false` |
@@ -110,6 +114,8 @@ curl -s localhost:8080/api/live-alerts | python3 -m json.tool
 | `GOLD_CHOCH_MIN_R` | `1.2` | First-target reward gate; a setup under it is shown but never pushed (clamped `0.5..5.0`) |
 | `GOLD_CHOCH_DISPLACEMENT_ATR` | `1.2` | CHoCH body force required, in ATR (clamped `1.0..2.0`) |
 | `GOLD_CHOCH_TELEGRAM_EVENTS` | `CHOCH_CONFIRMED,CHOCH_RETEST,CHOCH_INVALID` | Which CHoCH events push (`ALL` adds `POI_TOUCHED`/`SWEPT`; `NONE` mutes) |
+| `GOLD_LIQUIDITY_ALERTS` | `0` | Liquidity-state pushes (`1` enables **after** `GOLD_LIVE_ALERTS=1`; the state is shown either way) |
+| `GOLD_LIQUIDITY_TELEGRAM_EVENTS` | `LIQUIDITY_WATCH,LIQUIDITY_HIGH,LIQUIDITY_SWEEP` | Which liquidity events push (`ALL` adds the silent `LIQUIDITY_OK` recovery; `NONE` mutes) |
 
 Consensus alerts run **independently** of `zone_guide` so an incomplete prior RTH
 session pauses only prior-value zone alerts, never fresh 7-vote consensus alerts.
@@ -172,6 +178,23 @@ bar completes.
   always evaluates the bar *after* it closed — so a message can never describe a
   still-forming candle.
 
+**Liquidity-state alerts (off by default):**
+- **LIQUIDITY_WATCH (buzz)** — the proxies entered WATCH (spread nearing its
+  ATR limit or widening vs median, tick-volume watch, near a confirmed swing,
+  a recent sweep, or a session-clock transition window).
+- **LIQUIDITY_HIGH (buzz)** — escalated to HIGH (spread gate blocked, spread
+  ≥2× median, or tick-volume spike).
+- **LIQUIDITY_SWEEP (buzz)** — a new closed-bar liquidity sweep completed
+  (raided level, wick extreme and bar time in the message). A sweep arriving
+  on the same bar as an escalation sends both messages.
+- **LIQUIDITY_OK (silent, opt-in via `=ALL`)** — proxies returned to normal.
+- Evaluated once per new closed M5 bar in the alert worker — never on every
+  poll, never from a stale/withheld feed, and the first fresh bar after a
+  restart or reconnect only baselines the state (an already-HIGH feed is
+  shown on the dashboard, not pushed). Messages carry the flags, spread vs
+  ATR/median, tick volume and mid, plus the usual proxies-only disclaimer:
+  reactive heuristics, not a signal and never trade approval.
+
 Nothing here knows your broker position. A real fill you took by hand will
 never produce an alert — these are guide-zone alerts, not trade confirmations.
 A CHoCH alert is a hypothesis that character changed; it is not an entry
@@ -190,6 +213,10 @@ instruction and no order is ever placed.
 - The CHoCH machine is `IDLE` (no POI in reach), or its `feed` shows records with
   `sent: false` and a `blocked_reason` such as `alerts disabled
   (GOLD_CHOCH_ALERTS)`, `TP1 under the R gate` or `setup was never announced`.
+- Liquidity pushes are off (`GOLD_LIQUIDITY_ALERTS` unset), the level did not
+  change on the new bar, the event is not selected (the recovery `LIQUIDITY_OK`
+  is off by default), or the bar only re-baselined the state after a restart /
+  withheld feed — check the `liquidity.feed` records' `blocked_reason`.
 
 ## If all five pass and it is still silent
 

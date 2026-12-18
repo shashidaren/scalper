@@ -200,6 +200,8 @@ def test_consensus_is_live_only_until_mt5_snapshot_arrives(tmp_path):
         assert result["feed"]["kind"] == "live_mt5"
         assert result["timing"]["status"] == "NO TRADE"
         assert result["choch"]["state"] == "IDLE"
+        assert result["liquidity"]["level"] == "withheld"
+        assert result["liquidity"]["alerts"]["enabled"] is False
         assert "Replay data is disabled" in result["reason"]
     finally:
         httpd.shutdown()
@@ -240,6 +242,10 @@ def test_live_mt5_ingest_is_authenticated_and_drives_consensus(tmp_path, monkeyp
             "IDLE", "POI_TOUCHED", "SWEPT", "CHOCH_CONFIRMED", "RETEST_ZONE",
             "INVALIDATED", "EXPIRED")
         assert consensus_result["choch"]["alerts"]["enabled"] is False
+        # The liquidity-proxy block rides along too: the worker's last
+        # bar-close state (withheld until it processes a bar), pushes off.
+        assert consensus_result["liquidity"]["level"] in ("ok", "watch", "high", "withheld")
+        assert consensus_result["liquidity"]["alerts"]["enabled"] is False
         code, _, body = _get(base + "/api/mt5/status")
         status = json.loads(body)
         assert code == 200 and status["connected"] is True
@@ -439,6 +445,7 @@ def test_live_guide_rejects_incomplete_history(tmp_path, monkeypatch):
 def test_live_alert_worker_uses_new_mt5_bar_not_replay(tmp_path, monkeypatch):
     monkeypatch.setenv('GOLD_MT5_INGEST_TOKEN', 'x' * 40)
     monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    monkeypatch.setenv('GOLD_LIQUIDITY_ALERTS', '0')
     httpd, base = _serve(tmp_path, autorun=False)
     try:
         p = _fresh_snapshot()
@@ -455,6 +462,7 @@ def test_live_alert_worker_uses_new_mt5_bar_not_replay(tmp_path, monkeypatch):
         assert state['last_processed'] == expected
         assert state['feed_fresh'] and not state['warning']
         assert state['choch']['enabled'] is False
+        assert state['liquidity']['enabled'] is False
         assert not state['telegram_enabled']
         _post(base + '/api/mt5/ingest', p, headers)
         monitor.jobs.join()
