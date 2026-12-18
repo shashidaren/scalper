@@ -267,6 +267,9 @@ def test_message_shows_flags_metrics_and_the_disclaimer():
     assert "Mid $100.17" in text
     # A HIGH is a conditions warning, never a side instruction.
     assert "Direction: NONE" in text and "Not a buy or sell signal" in text
+    # ...and HIGH names the risk level (thin/wide), never plentiful liquidity.
+    assert "HIGH = risk level is high" in text
+    assert "NOT plentiful" in text
     assert "Liquidity proxies only" in text
     assert "not trade approval" in text and "no order" in text
     assert "15 Dec 20:00 MYT" in text                      # send stamp

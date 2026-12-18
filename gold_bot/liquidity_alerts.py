@@ -32,7 +32,13 @@ only sweeps carry any side context at all — a `sweep_low` (low raided, close
 back above) is labelled buy-side context and a `sweep_high` (high raided,
 close back below) sell-side context, always with "not a buy/sell signal".
 WATCH/HIGH/OK messages state explicitly `Direction: NONE` — proximity to a
-swing or a wide spread says nothing about which way to trade.
+swing or a wide spread says nothing about which way to trade. They also spell
+out that HIGH/WATCH name the *risk* level: high risk means conditions are
+thin/wide right now, the opposite of plentiful market liquidity — a naming
+trap at least one user hit ("unless there's very high liquidity I might have
+time to react?"). Reaction delay is unaffected by the level either way: it
+comes from closed-bar evaluation, so a sweep is only known at that bar's
+close, up to ~5 minutes after the wick printed inside it.
 
 Read-only analysis. Liquidity proxies are reactive heuristics, not a signal
 and not trade approval. No order is placed, modified, or closed anywhere.
@@ -189,6 +195,10 @@ def format_liquidity(record: dict, model: dict, stamp: str) -> str:
         lines.append("Direction: NONE — conditions/risk warning only "
                      "(near a swing or a wide spread ≠ buy/sell). "
                      "Not a buy or sell signal.")
+        if level in ("watch", "high"):
+            lines.append(f"Note: {level.upper()} = risk level is {level} — "
+                         "liquidity is thin/wide right now, NOT plentiful. "
+                         "OK = no elevated flags (normal conditions).")
 
     if event == EVENT_SWEEP:
         for sweep in (record.get("new_sweeps") or [])[:3]:
