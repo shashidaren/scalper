@@ -114,14 +114,33 @@ def _blank_stats() -> Counter:
                     "invalidated": 0, "expired": 0, "gap resets": 0})
 
 
+CHECK_KEYS = ("location", "right_level", "body_close", "displacement")
+
+
+def _death(setup: dict, index: int, bar_time, state: str, reason: str,
+           checks: dict, armed_at: int | None) -> dict:
+    poi = setup.get("poi") or {}
+    return {"index": index, "time": bar_time.isoformat(), "state": state,
+            "reason": reason, "poi_id": poi.get("id"), "tf": poi.get("tf"),
+            "kind": poi.get("kind"), "side": setup.get("side"),
+            "checks": dict(checks),
+            "bars": (index - armed_at) if armed_at is not None else None}
+
+
 def collect_plans(bars: list[dict], *, window: int = HISTORY_BARS,
                   min_r: float = choch.MIN_R,
                   displacement: float = choch.DISPLACEMENT_STRONG,
-                  poi_provider=None, progress=None) -> tuple[list[Plan], dict[str, int]]:
+                  poi_provider=None, progress=None,
+                  explain: bool = False) -> tuple[list[Plan], dict[str, int], list[dict]]:
     """Replay the live loop bar by bar; return every retest it printed.
 
     `poi_provider` exists so tests can supply a fixed POI snapshot; production
     passes `poi.build`, which is what `live_alerts` uses.
+
+    `explain` additionally returns one record per lifecycle that ended without a
+    retest, carrying which of the four checks ever passed. Without it, a run that
+    printed nothing is indistinguishable from a run that was never armed, and
+    that ambiguity is what makes a "0 confirmations" result hard to trust.
 
     The loop is deliberately the live one, minus `ChochObserver`'s
     "same index never evaluates twice" guard: a rolling window keeps the array
@@ -130,10 +149,13 @@ def collect_plans(bars: list[dict], *, window: int = HISTORY_BARS,
     provider = poi_provider or poi.build
     stats = _blank_stats()
     plans: list[Plan] = []
+    deaths: list[dict] = []
     seen: set[str] = set()
     setup = None
     burned: set[str] = set()
     previous = None
+    armed_at: int | None = None
+    checks_seen = dict.fromkeys(CHECK_KEYS, False)
     total = len(bars)
     report_every = max(1, total // 10)
     for i, bar in enumerate(bars):
@@ -144,7 +166,10 @@ def collect_plans(bars: list[dict], *, window: int = HISTORY_BARS,
             # pretending the missing bars were observed.
             if setup is not None:
                 stats["gap resets"] += 1
+                if explain:
+                    deaths.append(_death(setup, i, bar["time"], "GAP", "feed gap", checks_seen, armed_at))
             setup = None
+            armed_at = None
         previous = bar["time"]
         window_bars = bars[max(0, i - window + 1):i + 1]
         local = len(window_bars) - 1
@@ -153,10 +178,16 @@ def collect_plans(bars: list[dict], *, window: int = HISTORY_BARS,
                                 exclude=frozenset(burned), min_r=min_r,
                                 displacement=displacement)
         setup = result["setup"]
+        status = result["status"]
+        for name, passed in (status.get("checks") or {}).items():
+            if passed and name in checks_seen:
+                checks_seen[name] = True
         for step in result["transitions"]:
             event = step["event"]
             if event == choch.EVENT_POI:
                 stats["touch"] += 1
+                checks_seen = dict.fromkeys(CHECK_KEYS, False)
+                armed_at = i
             elif event == choch.EVENT_SWEPT:
                 stats["sweeps"] += 1
             elif event == choch.EVENT_CONFIRMED:
@@ -169,7 +200,6 @@ def collect_plans(bars: list[dict], *, window: int = HISTORY_BARS,
                     stats["invalidated"] += 1
             elif event == choch.EVENT_RETEST:
                 stats["retests"] += 1
-                status = result["status"]
                 zone = status.get("entry_zone") or {}
                 targets = status.get("targets") or []
                 stop = (status.get("invalidation") or {}).get("price")
@@ -189,9 +219,15 @@ def collect_plans(bars: list[dict], *, window: int = HISTORY_BARS,
                     alertable=bool(status.get("alertable")),
                     best_r=status.get("best_r")))
         if setup is not None and setup["state"] in (choch.INVALIDATED, choch.EXPIRED):
+            if explain:
+                reason = next((step.get("reason") for step in result["transitions"]
+                               if step["state"] == setup["state"]), None)
+                deaths.append(_death(setup, i, bar["time"], setup["state"],
+                                     reason or "lifecycle ended", checks_seen, armed_at))
             burned.add(setup["poi"]["id"])
             setup = None
-    return plans, dict(stats)
+            armed_at = None
+    return plans, dict(stats), deaths
 
 
 def resolve(plans: list[Plan], bars: list[dict], *,
@@ -301,10 +337,10 @@ def run(bars: list[dict], *, window: int = HISTORY_BARS,
     """
     stats: dict[str, int] = {}
     if plans is None:
-        plans, stats = collect_plans(bars, window=window, min_r=min_r,
-                                     displacement=displacement,
-                                     poi_provider=poi_provider,
-                                     progress=progress)
+        plans, stats, _ = collect_plans(bars, window=window, min_r=min_r,
+                                       displacement=displacement,
+                                       poi_provider=poi_provider,
+                                       progress=progress)
     if from_time is not None:
         cutoff = (from_time.astimezone(timezone.utc).replace(tzinfo=None)
                   if from_time.tzinfo else from_time)
@@ -337,6 +373,31 @@ def _report(name: str, result: RunResult) -> tuple[V.EdgeReport, V.SplitReport]:
     outcomes = dict(sorted(Counter(t.exit_reason for t in result.trades).items()))
     print("  exit outcomes  " + (str(outcomes) if outcomes else "none"))
     return edge, split
+
+
+def _report_deaths(deaths: list[dict]) -> None:
+    """Which check stopped each lifecycle? A silent zero needs a reason."""
+    if not deaths:
+        print("  no lifecycle ended without a retest")
+        return
+    by_state: Counter = Counter(d["state"] for d in deaths)
+    checks: Counter = Counter()
+    for death in deaths:
+        for name, passed in (death.get("checks") or {}).items():
+            if passed:
+                checks[name] += 1
+    by_kind: Counter = Counter(f"{d.get('tf')} {d.get('kind')}" for d in deaths)
+    print(f"\nWHY {sum(by_state.values())} LIFECYCLES ENDED WITHOUT A RETEST")
+    print("  ended      " + " · ".join(f"{k} {v}" for k, v in sorted(by_state.items())))
+    print("  armed on   " + " · ".join(f"{k} {v}" for k, v in by_kind.most_common(6)))
+    if checks:
+        print("  checks that ever passed: "
+              + " · ".join(f"{k} {checks.get(k, 0)}/{sum(by_state.values())}"
+                           for k in CHECK_KEYS))
+    else:
+        print("  no CHoCH candidate ever formed, so no check was ever evaluated")
+    print("  Read this as: 'location' true but 'body close' false means the break "
+          "was a wick, not a close.")
 
 
 def _report_alertable_slice(result: RunResult) -> None:
@@ -396,7 +457,7 @@ def evaluate(bars: list[dict], provenance: str | None,
 
     print("\nReplaying the live loop (one bar at a time, "
           f"window {window} bars) ...", file=sys.stderr)
-    all_plans, stats = collect_plans(bars, window=window, progress=progress)
+    all_plans, stats, _ = collect_plans(bars, window=window, progress=progress)
     oos_plans = _holdout_plans(all_plans, cutoff)
     base = run(bars, market_slip=market_slip, stop_slip=stop_slip,
                plans=oos_plans)
@@ -480,32 +541,41 @@ def explore(bars: list[dict], provenance: str | None, *,
     print(audit.summary())
     print(f"\nrange {bars[0]['time'].isoformat()} → {bars[-1]['time'].isoformat()} UTC "
           f"({span:.1f} days)")
-    if any(b["spread"] <= 0 for b in bars):
-        print("FATAL: at least one bar has no observed spread; refusing estimates.")
-        return False
+    priced = all(b["spread"] > 0 for b in bars)
+    if not priced:
+        print("\nWARNING: this file has no observed spread, so no fill can be priced.")
+        print("  Detector activity is still reported below (the state machine does not")
+        print("  use the spread), but expectancy and costs are omitted entirely.")
 
     def progress(done: int, total: int) -> None:
         print(f"  ... {done * 100 // total}% of {total} bars", file=sys.stderr)
 
     print("\nReplaying the live loop (one bar at a time, "
           f"window {window} bars) ...", file=sys.stderr)
-    plans, stats = collect_plans(bars, window=window, progress=progress)
-    result = run(bars, market_slip=market_slip, stop_slip=stop_slip, plans=plans)
+    plans, stats, deaths = collect_plans(bars, window=window, progress=progress,
+                                         explain=True)
     print("\nDETECTOR ACTIVITY")
     print("  " + " · ".join(f"{k} {v}" for k, v in stats.items()))
-    _report("EXPLORE · BASE COSTS", result)
-    _report_alertable_slice(result)
-    print("\nSKIPPED PLANS: " + (str(dict(sorted(result.skipped.items())))
-                                  if result.skipped else "none"))
-    stress = run(bars, market_slip=market_slip, stop_slip=stop_slip,
-                 spread_multiplier=2.0, plans=plans)
-    _report("EXPLORE · 2x COST STRESS", stress)
+    _report_deaths(deaths)
+    result = None
+    if plans:
+        result = run(bars, market_slip=market_slip, stop_slip=stop_slip, plans=plans)
+        _report("EXPLORE · BASE COSTS", result)
+        _report_alertable_slice(result)
+        print("\nSKIPPED PLANS: " + (str(dict(sorted(result.skipped.items())))
+                                      if result.skipped else "none"))
+        stress = run(bars, market_slip=market_slip, stop_slip=stop_slip,
+                     spread_multiplier=2.0, plans=plans)
+        _report("EXPLORE · 2x COST STRESS", stress)
+    elif not priced:
+        print("\nNo retest was printed, so there is nothing to price at all.")
 
     print("\nNOT A RESULT")
     if span < 2 * MIN_HOLDOUT_DAYS:
         print(f"  - the range is {span:.1f} days; the screen needs "
               f"{2 * MIN_HOLDOUT_DAYS}+ days (20 warm-up, 20 holdout)")
-    print(f"  - {len(result.trades)} trades is a description of one sample, not an edge")
+    trades = len(result.trades) if result else 0
+    print(f"  - {trades} trades is a description of one sample, not an edge")
     print("  - keep the capture running, predeclare a holdout date, then run without")
     print("    --explore for a verdict that is allowed to mean something")
     return False
@@ -540,7 +610,10 @@ def main() -> None:
               "--explore is given", file=sys.stderr)
         raise SystemExit(2)
     try:
-        bars = load_research_bars(a.csv)
+        # Exploration may run on a file with no observed spread: the state
+        # machine never reads the spread, and explore() drops every priced
+        # number when the spread is missing. Evidence runs keep the gate.
+        bars = load_research_bars(a.csv, require_spread=not a.explore)
     except (OSError, ValueError) as exc:
         print(f"Cannot evaluate data: {exc}", file=sys.stderr)
         raise SystemExit(2)

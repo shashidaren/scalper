@@ -57,7 +57,7 @@ class RunResult:
     skipped: dict[str, int]
 
 
-def load_research_bars(path: str | Path) -> list[dict]:
+def load_research_bars(path: str | Path, *, require_spread: bool = True) -> list[dict]:
     """Load canonical M5 CSV without silently inventing spread values.
 
     The repository's general-purpose loader substitutes a default spread when
@@ -87,7 +87,9 @@ def load_research_bars(path: str | Path) -> list[dict]:
                 raise ValueError(f"row {row_no}: inconsistent OHLC")
             if volume < 0:
                 raise ValueError(f"row {row_no}: negative tick volume")
-            if spread_points <= 0:
+            if spread_points <= 0 and require_spread:
+                # `require_spread=False` exists only for detector diagnostics
+                # (choch_eval --explore); it can never reach a cost estimate.
                 raise ValueError(f"row {row_no}: spread must be observed and > 0; no fallback is used")
             if stamp.second or stamp.microsecond or stamp.minute % 5:
                 raise ValueError(f"row {row_no}: timestamp is not aligned to a closed M5 bar")
