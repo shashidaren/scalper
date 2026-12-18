@@ -219,6 +219,30 @@ python3 -m gold_bot.choch_eval --csv data/GOLD_M5_TICKS.csv \
     --provenance "XM ticks, 2026-12-06..12-17" --explore
 ```
 
+### Does the quick-test panel pay on dummy money? Screen it, don't assume
+
+`gold_bot/quicktest_eval.py` replays the `/chart` quick-test panel's exact
+conditions bar by bar (recent sweep side, agreeing consensus majority, timing
+gate's technical checks, liquidity risk not HIGH), enters at the next bar's
+open with half the observed spread plus adverse slippage, and resolves
+stop-beyond-the-wick / +1R target / 30-minute time exit, one position at a
+time. The dummy-money translation is fixed-risk ($200 start, $2 per trade by
+default, no compounding); expectancy CI, split sample, bootstrap and a 2x
+cost stress run mirror `choch_eval`. It simulates the closed-bar confirmed
+version only — a live screen reaction inside the bar cannot be replayed from
+M5 OHLC — and it refuses to price files without observed spread.
+
+```bash
+python3 -m gold_bot.quicktest_eval --csv data/GOLD_M5_TICKS.csv \
+    --provenance "XM ticks, 2026-12-02..12-16" --explore
+```
+
+The ingredients are rare together — in a 15-day fixture replay the panel
+reached all-present only a handful of times — so until a long tick-derived
+file exists the screen can only describe how often the panel fires, never
+prove it pays. `tests/test_quicktest_eval.py` covers the ingredient
+predicate, cost-charged resolution and the unpriced-file refusals.
+
 The EA overwrites those tick files, so archive them before they roll over —
 `scripts/archive_ticks.sh` copies (never moves) them into
 `data/research_capture/ticks/<UTC date>/`, skips files whose bytes are already

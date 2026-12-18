@@ -9,6 +9,25 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-18 · Quick-test dummy-money simulation harness
+
+- `gold_bot/quicktest_eval.py` answers "would the quick-test panel have made
+  money?" on dummy funds only, under the same honesty rules as `choch_eval`:
+  the panel's exact five ingredients recomputed from the live modules on
+  closed bars, next-bar-open fills charging half the observed spread plus
+  adverse slippage, stop beyond the sweep wick, +1R target, 30-minute time
+  exit, one position at a time, a fixed-risk $200/$2-per-trade dummy
+  translation, a 2x cost stress run, and predeclared-holdout gates (>=30
+  trades, both halves positive, CI clearing zero). It refuses to price files
+  without observed spread: the bundled `GOLD_M5.csv` (spread column 0) can
+  only describe how rarely the panel fires — 7 signals in a 15-day replay
+  with an assumed $0.35 spread, expectancy statistically indistinguishable
+  from zero — so a tick-derived file with months of capture is required
+  before any profitability claim. It simulates the closed-bar confirmed
+  version only; a live intrabar screen reaction cannot be replayed from M5
+  OHLC. Paper-only: no orders, no account checks. Registered in `selfcheck`;
+  covered by `tests/test_quicktest_eval.py`.
+
 ## 2026-12-18 · Quick-test timing panel on `/chart` (countdown + ingredient checklist)
 
 - A user testing quick screen-reaction trades asked for a “press buy/sell at

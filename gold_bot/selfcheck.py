@@ -52,7 +52,7 @@ REQUIRED = [
     "gold_bot/consensus_eval.py", "gold_bot/structure.py",
     "gold_bot/structure_eval.py", "gold_bot/risk_estimate.py",
     "gold_bot/sessions.py", "gold_bot/poi.py", "gold_bot/choch.py",
-    "gold_bot/choch_alerts.py", "gold_bot/choch_eval.py",
+    "gold_bot/choch_alerts.py", "gold_bot/choch_eval.py", "gold_bot/quicktest_eval.py",
     "gold_bot/liquidity.py", "gold_bot/liquidity_alerts.py",
     "gold_bot/mt5_research_import.py", "gold_bot/tick_import.py",
     "gold_bot/server.py", "gold_bot/notify.py", "gold_bot/validate.py",
@@ -155,7 +155,7 @@ def check_imports(rep: Report) -> None:
         "engine", "sources", "levels", "entries", "guide", "live_guide",
         "alerts", "live_alerts", "consensus", "consensus_eval", "structure",
         "structure_eval", "risk_estimate", "server", "notify", "validate",
-        "evaluate", "sessions", "poi", "choch", "choch_alerts", "choch_eval",
+        "evaluate", "sessions", "poi", "choch", "choch_alerts", "choch_eval", "quicktest_eval",
         "liquidity", "liquidity_alerts",
         "mt5_research_import", "tick_import",
     ]
