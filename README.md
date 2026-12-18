@@ -238,6 +238,12 @@ python3 -m gold_bot.tick_import data/research_capture/ticks/*/*.csv \
     --server-offset-minutes 120 --output data/GOLD_M5_TICKS.csv --force
 ```
 
+Add `--cross-check <gold_m5_diag.csv>` to compare the tick-derived bars against
+the terminal's own bars on whatever period they overlap: it reports the median
+and worst close/high/low delta plus the spread delta, and says PASS or DIFFERS.
+The live card runs on MT5 bars while research runs on these, so if the two
+disagree the screen is studying a different market than the dashboard shows.
+
 `tick_import` aggregates every tick file given (overlaps de-duplicated) into
 closed M5 UTC bars: OHLC from **bid** (what MT5 charts), `tick_volume` = tick
 count, `spread` = median ask−bid per bucket. It reads this EA's three layouts,

@@ -166,3 +166,65 @@ def test_date_window_filters_ticks(tmp_path):
                                   start_ms=_ms("2026-12-07T05:00:00"), end_ms=None)
     bars, _ = tick_import.build_bars(ticks)
     assert len(bars) == 1 and bars[0]["time"] == datetime(2026, 12, 7, 7, 0)
+
+
+# ------------------------------------------------ cross-check vs the EA's bars
+
+def _diag_csv(bars, spread_points=55):
+    lines = ["bar_server_epoch,bar_server_time,bar_utc_epoch,bar_utc_time,"
+             "utc_offset_minutes,point_size,open,high,low,close,tick_volume,spread_points"]
+    for bar in bars:
+        utc = int(bar["time"].replace(tzinfo=timezone.utc).timestamp())
+        lines.append(f"{utc + 7200},x,{utc},x,120,0.01000000,"
+                     f"{bar['open']:.2f},{bar['high']:.2f},{bar['low']:.2f},"
+                     f"{bar['close']:.2f},{int(bar['volume'])},{spread_points}")
+    return "\n".join(lines) + "\n"
+
+
+def test_cross_check_passes_when_the_sources_agree(tmp_path, capsys):
+    path = _write(tmp_path, _v102(_many(days=2)))
+    ticks, _ = tick_import._ticks(path, server_offset_minutes=None,
+                                  legacy_utc_column="server", start_ms=None, end_ms=None)
+    bars, _ = tick_import.build_bars(ticks)
+    diag = tmp_path / "gold_m5_diag.csv"
+    diag.write_text(_diag_csv(bars, spread_points=31))
+    out = tmp_path / "o.csv"
+    assert tick_import.convert([path], out, cross_check_path=diag) == 0
+    printed = capsys.readouterr().out
+    assert "CROSS-CHECK" in printed and "VERDICT: PASS" in printed
+    assert f"overlap {len(bars)}" in printed
+
+
+def test_cross_check_flags_bars_that_disagree(tmp_path, capsys):
+    path = _write(tmp_path, _v102(_many(days=1)))
+    ticks, _ = tick_import._ticks(path, server_offset_minutes=None,
+                                  legacy_utc_column="server", start_ms=None, end_ms=None)
+    bars, _ = tick_import.build_bars(ticks)
+    shifted = [dict(bar) for bar in bars]
+    shifted[3] = {**shifted[3], "close": shifted[3]["close"] + 3.0}
+    diag = tmp_path / "gold_m5_diag.csv"
+    diag.write_text(_diag_csv(shifted))
+    out = tmp_path / "o.csv"
+    tick_import.convert([path], out, cross_check_path=diag)
+    printed = capsys.readouterr().out
+    assert "VERDICT: DIFFERS" in printed
+    assert "worst closes" in printed
+
+
+def test_cross_check_without_overlap_says_so(tmp_path, capsys):
+    path = _write(tmp_path, _v102(_many(days=1)))
+    diag = tmp_path / "gold_m5_diag.csv"
+    diag.write_text(_diag_csv([{"time": datetime(2020, 1, 1), "open": 1, "high": 1,
+                                "low": 1, "close": 1, "volume": 1}]))
+    tick_import.convert([path], tmp_path / "o.csv", cross_check_path=diag)
+    printed = capsys.readouterr().out
+    assert "no overlap" in printed
+    assert "VERDICT" not in printed
+
+
+def test_cross_check_rejects_a_file_that_is_not_a_bar_log(tmp_path, capsys):
+    path = _write(tmp_path, _v102(_many(days=1)))
+    diag = tmp_path / "bogus.csv"
+    diag.write_text("a,b,c\n1,2,3\n")
+    assert tick_import.convert([path], tmp_path / "o.csv", cross_check_path=diag) == 2
+    assert "not an EA bar log" in capsys.readouterr().err
