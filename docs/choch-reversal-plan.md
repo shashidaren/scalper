@@ -108,6 +108,12 @@ python3 -m gold_bot.tick_import <Common/Files/*.csv> \
     --server-offset-minutes 120 --output data/GOLD_M5_TICKS.csv
 ```
 
+The EA's tick files are rolling buffers — the only record of observed spreads —
+so `scripts/archive_ticks.sh` copies them daily into
+`data/research_capture/ticks/<UTC date>/` with a sha256 manifest, skipping bytes
+already archived. Losing them means losing the only evidence source; rerunning
+the script is free.
+
 `--explore` on the evaluator describes what the detector printed on whatever
 range exists, under a "not evidence" banner, and always exits 1. It also reports
 *why* each dead lifecycle died — which of location / right level / body close /

@@ -9,6 +9,23 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-18 · Archive the EA's tick files before they roll over
+
+- Added `scripts/archive_ticks.sh`: copies the terminal's tick CSVs (never
+  moves, never deletes) into `data/research_capture/ticks/<UTC date>/`, skips a
+  file whose bytes are already archived, and appends `archived_utc · sha256 ·
+  bytes · source · copy` to `manifest.tsv` so a research CSV can be traced to
+  exact inputs. Idempotent, `--dry-run` supported, exits non-zero only when the
+  source folder is missing or a copy fails.
+- Why this is not housekeeping: the tick files are a rolling buffer that the EA
+  overwrites, and they are the only place observed spreads exist. Losing them
+  loses the only evidence source the CHoCH screen has, and the screen needs
+  months of capture.
+- `GOLD_MT5_FILES` / `GOLD_TICK_ARCHIVE` override the paths; the archive is
+  already gitignored. README documents the cron line and the rebuild command.
+
+---
+
 ## 2026-12-17 · Build research bars from the EA's tick files, and an explore mode
 
 - The deployed terminal turned out to have **no M5 bar export at all** — only
