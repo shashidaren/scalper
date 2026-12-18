@@ -1,7 +1,12 @@
 # CHoCH reversal setup — audit and read-only implementation plan
 
-Status: **built and wired as decision support — dashboard card on, Telegram
-alerts default-off, no order path.**
+Status: **built, wired as decision support, and screened — dashboard card on,
+Telegram alerts default-off, no order path, no evidence yet.**
+The screen exists (`python3 -m gold_bot.choch_eval`) but cannot pass on anything
+in this repository: the bundled M5 fixture has no observed spread and spans 15
+days, and the gates need 20 holdout days and 30 retests. Import a real broker
+export and predeclare the holdout date before the results are allowed to mean
+anything.
 `/api/consensus` carries a `choch` block, the dashboard has a CHoCH-reversal card,
 and five `CHOCH_*` Telegram events exist behind `GOLD_CHOCH_ALERTS=0`. The state
 machine (`gold_bot/choch.py`) reads confirmed closed M5 bars only, so nothing on
@@ -64,16 +69,31 @@ built on a guess.
   default; `CHOCH_CONFIRMED`/`CHOCH_RETEST` are withheld when TP1 is under the
   1.2R gate; `CHOCH_INVALID` only withdraws a setup that was actually announced.
   16 tests.
-- [ ] **PR G** — `choch_eval` on a predeclared holdout.
+- [x] **PR G** — `gold_bot/choch_eval.py`: replays the *live* loop bar by bar
+  (same 1,500-bar window, same gap reset, same `choch.evaluate`) and screens the
+  retests on a predeclared holdout with next-open fills, half-spread + slippage,
+  stop-first resolution, one position at a time, a 2× cost stress run and the
+  same CI / split-sample / bootstrap machinery as `consensus_eval`. Exit code 0
+  only if the gates pass. 15 tests.
 - [ ] **PR H** *(optional)* — additive `htf_bars` in the EA for H4 POIs.
 
-Run the evidence-free parts now:
+Run the parts that need no data now:
 
 ```bash
 python3 -m pytest tests/test_sessions.py tests/test_poi.py tests/test_choch.py \
-                 tests/test_choch_alerts.py tests/test_live_alerts.py -q
+                 tests/test_choch_alerts.py tests/test_choch_eval.py \
+                 tests/test_live_alerts.py -q
 node --test tests/js/zone_visuals.test.js
 python3 -c "from gold_bot import choch; print(choch.HINT)"
+```
+
+Run the evidence screen when a real export exists (the holdout date is declared
+*before* the run; the CLI exits 1 on FAIL):
+
+```bash
+python3 -m gold_bot.choch_eval --csv data/GOLD_M5_real.csv \
+    --provenance "IC Markets MT5 export, 2025-01-01..2026-06-30, downloaded 2026-12-17" \
+    --holdout-start 2026-01-01
 ```
 
 `gold_bot/selfcheck.py` gained a `mt5 EA is read-only` line that greps the EA

@@ -144,7 +144,11 @@ def test_gap_sanity_check_uses_the_real_feed():
     S.check_live_data(r)
     names = [c.name for c in r.checks]
     assert "gap rule sane on this feed" in names
-    assert all(c.ok for c in r.checks), r.text()
+    # The bundled fixture goes stale by design as the calendar advances; that
+    # freshness WARN is not what this test is about and must not fail by date.
+    unexpected = [c.name for c in r.checks
+                  if not c.ok and c.name != "feed is current"]
+    assert not unexpected, r.text()
 
 
 def test_missing_pytest_is_a_skip_not_a_failure(monkeypatch):

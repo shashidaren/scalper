@@ -9,6 +9,43 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-17 · CHoCH reversal evidence screen — and why it cannot pass yet (PR G)
+
+- Added `gold_bot/choch_eval.py`: replays the **live** loop bar by bar — the same
+  `choch.evaluate()`, the same 1,500-bar window the server holds, the same
+  reset-on-gap rule — instead of a bespoke research detector, so the screen
+  cannot quietly study a setup the dashboard never prints. Every retest becomes
+  a plan; plans fill at the **next** bar's open with half the observed spread
+  plus adverse slippage, resolve stop-first when a bar touches both levels, run
+  one position at a time, and exit at TP1 / stop / a 4-hour time exit.
+- Discipline copied from `consensus_eval`, because the failure mode here is
+  self-deception: `--provenance` and `--holdout-start` are required and applied
+  before any result is printed, the data audit must be trustworthy, the holdout
+  needs 20 days and 30 retests, both chronological halves must be positive, the
+  expectancy CI must clear zero, **and** a 2× cost-stress run must clear zero.
+  Exit code 0/1/2 so it can gate a deploy. Retests that would have been pushed
+  are reported as a post-hoc slice, labelled as a slice.
+- Detection runs once and is resolved twice (base + cost stress), which halved
+  the runtime (~30 ms/bar at the default window); a progress line goes to stderr
+  because a silent 20-minute command looks broken.
+- **Verdict: cannot be evaluated on anything in this repository.**
+  `data/GOLD_M5.csv` has no observed spread — the loader refuses to invent one,
+  exactly as `consensus_eval` does — and spans 15 days against a 20-day gate, so
+  a run stops at `FATAL: at least one bar has no observed spread`. That is the
+  correct output: the obstruction is the data, not the harness. Until a real
+  broker export is screened against a predeclared holdout, the card stays an
+  untested hypothesis and `GOLD_CHOCH_ALERTS` stays `0`.
+- `selfcheck` now requires `choch_alerts.py` (missed when the alert module
+  landed) and `choch_eval.py`, and imports both.
+- Fixed `test_gap_sanity_check_uses_the_real_feed`, which failed purely because
+  the calendar advanced past the bundled fixture and the (expected) staleness
+  warning it raises is a WARN, not a gap-rule failure.
+- 15 new tests (fills, stop-first, one-position-at-a-time, gap boundary, window
+  guard, no-future-bar replay, zero-spread refusal); `pytest` 420 → 435. No
+  order path, no EA change.
+
+---
+
 ## 2026-12-17 · CHoCH reversal wired into the dashboard + Telegram (still read-only)
 
 - `gold_bot/live_alerts.py` now owns a `ChochObserver` (via
