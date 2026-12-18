@@ -30,6 +30,10 @@ How it stays honest:
 Exit code is 0 when the evidence passes, 1 when it does not, 2 for bad input —
 so it can gate a deploy, exactly like ``consensus_eval``.
 
+``--explore`` describes what the detector printed on whatever range you have
+(useful while a capture is still short of the 20+20 day gate). It prints the same
+report under a banner saying it is not evidence, and always exits 1.
+
 Runtime: the replay is ~30 ms per M5 bar with the default 1,500-bar window
 (the cost is the same per-bar work the live server does), so a 2-month export
 takes a few minutes and a 6-month one closer to twenty. ``--window`` trades
@@ -448,15 +452,77 @@ def evaluate(bars: list[dict], provenance: str | None,
     return True
 
 
+def explore(bars: list[dict], provenance: str | None, *,
+            window: int = HISTORY_BARS,
+            market_slip: float = DEFAULT_MARKET_SLIP,
+            stop_slip: float = DEFAULT_STOP_SLIP) -> bool:
+    """Describe what the machine printed on the data that exists. Never a verdict.
+
+    This exists because the screening gates need 40+ days (20 warm-up + 20
+    holdout) and a live capture will not have that for weeks. Watching the
+    detector on real spreads earlier than that is useful — mistaking it for
+    evidence is not, so this mode always returns False and the CLI exits 1.
+    """
+    if not provenance or not provenance.strip():
+        print("FATAL: describe the source and export; provenance is not "
+              "independently authenticated.")
+        return False
+    if len(bars) < 300:
+        print("FATAL: under 300 bars; there is nothing to describe.")
+        return False
+    audit = V.audit_bars(bars, provenance=provenance, expected_interval_min=5)
+    span = (bars[-1]["time"] - bars[0]["time"]).total_seconds() / 86400.0
+    print("EXPLORE MODE — DESCRIPTIVE ONLY, NOT EVIDENCE")
+    print("  No holdout, no predeclaration, no verdict. These numbers are what the")
+    print("  detector printed on this exact range; they cannot be quoted as a")
+    print("  result, and the CLI exits 1 regardless.")
+    print("\nFULL DATA AUDIT (provenance is user-supplied, not independently authenticated)")
+    print(audit.summary())
+    print(f"\nrange {bars[0]['time'].isoformat()} → {bars[-1]['time'].isoformat()} UTC "
+          f"({span:.1f} days)")
+    if any(b["spread"] <= 0 for b in bars):
+        print("FATAL: at least one bar has no observed spread; refusing estimates.")
+        return False
+
+    def progress(done: int, total: int) -> None:
+        print(f"  ... {done * 100 // total}% of {total} bars", file=sys.stderr)
+
+    print("\nReplaying the live loop (one bar at a time, "
+          f"window {window} bars) ...", file=sys.stderr)
+    plans, stats = collect_plans(bars, window=window, progress=progress)
+    result = run(bars, market_slip=market_slip, stop_slip=stop_slip, plans=plans)
+    print("\nDETECTOR ACTIVITY")
+    print("  " + " · ".join(f"{k} {v}" for k, v in stats.items()))
+    _report("EXPLORE · BASE COSTS", result)
+    _report_alertable_slice(result)
+    print("\nSKIPPED PLANS: " + (str(dict(sorted(result.skipped.items())))
+                                  if result.skipped else "none"))
+    stress = run(bars, market_slip=market_slip, stop_slip=stop_slip,
+                 spread_multiplier=2.0, plans=plans)
+    _report("EXPLORE · 2x COST STRESS", stress)
+
+    print("\nNOT A RESULT")
+    if span < 2 * MIN_HOLDOUT_DAYS:
+        print(f"  - the range is {span:.1f} days; the screen needs "
+              f"{2 * MIN_HOLDOUT_DAYS}+ days (20 warm-up, 20 holdout)")
+    print(f"  - {len(result.trades)} trades is a description of one sample, not an edge")
+    print("  - keep the capture running, predeclare a holdout date, then run without")
+    print("    --explore for a verdict that is allowed to mean something")
+    return False
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m gold_bot.choch_eval")
     ap.add_argument("--csv", required=True,
                     help="canonical GOLD M5 broker export with an observed spread on every row")
     ap.add_argument("--provenance", required=True,
                     help="broker, symbol, account/feed, date range and export date")
-    ap.add_argument("--holdout-start", required=True,
+    ap.add_argument("--holdout-start",
                     help="predeclared OOS start date/time in UTC; do not choose it "
-                         "after inspecting results")
+                         "after inspecting results (required unless --explore)")
+    ap.add_argument("--explore", action="store_true",
+                    help="describe what the detector printed on the whole range; "
+                         "never a verdict, always exits 1")
     ap.add_argument("--window", type=int, default=HISTORY_BARS,
                     help=f"bars the detector may see (default {HISTORY_BARS}, the live "
                          "server's own cap; smaller is faster and less faithful)")
@@ -469,14 +535,22 @@ def main() -> None:
         print("Invalid evaluation settings: --window must be at least 300 bars",
               file=sys.stderr)
         raise SystemExit(2)
+    if not a.explore and not a.holdout_start:
+        print("Invalid evaluation settings: --holdout-start is required unless "
+              "--explore is given", file=sys.stderr)
+        raise SystemExit(2)
     try:
         bars = load_research_bars(a.csv)
     except (OSError, ValueError) as exc:
         print(f"Cannot evaluate data: {exc}", file=sys.stderr)
         raise SystemExit(2)
     try:
-        passed = evaluate(bars, a.provenance, a.holdout_start,
-                          a.market_slip, a.stop_slip, a.window)
+        if a.explore:
+            passed = explore(bars, a.provenance, window=a.window,
+                             market_slip=a.market_slip, stop_slip=a.stop_slip)
+        else:
+            passed = evaluate(bars, a.provenance, a.holdout_start,
+                              a.market_slip, a.stop_slip, a.window)
     except ValueError as exc:
         print(f"Invalid evaluation settings: {exc}", file=sys.stderr)
         raise SystemExit(2)

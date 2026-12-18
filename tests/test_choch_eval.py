@@ -242,3 +242,38 @@ def test_min_r_parameter_changes_only_alertability_not_the_detection():
     loose, _ = choch_eval.collect_plans(bars, poi_provider=_poi_provider(),
                                         min_r=choch.MIN_R)
     assert [p.alertable for p in strict] == [p.alertable for p in loose]
+
+
+def test_explore_mode_refuses_to_be_a_verdict(monkeypatch, capsys):
+    bars = [_bar(i) for i in range(600)]
+    for i, bar in enumerate(bars):
+        bar["time"] = START + timedelta(minutes=5 * i)
+    plan = _plan(100)
+    monkeypatch.setattr(choch_eval, "collect_plans",
+                        lambda *a, **k: ([plan], {"retests": 1}))
+    monkeypatch.setattr(choch_eval, "run",
+                        lambda *a, **k: choch_eval.RunResult([], [plan], {}, {}))
+    assert choch_eval.explore(bars, "unit test") is False
+    out = capsys.readouterr().out
+    assert "DESCRIPTIVE ONLY, NOT EVIDENCE" in out
+    assert "NOT A RESULT" in out
+
+
+def test_explore_requires_provenance(capsys):
+    bars = [_bar(i) for i in range(600)]
+    assert choch_eval.explore(bars, "  ") is False
+    assert "provenance" in capsys.readouterr().out
+
+
+def test_cli_needs_a_holdout_unless_exploring(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "bars.csv"
+    path.write_text("time,open,high,low,close,tick_volume,spread\n"
+                    "2026-08-24 10:00:00,4000,4001,3999,4000,100,30\n")
+    monkeypatch.setattr("sys.argv", ["choch_eval", "--csv", str(path),
+                                     "--provenance", "unit test"])
+    try:
+        choch_eval.main()
+        assert False, "should have exited"
+    except SystemExit as exc:
+        assert exc.code == 2
+    assert "--holdout-start is required" in capsys.readouterr().err

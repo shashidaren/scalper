@@ -9,6 +9,36 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-17 · Build research bars from the EA's tick files, and an explore mode
+
+- The deployed terminal turned out to have **no M5 bar export at all** — only
+  tick files (`time_msc_*, bid, ask`) in `Common/Files`, plus the EA's own
+  200-bar diagnostic. That is the better source: the spread is observed per
+  tick, where an MT5 bar export stores zeros. Added
+  `gold_bot/tick_import.py`: aggregate any number of tick files into canonical
+  M5 UTC bars (OHLC from **bid**, `tick_volume` = tick count, `spread` = median
+  ask−bid per bucket in hundredths of a dollar), de-duplicating identical ticks
+  so overlapping exports can simply be listed together.
+- It reads all three layouts this EA has written, and **does not trust column
+  names**: the legacy `time_msc_utc` column in that folder demonstrably holds
+  *server* time (its first row equals `gold_alert_ticks_v101`'s `time_msc_raw`),
+  so the server offset is subtracted unless `--legacy-utc-column utc` says
+  otherwise. No timezone is ever guessed from the clock; a file with
+  `time_msc_raw` and no offset column is refused.
+- Buckets whose median spread is zero (stale quotes) are dropped and counted
+  rather than written, and the output is validated with the evaluator's own
+  `load_research_bars` before it is accepted.
+- `choch_eval --explore`: describes what the detector printed on the range that
+  exists (detector activity, R expectancy, cost stress) under a "DESCRIPTIVE
+  ONLY, NOT EVIDENCE" banner, always exits 1, and names why a verdict is not
+  available yet. The screening gates need 40+ days; a capture measured in days
+  is only useful to watch.
+- `selfcheck` requires and imports `tick_import`.
+- 13 new tests (10 tick aggregation/layout/dedup/guards, 3 explore/CLI);
+  `pytest` 444 → 457. No order path, no EA change.
+
+---
+
 ## 2026-12-17 · MT5 export gate for the research CSV (before choch_eval can run)
 
 - Added `gold_bot/mt5_research_import.py`: converts an MT5 history export into
