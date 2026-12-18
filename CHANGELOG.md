@@ -48,6 +48,15 @@ corrected, when there was one).
   never reads it) and omits every priced number, so detector diagnostics can be
   run on the bundled fixture. `load_research_bars(require_spread=False)` is the
   only door, and it is unreachable from an evidence run.
+- `--explore` also prints a `SAMPLE BUDGET`: lifecycles/day, the check funnel,
+  observed (or implied) confirmations/day, and how many days of capture the
+  predeclared 30-retest gate needs. The first real funnel said:
+  location 37/42 · right_level 24/42 · **body_close 11/42** · displacement 14/42,
+  i.e. the binding constraint is wick breaks, not the ATR threshold — a
+  sensitivity run on the bundled fixture (1.5× → 6, 1.2× → 7, 1.0× → 9
+  confirmations) confirmed displacement is not what is rationing setups. At the
+  observed ~0.15–0.2 retests/day, 30 retests is months of capture, which is a
+  property of the rule set the screen now makes visible instead of surprising.
 - 2 more tests; `pytest` 457 → 459.
 
 ---

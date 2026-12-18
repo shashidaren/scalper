@@ -330,3 +330,29 @@ def test_explore_runs_without_a_spread_but_prices_nothing(monkeypatch, capsys):
     assert "no observed spread" in out
     assert "DETECTOR ACTIVITY" in out
     assert "BASE COSTS" not in out
+
+
+def test_funnel_reports_a_rate_when_nothing_confirmed(capsys):
+    stats = {"touch": 42, "confirmed": 0, "retests": 0}
+    # the shape of the real run: 37 location / 24 right level / 11 body close /
+    # 14 displacement, and no lifecycle with all four
+    deaths = []
+    for i in range(42):
+        deaths.append({"checks": {"location": i < 37, "right_level": i < 24,
+                                  "body_close": i < 11,
+                                  "displacement": i < 14}})
+    choch_eval._report_funnel(stats, deaths, 10.7)
+    out = capsys.readouterr().out
+    assert "SAMPLE BUDGET" in out
+    assert "location 37/42" in out
+    assert "body_close 11/42" in out
+    assert "would take roughly" in out
+    assert "Order of magnitude" in out
+
+
+def test_funnel_reports_observed_rate_once_retests_exist(capsys):
+    choch_eval._report_funnel({"touch": 60, "confirmed": 7, "retests": 6},
+                              [], 15.0)
+    out = capsys.readouterr().out
+    assert "6 retests = 0.40 retests/day" in out
+    assert "30-retest gate" in out

@@ -400,6 +400,56 @@ def _report_deaths(deaths: list[dict]) -> None:
           "was a wick, not a close.")
 
 
+def _report_funnel(stats: dict, deaths: list[dict], span_days: float) -> None:
+    """How rare is this setup, and how long until the gate is even reachable?
+
+    The 30-retest gate is only meaningful if 30 retests can happen. This turns
+    the observed funnel into a per-day rate so the answer is visible before
+    months are spent waiting — with the arithmetic shown, because the estimate
+    is an order of magnitude and nothing more.
+    """
+    lives = stats.get("touch", 0)
+    if lives <= 0 or span_days <= 0:
+        return
+    checks: Counter = Counter()
+    for death in deaths:
+        for name, passed in (death.get("checks") or {}).items():
+            if passed:
+                checks[name] += 1
+    per_day = lives / span_days
+    confirmed = stats.get("confirmed", 0)
+    retests = stats.get("retests", 0)
+    print("\nSAMPLE BUDGET (planning only, from this range)")
+    print(f"  lifecycles     {lives} over {span_days:.1f} days = {per_day:.1f}/day")
+    print("  funnel         " + " → ".join(
+        f"{name} {checks.get(name, 0)}/{lives}" for name in CHECK_KEYS))
+    if retests:
+        print(f"  observed       {confirmed} confirmed · {retests} retests = "
+              f"{retests / span_days:.2f} retests/day")
+        print(f"  at that rate   ~{MIN_CLOSED_TRADES / max(retests / span_days, 1e-9):.0f} "
+              f"days of this market would reach the {MIN_CLOSED_TRADES}-retest gate")
+        return
+    join = 1.0
+    for name in CHECK_KEYS:
+        join *= checks.get(name, 0) / lives
+    per_day_join = join * per_day
+    print(f"  observed       {confirmed} confirmed · {retests} retests")
+    print(f"  if the four checks were independent at these rates, a confirmation "
+          f"would land on {join * 100:.1f}% of lifecycles")
+    print(f"  that is {per_day_join:.2f} confirmations/day before the retest filter; "
+          f"at ~0.85 holding (bundled fixture: 6/7), {per_day_join * 0.85:.2f} "
+          f"retests/day")
+    if per_day_join > 0:
+        print(f"  so ~{MIN_CLOSED_TRADES} retests would take roughly "
+              f"{MIN_CLOSED_TRADES / max(per_day_join * 0.85, 1e-9):.0f} days of "
+              "continuous capture")
+    else:
+        print("  no check has ever passed here, so there is no rate to extrapolate")
+    print("  Order of magnitude, not a forecast: this is "
+          f"{span_days:.1f} days of one market. The independence assumption is "
+          "wrong in both directions.")
+
+
 def _report_alertable_slice(result: RunResult) -> None:
     """The pushed subset, reported as a post-hoc slice of the same trades."""
     pushed = [t for t in result.trades if t.alertable]
@@ -557,6 +607,7 @@ def explore(bars: list[dict], provenance: str | None, *,
     print("\nDETECTOR ACTIVITY")
     print("  " + " · ".join(f"{k} {v}" for k, v in stats.items()))
     _report_deaths(deaths)
+    _report_funnel(stats, deaths, span)
     result = None
     if plans:
         result = run(bars, market_slip=market_slip, stop_slip=stop_slip, plans=plans)

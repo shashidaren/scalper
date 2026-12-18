@@ -236,6 +236,12 @@ from "the break was a wick" from "the body was too small for the ATR":
 displacement 24/60`. It runs on files with no observed spread too (the state
 machine never reads the spread) and simply omits every priced number.
 
+A `SAMPLE BUDGET` block then turns that funnel into a per-day rate and asks the
+only planning question that matters: **can 30 retests happen at this rate?** If
+it says a verdict is ~200 days of capture away, that is information about the
+strategy's selectivity, not a defect — and it is better known now than after
+three months of waiting.
+
 Both files stay local (`data/*_real.csv` is gitignored). The converter is a gate,
 not a formality: MT5 exports often have a `SPREAD` column that is entirely zero,
 and `gold_bot.mt5_import` substitutes the engine's **$0.30 default** in that case
