@@ -19,13 +19,13 @@ import os
 import subprocess
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
-from . import alerts, consensus, entries, levels, live_guide, live_alerts, structure
+from . import alerts, consensus, entries, journal, levels, live_guide, live_alerts, structure
 from . import engine, risk_estimate
 from .research_capture import ResearchCapture
 
@@ -124,6 +124,7 @@ class Desk:
         self.ingest_state_path = (Path(csv_path).resolve().parent
                                   / "mt5_ingest_state.json")
         self.ingest_state = self._load_ingest_state()
+        self.journal_path = journal.JOURNAL_FILE
         self.research_capture = ResearchCapture(
             self.ingest_state_path.parent / "research_capture")
         self.ingest_attempts = 0
@@ -770,6 +771,19 @@ class Desk:
                                  "low": round(min(b["low"] for b in session_bars), price_digits)}
         return result
 
+    def today(self, day: date | None = None, tz_offset_min: int = 0) -> dict:
+        """Today's hypothetical journal trades for the /today tab (read-only)."""
+        if day is None:
+            shifted = datetime.now(timezone.utc) + timedelta(minutes=tz_offset_min)
+            day = shifted.date()
+        records = journal.Journal(enabled=False, send_telegram=False,
+                                  path=self.journal_path)
+        view = journal.today_view(records.opened, records.closed, day,
+                                  tz_offset_min)
+        view["journal_enabled"] = journal.journal_enabled_from_env()
+        view["journal_exists"] = Path(self.journal_path).exists()
+        return view
+
     def private_risk_estimate(self) -> dict:
         """Compute from one locked snapshot; never expose account values publicly."""
         if os.environ.get("GOLD_RISK_BASIS") != "equity":
@@ -926,6 +940,20 @@ class Handler(SimpleHTTPRequestHandler):
                                         and live.get("quote_fresh") and not live.get("market_data_stale"))
             self._json(status)
             return
+        if path == "/api/today":
+            query = parse_qs(urlparse(self.path).query)
+            day_raw = (query.get("date") or [""])[0]
+            try:
+                day = date.fromisoformat(day_raw) if day_raw else None
+            except ValueError:
+                self._json({"error": "date must be YYYY-MM-DD"}, 400)
+                return
+            try:
+                offset = int((query.get("offset") or ["0"])[0])
+            except ValueError:
+                offset = 0
+            self._json(self.desk.today(day, max(-840, min(840, offset))))
+            return
         if path == "/api/mt5/status":
             self._json(self.desk.live_status())
             return
@@ -936,6 +964,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.path = "/consensus.html"
         if path in ("/chart", "/chart.html"):
             self.path = "/trade_chart.html"
+        if path in ("/today", "/today.html"):
+            self.path = "/today.html"
         if path in ("/api/changelog", "/changelog"):
             self._text(changelog_text(), "text/markdown; charset=utf-8")
             return

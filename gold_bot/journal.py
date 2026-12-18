@@ -23,7 +23,8 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
 
@@ -350,3 +351,67 @@ def summarize(opens: list[dict], closes: list[dict]) -> dict:
         "by_source": split("source"),
         "by_strength": split("strength"),
     }
+
+
+def _journal_time(value: object) -> datetime | None:
+    """Parse a stored journal timestamp to a naive UTC datetime, or None."""
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def today_view(opens: list[dict], closes: list[dict], day: date,
+               tz_offset_min: int = 0) -> dict:
+    """Trades opened on `day` for the Today tab, merged with their outcomes.
+
+    Stored times are UTC bar times; shifting by `tz_offset_min` puts the day
+    boundary on the reader's local calendar day. Trades keep journal order
+    (oldest first); still-open trades report status "open".
+    """
+    by_id = {c["journal_id"]: c for c in closes}
+    counts: Counter[str] = Counter()
+    net_r = 0.0
+    trades: list[dict] = []
+    for entry in opens:
+        opened_at = _journal_time(entry.get("time"))
+        if opened_at is None:
+            continue
+        if (opened_at + timedelta(minutes=tz_offset_min)).date() != day:
+            continue
+        close = by_id.get(entry.get("journal_id"))
+        outcome = str(close.get("outcome")) if close else "open"
+        counts[outcome] += 1
+        r_value = close.get("r") if close else None
+        if r_value is not None:
+            net_r += float(r_value)
+        trades.append({
+            "journal_id": entry.get("journal_id"),
+            "time": entry.get("time"),
+            "side": entry.get("side"),
+            "source": entry.get("source"),
+            "entry": entry.get("entry"),
+            "stop": entry.get("stop"),
+            "tp1": entry.get("tp1"),
+            "status": outcome,
+            "r": r_value,
+            "exit": close.get("exit") if close else None,
+            "close_time": close.get("time") if close else None,
+            "bars_held": close.get("bars_held") if close else None,
+        })
+    summary = {
+        "opened": len(trades),
+        "closed": len(trades) - counts["open"],
+        "still_open": counts["open"],
+        "tp1": counts["tp1"],
+        "stop": counts["stop"],
+        "timeout": counts["timeout"],
+        "invalid": counts["invalid"],
+        "unknown": counts["unknown_gap"],
+        "net_r": round(net_r, 2),
+    }
+    return {"date": day.isoformat(), "tz_offset_min": int(tz_offset_min),
+            "summary": summary, "trades": trades}

@@ -750,3 +750,40 @@ def test_bridge_hint_after_restart_points_at_the_ea(tmp_path, monkeypatch):
         assert "GoldReadOnlyBridge" in st["hint"] or "EA" in st["hint"]
     finally:
         httpd.shutdown()
+
+
+def test_today_api_and_page(tmp_path):
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        journal_path = tmp_path / "journal.jsonl"
+        journal_path.write_text("\n".join([
+            json.dumps({"type": "open", "journal_id": 1, "time": "2026-08-24 10:00:00",
+                        "side": "long", "source": "CONSENSUS", "entry": 4000.0,
+                        "stop": 3990.0, "tp1": 4010.0}),
+            json.dumps({"type": "close", "journal_id": 1, "time": "2026-08-24 10:20:00",
+                        "outcome": "stop", "exit": 3990.0, "r": -1.0, "bars_held": 4}),
+            json.dumps({"type": "open", "journal_id": 2, "time": "2026-08-25 09:00:00",
+                        "side": "short", "source": "ZONE", "entry": 4010.0,
+                        "stop": 4020.0, "tp1": 4000.0}),
+        ]) + "\n")
+        server.Handler.desk.journal_path = journal_path
+
+        status, _, body = _get(base + "/api/today?date=2026-08-24&offset=0")
+        assert status == 200
+        payload = json.loads(body)
+        assert payload["date"] == "2026-08-24"
+        assert payload["summary"]["opened"] == 1
+        assert payload["summary"]["stop"] == 1 and payload["summary"]["net_r"] == -1.0
+        assert payload["trades"][0]["status"] == "stop"
+
+        try:
+            _get(base + "/api/today?date=bad")
+            raise AssertionError("bad date must be rejected")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400
+
+        status, _, body = _get(base + "/today")
+        assert status == 200 and "Today" in body and "/api/today" in body
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
