@@ -9,6 +9,15 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-20 · More distinguishable liquidity beep alerts
+
+- Replaced the same-pitch 1/3-beep scheme with one softer WATCH ping and a
+  distinctive ascending double-tone for HIGH. A genuine escalation to HIGH
+  now bypasses the 60-second cooldown, so a recent WATCH beep cannot hide the
+  more urgent warning; repeated sweeps remain rate-limited. The Test beep no
+  longer consumes the live-alert cooldown. Updated both pages' settings copy
+  and cache version, and added decision/player tests.
+
 ## 2026-12-18 · Today tab — today's journal trades at a glance
 
 - New `/today` tab (nav on every page) for quick reading: the day's

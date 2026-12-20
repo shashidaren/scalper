@@ -2,10 +2,11 @@
  *
  * Read-only decision support. The beep never places, modifies or closes an
  * order and is not trade approval. It fires only when the liquidity proxy
- * level escalates (ok -> watch = 1 beep, -> high = 3 beeps) or when a new
- * liquidity sweep completes — never on every poll, never on the first
- * snapshot after load/reconnect, and never while the feed is withheld.
- * A 60s cooldown prevents flicker spam.
+ * level escalates (WATCH = one soft ping, HIGH = two distinct ascending tones)
+ * or when a new liquidity sweep completes — never on every poll, never on the
+ * first snapshot after load/reconnect, and never while the feed is withheld.
+ * A 60s cooldown prevents repeat/sweep spam; a genuine escalation to HIGH
+ * bypasses it so a WATCH ping cannot mask a more urgent warning.
  *
  * Pure decision logic (liquidityBeepDecision) is unit-tested in Node; the
  * Web Audio player (createPlayer) is browser-only and safely no-ops in Node.
@@ -42,9 +43,10 @@
 
   // Decide whether a liquidity transition deserves a beep.
   // prev/next are liquidityModel() results ({fresh, level, sweeps, headline})
-  // or null. Returns {beeps: 0|1|3, kind: 'escalation'|'sweep'|null, reason}.
+  // or null. Returns {beeps: 0|1|2, kind, reason, urgent}; urgent is only
+  // true for an escalation into HIGH and lets that warning bypass cooldown.
   function liquidityBeepDecision(prev, next) {
-    const silent = {beeps: 0, kind: null, reason: null};
+    const silent = {beeps: 0, kind: null, reason: null, urgent: false};
     if (!isObject(next) || next.fresh !== true) return silent;
     // First snapshot / reconnect: never beep for state we did not watch arrive.
     if (!isObject(prev) || prev.fresh !== true) return silent;
@@ -56,14 +58,16 @@
     let beeps = 0;
     let kind = null;
     let reason = null;
+    let urgent = false;
     if (nextRank > prevR) {
-      beeps = next.level === 'high' ? 3 : 1;
+      beeps = next.level === 'high' ? 2 : 1;
       kind = 'escalation';
+      urgent = next.level === 'high';
       reason = typeof next.headline === 'string' && next.headline ? next.headline : next.level;
     }
     const fresh = newSweeps(prev, next);
     if (fresh.length) {
-      const sweepBeeps = next.level === 'high' ? 3 : 1;
+      const sweepBeeps = next.level === 'high' ? 2 : 1;
       if (sweepBeeps > beeps) {
         beeps = sweepBeeps;
         if (!kind) kind = 'sweep';
@@ -79,7 +83,7 @@
         reason = `New ${label} sweep`;
       }
     }
-    return {beeps, kind, reason};
+    return {beeps, kind, reason, urgent};
   }
 
   function defaultStorage() {
@@ -117,7 +121,7 @@
     } catch (_) { enabled = false; }
 
     let ctx = null;
-    let lastBeepAt = 0;
+    let lastBeepAt = null;
 
     function ensureContext() {
       if (!AC) return null;
@@ -152,9 +156,9 @@
       if (!c) return false;
       // Still suspended (no user gesture yet): stay silent rather than queue.
       if (c.state === 'suspended') return false;
-      const freq = count >= 3 ? 1046 : 880;
+      const pattern = count >= 2 ? [880, 1175] : [740];
       const t0 = c.currentTime + 0.02;
-      for (let i = 0; i < count; i++) tone(c, freq, t0 + i * 0.22, 0.14);
+      pattern.forEach((freq, i) => tone(c, freq, t0 + i * 0.20, 0.12));
       return true;
     }
 
@@ -166,22 +170,24 @@
         if (enabled) ensureContext(); // called from a click handler: unlocks audio
         return enabled;
       },
-      // Play 1 or 3 beeps. Returns true only if sound was actually scheduled.
-      play(count) {
+      // Play the WATCH ping or HIGH double-tone. Only an actual HIGH
+      // escalation may bypass cooldown; repeat sweeps remain rate-limited.
+      // Returns true only if sound was actually scheduled.
+      play(count, options) {
         if (!enabled) return false;
-        const n = count >= 3 ? 3 : 1;
+        const n = count >= 2 ? 2 : 1;
+        const urgent = isObject(options) && options.urgent === true;
         const now = nowFn();
-        if (now - lastBeepAt < cooldownMs) return false;
+        if (!urgent && lastBeepAt !== null && now - lastBeepAt < cooldownMs) return false;
         if (!schedule(n)) return false;
         lastBeepAt = now;
         return true;
       },
       // Preview beep for the Test button: plays 1 beep even while disabled
-      // (so speakers can be checked before enabling), bypassing cooldown.
+      // (so speakers can be checked before enabling), without consuming the
+      // live-alert cooldown.
       test() {
-        if (!schedule(1)) return false;
-        lastBeepAt = nowFn();
-        return true;
+        return schedule(1);
       },
       unlock() { if (enabled) ensureContext(); },
       lastBeepAt() { return lastBeepAt; },

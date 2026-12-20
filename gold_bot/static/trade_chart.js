@@ -343,15 +343,15 @@
     toggle.setAttribute("aria-pressed", String(on));
     toggle.textContent = on ? "🔔 Beep: On" : "🔔 Beep: Off";
     status.textContent = on
-      ? "On · 1 beep = WATCH · 3 beeps = HIGH (escalation or new sweep only)"
-      : "Off · click to enable · 1 beep = WATCH · 3 beeps = HIGH";
+      ? "On · WATCH = soft ping · HIGH = ascending double-tone"
+      : "Off · click to enable · WATCH = soft ping · HIGH = ascending double-tone";
   }
 
   function maybeBeepLiquidity(nextLiq) {
     if (!nextLiq) { prevLiq = null; return; }
     if (Beep && beepPlayer) {
       const decision = Beep.liquidityBeepDecision(prevLiq, nextLiq);
-      if (decision.beeps > 0 && beepPlayer.play(decision.beeps)) {
+      if (decision.beeps > 0 && beepPlayer.play(decision.beeps, {urgent: decision.urgent})) {
         const strip = $("tc-liq-strip");
         if (strip) {
           strip.classList.remove("beep-flash");

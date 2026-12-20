@@ -143,9 +143,9 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
         <div class="beep-row">
           <button type="button" id="tc-beep-toggle" aria-pressed="false">🔔 Beep: Off</button>
           <button type="button" id="tc-beep-test">Test beep</button>
-          <span class="note" id="tc-beep-status" aria-live="polite">Off · click to enable · 1 beep = WATCH · 3 beeps = HIGH</span>
+          <span class="note" id="tc-beep-status" aria-live="polite">Off · click to enable · WATCH = soft ping · HIGH = ascending double-tone</span>
         </div>
-        <div class="note" style="margin-top:6px">Beep fires only when liquidity escalates to WATCH/HIGH or a new sweep completes — not on every poll (60s cooldown). Sound needs one click to unlock in the browser; the choice is remembered on this device.</div>
+        <div class="note" style="margin-top:6px">Beep fires only when liquidity escalates to WATCH/HIGH or a new sweep completes. WATCH alerts and new sweeps are rate-limited for 60s; escalation to HIGH is never masked by that cooldown. Sound needs one click to unlock in the browser; the choice is remembered on this device.</div>
         <div class="note" style="margin-top:6px">Quick-test timing lives directly under the liquidity strip at the top of the chart (same vicinity as the level headline) for fast reference; its countdown is the time to the next M5 close — the earliest moment a sweep is even knowable, which is why screen reactions beat alerts. It never says “press buy/sell” and cannot know the most profitable time.</div>
       </section>
       <section class="card" aria-label="Prior-value zones">
@@ -167,7 +167,7 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
 </main>
 <script src="ui_helpers.js?v=20261217-beep"></script>
 <script src="trade_chart_helpers.js?v=20261218-quicktest"></script>
-<script src="liquidity_beep.js?v=20261217-beep"></script>
+<script src="liquidity_beep.js?v=20261220-beep-v2"></script>
 <script src="trade_chart.js?v=20261218-quicktop"></script>
 </body>
 </html>
