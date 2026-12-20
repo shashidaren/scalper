@@ -375,8 +375,8 @@
     toggle.setAttribute("aria-pressed", String(on));
     toggle.textContent = on ? "🔔 Beep: On" : "🔔 Beep: Off";
     status.textContent = on
-      ? "On · 1 beep per new liquidity sweep"
-      : "Off · click to enable · 1 beep per new liquidity sweep";
+      ? "On · new sweep = soft ping · HIGH escalation = ascending double-tone"
+      : "Off · click to enable · new sweep = soft ping · HIGH = ascending double-tone";
   }
 
   function maybeBeepSweep(data) {
@@ -385,7 +385,7 @@
     const next = {fresh: !!(st && st.ready), level: sweeps.length ? "watch" : "ok", sweeps, headline: ""};
     if (Beep && beepPlayer) {
       const decision = Beep.liquidityBeepDecision(prevSweepModel, next);
-      if (decision.beeps > 0) beepPlayer.play(decision.beeps);
+      if (decision.beeps > 0) beepPlayer.play(decision.beeps, {urgent: decision.urgent});
     }
     prevSweepModel = next;
   }

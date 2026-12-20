@@ -9,12 +9,13 @@ function liq(level, sweeps = [], headline = '') {
 const sweepA = {kind: 'sweep_high', price: 101.0, extreme: 101.2, time: '2026-12-15T09:00:00'};
 const sweepB = {kind: 'sweep_low', price: 99.0, extreme: 98.8, time: '2026-12-15T09:05:00'};
 
-test('escalation beeps once for WATCH and three times for HIGH', () => {
+test('WATCH gets one soft ping; escalation to HIGH gets a distinct urgent double-tone', () => {
   assert.deepEqual(Beep.liquidityBeepDecision(liq('ok'), liq('watch')),
-    {beeps: 1, kind: 'escalation', reason: 'level watch'});
-  assert.equal(Beep.liquidityBeepDecision(liq('ok'), liq('high')).beeps, 3);
-  assert.equal(Beep.liquidityBeepDecision(liq('watch'), liq('high')).beeps, 3);
+    {beeps: 1, kind: 'escalation', reason: 'level watch', urgent: false});
+  assert.equal(Beep.liquidityBeepDecision(liq('ok'), liq('high')).beeps, 2);
+  assert.equal(Beep.liquidityBeepDecision(liq('watch'), liq('high')).beeps, 2);
   assert.equal(Beep.liquidityBeepDecision(liq('watch'), liq('high')).kind, 'escalation');
+  assert.equal(Beep.liquidityBeepDecision(liq('watch'), liq('high')).urgent, true);
 });
 
 test('no beep without escalation, on de-escalation, or on the first snapshot', () => {
@@ -45,10 +46,11 @@ test('a new sweep beeps even when the level was already WATCH', () => {
   assert.match(d.reason, /sweep_low/);
   // Same sweeps again: silent.
   assert.equal(Beep.liquidityBeepDecision(next, liq('watch', [sweepA, sweepB])).beeps, 0);
-  // New sweep arriving with escalation to HIGH: three beeps, escalation wins.
+  // New sweep arriving with escalation to HIGH: the urgent double-tone wins.
   const hot = Beep.liquidityBeepDecision(liq('watch', [sweepA]), liq('high', [sweepA, sweepB]));
-  assert.equal(hot.beeps, 3);
+  assert.equal(hot.beeps, 2);
   assert.equal(hot.kind, 'escalation');
+  assert.equal(hot.urgent, true);
 });
 
 test('sweep identity is time + kind + price', () => {
@@ -75,7 +77,7 @@ function fakeAudioContext() {
   class FakeOsc {
     constructor() { this.type = ''; this.frequency = {value: 0}; }
     connect() { return this; }
-    start(t) { calls.push({op: 'start', t}); }
+    start(t) { calls.push({op: 'start', t, freq: this.frequency.value}); }
     stop(t) { calls.push({op: 'stop', t}); }
   }
   class FakeGain {
@@ -91,7 +93,7 @@ function fakeAudioContext() {
   return {FakeAC, calls};
 }
 
-test('player is off by default, persists the choice, and respects cooldown', () => {
+test('player is off by default, persists the choice, and respects cooldown except for HIGH escalation', () => {
   const storage = fakeStorage();
   const {FakeAC, calls} = fakeAudioContext();
   let now = 1000000;
@@ -105,10 +107,14 @@ test('player is off by default, persists the choice, and respects cooldown', () 
 
   assert.equal(player.play(1), true);
   assert.equal(calls.filter(c => c.op === 'start').length, 1);
-  assert.equal(player.play(3), false); // cooldown blocks the second sequence
+  assert.equal(calls.find(c => c.op === 'start').freq, 740); // softer WATCH ping
+  assert.equal(player.play(1), false); // cooldown blocks a repeat sweep
+  assert.equal(player.play(2, {urgent: true}), true); // HIGH escalation cuts through
+  assert.deepEqual(calls.filter(c => c.op === 'start').slice(1).map(c => c.freq), [880, 1175]);
+  assert.equal(player.play(2), false); // another non-urgent alert is still cooled down
   now += 60000;
-  assert.equal(player.play(3), true);
-  assert.equal(calls.filter(c => c.op === 'start').length, 4); // 1 + 3 tones
+  assert.equal(player.play(2), true);
+  assert.equal(calls.filter(c => c.op === 'start').length, 5); // 1 + 2 + 2 tones
 
   // A fresh player over the same storage starts enabled.
   const again = Beep.createPlayer({storage, AudioContext: FakeAC, now: () => now});
@@ -123,6 +129,8 @@ test('player test() previews one beep even while disabled', () => {
   assert.equal(player.isEnabled(), false);
   assert.equal(player.test(), true);
   assert.equal(calls.filter(c => c.op === 'start').length, 1);
+  player.setEnabled(true);
+  assert.equal(player.play(1), true); // preview did not consume live cooldown
 });
 
 test('player safely no-ops without Web Audio (Node / unsupported browser)', () => {
