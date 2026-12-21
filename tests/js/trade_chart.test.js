@@ -280,6 +280,40 @@ test('order-block layer toggles independently of the structure layer', () => {
   assert.match(offTexts, /BOS/);
 });
 
+test('zone flash helpers fire once per guidance transition and decay over time', () => {
+  const key = (lo, hi) => TC.zoneKey({side: 'long', kind: 'prev VAL', lo, hi});
+  const zone = {side: 'long', kind: 'prev VAL', lo: 99.0, hi: 99.6, guidance: 'approach'};
+
+  // No flash while a zone sits in the same state.
+  let f = TC.zoneFlashUpdate([zone], 1000);
+  assert.equal(f.get(key(99.0, 99.6)), undefined);
+
+  // approach -> trigger fires a TAPPED flash exactly once.
+  zone.guidance = 'trigger';
+  f = TC.zoneFlashUpdate([zone], 2000);
+  assert.equal(f.get(key(99.0, 99.6))?.state, 'tapped');
+  assert.equal(f.get(key(99.0, 99.6))?.at, 2000);
+
+  // Same state on the next update: no new flash, same timestamp.
+  f = TC.zoneFlashUpdate([zone], 2500);
+  assert.equal(f.get(key(99.0, 99.6))?.state, 'tapped');
+  assert.equal(f.get(key(99.0, 99.6))?.at, 2000);
+
+  // trigger -> confirmed fires a CONFIRMED flash with a fresh timestamp.
+  zone.ready = true;
+  zone.guidance = 'confirmed';
+  f = TC.zoneFlashUpdate([zone], 3000);
+  assert.equal(f.get(key(99.0, 99.6))?.state, 'confirmed');
+  assert.equal(f.get(key(99.0, 99.6))?.at, 3000);
+
+  // Intensity: full at the start, decaying, then zero after the window.
+  assert.equal(TC.zoneFlashIntensity(f.get(key(99.0, 99.6)), 3000) > 0, true);
+  assert.equal(TC.zoneFlashIntensity(f.get(key(99.0, 99.6)), 3000 + TC.zoneFlashMs), 0);
+  // Fresh and stale flashes are independent across zone keys.
+  const other = {side: 'short', kind: 'prev VAL', lo: 101.0, hi: 101.6, guidance: 'trigger'};
+  assert.equal(TC.zoneFlashUpdate([other], 4000).get(TC.zoneKey(other))?.state, 'tapped');
+});
+
 function flowBars(count, baseTimeMs, stepMinutes, volumeFn, spreadFn) {
   const out = [];
   for (let i = 0; i < count; i++) {

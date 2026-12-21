@@ -717,6 +717,52 @@
     return {left, top, width, height};
   }
 
+  // Zone tap / confirmation flash tracking (descriptive only, never a signal).
+  // Flashes fire on a zone guidance lifecycle transition: approach -> trigger
+  // means price tapped the zone; -> confirmed means the rejection close was
+  // seen. State is remembered per zone key so the same transition is only
+  // flashed once, and each flash decays over a fixed window.
+  const ZONE_FLASH_MS = 4500;
+  const zoneGuidanceSeen = new Map(); // zone key -> last guidance string
+  const zoneFlashes = new Map();      // zone key -> {state, at}
+  function zoneKey(z) {
+    return `${z.side}:${z.kind || "zone"}:${num(z.lo)}-${num(z.hi)}`;
+  }
+  function zoneFlashUpdate(zones, now) {
+    const out = new Map();
+    const seen = new Set();
+    for (const z of zones || []) {
+      if (!z || (z.side !== "long" && z.side !== "short")) continue;
+      if (!isNum(z.lo) || !isNum(z.hi)) continue;
+      const key = zoneKey(z);
+      seen.add(key);
+      const cur = z.ready === true ? "confirmed"
+        : (typeof z.guidance === "string" ? z.guidance : null);
+      const last = zoneGuidanceSeen.get(key);
+      if (last !== cur) {
+        let state = null;
+        if (cur === "trigger") state = "tapped";
+        else if (cur === "confirmed") state = "confirmed";
+        if (state) zoneFlashes.set(key, {state, at: now});
+        zoneGuidanceSeen.set(key, cur);
+      }
+      const fl = zoneFlashes.get(key);
+      if (fl) out.set(key, fl);
+    }
+    for (const [k, fl] of zoneFlashes) {
+      if (now - fl.at > ZONE_FLASH_MS) zoneFlashes.delete(k);
+    }
+    return out;
+  }
+  function zoneFlashIntensity(fl, now) {
+    if (!fl) return 0;
+    const elapsed = now - fl.at;
+    if (elapsed >= ZONE_FLASH_MS) return 0;
+    const t = 1 - elapsed / ZONE_FLASH_MS;
+    const pulse = 0.5 + 0.5 * Math.sin((elapsed / ZONE_FLASH_MS) * Math.PI * 5);
+    return Math.max(0, Math.min(1, t * pulse));
+  }
+
   function drawChart(ctx, spec) {
     spec = spec || {};
     const width = Math.max(1, Number(spec.width) || 0);
@@ -848,6 +894,8 @@
     if (fresh && show.zones && Array.isArray(model.zones)) {
       const zx = pad.l + candleAreaW * 0.55;
       const zw = Math.max(1, xEnd - zx);
+      const drawNow = Date.now();
+      const flashes = zoneFlashUpdate(model.zones, drawNow);
       for (const z of model.zones) {
         if (!z || !isNum(z.lo) || !isNum(z.hi)) continue;
         if (num(z.hi) < lo || num(z.lo) > hi) continue;
@@ -855,16 +903,29 @@
         const bottom = y(Math.max(num(z.lo), lo));
         const h = Math.max(1, bottom - top);
         const rgb = z.side === 'long' ? '54,211,154' : '255,101,122';
-        ctx.fillStyle = `rgba(${rgb},.12)`;
+        const flash = flashes.get(zoneKey(z));
+        const intensity = flash ? zoneFlashIntensity(flash, drawNow) : 0;
+        ctx.fillStyle = `rgba(${rgb},${0.12 + 0.22 * intensity})`;
         ctx.fillRect(zx, top, zw, h);
-        ctx.strokeStyle = `rgba(${rgb},.62)`;
+        ctx.strokeStyle = `rgba(${rgb},${0.62 + 0.35 * intensity})`;
         ctx.setLineDash([4, 4]);
         ctx.strokeRect(zx + 0.5, top + 0.5, Math.max(1, zw - 1), Math.max(1, h - 1));
         ctx.setLineDash([]);
+        // Pulsing halo on the flash window: TAPPED pulses once per cycle,
+        // CONFIRMED glows stronger (descriptive, never a trade signal).
+        if (intensity > 0.02) {
+          ctx.strokeStyle = `rgba(${rgb},${0.5 * intensity})`;
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([]);
+          ctx.strokeRect(zx - 2, top - 2, Math.max(2, zw + 4), Math.max(2, h + 4));
+          ctx.lineWidth = 1;
+        }
         ctx.font = '700 11px system-ui';
-        ctx.fillStyle = `rgba(${rgb},.95)`;
+        ctx.fillStyle = `rgba(${rgb},${0.95 + 0.05 * intensity})`;
+        const suffix = flash ? (flash.state === 'confirmed' ? ' · CONFIRMED' : ' · TAPPED')
+          : (z.ready ? ' ✓' : '');
         const label = fitText(ctx,
-          `${z.side === 'long' ? 'BUY ZONE' : 'SELL ZONE'} · ${z.kind}${z.ready ? ' ✓' : ''}`,
+          `${z.side === 'long' ? 'BUY ZONE' : 'SELL ZONE'} · ${z.kind}${suffix}`,
           Math.max(22, zw - 12));
         const ly = h >= 20 ? top + 10 : Math.max(pad.t + 10, top - 5);
         ctx.fillText(label, zx + 6, ly);
@@ -1307,5 +1368,6 @@
     freshFeed, chartZones, planModel, overlayModel, alertMarkers,
     median, sessionLiquidityWindow, alignFlowSeries, flowSummary, liquidityModel,
     countdown, formatCountdown, layoutTags, drawChart, quickTestModel,
+    zoneKey, zoneFlashUpdate, zoneFlashIntensity, zoneFlashMs: ZONE_FLASH_MS,
   };
 });

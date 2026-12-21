@@ -176,6 +176,7 @@
     const mid = model.quote?.mid;
     const atr = model.plan?.atr ?? (Number.isFinite(Number(data.atr)) ? Number(data.atr) : null);
     const g = data.zone_guide;
+    const flashes = TC.zoneFlashUpdate(model.zones, Date.now());
     const items = model.zones.map(z => {
       const center = (z.lo + z.hi) / 2;
       let dist = "—", where = "";
@@ -187,8 +188,14 @@
           where = atr ? ` · ${number(Math.abs(d) / atr, 2)} ATR` : "";
         }
       }
-      return `<div class="zone-item ${z.side}">
-        <b>${z.side === "long" ? "BUY" : "SELL"} · ${esc(z.kind)}</b> · ${price(z.lo)}–${price(z.hi)}
+      const flash = flashes.get(TC.zoneKey(z));
+      const flashCls = flash ? (flash.state === "confirmed" ? " zone-flash-confirmed" : " zone-flash-tapped") : "";
+      let chipText = "WAITING", chipCls = "chip-wait";
+      if (z.guidance === "confirmed" || z.ready) { chipText = "CONFIRMED"; chipCls = "chip-confirmed"; }
+      else if (z.guidance === "trigger") { chipText = "TAPPED"; chipCls = "chip-tapped"; }
+      else if (z.guidance === "blocked") { chipText = "BLOCKED"; chipCls = "chip-blocked"; }
+      return `<div class="zone-item ${z.side}${flashCls}">
+        <b>${z.side === "long" ? "BUY" : "SELL"} · ${esc(z.kind)}</b> · ${price(z.lo)}–${price(z.hi)} <span class="zone-chip ${chipCls}">${chipText}</span>
         <div class="meta">${esc(guidanceLabels[z.guidance] || "WAIT")}${z.ready ? " · rejection observed" : ""} · ${esc(dist)}${esc(where)}</div>
         <div class="meta">${esc(z.status || "")}</div>
       </div>`;
@@ -196,7 +203,7 @@
     $("tc-zones").innerHTML = `
       <div class="note" style="margin-bottom:4px">Mode: ${esc(g.mode)} · value: ${esc(g.regime?.name || "—")} · no-fly: ${g.nofly?.length ? esc(g.nofly.join("; ")) : "none"} · last M5 close ${esc(timeText(g.time))} UTC</div>
       ${items}
-      <div class="note" style="margin-top:8px">Zones use prior-session tick-volume profiles (closed bars), separate from the consensus votes. Check both; if they disagree, wait.</div>`;
+      <div class="note" style="margin-top:8px">Zones use prior-session tick-volume profiles (closed bars), separate from the consensus votes. Check both; if they disagree, wait. A zone flashes <b>TAPPED</b> when price enters it and <b>CONFIRMED</b> on the rejection close — descriptive context, not a trade signal.</div>`;
   }
 
   function renderLiquiditySide(data, model, liq) {
