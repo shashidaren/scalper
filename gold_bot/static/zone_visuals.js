@@ -134,14 +134,16 @@
         detail: `Price near POC / no-fly area (${g.nofly.join('; ')}). Stand aside.`, side};
     }
     if (inConfirmed) {
+      const zSide = inConfirmed.side === 'long' ? 'buy' : 'sell';
       return {id: 'zone', label: '2. Zone / location', state: 'ok',
-        headline: `Inside ${side === 'long' ? 'buy' : 'sell'} zone`,
+        headline: `Inside ${zSide} zone`,
         detail: `${inConfirmed.kind} ${_fmtPrice(inConfirmed.lo, digits)}–${_fmtPrice(inConfirmed.hi, digits)} · rejection confirmed on last closed bar.`, side};
     }
     if (inReady) {
-      return {id: 'zone', label: '2. Zone / location', state: 'ok',
-        headline: `${side === 'long' ? 'Buy' : 'Sell'} zone confirmed`,
-        detail: `${inReady.kind} ${_fmtPrice(inReady.lo, digits)}–${_fmtPrice(inReady.hi, digits)} · confirmed, but quote is outside the zone.`, side};
+      const zSide = inReady.side === 'long' ? 'Buy' : 'Sell';
+      return {id: 'zone', label: '2. Zone / location', state: 'warn',
+        headline: `${zSide} zone confirmed (sizing blocked)`,
+        detail: `${inReady.kind} ${_fmtPrice(inReady.lo, digits)}–${_fmtPrice(inReady.hi, digits)} · quote is inside the zone, but the model sizing filter blocked it.`, side};
     }
     if (confirmed.length) {
       return {id: 'zone', label: '2. Zone / location', state: 'warn',

@@ -202,8 +202,14 @@ def yahoo_url(symbol: str = "GC=F", interval: str = "5m",
         if d1 is None or d2 is None:
             raise FeedError("d1 and d2 must be given together")
         import calendar as _cal
-        p1 = _cal.timegm(d1.timetuple()) if hasattr(d1, "timetuple") else int(d1)
-        p2 = _cal.timegm(d2.timetuple()) if hasattr(d2, "timetuple") else int(d2)
+        def _epoch(val):
+            if isinstance(val, datetime):
+                return _cal.timegm(to_naive_utc(val).timetuple())
+            if hasattr(val, "timetuple"):
+                return _cal.timegm(val.timetuple())
+            return int(val)
+        p1 = _epoch(d1)
+        p2 = _epoch(d2)
         if p1 >= p2:
             raise FeedError(f"d1 {d1} is not before d2 {d2}")
         return f"{base}&period1={p1}&period2={p2}"
@@ -237,8 +243,9 @@ def parse_stooq(text: str) -> list[dict]:
         try:
             d = datetime.strptime(r[idx["date"]].strip(), "%Y-%m-%d")
             t = r[idx["time"]].strip() if "time" in idx else ""
-            if t and t != "000000":
-                d = d.replace(hour=int(t[:2]), minute=int(t[2:4]))
+            if t and t != "000000" and t != "00:00:00":
+                t_digits = t.replace(":", "")
+                d = d.replace(hour=int(t_digits[:2]), minute=int(t_digits[2:4]))
             o, h = float(r[idx["open"]]), float(r[idx["high"]])
             l, c = float(r[idx["low"]]), float(r[idx["close"]])
             v = float(r[idx["volume"]]) if "volume" in idx and r[idx["volume"]] else 0.0
@@ -444,7 +451,11 @@ def merge_into(path: str | Path, new_bars: list[dict],
                                f"across it — cannot verify it is the same "
                                f"instrument; nothing merged"}
 
-    add = [b for b in new if b["time"] > last_t]
+    add_by_time: dict[datetime, dict] = {}
+    for b in new:
+        if b["time"] > last_t:
+            add_by_time.setdefault(b["time"], b)
+    add = [add_by_time[t] for t in sorted(add_by_time)]
     if not add:
         return {"added": 0, "overlap": len(diffs), "level_diff": level,
                 "refused": None, "last": old[-1]["time"],

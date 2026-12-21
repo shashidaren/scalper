@@ -328,3 +328,20 @@ test('choch model exposes alert switches without inventing a signal', () => {
   assert.equal(m.alertable, true);
   assert.ok(!('direction' in m) || typeof m.side === 'string');
 });
+
+test('pipeline zone stage reports inside-zone sizing block honestly and uses zone side when consensus is neutral', () => {
+  let d = pipelineBase();
+  d.zone_guide.zones[0].tradeable = false;
+  let p = pipeline(d);
+  assert.equal(p.stages[1].state, 'warn');
+  assert.match(p.stages[1].headline, /sizing blocked/i);
+  assert.match(p.stages[1].detail, /inside the zone/i);
+
+  d = pipelineBase();
+  d.indication = 'NEUTRAL';
+  d.timing = {status: 'WAIT FOR ALIGNMENT', side: null};
+  d.zone_guide.zones[0].side = 'long';
+  p = pipeline(d);
+  assert.equal(p.stages[1].state, 'ok');
+  assert.match(p.stages[1].headline, /Inside buy zone/);
+});

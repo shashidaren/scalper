@@ -204,3 +204,36 @@ def test_drop_forming_honours_the_interval():
     kept, info = sources.drop_forming(bars, interval=300,
                                       now=datetime(2026, 12, 8, 6, 10, 30))
     assert len(kept) == 2 and info is None             # 06:05 closed at 06:10
+
+
+def test_yahoo_url_converts_non_utc_timezone_aware_bounds():
+    from datetime import timezone
+    tz_plus8 = timezone(timedelta(hours=8))
+    d1 = datetime(2026, 12, 7, 8, 0, tzinfo=tz_plus8)   # 00:00 UTC
+    d2 = datetime(2026, 12, 8, 8, 0, tzinfo=tz_plus8)   # 00:00 UTC
+    aware_url = sources.yahoo_url(d1=d1, d2=d2)
+    utc_url = sources.yahoo_url(d1=datetime(2026, 12, 7, 0, 0), d2=datetime(2026, 12, 8, 0, 0))
+    assert aware_url == utc_url
+
+
+def test_parse_stooq_accepts_colon_separated_time():
+    text = (
+        "Date,Time,Open,High,Low,Close,Volume\n"
+        "2026-08-24,02:13:00,4607.8,4608.63,4607.6,4608.6,82\n"
+    )
+    bars = sources.parse_stooq(text)
+    assert len(bars) == 1 and bars[0]["time"] == datetime(2026, 8, 24, 2, 13)
+
+
+def test_merge_into_deduplicates_new_bars_with_same_timestamp(tmp_path):
+    p = tmp_path / "g.csv"
+    t0 = datetime(2026, 12, 7, 10, 0)
+    sources.merge_into(p, _mk(t0, 6), now=FIXTURE_NOW)
+    dup_t = t0 + timedelta(minutes=30)
+    feed = _mk(t0 + timedelta(minutes=5), 5) + [
+        _mkbar(dup_t, 4000, 4001, 3999, 4000, 100),
+        _mkbar(dup_t, 4000, 4001, 3999, 4000, 100),
+    ]
+    res = sources.merge_into(p, feed, now=FIXTURE_NOW)
+    assert res["added"] == 1
+    assert len(engine.load_bars(p)) == 7

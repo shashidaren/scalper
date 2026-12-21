@@ -9,6 +9,44 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-21 · Fix second-pass audit bugs in importers, evaluation, sources, validation, and UI
+
+- **`gold_bot/choch_eval.py`:** gated `explore()` pricing/expectancy reporting on
+  `if plans and priced:` so unspread CSVs actually omit costs and expectancy as
+  promised.
+- **`gold_bot/tick_import.py`:** converted timezone-aware `--from`/`--to` bounds
+  with `.astimezone(timezone.utc)` instead of `.replace(tzinfo=timezone.utc)`,
+  validated converted CSVs via `.tmp.csv` before replacing `--output`, added
+  `--point-size` (default `0.01`) for `load_diag_bars()`, and checked
+  `is not None` for spread comparisons in `cross_check()`.
+- **`gold_bot/mt5_import.py`:** preserved genuine `0.0` spread quotes on
+  exports that contain observed positive spreads instead of replacing them with
+  the `$0.30` default (all-zero / missing spread exports keep the existing
+  documented fallback).
+- **`gold_bot/sources.py`:** converted timezone-aware datetimes to UTC in
+  `yahoo_url()`, handled colon-separated `HH:MM:SS` times in `parse_stooq()`,
+  and deduplicated repeated timestamps inside `merge_into()`'s append branch.
+- **`gold_bot/mt5_research_import.py`:** normalized timezone-aware
+  `--holdout-start` timestamps to naive UTC before subtracting bar timestamps.
+- **`gold_bot/validate.py`:** flagged out-of-order timestamps in `audit_bars()`
+  and counted only weekday dates (`weekday() < 5`) so weekend open bars cannot
+  mask missing weekdays.
+- **`gold_bot/depth.py`:** reported shortest-rung truncation clearly when
+  `limit_days == 0` instead of `~0 days`.
+- **`gold_bot/static/zone_visuals.js` & `gold_bot/static/trade_chart.js`:**
+  reported inside-zone untradeable setups as `warn` (`sizing blocked`, quote
+  inside zone) rather than `outside the zone`, used the matched zone's side in
+  the headline when consensus is neutral, and skipped rendering alert prices
+  when `price` is `null` or empty.
+- **`.github/workflows/ci.yml` & `gold_bot/selfcheck.py`:** included
+  `liquidity_beep.js`, `today_paper.test.js`, `liquidity_beep.test.js`, and
+  newer Python modules in syntax/import/test checks.
+- Added regression tests across `tests/test_choch_eval.py`,
+  `tests/test_tick_import.py`, `tests/test_mt5_import.py`,
+  `tests/test_sources.py`, `tests/test_mt5_research_import.py`,
+  `tests/test_validate.py`, `tests/test_depth.py`, and
+  `tests/js/zone_visuals.test.js`.
+
 ## 2026-12-21 · Fix rolling-window, POI, gap-guard, and pruning logic bugs
 
 - **CHoCH rolling window (`gold_bot/choch.py`):** keyed `ChochObserver`

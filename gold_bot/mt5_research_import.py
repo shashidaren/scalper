@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import mt5_import
@@ -127,6 +127,8 @@ def prepare(path: Path, output: Path, *, timezone_name: str,
             print("\nSTOP: --holdout-start must be an ISO date or timestamp",
                   file=sys.stderr)
             return 2
+        if cutoff.tzinfo is not None:
+            cutoff = cutoff.astimezone(timezone.utc).replace(tzinfo=None)
         history = (cutoff - bars[0]["time"]).days
         after = (bars[-1]["time"] - cutoff).days
         print(f"  {'history before holdout':<22} {history} days")

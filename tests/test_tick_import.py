@@ -233,3 +233,33 @@ def test_cross_check_rejects_a_file_that_is_not_a_bar_log(tmp_path, capsys):
     diag.write_text("a,b,c\n1,2,3\n")
     assert tick_import.convert([path], tmp_path / "o.csv", cross_check_path=diag) == 2
     assert "not an EA bar log" in capsys.readouterr().err
+
+
+def test_from_to_converts_non_utc_offset_instead_of_overwriting():
+    assert tick_import._iso_to_utc_ms("2026-12-07T08:00:00+08:00") == _ms("2026-12-07T00:00:00")
+    assert tick_import._iso_to_utc_ms("2026-12-07T00:00:00Z") == _ms("2026-12-07T00:00:00")
+
+
+def test_convert_validates_tmp_file_before_replacing_output(tmp_path, monkeypatch, capsys):
+    path = _write(tmp_path, _v102(_many(days=2)))
+    out = tmp_path / "o.csv"
+    import gold_bot.consensus_eval as ce
+    monkeypatch.setattr(ce, "load_research_bars", lambda _p: (_ for _ in ()).throw(ValueError("bad csv")))
+    assert tick_import.convert([path], out) == 3
+    assert not out.exists()
+    assert not out.with_suffix(".tmp.csv").exists()
+    assert "bad csv" in capsys.readouterr().err
+
+
+def test_load_diag_bars_uses_point_size_and_keeps_zero_spread(tmp_path):
+    bars = [{"time": datetime(2026, 12, 7, 0, 0), "open": 4000.0, "high": 4001.0,
+             "low": 3999.0, "close": 4000.5, "volume": 5.0, "spread": 0.30}]
+    diag_path = tmp_path / "diag.csv"
+    diag_path.write_text(_diag_csv(bars, spread_points=300))
+    diag = tick_import.load_diag_bars(diag_path, point_size=0.001)
+    assert diag[bars[0]["time"]]["spread"] == pytest.approx(0.30)
+
+    diag_zero = tmp_path / "diag_zero.csv"
+    diag_zero.write_text(_diag_csv(bars, spread_points=0))
+    res = tick_import.cross_check(bars, tick_import.load_diag_bars(diag_zero))
+    assert res["spread"] == [pytest.approx(0.30)]

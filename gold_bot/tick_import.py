@@ -195,7 +195,7 @@ def to_csv_text(bars: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def load_diag_bars(path: Path) -> dict[datetime, dict]:
+def load_diag_bars(path: Path, *, point_size: float = 0.01) -> dict[datetime, dict]:
     """Read the EA's own `gold_m5_diag.csv` (bar_utc_epoch + OHLC + spread_points)."""
     out: dict[datetime, dict] = {}
     with path.open(newline="", encoding="utf-8-sig", errors="replace") as handle:
@@ -224,7 +224,7 @@ def load_diag_bars(path: Path) -> dict[datetime, dict]:
             spread = None
             if spread_col is not None and len(row) > spread_col:
                 try:
-                    spread = _number(row[spread_col], "spread_points", line) / 100.0
+                    spread = _number(row[spread_col], "spread_points", line) * point_size
                 except ValueError:
                     spread = None
             out[stamp] = {"time": stamp, "open": o, "high": h, "low": l, "close": c,
@@ -243,7 +243,7 @@ def cross_check(bars: list[dict], diag: dict[datetime, dict]) -> dict:
         mine, theirs = by_time[stamp], diag[stamp]
         for field in ("close", "high", "low"):
             result[field].append(abs(mine[field] - theirs[field]))
-        if mine["spread"] and theirs["spread"]:
+        if mine["spread"] is not None and theirs["spread"] is not None:
             result["spread"].append(abs(mine["spread"] - theirs["spread"]))
         result["worst"].append((abs(mine["close"] - theirs["close"]), stamp,
                                 mine["close"], theirs["close"]))
@@ -293,19 +293,27 @@ def _largest_gap_hours(bars: list[dict]) -> float:
                 for i in range(1, len(bars))), default=0.0)
 
 
+def _iso_to_utc_ms(value: str) -> int:
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    else:
+        parsed = parsed.astimezone(timezone.utc)
+    return int(parsed.timestamp() * 1000)
+
+
 def convert(paths: list[Path], output: Path, *, server_offset_minutes: int | None = None,
             legacy_utc_column: str = "server", start: str | None = None,
             end: str | None = None, force: bool = False,
             cross_check_path: Path | None = None,
-            accept_mismatch: bool = False) -> int:
+            accept_mismatch: bool = False,
+            point_size: float = 0.01) -> int:
     start_ms = end_ms = None
     try:
         if start:
-            start_ms = int(datetime.fromisoformat(start).replace(
-                tzinfo=timezone.utc).timestamp() * 1000)
+            start_ms = _iso_to_utc_ms(start)
         if end:
-            end_ms = int(datetime.fromisoformat(end).replace(
-                tzinfo=timezone.utc).timestamp() * 1000)
+            end_ms = _iso_to_utc_ms(end)
     except ValueError:
         print("STOP: --from/--to must be ISO UTC dates or timestamps", file=sys.stderr)
         return 2
@@ -356,7 +364,7 @@ def convert(paths: list[Path], output: Path, *, server_offset_minutes: int | Non
           f"(p99 {spreads[min(len(spreads) - 1, int(len(spreads) * 0.99))]:.2f})")
     if cross_check_path is not None:
         try:
-            diag = load_diag_bars(cross_check_path)
+            diag = load_diag_bars(cross_check_path, point_size=point_size)
         except (OSError, ValueError) as exc:
             print(f"\nSTOP: cannot read the cross-check file: {exc}", file=sys.stderr)
             return 2
@@ -378,17 +386,20 @@ def convert(paths: list[Path], output: Path, *, server_offset_minutes: int | Non
         print(f"\nSTOP: {output} exists; pass --force to replace it", file=sys.stderr)
         return 2
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(to_csv_text(bars))
-    print(f"\nwrote {output}")
+    tmp = output.with_suffix(".tmp.csv")
+    tmp.write_text(to_csv_text(bars))
 
     # The evaluator's loader is the last word on the file it will read.
     from .consensus_eval import load_research_bars
     try:
-        checked = load_research_bars(output)
+        checked = load_research_bars(tmp)
     except (OSError, ValueError) as exc:
+        tmp.unlink(missing_ok=True)
         print(f"STOP: the file does not pass the evaluator's loader: {exc}",
               file=sys.stderr)
         return 3
+    tmp.replace(output)
+    print(f"\nwrote {output}")
     print(f"loader check    {len(checked)} bars accepted, spread observed on every row")
     if span_days < 40:
         print("\nNOTE: the CHoCH screen needs 20 days of warm-up plus 20 days of "
@@ -423,10 +434,16 @@ def main(argv=None) -> int:
     ap.add_argument("--accept-mismatch", action="store_true",
                     help="write the file even when --cross-check disagrees; the "
                          "result is then not evidence of the dashboard's market")
+    ap.add_argument("--point-size", type=float, default=0.01,
+                    help="dollars per spread_points unit in --cross-check EA logs "
+                         "(default 0.01 for XAUUSD)")
     ap.add_argument("--force", action="store_true", help="overwrite --output")
     a = ap.parse_args(argv)
     if a.server_offset_minutes is not None and not -1440 < a.server_offset_minutes < 1440:
         print("STOP: --server-offset-minutes must be a plausible offset", file=sys.stderr)
+        return 2
+    if not 0 < a.point_size <= 10:
+        print("STOP: --point-size must be greater than zero and no more than 10", file=sys.stderr)
         return 2
     try:
         return convert([Path(p) for p in a.ticks], Path(a.output),
@@ -434,7 +451,8 @@ def main(argv=None) -> int:
                        legacy_utc_column=a.legacy_utc_column,
                        start=a.start, end=a.end, force=a.force,
                        cross_check_path=(Path(a.cross_check) if a.cross_check else None),
-                       accept_mismatch=a.accept_mismatch)
+                       accept_mismatch=a.accept_mismatch,
+                       point_size=a.point_size)
     except KeyboardInterrupt:
         return 130
 

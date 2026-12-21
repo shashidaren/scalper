@@ -332,6 +332,21 @@ def test_explore_runs_without_a_spread_but_prices_nothing(monkeypatch, capsys):
     assert "BASE COSTS" not in out
 
 
+def test_explore_omits_pricing_even_when_retests_exist_without_spread(monkeypatch, capsys):
+    bars = [_bar(i, spread=0.0) for i in range(400)]
+    fake_plan = choch_eval.Plan(
+        index=100, time=bars[100]["time"].isoformat(), side="long",
+        stop=3995.0, target=4010.0, poi_id="x", tf="H1", kind="fvg",
+        alertable=True, best_r=2.0)
+    monkeypatch.setattr(choch_eval, "collect_plans",
+                        lambda *a, **kw: ([fake_plan], {"touch": 1, "retests": 1}, []))
+    assert choch_eval.explore(bars, "unit test") is False
+    out = capsys.readouterr().out
+    assert "1 retest(s) printed, but pricing/expectancy were omitted" in out
+    assert "BASE COSTS" not in out
+    assert "COST STRESS" not in out
+
+
 def test_funnel_reports_a_rate_when_nothing_confirmed(capsys):
     stats = {"touch": 42, "confirmed": 0, "retests": 0}
     # the shape of the real run: 37 location / 24 right level / 11 body close /

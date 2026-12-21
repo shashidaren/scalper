@@ -609,7 +609,7 @@ def explore(bars: list[dict], provenance: str | None, *,
     _report_deaths(deaths)
     _report_funnel(stats, deaths, span)
     result = None
-    if plans:
+    if plans and priced:
         result = run(bars, market_slip=market_slip, stop_slip=stop_slip, plans=plans)
         _report("EXPLORE · BASE COSTS", result)
         _report_alertable_slice(result)
@@ -619,7 +619,10 @@ def explore(bars: list[dict], provenance: str | None, *,
                      spread_multiplier=2.0, plans=plans)
         _report("EXPLORE · 2x COST STRESS", stress)
     elif not priced:
-        print("\nNo retest was printed, so there is nothing to price at all.")
+        print(f"\n{len(plans)} retest(s) printed, but pricing/expectancy were omitted "
+              "because the file has no observed spread."
+              if plans else
+              "\nNo retest was printed, so there is nothing to price at all.")
 
     print("\nNOT A RESULT")
     if span < 2 * MIN_HOLDOUT_DAYS:
