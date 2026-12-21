@@ -382,6 +382,7 @@ def today_view(opens: list[dict], closes: list[dict], day: date,
     by_id = {c["journal_id"]: c for c in closes}
     counts: Counter[str] = Counter()
     net_r = 0.0
+    known_r = 0
     trades: list[dict] = []
     for entry in opens:
         opened_at = _journal_time(entry.get("time"))
@@ -395,6 +396,7 @@ def today_view(opens: list[dict], closes: list[dict], day: date,
         r_value = close.get("r") if close else None
         if r_value is not None:
             net_r += float(r_value)
+            known_r += 1
         trades.append({
             "journal_id": entry.get("journal_id"),
             "time": entry.get("time"),
@@ -408,17 +410,19 @@ def today_view(opens: list[dict], closes: list[dict], day: date,
             "exit": close.get("exit") if close else None,
             "close_time": close.get("time") if close else None,
             "bars_held": close.get("bars_held") if close else None,
+            "reason": close.get("reason") if close else None,
         })
+    closed_count = len(trades) - counts["open"]
     summary = {
         "opened": len(trades),
-        "closed": len(trades) - counts["open"],
+        "closed": closed_count,
         "still_open": counts["open"],
         "tp1": counts["tp1"],
         "stop": counts["stop"],
         "timeout": counts["timeout"],
         "invalid": counts["invalid"],
         "unknown": counts["unknown_gap"],
-        "net_r": round(net_r, 2),
+        "net_r": None if (closed_count > 0 and known_r == 0) else round(net_r, 2),
     }
     return {"date": day.isoformat(), "tz_offset_min": int(tz_offset_min),
             "summary": summary, "trades": trades}

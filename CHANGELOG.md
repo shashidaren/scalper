@@ -9,6 +9,17 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-21 · Show journal close reason and null net R on /today
+
+- Exposed each closed trade's `reason` in `GET /api/today` and set
+  `summary.net_r` to `null` when every closed trade has no recorded R (so
+  `/today` displays `—` instead of `0.00R`).
+- Updated `/today` to label `unknown_gap` closes by cause (`restart`, `gap`,
+  `overflow`, `error`, or plain `Unknown`) and render the escaped close reason
+  underneath, so service restarts are not misread as feed gaps.
+- Added unit tests in `tests/test_journal.py`, `tests/test_server.py`, and
+  `tests/js/today_paper.test.js`.
+
 ## 2026-12-21 · Optional live-price dummy-money simulation
 
 - Added a separate, opt-in quote-sampled paper account ($200 virtual balance,
