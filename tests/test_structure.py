@@ -277,3 +277,24 @@ def test_distinct_equal_highs_each_trigger_their_own_structure_break():
     breaks, _ = structure._breaks(bars, pivots, len(bars) - 1, atr=2.0)
     at_4020 = [ev for ev in breaks if ev["level"] == 4020.0]
     assert [ev["index"] for ev in at_4020] == [10, 25]
+
+
+def test_character_labels_follow_breaks_and_keep_last_change_through_bos():
+    bars = _series(_zigzag([(4022, 6), (3990, 6), (4008, 5), (3968, 7), (4030, 10)]))
+    out = structure.read(bars, len(bars) - 1)
+    ch = out['character']
+    assert ch['current'] == out['trend'] == 'bullish'
+    assert ch['basis'] == 'break sequence'
+    assert ch['last_change']['from'] == 'bearish'
+    assert ch['last_change']['to'] == 'bullish'
+    assert ch['last_change']['bars_ago'] >= 0
+    assert ch['choppy'] == out['choppy']
+    json.dumps(ch)
+    assert structure.read(bars[:32], 31)['character'] == structure.read(bars, 31)['character']
+
+
+def test_first_break_is_not_a_character_change():
+    bars = _series(_zigzag([(3992, 4), (4010, 4), (4002, 4), (4030, 6), (4015, 4)]))
+    ch = structure.read(bars, len(bars) - 1)['character']
+    assert ch['current'] == 'bullish'
+    assert ch['last_change'] is None

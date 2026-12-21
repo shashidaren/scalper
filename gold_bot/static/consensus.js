@@ -243,6 +243,7 @@
     if (!st || !st.ready) {
       $("structure-state").textContent = "";
       $("structure-note").textContent = st?.reason || "Waiting for enough closed bars to label swings.";
+      $("structure-character").textContent = "Character unavailable until the structure read is ready.";
       $("structure-facts").innerHTML = "";
       $("structure-events").innerHTML = '<li>No confirmed break yet.</li>';
       $("structure-sweeps").innerHTML = '<li>None on the recent closed bars.</li>';
@@ -256,6 +257,15 @@
     $("structure-note").textContent = last
       ? `${st.state} · last break ${last.bars_ago === 0 ? "on the latest closed bar" : last.bars_ago + " bars ago"}${last.displacement ? "" : " (small body, no displacement)"}`
       : "No break of a confirmed swing yet — the sequence is still building.";
+    const character = st.character;
+    const change = character?.last_change;
+    $("structure-character").textContent = !character
+      ? "Character unavailable."
+      : `Character: ${character.current} (${character.basis}). ` +
+        (change ? `Last CHoCH: ${change.from} → ${change.to}, ${change.bars_ago} bars ago at ${price(change.level)}${change.displacement ? " · displacement" : " · small body"}. `
+                : "No change recorded in the current lookback. ") +
+        (character.choppy ? "Recent breaks alternate; the sequence is choppy. " : "") +
+        "Descriptive context, not a reversal signal.";
     const sh = st.swing_high, sl = st.swing_low;
     $("structure-facts").innerHTML = [
       metric("Swing high", sh ? price(sh.price) : "—", sh ? `pivot ${timeText(sh.time)} UTC${sh.confirmed ? "" : " · unconfirmed"}` : "none confirmed"),

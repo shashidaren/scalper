@@ -395,6 +395,25 @@ def read(bars: list[dict], index: int,
     trend = ("bullish" if seq == "up" else "bearish" if seq == "down"
              else "ranging")
 
+    # Describe the break sequence, not a prediction or the separate CHoCH
+    # reversal setup. The first break establishes a direction; only a break
+    # against an established direction is a change.
+    changes = [e for e in events if e["kind"] == "choch"]
+    last_change = changes[-1] if changes else None
+    character = {
+        "current": trend,
+        "basis": "break sequence" if events else "confirmed swing sequence",
+        "last_change": None if last_change is None else {
+            "from": "bullish" if last_change["prior_sequence"] == "up" else "bearish",
+            "to": "bullish" if last_change["direction"] == "up" else "bearish",
+            "time": last_change["time"].isoformat(),
+            "level": round(last_change["level"], 2),
+            "bars_ago": local - last_change["index"],
+            "displacement": last_change["displacement"],
+        },
+        "choppy": choppy,
+    }
+
     if not events:
         state = "no confirmed break yet"
     elif last["kind"] == "choch" and last["index"] >= local - SWEEP_MAX_BARS * 2:
@@ -411,6 +430,7 @@ def read(bars: list[dict], index: int,
         "strength": strength,
         "atr": round(atr, 2) if atr else None,
         "trend": trend,
+        "character": character,
         "vote": vote,
         "state": state,
         "choppy": choppy,

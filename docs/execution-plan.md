@@ -70,11 +70,11 @@ Run once Gold resumes active ticks and closed M5 bars after rollover:
 
 ## P3 — Open / Conflicting PRs to Triage
 
-All three pre-existing open PRs currently conflict with `main` (`0c28940`) and need a rebase-or-close decision:
+All three pre-existing open PRs conflict with `main` and need an explicit disposition:
 
-- [ ] **PR #166** (`arena/634d6020-scalper`, `CONFLICTING`) — *Change of character: make the CHoCH panel say what actually changed.* Rebase onto `main` if still wanted, or close if superseded.
-- [ ] **PR #158** (`arena/7f6339c1-scalper`, **DRAFT**, `CONFLICTING`) — *Add opt-in market regime gate and state-change alerts.* Review overlap with PR #175 (`consensus_alerts.py`) and PR #177 (`journal.py`) before reviving.
-- [ ] **PR #119** (`arena/459a0684-scalper`, `CONFLICTING`) — *learning_report: stop churning the published file with the clock.* Check whether `logs/learning_report.json` churn still exists on `main`; rebase or close.
+- [ ] **PR #166** — The descriptive current/previous break-sequence labels have been reimplemented on the current structure panel, without its proposed extra Telegram alerts. The newer CHoCH reversal state machine is separate. The original PR should not be merged as-is: its oscillation check does not catch an alternating two-state sequence. Decide whether the unported alert feature is still wanted before closing it.
+- [ ] **PR #158** (**draft**) — Do not merge as-is. Its gate overlaps, but does not replace, today's independent zone, consensus, CHoCH and liquidity alert streams; suppressing the older zone sender alone would not establish a universal gate. Its name-only news filter can miss important events and conflicts with documentation claiming all USD events are blocked. Current consensus checks freshness and spread but has no equivalent calendar blackout, so the need for a news gate is not eliminated. Any revival needs an explicitly scoped, fail-closed design across the intended streams, conservative calendar handling, updated documentation, and broker/terminal validation.
+- [ ] **PR #119** — The `tools/learning_report.py` producer and its published report are absent from current `main`; the old churn fix is not directly applicable. Do not restore the removed tool just to merge it. Confirm whether the report is still wanted before closing.
 
 ---
 

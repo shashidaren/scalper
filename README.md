@@ -81,6 +81,13 @@ These are decision-support heuristics, not financial advice or a promise of
 profit. Always independently verify the quote, contract specifications, risk,
 and market conditions. Nothing on the page sends a trade.
 
+The market-structure panel labels the current character and the most recent
+CHoCH within its bounded lookback. After a break, character describes the last
+break direction; before any break it falls back to the confirmed swing sequence
+(`ranging` also includes an incomplete or mixed sequence). The prior → current
+label is descriptive, not a reversal forecast. It is separate from the CHoCH
+reversal state machine and adds no alerts, votes, entry gates, or orders.
+
 ## Evaluating the live consensus rules
 
 `python -m gold_bot.consensus_eval` is a research-only replay of the live
