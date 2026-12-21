@@ -765,6 +765,12 @@ def test_today_api_and_page(tmp_path):
             json.dumps({"type": "open", "journal_id": 2, "time": "2026-08-25 09:00:00",
                         "side": "short", "source": "ZONE", "entry": 4010.0,
                         "stop": 4020.0, "tp1": 4000.0}),
+            json.dumps({"type": "open", "journal_id": 3, "time": "2026-08-26T00:05:00",
+                        "side": "long", "source": "CONSENSUS_READY", "entry": 4005.0,
+                        "stop": 4000.0, "tp1": 4015.0}),
+            json.dumps({"type": "close", "journal_id": 3, "time": "2026-08-26T06:46:00+00:00",
+                        "outcome": "unknown_gap", "exit": 4005.0, "r": None, "bars_held": 0,
+                        "reason": "Service restarted; bars during downtime are unobserved"}),
         ]) + "\n")
         server.Handler.desk.journal_path = journal_path
 
@@ -775,6 +781,16 @@ def test_today_api_and_page(tmp_path):
         assert payload["summary"]["opened"] == 1
         assert payload["summary"]["stop"] == 1 and payload["summary"]["net_r"] == -1.0
         assert payload["trades"][0]["status"] == "stop"
+
+        status, _, body = _get(base + "/api/today?date=2026-08-26&offset=0")
+        assert status == 200
+        unknown_payload = json.loads(body)
+        assert unknown_payload["summary"]["closed"] == 1
+        assert unknown_payload["summary"]["unknown"] == 1
+        assert unknown_payload["summary"]["net_r"] is None
+        assert unknown_payload["trades"][0]["reason"] == (
+            "Service restarted; bars during downtime are unobserved"
+        )
 
         try:
             _get(base + "/api/today?date=bad")

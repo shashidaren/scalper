@@ -181,3 +181,45 @@ def test_invalid_timestamp_fails_closed_instead_of_guessing(tmp_path):
     with pytest.raises(ValueError, match="bar timestamp"):
         j.check_outcomes([{"time": "not a date", "high": 101, "low": 99, "close": 100}], 0)
     assert j.open_trades[1]["bars_held"] == 0
+
+
+def test_today_view_exposes_reason_and_null_net_r_when_all_closed_unknown():
+    from datetime import date
+
+    opens = [
+        _open(1, "2026-12-21T00:05:00"),
+        _open(2, "2026-12-21T01:15:00", side="short"),
+        _open(3, "2026-12-22T01:00:00"),
+        _open(4, "2026-12-22T02:00:00", side="short"),
+        _open(5, "2026-12-22T03:00:00"),
+    ]
+    closes = [
+        {"journal_id": 1, "outcome": "unknown_gap", "r": None, "exit": 3672.4,
+         "time": "2026-12-21T06:46:00+00:00", "bars_held": 0,
+         "reason": "Service restarted; bars during downtime are unobserved"},
+        {"journal_id": 2, "outcome": "unknown_gap", "r": None, "exit": 3670.14,
+         "time": "2026-12-21T06:46:00+00:00", "bars_held": 0,
+         "reason": "Feed gap or stale feed; outcome is unknown"},
+        {"journal_id": 3, "outcome": "unknown_gap", "r": None, "exit": 4000.0,
+         "time": "2026-12-22T01:10:00+00:00", "bars_held": 0,
+         "reason": "Alert queue overflow; bars were missed"},
+        {"journal_id": 4, "outcome": "tp1", "r": 0.98, "exit": 3990.2,
+         "time": "2026-12-22T02:15:00+00:00", "bars_held": 3,
+         "reason": "first hypothetical target reached"},
+    ]
+
+    all_unknown = today_view(opens, closes, date(2026, 12, 21), 480)
+    assert all_unknown["summary"]["closed"] == 2
+    assert all_unknown["summary"]["unknown"] == 2
+    assert all_unknown["summary"]["net_r"] is None
+    assert [tr["reason"] for tr in all_unknown["trades"]] == [
+        "Service restarted; bars during downtime are unobserved",
+        "Feed gap or stale feed; outcome is unknown",
+    ]
+
+    mixed = today_view(opens, closes, date(2026, 12, 22), 0)
+    assert mixed["summary"]["closed"] == 2 and mixed["summary"]["still_open"] == 1
+    assert mixed["summary"]["net_r"] == 0.98
+    assert mixed["trades"][0]["reason"] == "Alert queue overflow; bars were missed"
+    assert mixed["trades"][1]["reason"] == "first hypothetical target reached"
+    assert mixed["trades"][2]["reason"] is None

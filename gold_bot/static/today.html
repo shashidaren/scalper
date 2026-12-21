@@ -22,6 +22,7 @@ td{padding:8px;border-bottom:1px solid rgba(37,49,64,.6);white-space:nowrap}
 tr:last-child td{border-bottom:none}
 .buy{color:var(--up);font-weight:700}.sell{color:var(--down);font-weight:700}
 .pos{color:var(--up);font-weight:700}.neg{color:var(--down);font-weight:700}
+.reason{color:var(--muted);font-size:11px;white-space:normal;max-width:260px;margin-top:2px}
 .empty{color:var(--muted);font-size:13px;padding:14px 4px}
 .note{color:var(--muted);font-size:11px;margin-top:12px;line-height:1.5}
 .footer{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:10px;margin-top:14px}
@@ -103,8 +104,27 @@ tr:last-child td{border-bottom:none}
   }
   var OUTCOME = {
     tp1: "🎯 TP1 hit", stop: "🛑 Stop hit", timeout: "⏱ Timeout",
-    invalid: "❌ Invalid", unknown_gap: "⚪ Unknown (gap)", open: "⏳ Open"
+    invalid: "❌ Invalid", unknown_gap: "⚪ Unknown", open: "⏳ Open"
   };
+  function fmtUnknownLabel(reason) {
+    var text = String(reason || "").toLowerCase();
+    if (text.indexOf("restart") !== -1) return "⚪ Unknown (restart)";
+    if (text.indexOf("queue overflow") !== -1) return "⚪ Unknown (overflow)";
+    if (text.indexOf("processing error") !== -1) return "⚪ Unknown (error)";
+    if (text.indexOf("gap") !== -1 || text.indexOf("stale") !== -1) return "⚪ Unknown (gap)";
+    return "⚪ Unknown";
+  }
+  function fmtOutcome(t) {
+    if (t.status === "unknown_gap") {
+      var label = fmtUnknownLabel(t.reason);
+      if (t.reason) {
+        return "<span title=\"" + esc(t.reason) + "\">" + esc(label)
+          + "</span><div class=\"reason\">" + esc(t.reason) + "</div>";
+      }
+      return esc(label);
+    }
+    return OUTCOME[t.status] || esc(t.status);
+  }
   function render(data) {
     var s = data.summary || {};
     document.getElementById("day-label").textContent = data.date || localDay();
@@ -121,7 +141,7 @@ tr:last-child td{border-bottom:none}
         + "<td class=\"" + (t.side === "long" ? "buy" : "sell") + "\">" + (t.side === "long" ? "BUY" : "SELL") + "</td>"
         + "<td>" + esc(t.source || "—") + "</td>"
         + "<td>" + money(t.entry) + "</td><td>" + money(t.stop) + "</td><td>" + money(t.tp1) + "</td>"
-        + "<td>" + (OUTCOME[t.status] || esc(t.status)) + "</td>"
+        + "<td>" + fmtOutcome(t) + "</td>"
         + "<td class=\"" + rCls + "\">" + fmtR(t.r) + "</td>"
         + "<td>" + (t.bars_held == null ? "—" : t.bars_held) + "</td></tr>";
     }).join("");
