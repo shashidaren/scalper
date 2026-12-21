@@ -266,6 +266,11 @@ def test_consensus_wait_invalidation_is_silent_and_send_wait_false_skips_wait():
         [_bar(offset_min=5)], {}, result=_result(buys=3, sells=2),
         timing=_timing("WAIT FOR ALIGNMENT", passed=False),
     )
+    assert out == []  # one transient soft failure is retained
+    out = ca.observe(
+        [_bar(offset_min=10)], {}, result=_result(buys=3, sells=2),
+        timing=_timing("WAIT FOR ALIGNMENT", passed=False),
+    )
     assert [r["event"] for r in out] == ["CONSENSUS_INVALID"]
     inv_msg, inv_silent = tg.msgs[-1]
     assert inv_silent is True  # silent because it was only WAIT
@@ -296,10 +301,12 @@ def test_consensus_wait_invalidation_is_silent_and_send_wait_false_skips_wait():
 
     tg2 = FakeTG()
     ca2 = consensus_alerts.ConsensusAlerter(telegram=tg2, min_votes=5, send_wait=False)
-    assert ca2.observe(
+    out = ca2.observe(
         [_bar()], {}, result=_result(buys=6),
         timing=_timing("WAIT — EXTENDED", passed=False),
-    ) == []
+    )
+    assert [r["event"] for r in out] == ["CONSENSUS_WAIT"]
+    assert tg2.msgs == []  # dashboard-only unless explicitly enabled
     out = ca2.observe([_bar(offset_min=5)], {}, result=_result(buys=6), timing=_timing())
     assert [r["event"] for r in out] == ["CONSENSUS_READY"]
     assert len(tg2.msgs) == 1 and tg2.msgs[0][1] is False

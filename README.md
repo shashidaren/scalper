@@ -164,6 +164,23 @@ enough evidence to justify risking money** (the 6-day M5 fixture even flips
 sign across the split: noise). The README above still stands: this is a
 decision-support tool, and no signal guarantees an outcome.
 
+### Consensus alert lifecycle and Telegram noise controls
+
+Consensus analysis remains read-only and retains the existing 4-of-7 vote and
+entry-timing definitions. `CONSENSUS_WAIT` records are dashboard-only by default;
+set `GOLD_CONSENSUS_SEND_WAIT=1` to opt into silent Telegram WAIT messages.
+READY alerts and hard closed-M5 stop breaches remain eligible for Telegram when
+`GOLD_LIVE_ALERTS=1` is enabled. Soft vote/side/1H failures require two
+consecutive qualifying closed bars by default before withdrawal. Set
+`GOLD_CONSENSUS_SOFT_FAILURE_BARS` (1–10, default 2) to configure this.
+Set `GOLD_CONSENSUS_COOLDOWN_BARS` (default 5) to configure the per-side
+re-arm delay, and `GOLD_CONSENSUS_MAX_SETUP_BARS` (1–288, default 24) to expire
+watches that never become READY. Brief stale-feed intervals pause processing
+without emitting market invalidations or dropping the tracked consensus setup;
+explicit history resets and processing/queue failures still reset tracking.
+Stale data never produces new signals. These settings reduce noisy messages;
+they do not establish a trading edge or validate broker execution.
+
 ### CHoCH reversal setup — on the dashboard, Telegram off by default
 
 A full SMC "CHoCH reversal" (HTF POI → liquidity sweep → displacement CHoCH →

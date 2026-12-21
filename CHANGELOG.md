@@ -1693,3 +1693,10 @@ trade list line by line.
   `data/GOLD_M5.csv`. Everything before this (PRs #1–#118: the XM/MT5
   feed, reboot chain, clock evidence, learning reports) belongs to the
   previous incarnation and is not part of this codebase.
+
+## Unreleased — consensus alert lifecycle
+
+- Consensus WAIT states now remain visible in the dashboard but are Telegram-muted by default; `GOLD_CONSENSUS_SEND_WAIT=1` opts in.
+- Soft majority/side/1H failures require consecutive closed bars (default 2); hard closed-bar stop breaches remain immediate.
+- Increased default per-side cooldown to 5 bars; stale feed pauses alert evaluation without dropping active consensus tracking, while reset/overflow/error paths remain fail-closed.
+- Added setup expiry (default 24 closed M5 bars) and configurable `GOLD_CONSENSUS_SOFT_FAILURE_BARS` / `GOLD_CONSENSUS_MAX_SETUP_BARS`.

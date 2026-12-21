@@ -24,7 +24,9 @@ from . import consensus
 from .notify import Telegram
 
 DEFAULT_MIN_VOTES = 5
-DEFAULT_COOLDOWN_BARS = 3
+DEFAULT_COOLDOWN_BARS = 5
+DEFAULT_SOFT_FAILURE_BARS = 2
+DEFAULT_MAX_SETUP_BARS = 24
 KEEP = 30
 _SEND_TIME_TOKEN = "__CONSENSUS_SEND_TIME__"
 
@@ -323,14 +325,18 @@ class ConsensusAlerter:
     def __init__(self, telegram: Telegram | None = None, *,
                  enabled: bool = True, send: bool = True,
                  min_votes: int = DEFAULT_MIN_VOTES,
-                 send_wait: bool = True,
-                 cooldown_bars: int = DEFAULT_COOLDOWN_BARS):
+                 send_wait: bool = False,
+                 cooldown_bars: int = DEFAULT_COOLDOWN_BARS,
+                 soft_failure_bars: int = DEFAULT_SOFT_FAILURE_BARS,
+                 max_setup_bars: int = DEFAULT_MAX_SETUP_BARS):
         self.tg = telegram or Telegram()
         self.enabled = bool(enabled)
         self.send_enabled = bool(send)
         self.min_votes = max(4, min(consensus.VOTE_COUNT, int(min_votes)))
         self.send_wait = bool(send_wait)
-        self.cooldown_bars = max(0, min(24, int(cooldown_bars)))
+        self.cooldown_bars = max(0, min(48, int(cooldown_bars)))
+        self.soft_failure_bars = max(1, min(10, int(soft_failure_bars)))
+        self.max_setup_bars = max(1, min(288, int(max_setup_bars)))
         self.active: dict | None = None
         self.cooldown: dict[str, int] = {}
         self.feed: list[dict] = []
@@ -340,7 +346,8 @@ class ConsensusAlerter:
         self.cooldown.clear()
 
     def _emit(self, event: str, text: str, result: dict, *,
-              side: str, label: str, silent: bool) -> dict:
+              side: str, label: str, silent: bool,
+              telegram_allowed: bool = True) -> dict:
         lv = result.get("levels") or {}
         entry = lv.get("entry")
         targets = lv.get("targets") or []
@@ -352,7 +359,7 @@ class ConsensusAlerter:
             _SEND_TIME_TOKEN, self.tg.stamp(datetime.now(timezone.utc))
         )
         sent = False
-        if self.send_enabled and self.tg.enabled:
+        if telegram_allowed and self.send_enabled and self.tg.enabled:
             sent = self.tg.send(text, silent=silent)
         rec = {
             "event": event,
@@ -451,24 +458,34 @@ class ConsensusAlerter:
                                    f"({result['buy_votes']} BUY / {result['sell_votes']} SELL / "
                                    f"{result['neutral_votes']} NEUTRAL).")
                     return [self._invalidate(cur_side, reason, result, timing, stamp)]
+            # A setup must not live forever if price never reaches its entry.
+            try:
+                since = datetime.fromisoformat(str(self.active.get("since")))
+                now_bar = bars[-1]["time"]
+                if isinstance(now_bar, str):
+                    now_bar = datetime.fromisoformat(now_bar)
+                age_bars = max(0, int((now_bar - since).total_seconds() // 300))
+            except (TypeError, ValueError, AttributeError):
+                age_bars = 0
+            if age_bars >= self.max_setup_bars:
+                rec = self._invalidate(cur_side, "Setup expired before entry/retest (maximum setup age reached).", result, timing, stamp)
+                rec["event"] = "CONSENSUS_EXPIRED"
+                rec["kind"] = "consensus expired"
+                return [rec]
+            soft_reason = None
             if majority == "HOLD":
-                return [self._invalidate(
-                    cur_side,
-                    f"Lost 4-of-7 majority ({result['buy_votes']} BUY / {result['sell_votes']} SELL / {result['neutral_votes']} NEUTRAL).",
-                    result, timing, stamp,
-                )]
-            if majority != cur_side:
-                return [self._invalidate(
-                    cur_side,
-                    f"Consensus flipped to {majority} ({result['buy_votes']} BUY / {result['sell_votes']} SELL / {result['neutral_votes']} NEUTRAL).",
-                    result, timing, stamp,
-                )]
-            if kind == "H1_CONFLICT":
-                return [self._invalidate(
-                    cur_side,
-                    "1H trend turned opposing to the setup.",
-                    result, timing, stamp,
-                )]
+                soft_reason = f"Lost 4-of-7 majority ({result['buy_votes']} BUY / {result['sell_votes']} SELL / {result['neutral_votes']} NEUTRAL)."
+            elif majority != cur_side:
+                soft_reason = f"Consensus flipped to {majority} ({result['buy_votes']} BUY / {result['sell_votes']} SELL / {result['neutral_votes']} NEUTRAL)."
+            elif kind == "H1_CONFLICT":
+                soft_reason = "1H trend turned opposing to the setup."
+            if soft_reason:
+                count = self.active.get("soft_failures", 0) + 1
+                self.active["soft_failures"] = count
+                if count < self.soft_failure_bars:
+                    return []
+                return [self._invalidate(cur_side, soft_reason, result, timing, stamp)]
+            self.active["soft_failures"] = 0
 
             if phase == "wait":
                 if kind == "READY" and votes_for >= self.min_votes:
@@ -491,7 +508,7 @@ class ConsensusAlerter:
                         label=f"consensus {votes_for}/{result['total_votes']} {strength}",
                         silent=False,
                     )]
-                if (self.send_wait and kind in ("PULLBACK", "CONFIRMATION")
+                if (kind in ("PULLBACK", "CONFIRMATION")
                         and kind != self.active.get("wait_kind")):
                     self.active["wait_kind"] = kind
                     text = format_consensus(
@@ -501,7 +518,7 @@ class ConsensusAlerter:
                     return [self._emit(
                         "CONSENSUS_WAIT", text, result, side=cur_side,
                         label=f"consensus wait ({kind.lower()})",
-                        silent=True,
+                        silent=True, telegram_allowed=self.send_wait,
                     )]
             return []
 
@@ -532,7 +549,7 @@ class ConsensusAlerter:
                 silent=False,
             )]
 
-        if self.send_wait and kind in ("PULLBACK", "CONFIRMATION"):
+        if kind in ("PULLBACK", "CONFIRMATION"):
             lv = result.get("levels") or {}
             self.active = {
                 "side": majority, "phase": "wait", "wait_kind": kind,
@@ -547,7 +564,7 @@ class ConsensusAlerter:
             return [self._emit(
                 "CONSENSUS_WAIT", text, result, side=majority,
                 label=f"consensus wait ({kind.lower()})",
-                silent=True,
+                silent=True, telegram_allowed=self.send_wait,
             )]
 
         return []

@@ -42,7 +42,13 @@ class LiveAlerts:
             consensus_alerts.DEFAULT_MIN_VOTES, 4, 7,
         )
         consensus_send_wait = consensus_alerts.parse_bool(
-            os.environ.get("GOLD_CONSENSUS_SEND_WAIT"), True
+            os.environ.get("GOLD_CONSENSUS_SEND_WAIT"), False
+        )
+        consensus_soft_failure_bars = consensus_alerts.parse_int(
+            os.environ.get("GOLD_CONSENSUS_SOFT_FAILURE_BARS"), 2, 1, 10
+        )
+        consensus_max_setup_bars = consensus_alerts.parse_int(
+            os.environ.get("GOLD_CONSENSUS_MAX_SETUP_BARS"), 24, 1, 288
         )
         consensus_cooldown = consensus_alerts.parse_int(
             os.environ.get("GOLD_CONSENSUS_COOLDOWN_BARS"),
@@ -88,6 +94,8 @@ class LiveAlerts:
             min_votes=consensus_min_votes,
             send_wait=consensus_send_wait,
             cooldown_bars=consensus_cooldown,
+            soft_failure_bars=consensus_soft_failure_bars,
+            max_setup_bars=consensus_max_setup_bars,
         )
         self.journal = Journal(
             telegram=self.alerter.tg,
@@ -215,7 +223,15 @@ class LiveAlerts:
                     now = datetime.now(timezone.utc)
                     quote = datetime.fromisoformat(status["quote_time_utc"]).replace(tzinfo=timezone.utc)
                     bar_end = bars[-1]["time"].replace(tzinfo=timezone.utc) + timedelta(minutes=5)
-                    if reset or not -60 <= (now - quote).total_seconds() <= 120 or not 0 <= (now - bar_end).total_seconds() <= live_guide.M5_MAX_CLOSED_AGE:
+                    stale = (not -60 <= (now - quote).total_seconds() <= 120
+                             or not 0 <= (now - bar_end).total_seconds() <= live_guide.M5_MAX_CLOSED_AGE
+                             or bool(status.get("market_data_stale")))
+                    if stale and not reset:
+                        self._paper_call("unknown", "Live feed unavailable or stale")
+                        self.error = "Feed paused (stale); retaining active consensus setup until fresh closed bars resume."
+                        self._publish_status()
+                        continue
+                    if reset:
                         self.alerter.zones.clear()
                         self.alerter.mode = None
                         self.consensus_alerter.reset()
