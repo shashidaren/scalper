@@ -9,6 +9,26 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-21 · Add a Quick-test ALL PRESENT confirmation beep
+
+- Added a distinct single high confirmation ping when the Quick-test newly
+  reaches **ALL PRESENT** (fresh feed, risk not HIGH, recent sweep, matching
+  consensus majority, and timing technical checks). It fires only on a fresh
+  transition while the page is being watched—not on initial load or every
+  poll—and shares the existing 60-second beep cooldown. HIGH-risk warnings
+  retain their urgent double-tone. Browser audio still requires the user to
+  enable the Beep toggle with a click; no trades are placed.
+
+## 2026-12-21 · Show buy/sell sweep context in Liquidity Watch
+
+- Added a **Directional context** row to the `/chart` Liquidity Watch card.
+  A recent low sweep/reclaim shows potential BUY reaction; a recent high
+  sweep/rejection shows potential SELL reaction. The row is limited to the
+  existing 15-minute closed-bar sweep window, reports whether consensus
+  agrees, and explicitly says this is context only—not a signal. With no
+  recent sweep, it shows no directional read. No trade logic or execution
+  changed.
+
 ## 2026-12-21 · Add research-only London-zone approximation (dashboard-only, no evidence)
 
 - **`gold_bot/london_zone.py` (new):** conservative, predeclared

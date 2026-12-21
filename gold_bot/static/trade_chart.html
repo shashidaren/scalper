@@ -44,7 +44,7 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
 .beep-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .beep-row button{background:#0b1118;border:1px solid var(--line);border-radius:6px;color:var(--muted);padding:5px 10px;font:inherit;font-size:11px;cursor:pointer;font-weight:700}
 .beep-row button[aria-pressed="true"]{color:var(--gold2);border-color:var(--gold)}
-.liq-strip.beep-flash{animation:beep-flash .6s ease-in-out 2}
+.liq-strip.beep-flash,.quick-test.beep-flash{animation:beep-flash .6s ease-in-out 2}
 @keyframes beep-flash{0%,100%{box-shadow:none}50%{box-shadow:0 0 0 2px var(--gold) inset,0 0 14px rgba(240,180,41,.5)}}
 .countdown{font-size:11px;color:var(--gold2);font-weight:800;letter-spacing:.04em;border:1px solid rgba(240,180,41,.35);border-radius:99px;padding:4px 10px;background:rgba(240,180,41,.07);white-space:nowrap}.countdown.overdue{color:var(--down);border-color:rgba(255,101,122,.45);background:rgba(255,101,122,.08)}
 #trade-chart{width:100%;height:620px;display:block;cursor:crosshair;touch-action:none}
@@ -143,7 +143,7 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
         <div class="beep-row">
           <button type="button" id="tc-beep-toggle" aria-pressed="false">🔔 Beep: Off</button>
           <button type="button" id="tc-beep-test">Test beep</button>
-          <span class="note" id="tc-beep-status" aria-live="polite">Off · click to enable · WATCH = soft ping · HIGH = ascending double-tone</span>
+          <span class="note" id="tc-beep-status" aria-live="polite">Off · click to enable · WATCH = soft ping · HIGH = ascending double-tone · ALL PRESENT = confirmation ping</span>
         </div>
         <div class="note" style="margin-top:6px">Beep fires only when liquidity escalates to WATCH/HIGH or a new sweep completes. WATCH alerts and new sweeps are rate-limited for 60s; escalation to HIGH is never masked by that cooldown. Sound needs one click to unlock in the browser; the choice is remembered on this device.</div>
         <div class="note" style="margin-top:6px">Quick-test timing lives directly under the liquidity strip at the top of the chart (same vicinity as the level headline) for fast reference; its countdown is the time to the next M5 close — the earliest moment a sweep is even knowable, which is why screen reactions beat alerts. It never says “press buy/sell” and cannot know the most profitable time.</div>
@@ -167,7 +167,7 @@ main{max-width:1500px;margin:auto;padding:14px clamp(14px,2.5vw,30px) 30px}
 </main>
 <script src="ui_helpers.js?v=20261217-beep"></script>
 <script src="trade_chart_helpers.js?v=20261218-quicktest"></script>
-<script src="liquidity_beep.js?v=20261220-beep-v2"></script>
-<script src="trade_chart.js?v=20261218-quicktop"></script>
+<script src="liquidity_beep.js?v=20261221-quicktest-beep"></script>
+<script src="trade_chart.js?v=20261221-quicktest-beep"></script>
 </body>
 </html>
