@@ -264,6 +264,8 @@
       : `Character: ${character.current} (${character.basis}). ` +
         (change ? `Last CHoCH: ${change.from} → ${change.to}, ${change.bars_ago} bars ago at ${price(change.level)}${change.displacement ? " · displacement" : " · small body"}. `
                 : "No change recorded in the current lookback. ") +
+        (change ? (character.fresh ? "Recent change. " : "Last change is stale. ") : "") +
+        (character.history?.length > 1 ? `${character.history.length} changes in this lookback. ` : "") +
         (character.choppy ? "Recent breaks alternate; the sequence is choppy. " : "") +
         "Descriptive context, not a reversal signal.";
     const sh = st.swing_high, sl = st.swing_low;

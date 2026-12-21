@@ -289,6 +289,9 @@ def test_character_labels_follow_breaks_and_keep_last_change_through_bos():
     assert ch['last_change']['to'] == 'bullish'
     assert ch['last_change']['bars_ago'] >= 0
     assert ch['choppy'] == out['choppy']
+    assert ch['history'][-1] == ch['last_change']
+    assert ch['changes'] == len(ch['history'])
+    assert ch['fresh'] is True and ch['stale'] is False
     json.dumps(ch)
     assert structure.read(bars[:32], 31)['character'] == structure.read(bars, 31)['character']
 

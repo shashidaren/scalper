@@ -57,6 +57,8 @@ MAX_FVGS = 4               # open gaps returned per read
 MAX_ORDER_BLOCKS = 4       # recent descriptive blocks returned per read
 OB_LOOKBACK = 8            # search this many bars before a confirmed displacement
 STRUCT_LOOKBACK = 240      # bars of context the read uses (bounded, O(n))
+MAX_CHARACTER_CHANGES = 8  # character transitions kept per read
+CHARACTER_AGE_BARS = 3     # a character change older than this is "stale"
 
 
 # ------------------------------------------------------------------ pivots
@@ -400,17 +402,37 @@ def read(bars: list[dict], index: int,
     # against an established direction is a change.
     changes = [e for e in events if e["kind"] == "choch"]
     last_change = changes[-1] if changes else None
+
+    def _character_label(seq_label: str, direction: str) -> str:
+        if seq_label == "up":
+            return "bullish"
+        if seq_label == "down":
+            return "bearish"
+        return "ranging"
+
+    def _change_payload(ev: dict) -> dict:
+        return {
+            "from": _character_label(ev["prior_sequence"], ev["direction"]),
+            "to": "bullish" if ev["direction"] == "up" else "bearish",
+            "direction": ev["direction"],
+            "kind": ev["kind"],
+            "time": ev["time"].isoformat(),
+            "level": round(ev["level"], 2),
+            "bars_ago": local - ev["index"],
+            "displacement": ev["displacement"],
+            "index": offset + ev["index"],
+        }
+
+    last_bars_ago = None if last_change is None else local - last_change["index"]
+    fresh = last_bars_ago is not None and last_bars_ago <= CHARACTER_AGE_BARS
     character = {
         "current": trend,
         "basis": "break sequence" if events else "confirmed swing sequence",
-        "last_change": None if last_change is None else {
-            "from": "bullish" if last_change["prior_sequence"] == "up" else "bearish",
-            "to": "bullish" if last_change["direction"] == "up" else "bearish",
-            "time": last_change["time"].isoformat(),
-            "level": round(last_change["level"], 2),
-            "bars_ago": local - last_change["index"],
-            "displacement": last_change["displacement"],
-        },
+        "last_change": None if last_change is None else _change_payload(last_change),
+        "history": [_change_payload(e) for e in changes[-MAX_CHARACTER_CHANGES:]],
+        "changes": len(changes),
+        "fresh": fresh,
+        "stale": last_bars_ago is not None and not fresh,
         "choppy": choppy,
     }
 

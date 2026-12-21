@@ -17,6 +17,7 @@ import json
 import math
 import os
 import subprocess
+import sys
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -889,26 +890,52 @@ class Desk:
             return self.state()
 
 
+class QuietThreadingHTTPServer(ThreadingHTTPServer):
+    """HTTP server that stays quiet when a client disconnects early.
+
+    Browsers and health-check probes routinely close the connection before
+    the response finishes writing (tab closed, poll timed out, load-balancer
+    probe). The default ``handle_error`` prints a full ``BrokenPipeError``
+    traceback for each one, which floods ``out/engine.log`` with harmless
+    noise. Suppress only the disconnect errors; everything else still
+    prints via the default handler.
+    """
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
+            return
+        super().handle_error(request, client_address)
+
+
 class Handler(SimpleHTTPRequestHandler):
     desk: Desk = None  # type: ignore[assignment]
 
     def _json(self, payload: dict, status: int = 200) -> None:
         body = json.dumps(payload).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # Client went away mid-response; nothing useful to do.
+            pass
 
     def _text(self, body: str, ctype: str = "text/plain; charset=utf-8") -> None:
         data = body.encode()
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            # Client went away mid-response; nothing useful to do.
+            pass
 
     def do_GET(self):
         path = urlparse(self.path).path
@@ -1025,7 +1052,7 @@ def serve(host: str, port: int, csv_path: str, balance: float,
     desk = Desk(csv_path, balance, risk_pct, autorun=autorun)
     Handler.desk = desk
     handler = partial(Handler, directory=str(STATIC))
-    httpd = ThreadingHTTPServer((host, port), handler)
+    httpd = QuietThreadingHTTPServer((host, port), handler)
     bridge = desk.live_status()["configured"]
     print(f"Gold live trade guide on http://{host}:{port}  "
           f"(read-only MT5 bridge {'configured' if bridge else 'disabled'}, "
