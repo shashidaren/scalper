@@ -124,3 +124,38 @@ def test_choch_block_is_present_even_when_its_alerts_are_off(monkeypatch):
         assert monitor.choch_status()['state'] == 'IDLE'
     finally:
         monitor.stop()
+
+
+def test_live_worker_records_outcome_for_datetime_bar(monkeypatch, tmp_path):
+    from gold_bot.journal import Journal
+
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    monkeypatch.setenv('GOLD_JOURNAL', '0')
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    signal = (now - timedelta(minutes=10)).replace(tzinfo=None)
+    def bar(ts, low):
+        return {'time': ts, 'open': 100, 'high': 101, 'low': low,
+                'close': 100, 'volume': 10, 'spread': .1}
+    first, second = bar(signal, 99), bar(signal + timedelta(minutes=5), 97)
+    status = {'active': True, 'connected': True, 'market_data_stale': False,
+              'quote_fresh': True, 'quote_time_utc': now.replace(tzinfo=None).isoformat()}
+    monitor = live_alerts.LiveAlerts(200, 1)
+    try:
+        path = tmp_path / 'journal.jsonl'
+        monitor.journal = Journal(enabled=True, send_telegram=False, path=path)
+        monitor.journal.open_from_record({
+            'event': 'CONSENSUS_READY', 'time': signal.isoformat(), 'side': 'long',
+            'entry': 100, 'stop': 98, 't1': 102,
+        }, 'CONSENSUS_READY')
+        monkeypatch.setattr(live_alerts.live_guide, 'compute', lambda *args: {'ok': True})
+        monkeypatch.setattr(monitor.alerter, 'observe', lambda *args, **kwargs: [])
+        monkeypatch.setattr(monitor.consensus_alerter, 'observe', lambda *args, **kwargs: [])
+        monitor.submit([first], status)
+        monitor.submit([first, second], status)
+        monitor.jobs.join()
+        assert monitor.status()['last_processed'] == second['time'].isoformat()
+        stored = Journal(enabled=False, send_telegram=False, path=path)
+        assert stored.closed[0]['outcome'] == 'stop'
+        assert stored.closed[0]['bars_held'] == 1
+    finally:
+        monitor.stop()

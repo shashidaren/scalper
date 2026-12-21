@@ -9,6 +9,15 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-21 · Fix journal outcome timestamp comparison
+
+- Compare signal and candle times as UTC datetimes rather than strings: ISO
+  `T` signal timestamps previously sorted after same-day MT5 datetime bars,
+  so stop, TP1 and timeout tracking could skip candles. Count each candle at
+  most once and fail closed on invalid timestamps. Added mixed-format, timezone,
+  stop/target/timeout and live-worker regression tests. Historical affected
+  outcomes are not repaired; existing open signals become unknown on restart.
+
 ## 2026-12-20 · More distinguishable liquidity beep alerts
 
 - Replaced the same-pitch 1/3-beep scheme with one softer WATCH ping and a

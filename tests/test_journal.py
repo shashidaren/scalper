@@ -108,3 +108,76 @@ def test_today_view_utc_day_and_empty():
     empty = today_view([], [], date(2026, 12, 18), 480)
     assert empty["trades"] == [] and empty["summary"]["opened"] == 0
     assert empty["date"] == "2026-12-18" and empty["tz_offset_min"] == 480
+
+
+def test_live_datetime_bar_hits_stop_after_iso_signal(tmp_path):
+    """Live bars use datetime, while consensus emits an ISO T timestamp."""
+    from datetime import datetime
+
+    path = tmp_path / "j.jsonl"
+    j = Journal(FakeTelegram(), enabled=True, send_telegram=False, path=path)
+    j.open_from_record({"event": "CONSENSUS_READY", "time": "2026-12-21T08:05:00",
+                        "side": "long", "entry": 3673.27, "stop": 3668.01,
+                        "t1": 3677.79}, "CONSENSUS_READY")
+    bars = [
+        # The signal candle itself does not count, even when it hit the stop.
+        {"time": datetime(2026, 12, 21, 8, 5), "high": 3674, "low": 3667, "close": 3673},
+        {"time": datetime(2026, 12, 21, 8, 10), "high": 3674, "low": 3667, "close": 3669},
+    ]
+    result = j.check_outcomes(bars, 1)
+    assert len(result) == 1 and result[0]["outcome"] == "stop"
+    assert result[0]["bars_held"] == 1
+    assert Journal(FakeTelegram(), enabled=False, path=path).closed[0]["outcome"] == "stop"
+
+
+def test_mixed_timestamps_timeout_counts_each_bar_once(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    j = Journal(FakeTelegram(), enabled=True, send_telegram=False, path=tmp_path / "j.jsonl")
+    start = datetime(2026, 12, 21, 23, 30)
+    j.open_from_record({"event": "CONSENSUS_READY", "time": start.isoformat() + "+00:00",
+                        "side": "short", "entry": 100, "stop": 102, "t1": 98},
+                       "CONSENSUS_READY")
+    def bar(t):
+        return {"time": t, "high": 101, "low": 99, "close": 100}
+
+    # Equivalent timezone representations and the signal bar must not count.
+    same = (start.replace(tzinfo=timezone.utc)
+            .astimezone(timezone(timedelta(hours=8))).isoformat())
+    assert not j.check_outcomes([bar(same)], 0)
+    for n in range(1, 12):
+        b = bar(start + timedelta(minutes=5 * n))
+        assert not j.check_outcomes([b, b], 1)  # duplicate snapshot/bar
+        assert j.open_trades[1]["bars_held"] == n
+    last = bar((start + timedelta(minutes=60)).isoformat() + "Z")
+    result = j.check_outcomes([last], 0)
+    assert len(result) == 1 and result[0]["outcome"] == "timeout"
+    assert result[0]["bars_held"] == 12
+
+
+def test_mixed_timestamp_short_tp_and_stop_first(tmp_path):
+    from datetime import datetime
+
+    j = Journal(FakeTelegram(), enabled=True, send_telegram=False, path=tmp_path / "j.jsonl")
+    rec = {"event": "CONSENSUS_READY", "time": "2026-12-21T09:15:00", "side": "short",
+           "entry": 3670.88, "stop": 3677.06, "t1": 3664.47}
+    j.open_from_record(rec, "CONSENSUS_READY")
+    result = j.check_outcomes([{"time": datetime(2026, 12, 21, 9, 20),
+                                "high": 3671, "low": 3664, "close": 3665}], 0)
+    assert result[0]["outcome"] == "tp1" and result[0]["bars_held"] == 1
+    j.open_from_record(rec, "CONSENSUS_READY")
+    result = j.check_outcomes([{"time": datetime(2026, 12, 21, 9, 20),
+                                "high": 3678, "low": 3664, "close": 3665}], 0)
+    assert result[0]["outcome"] == "stop"
+
+
+def test_invalid_timestamp_fails_closed_instead_of_guessing(tmp_path):
+    import pytest
+
+    j = Journal(FakeTelegram(), enabled=True, send_telegram=False, path=tmp_path / "j.jsonl")
+    j.open_from_record({"event": "CONSENSUS_READY", "time": "2026-12-21T08:05:00",
+                        "side": "long", "entry": 100, "stop": 98, "t1": 102},
+                       "CONSENSUS_READY")
+    with pytest.raises(ValueError, match="bar timestamp"):
+        j.check_outcomes([{"time": "not a date", "high": 101, "low": 99, "close": 100}], 0)
+    assert j.open_trades[1]["bars_held"] == 0
