@@ -68,6 +68,41 @@ def test_overdue_closed_m5_bar_never_emits(monkeypatch):
     assert not calls and 'stale' in monitor.status()['warning']
 
 
+def test_first_fresh_snapshot_recovers_persisted_journal_outcome(monkeypatch, tmp_path):
+    from gold_bot.journal import Journal
+
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    monkeypatch.setenv('GOLD_JOURNAL', '0')
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    signal = (now - timedelta(minutes=15)).replace(tzinfo=None)
+
+    def bar(ts, high=101, low=99):
+        return {'time': ts, 'open': 100, 'high': high, 'low': low,
+                'close': 100, 'volume': 10, 'spread': .1}
+
+    history = [bar(signal), bar(signal + timedelta(minutes=5), high=103),
+               bar(signal + timedelta(minutes=10))]
+    status = {'active': True, 'connected': True, 'market_data_stale': False,
+              'quote_fresh': True, 'quote_time_utc': now.replace(tzinfo=None).isoformat()}
+    monitor = live_alerts.LiveAlerts(200, 1)
+    try:
+        path = tmp_path / 'journal.jsonl'
+        journal = Journal(enabled=True, send_telegram=False, path=path)
+        journal.open_from_record({
+            'event': 'CONSENSUS_READY', 'time': signal.isoformat(), 'side': 'long',
+            'entry': 100, 'stop': 98, 't1': 102,
+        }, 'CONSENSUS_READY')
+        monitor.journal = Journal(enabled=True, send_telegram=False, path=path)
+        monitor.submit(history, status)  # baseline snapshot is enough for journal recovery
+        monitor.jobs.join()
+        stored = Journal(enabled=False, send_telegram=False, path=path)
+        assert stored.closed[0]['outcome'] == 'tp1'
+        assert stored.closed[0]['bars_held'] == 1
+        assert not stored.open_trades
+    finally:
+        monitor.stop()
+
+
 def test_opt_in_is_read_after_dotenv(monkeypatch, tmp_path):
     """GOLD_LIVE_ALERTS=1 in .env must work like the service environment."""
     env = tmp_path / '.env'

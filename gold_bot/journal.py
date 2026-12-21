@@ -260,6 +260,15 @@ class Journal:
                     raise ValueError("Invalid journal bar timestamp")
                 if btime <= last_seen:
                     continue
+                # Never infer what happened across missing bars. This matters
+                # especially during restart recovery, when the bridge supplies
+                # an OHLC history snapshot that may not cover the full downtime.
+                if btime - last_seen != timedelta(minutes=5):
+                    closed_now.append(self._close(
+                        jid, outcome="unknown_gap", exit_price=float(entry["price"]),
+                        when=btime.isoformat(),
+                        reason="Closed-bar history has a gap; outcome is unknown", r=None))
+                    break
                 last_seen = btime
                 entry["last_bar_time"] = btime.isoformat()
                 entry["bars_held"] = int(entry.get("bars_held") or 0) + 1
