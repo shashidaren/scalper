@@ -1,0 +1,193 @@
+from datetime import datetime, timedelta, timezone
+import json
+
+import pytest
+
+from gold_bot import paper, live_alerts
+
+
+def quote(t, bid=100, ask=100.2):
+    return {'quote_time_utc': t.isoformat(), 'bid': bid, 'ask': ask}
+
+
+def signal(side='long'):
+    return {'event': 'CONSENSUS_READY', 'time': (datetime.now(timezone.utc) - timedelta(minutes=6)).isoformat(),
+            'side': side, 'stop': 99 if side == 'long' else 101.2,
+            't1': 102 if side == 'long' else 98}
+
+
+def test_long_entry_spread_stop_risk_and_persistence(tmp_path):
+    p = paper.PaperSimulator(enabled=True, path=tmp_path / 'p.jsonl')
+    t = datetime.now(timezone.utc).replace(tzinfo=None)
+    p.quote(quote(t))
+    p.open_signal(signal(), 'CONSENSUS_READY', quote(t))
+    pos = p.position
+    assert pos['entry'] == pytest.approx(100.25)
+    assert pos['ounces'] * (pos['entry'] - pos['stop'] + paper.STOP_SLIP) == pytest.approx(2)
+    p.open_signal(signal(), 'CONSENSUS_READY', quote(t))
+    assert len(p.trades) == 1  # one position at a time
+    p.quote(quote(t + timedelta(seconds=30), bid=99, ask=99.2))
+    assert p.trades[0]['outcome'] == 'stop'
+    assert p.trades[0]['pnl'] == pytest.approx(-2)
+    assert p.balance == pytest.approx(198)
+    reloaded = paper.PaperSimulator(enabled=True, path=p.path)
+    assert reloaded.balance == pytest.approx(198)
+    assert not reloaded.position and not reloaded.halted
+
+
+def test_short_target_and_spread(tmp_path):
+    p = paper.PaperSimulator(enabled=True, path=tmp_path / 'p.jsonl')
+    t = datetime.now(timezone.utc).replace(tzinfo=None)
+    p.quote(quote(t))
+    p.open_signal(signal('short'), 'ZONE_TRIGGER', quote(t))
+    assert p.position['entry'] == pytest.approx(99.95)
+    p.quote(quote(t + timedelta(seconds=30), bid=97.7, ask=97.9))
+    assert p.trades[0]['outcome'] == 'tp1'
+    assert p.trades[0]['exit'] == pytest.approx(97.95)
+    assert p.balance > 200
+
+
+def test_timeout_uses_first_quote_after_30_minutes(tmp_path):
+    p = paper.PaperSimulator(enabled=True, path=tmp_path / 'p.jsonl')
+    t = datetime.now(timezone.utc).replace(tzinfo=None)
+    p.quote(quote(t)); p.open_signal(signal(), 'CONSENSUS_READY', quote(t))
+    for i in range(1, 30):
+        p.quote(quote(t + timedelta(minutes=i)))
+        assert p.position
+    p.quote(quote(t + timedelta(minutes=30)))
+    assert p.trades[0]['outcome'] == 'timeout'
+    assert p.trades[0]['exit'] == pytest.approx(99.95)
+
+
+def test_gap_and_restart_halt_with_unknown_balance(tmp_path):
+    path = tmp_path / 'p.jsonl'
+    p = paper.PaperSimulator(enabled=True, path=path)
+    t = datetime.now(timezone.utc).replace(tzinfo=None)
+    p.quote(quote(t)); p.open_signal(signal(), 'CONSENSUS_READY', quote(t))
+    p.quote(quote(t + timedelta(seconds=121)))
+    assert p.halted and p.balance is None and p.trades[0]['outcome'] == 'unknown'
+    p = paper.PaperSimulator(enabled=True, path=path)
+    assert p.halted and p.balance is None
+    other = paper.PaperSimulator(enabled=True, path=tmp_path / 'other.jsonl')
+    other.quote(quote(t)); other.open_signal(signal(), 'CONSENSUS_READY', quote(t))
+    restarted = paper.PaperSimulator(enabled=True, path=other.path)
+    assert restarted.halted and restarted.trades[0]['outcome'] == 'unknown'
+    assert restarted.balance is None
+
+
+def test_invalid_or_delayed_entries_and_corrupt_ledger_fail_closed(tmp_path):
+    p = paper.PaperSimulator(enabled=True, path=tmp_path / 'p.jsonl')
+    t = datetime.now(timezone.utc).replace(tzinfo=None)
+    p.quote(quote(t))
+    p.open_signal({**signal(), 'stop': 101}, 'CONSENSUS_READY', quote(t))
+    assert not p.position
+    # The decision candle must already be closed at the sampled quote.
+    p.open_signal({**signal(), 'time': t.isoformat()}, 'CONSENSUS_READY', quote(t))
+    assert not p.position
+    old = t - timedelta(minutes=3)
+    p.last_quote = old
+    p.open_signal(signal(), 'CONSENSUS_READY', quote(old))
+    assert not p.position
+    p.path.write_text('{broken\n')
+    broken = paper.PaperSimulator(enabled=True, path=p.path)
+    assert broken.halted and broken.balance is None
+
+
+def test_worker_paper_signals_and_quotes_even_without_new_bar(monkeypatch, tmp_path):
+    monkeypatch.setenv('GOLD_PAPER', '1')
+    monkeypatch.setenv('GOLD_JOURNAL', '0')
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    monkeypatch.setattr(paper, 'PAPER_FILE', tmp_path / 'p.jsonl')
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    bar_time = (now - timedelta(minutes=10)).replace(tzinfo=None)
+    def bar(t):
+        return {'time': t, 'open': 100, 'high': 101, 'low': 99,
+                'close': 100, 'volume': 10, 'spread': .2}
+    first, second = bar(bar_time), bar(bar_time + timedelta(minutes=5))
+    t = (now - timedelta(seconds=10)).replace(tzinfo=None)
+    status = {**quote(t), 'active': True, 'connected': True,
+              'market_data_stale': False, 'quote_fresh': True}
+    monitor = live_alerts.LiveAlerts(200, 1)
+    try:
+        monkeypatch.setattr(live_alerts.live_guide, 'compute', lambda *args: {'ok': False})
+        monkeypatch.setattr(monitor.consensus_alerter, 'observe', lambda *args, **kw: [signal()])
+        monitor.submit([first], status)
+        monitor.submit([first, second], status)
+        monitor.jobs.join()
+        assert monitor.paper.position is not None
+        exit_status = {**status, **quote(t + timedelta(seconds=5), bid=99, ask=99.2)}
+        monitor.submit([first, second], exit_status)
+        monitor.jobs.join()
+        assert monitor.status()['paper']['trades'][0]['outcome'] == 'stop'
+        assert len([json.loads(x) for x in monitor.paper.path.read_text().splitlines()]) == 2
+    finally:
+        monitor.stop()
+
+
+def test_disabled_simulator_never_modifies_ledger(tmp_path):
+    path = tmp_path / 'p.jsonl'
+    t = datetime.now(timezone.utc).replace(tzinfo=None)
+    running = paper.PaperSimulator(enabled=True, path=path)
+    running.quote(quote(t)); running.open_signal(signal(), 'CONSENSUS_READY', quote(t))
+    before = path.read_text()
+    disabled = paper.PaperSimulator(enabled=False, path=path)
+    disabled.quote(quote(t + timedelta(seconds=30), bid=99, ask=99.2))
+    disabled.unknown('Feed gap')
+    assert path.read_text() == before
+
+
+def test_paper_storage_failure_does_not_interrupt_live_worker(monkeypatch, tmp_path):
+    monkeypatch.setenv('GOLD_PAPER', '1')
+    monkeypatch.setenv('GOLD_JOURNAL', '0')
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    monkeypatch.setattr(paper, 'PAPER_FILE', tmp_path / 'p.jsonl')
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    t = (now - timedelta(minutes=10)).replace(tzinfo=None)
+    def bar(ts):
+        return {'time': ts, 'open': 100, 'high': 101, 'low': 99,
+                'close': 100, 'volume': 10, 'spread': .2}
+    first, second = bar(t), bar(t + timedelta(minutes=5))
+    status = {**quote(now.replace(tzinfo=None)), 'active': True, 'connected': True,
+              'market_data_stale': False, 'quote_fresh': True}
+    monitor = live_alerts.LiveAlerts(200, 1)
+    try:
+        monkeypatch.setattr(live_alerts.live_guide, 'compute', lambda *args: {'ok': False})
+        monkeypatch.setattr(monitor.consensus_alerter, 'observe', lambda *args, **kw: [signal()])
+        def broken(*args):
+            raise OSError('disk unavailable')
+        monkeypatch.setattr(monitor.paper, '_append', broken)
+        monitor.submit([first], status); monitor.submit([first, second], status)
+        monitor.jobs.join()
+        assert monitor.status()['last_processed'] == second['time'].isoformat()
+        assert monitor.status()['paper']['halted'] is True
+        assert monitor.status()['paper']['balance'] is None
+    finally:
+        monitor.stop()
+
+
+def test_worker_marks_position_unknown_on_stale_status(monkeypatch, tmp_path):
+    monkeypatch.setenv('GOLD_PAPER', '1')
+    monkeypatch.setenv('GOLD_JOURNAL', '0')
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    monkeypatch.setattr(paper, 'PAPER_FILE', tmp_path / 'p.jsonl')
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    t = (now - timedelta(minutes=10)).replace(tzinfo=None)
+    def bar(ts):
+        return {'time': ts, 'open': 100, 'high': 101, 'low': 99,
+                'close': 100, 'volume': 10, 'spread': .2}
+    first, second = bar(t), bar(t + timedelta(minutes=5))
+    status = {**quote(now.replace(tzinfo=None)), 'active': True, 'connected': True,
+              'market_data_stale': False, 'quote_fresh': True}
+    monitor = live_alerts.LiveAlerts(200, 1)
+    try:
+        monkeypatch.setattr(live_alerts.live_guide, 'compute', lambda *args: {'ok': False})
+        monkeypatch.setattr(monitor.consensus_alerter, 'observe', lambda *args, **kw: [signal()])
+        monitor.submit([first], status); monitor.submit([first, second], status)
+        monitor.jobs.join()
+        assert monitor.paper.position is not None
+        monitor.submit([first, second], {**status, 'market_data_stale': True})
+        monitor.jobs.join()
+        assert monitor.paper.halted and monitor.paper.balance is None
+        assert monitor.paper.trades[0]['outcome'] == 'unknown'
+    finally:
+        monitor.stop()

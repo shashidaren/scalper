@@ -16,6 +16,18 @@ The dashboard uses authenticated MT5 data only. When MT5 is missing, stale, or
 not warmed up, it says so and withholds a live setup; it does not substitute
 CSV/replay history.
 
+## Optional dummy-money forward simulation
+
+The Today page can show a separate local paper account using live MT5 quote
+samples. It starts at $200, plans $2 stop risk, takes one consensus or zone
+signal at a time, and exits on the first observed quote at/after 30 minutes,
+stop or TP1. It never sends orders or uses real funds. It is off until
+`GOLD_PAPER=1` is set in the service environment and the service is restarted.
+Its sampled quotes can miss stop/target crossings, commissions are assumed
+zero, and fills are only estimates—not proof of a trading edge. Read
+[`docs/paper-simulation.md`](docs/paper-simulation.md) for the cost model,
+unknown-outcome handling and deployment steps.
+
 ## Run
 
 ```bash

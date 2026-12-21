@@ -5,7 +5,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from . import (alerts, choch, choch_alerts, consensus_alerts,
-               liquidity_alerts, live_guide, notify)
+               liquidity_alerts, live_guide, notify, paper)
 from .journal import Journal, journal_enabled_from_env
 
 
@@ -96,6 +96,7 @@ class LiveAlerts:
         )
         if self.journal.open_trades:
             self.journal.close_unknown("Service restarted; bars during downtime are unobserved")
+        self.paper = paper.PaperSimulator(enabled=os.environ.get("GOLD_PAPER", "0") == "1")
         self.lock = threading.Lock()
         self.status_lock = threading.Lock()
         self.jobs = queue.Queue(maxsize=4)
@@ -133,6 +134,7 @@ class LiveAlerts:
                 "choch": self.choch_alerter.status(),
                 "liquidity": self.liquidity_alerter.status(),
                 "journal": self.journal.status(),
+                "paper": self.paper.status(),
                 "last_processed": self.last_processed, "warning": self.error,
                 "feed": self._combined_feed()}
 
@@ -164,16 +166,24 @@ class LiveAlerts:
         last = bars[-1]
         old = self.previous
         self.previous = last.copy()
-        if old is None or last["time"] == old["time"]:
+        new_bar = old is not None and last["time"] != old["time"]
+        if not new_bar and not self.paper.enabled:
             return
-        contiguous = (last["time"] - old["time"] == timedelta(minutes=5)
-                      and len(bars) > 1 and bars[-2] == old)
+        contiguous = (not new_bar or (last["time"] - old["time"] == timedelta(minutes=5)
+                      and len(bars) > 1 and bars[-2] == old))
         try:
-            self.jobs.put_nowait((bars, status.copy(), not contiguous, self.generation))
+            self.jobs.put_nowait((bars, status.copy(), not contiguous, self.generation, new_bar))
         except queue.Full:
             # Do not advance through unknown bars or emit possibly stale alerts.
             self.generation += 1  # invalidate every queued job without blocking ingest
             self.previous = None
+
+    def _paper_call(self, method, *args):
+        try:
+            getattr(self.paper, method)(*args)
+        except Exception:
+            # Paper persistence must not interrupt or alter live guidance.
+            self.paper.fail()
 
     def _worker(self):
         while True:
@@ -181,7 +191,7 @@ class LiveAlerts:
             if item is None:
                 self.jobs.task_done()
                 return
-            bars, status, reset, generation = item
+            bars, status, reset, generation, new_bar = item
             try:
                 with self.lock:
                     if generation != self.generation:
@@ -191,6 +201,7 @@ class LiveAlerts:
                         self.choch_alerter.reset("Alert queue overflow; tracking reset.")
                         self.liquidity_alerter.reset("Alert queue overflow; tracking reset.")
                         self.journal.close_unknown("Alert queue overflow; bars were missed")
+                        self._paper_call("unknown", "Alert queue overflow; quotes were missed")
                         self.error = "Alert queue overflow; tracking reset."
                         self._publish_status()
                         continue
@@ -204,7 +215,18 @@ class LiveAlerts:
                         self.choch_alerter.reset("Feed gap or stale feed; tracking reset.")
                         self.liquidity_alerter.reset("Feed gap or stale feed; tracking reset.")
                         self.journal.close_unknown("Feed gap or stale feed; outcome is unknown")
+                        self._paper_call("unknown", "Feed gap or stale feed")
                         self.error = "Tracking reset after a gap or stale feed; waiting for a new bar."
+                        self._publish_status()
+                        continue
+                    paper_fresh = bool(status.get("active") and status.get("connected")
+                                       and status.get("quote_fresh")
+                                       and not status.get("market_data_stale"))
+                    if paper_fresh:
+                        self._paper_call("quote", status)
+                    else:
+                        self._paper_call("unknown", "Live feed unavailable or stale")
+                    if not new_bar:
                         self._publish_status()
                         continue
                     g = live_guide.compute(bars, status, self.balance, self.risk_pct)
@@ -218,6 +240,9 @@ class LiveAlerts:
                             bars, len(bars) - 1, g=g,
                             balance=self.balance, risk_pct=self.risk_pct)
                         self.journal.open_from_records(zone_records, "ZONE_TRIGGER")
+                        if paper_fresh:
+                            for record in zone_records or []:
+                                self._paper_call("open_signal", record, "ZONE_TRIGGER", status)
                         zone_warning = None
                     else:
                         self.alerter.zones.clear()
@@ -229,6 +254,9 @@ class LiveAlerts:
                         bars, status, guide_result=g)
                     self.journal.open_from_records(
                         consensus_records, "CONSENSUS_READY")
+                    if paper_fresh:
+                        for record in consensus_records or []:
+                            self._paper_call("open_signal", record, "CONSENSUS_READY", status)
                     # CHoCH reversal lifecycle: independent of the 4-of-7 vote,
                     # read-only, off unless GOLD_CHOCH_ALERTS=1.
                     self.choch_alerter.observe(bars, len(bars) - 1)
@@ -251,6 +279,7 @@ class LiveAlerts:
                     self.liquidity_alerter.reset("Alert processing error; tracking reset.")
                     self.journal.close_unknown(
                         f"Alert processing error ({type(exc).__name__}); outcome unknown")
+                    self._paper_call("unknown", "Alert processing error")
                     self.error = f"Live alert processing failed: {type(exc).__name__}"
                     self._publish_status()
             finally:

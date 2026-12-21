@@ -39,8 +39,20 @@ tr:last-child td{border-bottom:none}
   <a href="/today" aria-current="page">Today</a>
 </nav>
 <main>
+  <section class="card" style="margin-bottom:22px" aria-label="Dummy-money simulation">
+    <h2>Live-price paper simulation</h2>
+    <p class="note">Dummy money only · no MT5 orders. $200 starting balance, $2 planned stop risk, one position at a time, 30-minute exit on the next observed quote. Consensus and zone triggers only.</p>
+    <p id="paper-state">Loading simulator status…</p>
+    <div class="metrics">
+      <div class="metric"><label>Dummy balance (realized)</label><strong id="paper-balance">—</strong></div>
+      <div class="metric"><label>Position</label><strong id="paper-open">—</strong></div>
+    </div>
+    <table><thead><tr><th>Entry time</th><th>Side</th><th>Source</th><th>Entry</th><th>Stop</th><th>TP1</th><th>Exit</th><th>Outcome</th><th>Dummy P/L</th></tr></thead><tbody id="paper-rows"></tbody></table>
+    <p id="paper-empty" class="note">No simulated trades yet.</p>
+    <p class="note">Bid/ask samples include observed spread; assumed adverse slippage $0.05/oz each market fill, $0.10/oz at stops. Commission assumed $0 (not verified); size is fractional ounces, not broker lots. Quotes are sampled, not ticks: stops and targets may be missed and exits may be delayed. Gaps and slippage can exceed $2 risk. No margin, partial fills or financing modeled. Results are estimates, not proof of an edge.</p>
+  </section>
   <div class="heading">
-    <div><h1>Today's trades <span id="day-label" style="color:var(--gold2)"></span></h1>
+    <div><h1>Today's journal signals <span id="day-label" style="color:var(--gold2)"></span></h1>
     <p>Hypothetical journal signals opened today (your local day), each tracked on closed M5 bars until TP1, stop or timeout. The bot places no orders — these are the engine's recorded calls, not your fills.</p></div>
   </div>
   <div class="metrics">
@@ -127,7 +139,34 @@ tr:last-child td{border-bottom:none}
     }
     document.getElementById("asof").textContent = "Updated " + new Date().toLocaleTimeString();
   }
+  function loadPaper() {
+    fetch("/api/live-alerts", { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("status unavailable");
+      return r.json();
+    }).then(function (data) {
+      var p = data.paper || {}, state = document.getElementById("paper-state");
+      var qt = p.last_quote ? Date.parse(p.last_quote + "Z") : NaN;
+      var fresh = data.feed_fresh && Number.isFinite(qt) && Date.now() - qt <= 120000;
+      state.textContent = !p.enabled ? "Simulation is off (GOLD_PAPER=1 enables it)." :
+        p.halted ? (p.warning || "Simulation halted; paper balance is unknown.") :
+        fresh ? "Running on sampled live quotes." : "Waiting for fresh quotes; open positions are not updating.";
+      document.getElementById("paper-balance").textContent = p.balance == null ? "Unknown" : money(p.balance);
+      document.getElementById("paper-open").textContent = p.open ? "Open" : "None";
+      var trades = (p.trades || []).slice().reverse();
+      document.getElementById("paper-empty").hidden = trades.length > 0;
+      document.getElementById("paper-rows").innerHTML = trades.map(function (t) {
+        var cls = t.side === "long" ? "buy" : "sell";
+        return "<tr><td>" + fmtTime(t.entry_time) + "</td><td class=\"" + cls + "\">" +
+          (t.side === "long" ? "BUY" : "SELL") + "</td><td>" + esc(t.source) + "</td><td>" + money(t.entry) +
+          "</td><td>" + money(t.stop) + "</td><td>" + money(t.target) + "</td><td>" + money(t.exit) +
+          "</td><td>" + esc(t.outcome || "open") + "</td><td>" + (t.pnl == null ? "—" : money(t.pnl)) + "</td></tr>";
+      }).join("");
+    }).catch(function () {
+      document.getElementById("paper-state").textContent = "Simulator status unavailable; displayed data may be stale.";
+    });
+  }
   function load() {
+    loadPaper();
     fetch("/api/today?date=" + localDay() + "&offset=" + OFF, { cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(render)
