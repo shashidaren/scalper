@@ -11,7 +11,7 @@
   let prevLiq = null;
   let prevQuickTest = null;
   const beepPlayer = Beep ? Beep.createPlayer() : null;
-  const show = {plan: true, zones: true, structure: true, liquidity: true, alerts: true, quote: true};
+  const show = {plan: true, zones: true, structure: true, ob: true, liquidity: true, alerts: true, quote: true};
 
   const esc = UI.esc;
   const number = UI.number;

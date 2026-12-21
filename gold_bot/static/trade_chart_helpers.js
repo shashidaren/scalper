@@ -725,7 +725,7 @@
     const bars = rawBars.filter(b => isObject(b) && isNum(b.open) && isNum(b.high) &&
       isNum(b.low) && isNum(b.close) && typeof b.time === 'string');
     const model = isObject(spec.model) ? spec.model : {};
-    const show = Object.assign({plan: true, zones: true, structure: true, alerts: true, liquidity: true},
+    const show = Object.assign({plan: true, zones: true, structure: true, ob: true, alerts: true, liquidity: true},
       isObject(spec.show) ? spec.show : {});
     const digits = clamp(Number.isFinite(Number(spec.priceDigits))
       ? Math.trunc(Number(spec.priceDigits)) : 2, 0, 6);
@@ -811,7 +811,7 @@
     // ---- background grid ----
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    ctx.font = '10px system-ui';
+    ctx.font = '11px system-ui';
     ctx.lineWidth = 1;
     for (let k = 0; k <= 5; k++) {
       const v = hi - (hi - lo) * k / 5;
@@ -826,15 +826,15 @@
       const xx = xCenter(i);
       ctx.strokeStyle = 'rgba(255,255,255,.045)';
       ctx.beginPath(); ctx.moveTo(xx, pad.t); ctx.lineTo(xx, pad.t + plotH); ctx.stroke();
-      if (xx < pad.l + candleAreaW - 22) {
+      if (xx < pad.l + candleAreaW - 24) {
         ctx.fillStyle = '#7f8c9d';
-        ctx.font = '10px system-ui';
+        ctx.font = '11px system-ui';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'alphabetic';
         ctx.fillText(String(bars[i].time).replace('T', ' ').slice(5, 16), xx, height - 6);
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.font = '10px system-ui';
+        ctx.font = '11px system-ui';
       }
     }
 
@@ -861,12 +861,12 @@
         ctx.setLineDash([4, 4]);
         ctx.strokeRect(zx + 0.5, top + 0.5, Math.max(1, zw - 1), Math.max(1, h - 1));
         ctx.setLineDash([]);
-        ctx.font = '700 9px system-ui';
+        ctx.font = '700 11px system-ui';
         ctx.fillStyle = `rgba(${rgb},.95)`;
         const label = fitText(ctx,
           `${z.side === 'long' ? 'BUY ZONE' : 'SELL ZONE'} · ${z.kind}${z.ready ? ' ✓' : ''}`,
-          Math.max(20, zw - 12));
-        const ly = h >= 18 ? top + 9 : Math.max(pad.t + 8, top - 5);
+          Math.max(22, zw - 12));
+        const ly = h >= 20 ? top + 10 : Math.max(pad.t + 10, top - 5);
         ctx.fillText(label, zx + 6, ly);
       }
     }
@@ -888,15 +888,15 @@
         ctx.setLineDash([2, 3]);
         ctx.strokeRect(x0 + 0.5, top + 0.5, Math.max(1, xEnd - x0 - 1), Math.max(1, h - 1));
         ctx.setLineDash([]);
-        ctx.font = '700 9px system-ui';
+        ctx.font = '700 11px system-ui';
         ctx.fillStyle = `rgba(${rgb},.85)`;
-        const ly = h >= 16 ? top + 8 : Math.max(pad.t + 8, top - 4);
+        const ly = h >= 20 ? top + 10 : Math.max(pad.t + 10, top - 5);
         ctx.fillText(g.side === 'bullish' ? 'FVG ▲' : 'FVG ▼', x0 + 4, ly);
       }
     }
 
     // Order-block candidates (descriptive, never signals).
-    if (fresh && show.structure && !isM1 && Array.isArray(model.orderBlocks)) {
+    if (fresh && show.ob !== false && !isM1 && Array.isArray(model.orderBlocks)) {
       for (const b of model.orderBlocks) {
         if (!b || !isNum(b.lo) || !isNum(b.hi)) continue;
         if (num(b.hi) < lo || num(b.lo) > hi) continue;
@@ -907,19 +907,21 @@
         const h = Math.max(1, bottom - top);
         const rgb = b.side === 'bullish' ? '54,211,154' : '255,101,122';
         const invalid = b.invalid === true;
-        ctx.fillStyle = `rgba(${rgb},${invalid ? '.04' : '.11'})`;
+        ctx.fillStyle = `rgba(${rgb},${invalid ? '.07' : '.18'})`;
         ctx.fillRect(x0, top, Math.max(1, xEnd - x0), h);
-        ctx.strokeStyle = `rgba(${rgb},${invalid ? '.25' : '.58'})`;
+        ctx.strokeStyle = `rgba(${rgb},${invalid ? '.35' : '.85'})`;
+        ctx.lineWidth = 1.5;
         ctx.setLineDash(invalid ? [2, 4] : []);
         ctx.strokeRect(x0 + 0.5, top + 0.5, Math.max(1, xEnd - x0 - 1), Math.max(1, h - 1));
         ctx.setLineDash([]);
-        ctx.font = '700 9px system-ui';
-        ctx.fillStyle = `rgba(${rgb},${invalid ? '.55' : '.92'})`;
+        ctx.lineWidth = 1;
+        ctx.font = '700 11px system-ui';
+        ctx.fillStyle = `rgba(${rgb},${invalid ? '.6' : '.95'})`;
         const suffix = b.status && b.status !== 'active' ? ` · ${b.status}` : '';
         const label = fitText(ctx,
           `${b.side === 'bullish' ? 'Bullish' : 'Bearish'} OB${suffix}`,
-          Math.max(20, xEnd - x0 - 8));
-        const ly = h >= 16 ? top + 8 : Math.max(pad.t + 8, top - 4);
+          Math.max(24, xEnd - x0 - 8));
+        const ly = h >= 20 ? top + 10 : Math.max(pad.t + 10, top - 5);
         ctx.fillText(label, x0 + 4, ly);
       }
     }
@@ -950,7 +952,7 @@
         ctx.strokeRect(x0 + 0.5, rewTop + 0.5, Math.max(1, xEnd - x0 - 1), Math.max(1, rewBot - rewTop - 1));
         ctx.setLineDash([]);
       }
-      ctx.font = '700 10px system-ui';
+      ctx.font = '700 12px system-ui';
       ctx.fillStyle = GOLD;
       ctx.textAlign = 'left';
       const capLines = [
@@ -958,12 +960,12 @@
         plan.status === 'majority' ? 'majority · not approval' : 'lean only · provisional',
       ];
       const baseY = plan.side === 'long'
-        ? clamp(yEntry - 28, pad.t + 14, pad.t + plotH - 14)
-        : clamp(yEntry + 28, pad.t + 14, pad.t + plotH - 14);
+        ? clamp(yEntry - 30, pad.t + 16, pad.t + plotH - 16)
+        : clamp(yEntry + 30, pad.t + 16, pad.t + plotH - 16);
       const capX = Math.min(x0 + 8, xEnd - 8);
       for (let k = 0; k < capLines.length; k++) {
         ctx.fillText(fitText(ctx, capLines[k], Math.max(20, xEnd - capX - 8)),
-          capX, baseY + k * 12);
+          capX, baseY + k * 14);
       }
     }
 
@@ -1024,12 +1026,12 @@
         ctx.setLineDash([2, 3]);
         ctx.beginPath(); ctx.moveTo(x0, yy); ctx.lineTo(xEnd, yy); ctx.stroke();
         ctx.setLineDash([]);
-        ctx.font = '700 9px system-ui';
+        ctx.font = '700 11px system-ui';
         ctx.fillStyle = up ? 'rgba(54,211,154,.9)' : 'rgba(255,101,122,.9)';
         const label = fitText(ctx,
           `${e.kind === 'choch' ? 'CHoCH' : 'BOS'} ${up ? '▲' : '▼'} ${fmt(e.level)}`,
           Math.max(30, xEnd - x0 - 6));
-        ctx.fillText(label, x0 + 4, clamp(yy - 7, pad.t + 8, pad.t + plotH - 8));
+        ctx.fillText(label, x0 + 4, clamp(yy - 7, pad.t + 9, pad.t + plotH - 9));
       }
       const swings = model.swings || {};
       for (const pair of [['high', 'Swing high'], ['low', 'Swing low']]) {
@@ -1041,10 +1043,10 @@
         ctx.setLineDash([1, 4]);
         ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(xEnd, yy); ctx.stroke();
         ctx.setLineDash([]);
-        ctx.font = '700 9px system-ui';
+        ctx.font = '700 11px system-ui';
         ctx.fillStyle = 'rgba(147,161,178,.75)';
         ctx.fillText(fitText(ctx, `${pair[1]} ${fmt(s.price)}`, 140),
-          pad.l + 4, clamp(yy + 8, pad.t + 8, pad.t + plotH - 8));
+          pad.l + 4, clamp(yy + 8, pad.t + 9, pad.t + plotH - 9));
       }
     }
 
@@ -1192,7 +1194,7 @@
         }
       }
 
-      ctx.font = '700 9px system-ui';
+      ctx.font = '700 10px system-ui';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillStyle = MUTED;
@@ -1202,7 +1204,7 @@
       ctx.fillText(fitText(ctx, parts.join(' · '), Math.max(40, plotW - 12)), pad.l + 4, subTop + 3);
       ctx.restore();
 
-      ctx.font = '9px system-ui';
+      ctx.font = '10px system-ui';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       if (spreadTop > 0) {
@@ -1236,7 +1238,7 @@
     }
     if (hoverPrice !== null) tags.push({price: hoverPrice, text: fmt(hoverPrice), color: '#cbd5e1'});
     const placed = layoutTags(tags.map(t => Object.assign({}, t, {y: y(t.price)})),
-      pad.t + 8, pad.t + plotH - 8, 15);
+      pad.t + 9, pad.t + plotH - 9, 17);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     for (const t of placed) {
@@ -1244,8 +1246,8 @@
       const tw = width - tx - 4;
       if (tw < 20) continue;
       ctx.fillStyle = 'rgba(10,15,21,.94)';
-      ctx.fillRect(tx, t.y - 8, tw, 16);
-      ctx.font = '700 9px system-ui';
+      ctx.fillRect(tx, t.y - 9, tw, 18);
+      ctx.font = '700 11px system-ui';
       ctx.fillStyle = t.color;
       ctx.fillText(fitText(ctx, t.text, tw - 8), tx + 4, t.y + 0.5);
       const trueY = y(t.price);
@@ -1278,22 +1280,22 @@
       if (flowBar) {
         lines.push(`Vol ${Math.round(flowBar.volume)}  Sprd $${fmt(flowBar.spread)}`);
       }
-      const bx = pad.l + 8, by = pad.t + 8, bw = 186, bh = lines.length > 3 ? 64 : 50;
+      const bx = pad.l + 10, by = pad.t + 10, bw = 210, bh = lines.length > 3 ? 76 : 62;
       ctx.fillStyle = 'rgba(8,12,17,.93)';
       ctx.fillRect(bx, by, bw, bh);
       ctx.strokeStyle = LINE;
       ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
-      ctx.font = '10px system-ui';
+      ctx.font = '11px system-ui';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
       ctx.fillStyle = TEXT;
-      ctx.fillText(lines[0], bx + 8, by + 11);
+      ctx.fillText(lines[0], bx + 10, by + 13);
       ctx.fillStyle = MUTED;
-      ctx.fillText(lines[1], bx + 8, by + 24);
-      ctx.fillText(lines[2], bx + 8, by + 37);
+      ctx.fillText(lines[1], bx + 10, by + 29);
+      ctx.fillText(lines[2], bx + 10, by + 45);
       if (lines[3]) {
         ctx.fillStyle = CYAN;
-        ctx.fillText(lines[3], bx + 8, by + 51);
+        ctx.fillText(lines[3], bx + 10, by + 61);
       }
       ctx.restore();
     }
