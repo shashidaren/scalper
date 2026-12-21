@@ -9,6 +9,7 @@
   let hover = null;
   let raf = 0;
   let prevLiq = null;
+  let prevQuickTest = null;
   const beepPlayer = Beep ? Beep.createPlayer() : null;
   const show = {plan: true, zones: true, structure: true, liquidity: true, alerts: true, quote: true};
 
@@ -218,6 +219,12 @@
       : (m.spreadSampleCount > 0 ? `building M5 baseline (${m.spreadSampleCount}/10 bars)` : "awaiting bar-spread history");
     const rvolTxt = m.rvol != null ? `${number(m.rvol, 2)}× prior 20 M5 bars` : "—";
     const sweepTxt = m.sweepCount ? `${m.sweepCount} recent closed-bar raid${m.sweepCount === 1 ? "" : "s"}` : "none recent";
+    const quick = TC.quickTestModel(data, liq, Date.now());
+    const recentSweep = quick.checks.find(c => c.id === "sweep_recent")?.ok && quick.latestSweep?.sideVote;
+    const consensusAgrees = quick.checks.find(c => c.id === "consensus_agrees")?.ok === true;
+    const directionHtml = recentSweep
+      ? `<b style="color:${quick.latestSweep.sideVote === "BUY" ? "var(--up)" : "var(--down)"}">${esc(quick.latestSweep.sideVote === "BUY" ? "Potential BUY reaction" : "Potential SELL reaction")}</b> · ${esc(quick.latestSweep.sideContext)} sweep${quick.latestSweep.ageMin != null ? ` · ${number(Math.max(0, quick.latestSweep.ageMin), 1)} min ago` : ""} · consensus ${consensusAgrees ? "agrees" : "not confirmed"} · context only, not a signal`
+      : "No current directional read — waiting for a recent sweep";
     const nearTxt = m.nearLevel
       ? `${m.nearLevel.kind} ${price(m.nearLevel.price)} (${number(m.nearLevel.distanceAtr, 2)} ATR)`
       : "none within 0.35 ATR";
@@ -232,6 +239,7 @@
         <dt>Spread vs med</dt><dd>${esc(spreadMedTxt)}</dd>
         <dt>Tick volume</dt><dd>${esc(rvolTxt)}</dd>
         <dt>Sweeps</dt><dd>${esc(sweepTxt)}</dd>
+        <dt>Directional context</dt><dd>${directionHtml}</dd>
         <dt>Swing cluster</dt><dd>${esc(nearTxt)}</dd>
         <dt>Clock window</dt><dd>${esc(winTxt)}</dd>
       </dl>
@@ -344,8 +352,8 @@
     toggle.setAttribute("aria-pressed", String(on));
     toggle.textContent = on ? "🔔 Beep: On" : "🔔 Beep: Off";
     status.textContent = on
-      ? "On · WATCH = soft ping · HIGH = ascending double-tone"
-      : "Off · click to enable · WATCH = soft ping · HIGH = ascending double-tone";
+      ? "On · WATCH = soft ping · HIGH = ascending double-tone · ALL PRESENT = confirmation ping"
+      : "Off · click to enable · WATCH = soft ping · HIGH = ascending double-tone · ALL PRESENT = confirmation ping";
   }
 
   function maybeBeepLiquidity(nextLiq) {
@@ -363,6 +371,24 @@
       }
     }
     prevLiq = nextLiq;
+  }
+
+  function maybeBeepQuickTest(data, liq) {
+    const next = TC.quickTestModel(data, liq, Date.now());
+    if (Beep && beepPlayer) {
+      const decision = Beep.quickTestBeepDecision(prevQuickTest, next);
+      if (decision.beeps > 0 && beepPlayer.playReady()) {
+        const box = $("tc-quick-test");
+        if (box) {
+          box.classList.remove("beep-flash");
+          void box.offsetWidth;
+          box.classList.add("beep-flash");
+          setTimeout(() => box.classList.remove("beep-flash"), 1200);
+        }
+      }
+    }
+    // Do not beep on the first fresh snapshot after page load/reconnect.
+    prevQuickTest = next.fresh ? next : null;
   }
 
   // ---------------------------------------------------------------- update
@@ -414,6 +440,7 @@
     renderPlanSide(data, model);
     renderLiquiditySide(data, model, liq);
     renderQuickTest(data, liq);
+    maybeBeepQuickTest(data, liq);
     maybeBeepLiquidity(liq);
     renderZonesSide(data, model);
     renderStructureSide(data, model);
@@ -453,6 +480,7 @@
       $("tc-overlay-note").textContent = "Dashboard unavailable — overlays withheld; stand aside.";
       state = null;
       prevLiq = null; // reconnect must not beep for state we did not watch arrive
+      prevQuickTest = null;
       $("tc-plan").innerHTML = '<div class="empty"><b>Dashboard unavailable</b>Stand aside.</div>';
       $("tc-tracker").innerHTML = '<div class="empty">No reference plan.</div>';
       $("tc-liq-strip").className = "liq-strip withheld";

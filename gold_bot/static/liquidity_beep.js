@@ -2,9 +2,10 @@
  *
  * Read-only decision support. The beep never places, modifies or closes an
  * order and is not trade approval. It fires only when the liquidity proxy
- * level escalates (WATCH = one soft ping, HIGH = two distinct ascending tones)
- * or when a new liquidity sweep completes — never on every poll, never on the
- * first snapshot after load/reconnect, and never while the feed is withheld.
+ * level escalates (WATCH = one soft ping, HIGH = two distinct ascending tones),
+ * a new liquidity sweep completes, or Quick-test first reaches ALL PRESENT
+ * (one distinct confirmation ping) — never on every poll, never on the first
+ * snapshot after load/reconnect, and never while the feed is withheld.
  * A 60s cooldown prevents repeat/sweep spam; a genuine escalation to HIGH
  * bypasses it so a WATCH ping cannot mask a more urgent warning.
  *
@@ -39,6 +40,16 @@
       const key = sweepKey(s);
       return key && !seen.has(key);
     });
+  }
+
+  // Decide whether a quick-test transition deserves its one-time ready ping.
+  // prev/next are quickTestModel() results. Initial snapshots and stale states
+  // are silent; a fresh transition into `context-present` is the only trigger.
+  function quickTestBeepDecision(prev, next) {
+    const silent = {beeps: 0, kind: null, reason: null, urgent: false};
+    if (!isObject(next) || next.fresh !== true || next.state !== 'context-present') return silent;
+    if (!isObject(prev) || prev.fresh !== true || prev.state === 'context-present') return silent;
+    return {beeps: 1, kind: 'quick-test-ready', reason: 'All Quick-test ingredients present', urgent: false};
   }
 
   // Decide whether a liquidity transition deserves a beep.
@@ -162,6 +173,13 @@
       return true;
     }
 
+    function scheduleReady() {
+      const c = ensureContext();
+      if (!c || c.state === 'suspended') return false;
+      tone(c, 1046, c.currentTime + 0.02, 0.16);
+      return true;
+    }
+
     return {
       isEnabled() { return enabled; },
       setEnabled(v) {
@@ -183,6 +201,16 @@
         lastBeepAt = now;
         return true;
       },
+      // Separate higher confirmation tone for the Quick-test transition into
+      // ALL PRESENT. It shares the 60s cooldown with warning/sweep alerts.
+      playReady() {
+        if (!enabled) return false;
+        const now = nowFn();
+        if (lastBeepAt !== null && now - lastBeepAt < cooldownMs) return false;
+        if (!scheduleReady()) return false;
+        lastBeepAt = now;
+        return true;
+      },
       // Preview beep for the Test button: plays 1 beep even while disabled
       // (so speakers can be checked before enabling), without consuming the
       // live-alert cooldown.
@@ -196,6 +224,6 @@
 
   return {
     STORAGE_KEY, BEEP_COOLDOWN_MS, LEVEL_RANK,
-    sweepKey, newSweeps, liquidityBeepDecision, createPlayer,
+    sweepKey, newSweeps, liquidityBeepDecision, quickTestBeepDecision, createPlayer,
   };
 });

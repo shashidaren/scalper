@@ -18,6 +18,23 @@ test('WATCH gets one soft ping; escalation to HIGH gets a distinct urgent double
   assert.equal(Beep.liquidityBeepDecision(liq('watch'), liq('high')).urgent, true);
 });
 
+test('Quick-test ready ping fires only on a fresh transition into ALL PRESENT', () => {
+  const waiting = {fresh: true, state: 'waiting'};
+  const ready = {fresh: true, state: 'context-present'};
+  const withheld = {fresh: false, state: 'withheld'};
+  assert.equal(Beep.quickTestBeepDecision(null, ready).beeps, 0);
+  assert.equal(Beep.quickTestBeepDecision(withheld, ready).beeps, 0);
+  assert.equal(Beep.quickTestBeepDecision(waiting, waiting).beeps, 0);
+  const transition = Beep.quickTestBeepDecision(waiting, ready);
+  assert.deepEqual(transition, {
+    beeps: 1, kind: 'quick-test-ready',
+    reason: 'All Quick-test ingredients present', urgent: false,
+  });
+  assert.equal(Beep.quickTestBeepDecision(ready, ready).beeps, 0);
+  // If the conditions drop and later become true again, the new transition is audible.
+  assert.equal(Beep.quickTestBeepDecision(waiting, ready).beeps, 1);
+});
+
 test('no beep without escalation, on de-escalation, or on the first snapshot', () => {
   assert.equal(Beep.liquidityBeepDecision(liq('watch'), liq('watch')).beeps, 0);
   assert.equal(Beep.liquidityBeepDecision(liq('high'), liq('high')).beeps, 0);
@@ -121,6 +138,21 @@ test('player is off by default, persists the choice, and respects cooldown excep
   assert.equal(again.isEnabled(), true);
   again.setEnabled(false);
   assert.equal(storage.map[Beep.STORAGE_KEY], '0');
+});
+
+test('Quick-test ready ping is a distinct high note and shares the alert cooldown', () => {
+  const storage = fakeStorage();
+  const {FakeAC, calls} = fakeAudioContext();
+  let now = 2000000;
+  const player = Beep.createPlayer({storage, AudioContext: FakeAC, now: () => now, cooldownMs: 60000});
+  assert.equal(player.playReady(), false); // disabled
+  player.setEnabled(true);
+  assert.equal(player.playReady(), true);
+  assert.equal(calls.find(c => c.op === 'start').freq, 1046);
+  assert.equal(player.play(1), false); // same cooldown suppresses duplicate alert
+  now += 60000;
+  assert.equal(player.playReady(), true);
+  assert.equal(calls.filter(c => c.op === 'start').length, 2);
 });
 
 test('player test() previews one beep even while disabled', () => {

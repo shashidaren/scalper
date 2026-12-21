@@ -461,13 +461,16 @@ do not put them in the repository or share them. A rejection alert concerns a
 previously stalked prior-value zone, not an order or actual position. Any
 subsequent target/stop alerts are hypothetical and cannot track your fills.
 
-An optional **liquidity beep** (browser sound, off by default) plays when the
+Optional **liquidity beeps** (browser sound, off by default) play when the
 `/chart` liquidity proxies escalate — one soft ping for WATCH, a distinct
-ascending double-tone for HIGH — or when a new liquidity sweep completes. It
-fires only on escalation/new sweeps, never on every poll, never on the first
-snapshot after load/reconnect, and never while the feed is withheld. New sweeps
-and repeat alerts observe a 60s cooldown; escalation to HIGH bypasses it so a
-recent WATCH ping cannot mask the higher-priority warning.
+ascending double-tone for HIGH — or when a new liquidity sweep completes. A
+separate, higher confirmation ping plays when the Quick-test newly reaches
+**ALL PRESENT** (fresh feed, risk not HIGH, recent sweep, matching consensus,
+and timing checks). It fires only on the transition, never on every poll or
+on the first snapshot after load/reconnect; no beep plays while the feed is
+withheld. Ready, new-sweep, and repeat alerts share the 60s cooldown;
+escalation to HIGH bypasses it so a recent warning beep cannot mask the
+higher-priority alert.
 Enable it with the 🔔 toggle in the Liquidity card on `/chart` (or the
 structure card on the guide); the choice is remembered on that device only.
 Browsers require one click to unlock sound — use **Test beep** to check
