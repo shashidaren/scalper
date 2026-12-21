@@ -248,13 +248,20 @@ class Journal:
         for jid, entry in list(self.open_trades.items()):
             sign = 1.0 if entry["side"] == "long" else -1.0
             risk = entry["risk"]
-            # Only new closed bars strictly after the signal bar count.
-            last_seen = str(entry.get("last_bar_time") or entry["time"])
+            # Compare instants, not their textual representation: consensus
+            # timestamps use ISO "T", while live bars contain datetime objects
+            # whose str() uses a space. Naive timestamps represent UTC.
+            last_seen = _journal_time(entry.get("last_bar_time") or entry.get("time"))
+            if last_seen is None:
+                raise ValueError("Invalid journal signal timestamp")
             for b in bars[: i + 1]:
-                btime = str(b.get("time") or "")
+                btime = _journal_time(b.get("time"))
+                if btime is None:
+                    raise ValueError("Invalid journal bar timestamp")
                 if btime <= last_seen:
                     continue
-                entry["last_bar_time"] = btime
+                last_seen = btime
+                entry["last_bar_time"] = btime.isoformat()
                 entry["bars_held"] = int(entry.get("bars_held") or 0) + 1
                 high, low, close = float(b["high"]), float(b["low"]), float(b["close"])
                 fav = (high - entry["entry"]) * sign / risk
