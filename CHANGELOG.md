@@ -9,6 +9,14 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-21 · Optional live-price dummy-money simulation
+
+- Added a separate, opt-in quote-sampled paper account ($200 virtual balance,
+  $2 planned risk, one position, 30-minute time exit), driven by consensus
+  and zone signals without placing MT5 orders. Records are local and shown on
+  Today. Spread, assumed slippage and execution limitations are explicit;
+  unknown gaps/restarts halt the run instead of fabricating outcomes.
+
 ## 2026-12-21 · Fix journal outcome timestamp comparison
 
 - Compare signal and candle times as UTC datetimes rather than strings: ISO
