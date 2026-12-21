@@ -131,11 +131,12 @@ def extremes(bars: list[dict], index: int | None = None,
                     "start": window_start.isoformat(), "end": window_end.isoformat(),
                 }
                 break
-            if developing is None:
-                developing = {"name": name, "date": day.isoformat(),
-                              "high": round(bucket["high"], 2),
-                              "low": round(bucket["low"], 2),
-                              "bars": bucket["bars"], "complete": False}
+            # SESSIONS iterates asia -> london -> ny; overwriting matches
+            # session_of() so NY takes precedence over London during overlap.
+            developing = {"name": name, "date": day.isoformat(),
+                          "high": round(bucket["high"], 2),
+                          "low": round(bucket["low"], 2),
+                          "bars": bucket["bars"], "complete": False}
 
     prior_day = None
     day_groups: dict[date, dict] = {}

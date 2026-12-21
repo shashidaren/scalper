@@ -195,13 +195,13 @@ def signals_at(bars: list[dict], i: int) -> list[dict]:
             i, bars, atr)
         if s:
             out.append(s)
-    if hi >= poc and close < val and close < open_ and rvol >= 1.0 \
+    if hi >= poc and close < vah and close < open_ and rvol >= 1.0 \
             and trend != "up" and ef < es:
         conf = 50 + (10 if close < ef else 0)
         conf += min(15, (rvol - 1.0) * 12)
         conf += 8 if prev["close"] > prev["open"] else 0
         s = _mk(
-            "poc_pullback", "short", close, max(hi, val) + 0.25 * atr, conf,
+            "poc_pullback", "short", close, max(hi, vah) + 0.25 * atr, conf,
             [f"pullback tagged POC {poc:.2f} inside value",
              f"held below VAH {vah:.2f}, closed back down",
              f"relative volume {rvol:.1f}x", "downtrend continuation"],

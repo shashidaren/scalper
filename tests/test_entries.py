@@ -67,3 +67,21 @@ def test_position_size():
     # honest answer is no position (0.0); the engine then refuses to trade.
     assert entries.position_size(100, 1.0, 90.0) == 0.0
     assert entries.position_size(200, 1.0, 20.0) == 0.1      # just reachable
+
+
+def test_short_poc_pullback_uses_vah_for_gate_and_stop(monkeypatch):
+    # Controlled downtrend where close (102) is between VAL (95) and VAH (105),
+    # tagging POC (103) and rejecting downward.
+    bars = _walk(60, start=120.0)
+    for idx, b in enumerate(bars):
+        b.update(open=110.0 - idx * 0.1, high=111.0 - idx * 0.1,
+                 low=109.0 - idx * 0.1, close=109.5 - idx * 0.1, volume=100.0)
+    bars[-1].update(open=103.5, high=104.0, low=101.5, close=102.0, volume=150.0)
+    monkeypatch.setattr(entries.levels, "profile", lambda _w: {
+        "poc": 103.0, "vah": 105.0, "val": 95.0, "hvn": [], "lvn": []})
+    monkeypatch.setattr(entries, "_vwap_pair", lambda _b, _i: (100.0, 100.0))
+
+    sigs = entries.signals_at(bars, len(bars) - 1)
+    short_pb = [s for s in sigs if s["kind"] == "poc_pullback" and s["direction"] == "short"]
+    assert short_pb, "expected short poc_pullback when close rejects POC below VAH"
+    assert short_pb[0]["stop"] > 105.0  # anchored above VAH (105), not VAL (95)

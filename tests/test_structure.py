@@ -257,3 +257,23 @@ def test_vote_follows_the_current_sequence_and_flags_chop():
     if out["choppy"]:
         assert "choppy" in out["hint"]
     assert set(out["trend"].split()) <= {"bullish", "bearish", "ranging"}
+
+
+def test_distinct_equal_highs_each_trigger_their_own_structure_break():
+    # Two separate swing highs at the exact same price (4020). Breaking the
+    # first pivot must not suppress breaking the second distinct pivot.
+    t0 = datetime(2026, 1, 15, 10, 0)
+    bars = []
+    for i in range(30):
+        close = 4010.0
+        if i in (10, 25):
+            close = 4025.0
+        bars.append(_bar(t0 + timedelta(minutes=5 * i), 4010.0, max(close, 4012.0), 4008.0, close))
+    pivots = [
+        {"kind": "high", "index": 3, "confirmed_at": 6, "price": 4020.0},
+        {"kind": "low", "index": 4, "confirmed_at": 7, "price": 4000.0},
+        {"kind": "high", "index": 15, "confirmed_at": 18, "price": 4020.0},
+    ]
+    breaks, _ = structure._breaks(bars, pivots, len(bars) - 1, atr=2.0)
+    at_4020 = [ev for ev in breaks if ev["level"] == 4020.0]
+    assert [ev["index"] for ev in at_4020] == [10, 25]

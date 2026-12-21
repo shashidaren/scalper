@@ -184,10 +184,11 @@ def _breaks(bars: list[dict], pivots: list[dict], index: int,
         b = bars[i]
         broke_up = hi is not None and i > hi["index"] and b["close"] > hi["price"]
         broke_dn = lo is not None and i > lo["index"] and b["close"] < lo["price"]
-        # Skip levels that were already broken earlier in the window.
-        if broke_up and ("high", round(hi["price"], 6)) in broken_levels:
+        # Skip pivot levels that were already broken earlier in the window
+        # (keyed by pivot index so distinct equal highs/lows can still break).
+        if broke_up and ("high", hi["index"]) in broken_levels:
             broke_up = False
-        if broke_dn and ("low", round(lo["price"], 6)) in broken_levels:
+        if broke_dn and ("low", lo["index"]) in broken_levels:
             broke_dn = False
         if not (broke_up or broke_dn):
             continue
@@ -199,11 +200,11 @@ def _breaks(bars: list[dict], pivots: list[dict], index: int,
         if broke_up:
             kind = "choch" if seq == "down" else "bos"
             level, label = hi["price"], "high"
-            broken_levels.add(("high", round(level, 6)))
+            broken_levels.add(("high", hi["index"]))
         else:
             kind = "choch" if seq == "up" else "bos"
             level, label = lo["price"], "low"
-            broken_levels.add(("low", round(level, 6)))
+            broken_levels.add(("low", lo["index"]))
         events.append({
             "kind": kind, "direction": "up" if broke_up else "down",
             "index": i, "time": b["time"], "level": level,

@@ -256,3 +256,24 @@ def test_default_events_exclude_the_chatty_states():
     assert choch.EVENT_SWEPT not in choch_alerts.DEFAULT_EVENTS
     assert choch.EVENT_CONFIRMED in choch_alerts.DEFAULT_EVENTS
     assert re.fullmatch(r"CHOCH_[A-Z_]+", choch.EVENT_RETEST)
+
+
+def test_alerted_pruning_evicts_oldest_inserted_and_keeps_set_type():
+    newest_id = "AAA|newest|2026-03-01"
+    alerter = _alerter(
+        [_record(choch.EVENT_CONFIRMED, choch.CHOCH_CONFIRMED, poi_id=newest_id)],
+        _status(),
+    )
+    # Seed 256 IDs where the earliest inserted ID sorts LAST alphabetically.
+    first_id = "ZZZ|oldest|2026-01-01"
+    alerter.alerted.add(first_id)
+    alerter._alerted_order.append(first_id)
+    for k in range(255):
+        pid = f"AAA|{k:03d}|2026-02-01"
+        alerter.alerted.add(pid)
+        alerter._alerted_order.append(pid)
+    alerter.observe(BARS)
+    assert isinstance(alerter.alerted, set)
+    assert len(alerter.alerted) == 192
+    assert newest_id in alerter.alerted
+    assert first_id not in alerter.alerted

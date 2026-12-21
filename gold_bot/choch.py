@@ -40,6 +40,8 @@ Nothing here places, modifies, or closes an order; there is no MT5 call path.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from . import entries, poi as poi_mod, structure
 
 IDLE = "IDLE"
@@ -76,6 +78,53 @@ EVENT_SWEPT = "CHOCH_SWEPT"
 EVENT_CONFIRMED = "CHOCH_CONFIRMED"
 EVENT_RETEST = "CHOCH_RETEST"
 EVENT_INVALID = "CHOCH_INVALID"
+
+
+def _bar_time(value) -> datetime | None:
+    """Normalize a bar timestamp to naive UTC datetime, or None if invalid."""
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value:
+        try:
+            parsed = datetime.fromisoformat(value[:-1] + "+00:00"
+                                            if value.endswith(("Z", "z")) else value)
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def _bar_pos(bars: list[dict], stamp, index: int, fallback: int | None = None) -> int | None:
+    """Resolve a stored bar timestamp to its current index in `bars[:index+1]`.
+
+    Returns None when the timestamp is valid and older than `bars[0]` (meaning
+    it scrolled off the left edge of a rolling window). Falls back to
+    `fallback` only when the timestamp itself is missing or unparseable.
+    """
+    target = _bar_time(stamp)
+    if target is None:
+        return fallback
+    for pos in range(min(index, len(bars) - 1), -1, -1):
+        current = _bar_time(bars[pos].get("time"))
+        if current is None:
+            continue
+        if current == target:
+            return pos
+        if current < target:
+            return fallback
+    return None
+
+
+def _setup_age(setup: dict, bars: list[dict], index: int) -> tuple[int, int]:
+    """Return (elapsed_bars, max_bars) safely across rolling windows."""
+    max_bars = max(0, int(setup.get("expires_index", 0)) - int(setup.get("armed_index", 0)))
+    armed_idx = _bar_pos(bars, setup.get("armed_at"), index, fallback=setup.get("armed_index"))
+    if armed_idx is None:
+        return max_bars + 1, max_bars
+    return max(0, index - armed_idx), max_bars
 
 
 def _atr(bars: list[dict], index: int) -> float | None:
@@ -130,8 +179,9 @@ def _sweep_levels(bars: list[dict], index: int, setup: dict, poi_result: dict,
 
 
 def _intact(bars: list[dict], index: int, level: float, direction: str,
-            armed_index: int) -> bool:
-    start = max(armed_index, index - SWEEP_WINDOW_BARS)
+            armed_index: int | None) -> bool:
+    base = 0 if armed_index is None else armed_index
+    start = max(base, index - SWEEP_WINDOW_BARS)
     for bar in bars[start:index]:
         if direction == "up" and bar["close"] < level:
             return False
@@ -144,6 +194,7 @@ def _find_sweep(bars: list[dict], index: int, setup: dict,
                 poi_result: dict) -> dict | None:
     direction = setup["direction"]
     bar = bars[index]
+    armed_idx = _bar_pos(bars, setup.get("armed_at"), index, fallback=setup.get("armed_index"))
     raids: list[dict] = []
     for row in _sweep_levels(bars, index, setup, poi_result, direction):
         level = row["price"]
@@ -155,7 +206,7 @@ def _find_sweep(bars: list[dict], index: int, setup: dict,
             extreme = bar["high"]
         if not hit:
             continue
-        if not _intact(bars, index, level, direction, setup["armed_index"]):
+        if not _intact(bars, index, level, direction, armed_idx):
             continue
         raids.append({"level": round(level, 2), "extreme": round(extreme, 2),
                       "source": row["source"], "index": index,
@@ -199,15 +250,18 @@ def _confirm(bars: list[dict], index: int, setup: dict, atr: float) -> dict:
                        "that produced the last high/low")
 
     sweep = setup.get("sweep") or {}
-    gap = index - int(sweep.get("index", index - CHOCH_MAX_BARS - 1))
+    sweep_idx = _bar_pos(bars, sweep.get("time"), index,
+                         fallback=sweep.get("index"))
+    gap = (index - sweep_idx) if sweep_idx is not None else (CHOCH_MAX_BARS + 1)
     checks["location"] = 0 <= gap <= CHOCH_MAX_BARS
     if not checks["location"]:
         missing.append(f"CHoCH is {gap} bars after the sweep "
                        f"(limit {CHOCH_MAX_BARS})")
     breaks, _ = structure.events(window, pivots, local, atr)
+    opposing_after = -1 if sweep_idx is None else sweep_idx
     opposing = [e for e in breaks
                 if e["direction"] != direction
-                and offset + e["index"] > int(sweep.get("index", index))]
+                and offset + e["index"] > opposing_after]
     if opposing:
         checks["location"] = False
         missing.append("an opposing change of character printed after the sweep")
@@ -363,6 +417,7 @@ def _status(setup: dict | None, bars: list[dict], index: int, *,
                 "atr_m5": (round(value, 2) if (value := _atr(bars, index)) else None),
                 "bars_to_expiry": None, "hint": HINT,
                 "time": bar["time"].isoformat() if bar else None, "index": index}
+    elapsed, max_bars = _setup_age(setup, bars, index)
     return {"ready": True, "state": setup["state"], "reason": None,
             "direction": setup["direction"], "side": setup["side"],
             "poi": setup["poi"], "sweep": setup["sweep"],
@@ -371,7 +426,7 @@ def _status(setup: dict | None, bars: list[dict], index: int, *,
             "checks": setup["checks"], "missing": setup["missing"],
             "alertable": setup["alertable"], "best_r": setup["best_r"],
             "atr_m5": setup["atr"],
-            "bars_to_expiry": max(0, setup["expires_index"] - index),
+            "bars_to_expiry": max(0, max_bars - elapsed),
             "hint": HINT, "time": bar["time"].isoformat() if bar else None,
             "index": index}
 
@@ -446,7 +501,8 @@ def _advance(bars: list[dict], index: int, setup: dict,
     transitions: list[dict] = []
     setup = dict(setup)
 
-    if index > setup["expires_index"]:
+    elapsed, max_bars = _setup_age(setup, bars, index)
+    if elapsed > max_bars:
         setup["state"] = EXPIRED
         setup["missing"] = ["the setup expired before the retest"]
         return {"state": EXPIRED, "setup": setup,
@@ -495,10 +551,12 @@ def _advance(bars: list[dict], index: int, setup: dict,
         if conf["ok"]:
             plan = _plan(bars, index, setup, conf, poi_result, atr)
             setup.update(plan)
+            sweep_idx = _bar_pos(bars, setup["sweep"].get("time"), index,
+                                 fallback=setup["sweep"].get("index"))
             setup["choch"] = {"level": conf["level"], "close": round(close, 2),
                               "body_atr": conf["body_atr"],
                               "has_fvg": conf["fvg"] is not None,
-                              "bars_after_sweep": index - int(setup["sweep"]["index"]),
+                              "bars_after_sweep": (index - sweep_idx) if sweep_idx is not None else None,
                               "confirmed_at": bar["time"].isoformat(),
                               "origin_index": conf["origin"]["index"],
                               "origin_kind": conf["origin"]["kind"]}
@@ -568,6 +626,7 @@ class ChochObserver:
         self.setup: dict | None = None
         self.burned: set[str] = set()
         self.last_index: int | None = None
+        self.last_time: datetime | None = None
         self.last_status: dict = _status(None, [], 0,
                                          reason="Waiting for a live MT5 snapshot.")
         self.error: str | None = None
@@ -575,6 +634,7 @@ class ChochObserver:
     def reset(self, reason: str = "tracking reset") -> None:
         self.setup = None
         self.last_index = None
+        self.last_time = None
         self.last_status = _status(None, [], 0, reason=reason)
 
     def observe(self, bars: list[dict], index: int | None = None,
@@ -583,12 +643,17 @@ class ChochObserver:
         if not bars:
             return self.last_status, []
         index = len(bars) - 1 if index is None else max(0, min(index, len(bars) - 1))
-        if self.last_index is not None and index <= self.last_index:
+        bar_time = _bar_time(bars[index].get("time"))
+        if self.last_time is not None and bar_time is not None:
+            if bar_time <= self.last_time:
+                return self.last_status, []
+        elif self.last_index is not None and index <= self.last_index:
             return self.last_status, []
         result = evaluate(bars, index, setup=self.setup, poi_result=poi_result,
                           exclude=frozenset(self.burned),
                           min_r=self.min_r, displacement=self.displacement)
         self.last_index = index
+        self.last_time = bar_time
         self.setup = result["setup"]
         status = result["status"]
         records = [self._record(step, bars, index, status)

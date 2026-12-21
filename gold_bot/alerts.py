@@ -71,6 +71,14 @@ def _money(x: float) -> str:
     return f"${x:,.2f}"
 
 
+def _ob_sort_key(key: str) -> tuple[str, str, str]:
+    """Sort order-block keys (`side|time|formed_at`) chronologically."""
+    parts = key.split("|", 2)
+    if len(parts) == 3:
+        return (parts[2], parts[1], parts[0])
+    return ("", "", key)
+
+
 def zone_key(z: dict) -> str:
     """Identity of a zone = side + setup + the LEVEL it is built on. The
     entry edges move a little with ATR every bar; the level does not."""
@@ -203,7 +211,7 @@ class Alerter:
                 continue
             self.order_blocks.add(key)
             if len(self.order_blocks) > 512:
-                self.order_blocks = set(sorted(self.order_blocks)[-384:])
+                self.order_blocks = set(sorted(self.order_blocks, key=_ob_sort_key)[-384:])
             label = "Bullish" if block["side"] == "bullish" else "Bearish"
             ob_side = "long" if block["side"] == "bullish" else "short"
             message = (f"<b>📍 {label} order-block candidate · XAU/USD</b>\n"

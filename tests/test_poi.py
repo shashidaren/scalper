@@ -118,3 +118,36 @@ def test_best_picks_one_poi_per_side_and_skips_consumed_ones():
 
 def test_best_returns_nothing_instead_of_inventing_a_location():
     assert poi.best([], "bullish", 100.0, 2.0) is None
+
+
+def test_consumed_session_and_prior_day_levels_are_excluded_from_pois():
+    bars = _gap_series()
+    # Close strongly above all prior session highs on the last bar.
+    bars[-1]["high"] = 4200.0
+    bars[-1]["close"] = 4195.0
+    out = poi.build(bars, len(bars) - 1)
+    bearish_levels = [p for p in out["pois"]
+                      if p["kind"] in ("session", "prior_day") and p["side"] == "bearish"]
+    assert bearish_levels == []
+    # Flat liquidity reference list stays intact.
+    assert out["levels"]["session_highs"]
+
+
+def test_truncation_keeps_newest_pois_not_oldest(monkeypatch):
+    bars = _gap_series(hours=45)
+    fake_gaps = [
+        {"side": "bullish", "lo": 4000.0 + k, "hi": 4001.0 + k,
+         "index": k, "time": datetime(2026, 1, 15, 0, 0) + timedelta(hours=k)}
+        for k in range(12)
+    ]
+    monkeypatch.setattr(poi.structure, "fvgs", lambda *a, **kw: list(fake_gaps))
+    monkeypatch.setattr(poi.structure, "order_blocks", lambda *a, **kw: [])
+    monkeypatch.setattr(poi, "_zone_state", lambda *a, **kw: ("intact", None))
+    out = poi.build(bars, len(bars) - 1, timeframes=(("H1", 60),))
+    h1_fvgs = [p for p in out["pois"] if p["tf"] == "H1" and p["kind"] == "fvg"]
+    assert len(h1_fvgs) == poi.MAX_POIS_PER_TF
+    # Newest gaps have higher formed index (smaller age_bars).
+    oldest_kept = max(p["age_bars"] for p in h1_fvgs)
+    all_ages = sorted((len(poi.consensus.aggregate_closed(bars, 60)) - 1 - g["index"])
+                      for g in fake_gaps)
+    assert oldest_kept == all_ages[poi.MAX_POIS_PER_TF - 1]

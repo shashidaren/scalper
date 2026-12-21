@@ -21,6 +21,8 @@ Honesty notes
 """
 from __future__ import annotations
 
+from datetime import date, datetime
+
 from . import consensus, entries, sessions, structure
 
 # name -> minutes. H4 is deliberately absent: see the module docstring.
@@ -140,28 +142,38 @@ def build(bars: list[dict], index: int | None = None, *,
                               block.get("retested_at"),
                               block["detail"]))
 
-        found.sort(key=lambda p: (-p["age_bars"], -p["priority"]))
+        found.sort(key=lambda p: (p["age_bars"], -p["priority"]))
         pois.extend(found[:MAX_POIS_PER_TF])
 
     ext = sessions.extremes(bars, index)
     levels = _levels(ext, m5_close=close, atr_m5=atr_m5)
+    window_bars = bars[:index + 1]
     # Session / prior-day extremes are single prices: a liquidity pool a
     # reversal can start from, and the sweep level list the state machine uses.
+    # Skip levels that have already been closed through after the window ended.
     for name, row in ext.get("sessions", {}).items():
-        pois.append(_poi(name.upper(), "session", "bullish", row["low"], row["low"],
-                         row["low"], 0, row["end"], 0, "intact", None,
-                         f"{name} session low (completed)"))
-        pois.append(_poi(name.upper(), "session", "bearish", row["high"], row["high"],
-                         row["high"], 0, row["end"], 0, "intact", None,
-                         f"{name} session high (completed)"))
+        end_utc = sessions._utc(datetime.fromisoformat(row["end"]))
+        after = [b for b in window_bars if sessions._utc(b["time"]) >= end_utc]
+        if _level_state(after, -1, "bullish", row["low"]) != "consumed":
+            pois.append(_poi(name.upper(), "session", "bullish", row["low"], row["low"],
+                             row["low"], 0, row["end"], 0, "intact", None,
+                             f"{name} session low (completed)"))
+        if _level_state(after, -1, "bearish", row["high"]) != "consumed":
+            pois.append(_poi(name.upper(), "session", "bearish", row["high"], row["high"],
+                             row["high"], 0, row["end"], 0, "intact", None,
+                             f"{name} session high (completed)"))
     prior = ext.get("prior_day")
     if prior:
-        pois.append(_poi("D1", "prior_day", "bullish", prior["low"], prior["low"],
-                         prior["low"], 0, prior["date"], 0, "intact", None,
-                         "prior trading-day low"))
-        pois.append(_poi("D1", "prior_day", "bearish", prior["high"], prior["high"],
-                         prior["high"], 0, prior["date"], 0, "intact", None,
-                         "prior trading-day high"))
+        _, prior_end = sessions._day_window(date.fromisoformat(prior["date"]))
+        after = [b for b in window_bars if sessions._utc(b["time"]) >= prior_end]
+        if _level_state(after, -1, "bullish", prior["low"]) != "consumed":
+            pois.append(_poi("D1", "prior_day", "bullish", prior["low"], prior["low"],
+                             prior["low"], 0, prior["date"], 0, "intact", None,
+                             "prior trading-day low"))
+        if _level_state(after, -1, "bearish", prior["high"]) != "consumed":
+            pois.append(_poi("D1", "prior_day", "bearish", prior["high"], prior["high"],
+                             prior["high"], 0, prior["date"], 0, "intact", None,
+                             "prior trading-day high"))
 
     _finish(pois, close, atr_m5)
     pois.sort(key=lambda p: (p["distance_atr"] if p["distance_atr"] is not None else 1e9,

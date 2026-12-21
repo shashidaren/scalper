@@ -195,6 +195,7 @@ class ChochAlerter:
                                             displacement=self.displacement)
         self.feed: list[dict] = []
         self.alerted: set[str] = set()
+        self._alerted_order: list[str] = []
         self.error: str | None = None
         self.dashboard: dict = choch._status(
             None, [], 0, reason="Waiting for a live MT5 snapshot.")
@@ -205,6 +206,7 @@ class ChochAlerter:
         self.observer.reset(reason)
         self.dashboard = choch._status(None, [], 0, reason=reason)
         self.alerted.clear()
+        self._alerted_order.clear()
 
     def observe(self, bars: list[dict], index: int | None = None,
                 *, poi_result: dict | None = None) -> list[dict]:
@@ -246,9 +248,15 @@ class ChochAlerter:
         if sent and event in (choch.EVENT_CONFIRMED, choch.EVENT_RETEST):
             poi_id = str(record.get("poi_id") or "")
             if poi_id:
-                self.alerted.add(poi_id)
+                if poi_id not in self.alerted:
+                    self.alerted.add(poi_id)
+                    self._alerted_order.append(poi_id)
                 if len(self.alerted) > 256:
-                    self.alerted = set(sorted(self.alerted)[-192:])
+                    ordered = [k for k in self._alerted_order if k in self.alerted]
+                    extras = sorted(self.alerted.difference(ordered))
+                    kept = (extras + ordered)[-192:]
+                    self._alerted_order = kept
+                    self.alerted = set(kept)
         delivered = {**record, "text": text, "sent": sent, "silent": silent,
                      "allowed": allowed, "blocked": blocked,
                      "blocked_reason": ("alerts disabled (GOLD_CHOCH_ALERTS)"

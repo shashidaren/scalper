@@ -240,3 +240,22 @@ def test_live_alert_with_unverified_sizing_never_formats_dummy_quantity():
     message = alerts.format_zone(z, g, 'TRIGGER', 'UTC')
     assert 'position sizing not verified' in message
     assert 'midpoint size' not in message and 'No order placed' in message
+
+
+def test_order_block_pruning_keeps_newest_by_formed_time(tmp_path):
+    a = _alerter(tmp_path / "ob")
+    # Fill with 512 old bearish blocks (lexicographically < 'bullish') and
+    # 1 newer bullish block, plus 1 oldest bullish block that sorts last alphabetically.
+    a.order_blocks = {
+        f"bearish|2026-01-01T00:00:00|2026-01-01T{k // 60:02d}:{k % 60:02d}:00"
+        for k in range(511)
+    }
+    oldest_bull = "bullish|2025-01-01T00:00:00|2025-01-01T00:00:00"
+    newest_bear = "bearish|2026-12-01T00:00:00|2026-12-01T00:05:00"
+    a.order_blocks.add(oldest_bull)
+    # Trigger pruning via _ob_sort_key directly matching observe() logic.
+    a.order_blocks.add(newest_bear)
+    assert len(a.order_blocks) > 512
+    pruned = set(sorted(a.order_blocks, key=alerts._ob_sort_key)[-384:])
+    assert newest_bear in pruned
+    assert oldest_bull not in pruned

@@ -9,6 +9,36 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-21 · Fix rolling-window, POI, gap-guard, and pruning logic bugs
+
+- **CHoCH rolling window (`gold_bot/choch.py`):** keyed `ChochObserver`
+  deduplication on bar timestamp (`last_time`) instead of `len(bars) - 1` so
+  fixed-length rolling snapshots (e.g. MT5 bridge `1200`-bar cap) keep
+  advancing; resolved `armed_at` / `sweep_at` / `trigger_at` via bar timestamps
+  so setup expiry, `CHOCH_MAX_BARS`, and intactness checks stay accurate as
+  bars slide off the left edge.
+- **Short `poc_pullback` (`gold_bot/entries.py`):** checked and anchored the
+  stop against `vah` instead of `val` (matching the long branch using `val`).
+- **POIs (`gold_bot/poi.py`):** sorted before `MAX_POIS_PER_TF` truncation by
+  `(age_bars, -priority)` to retain the newest zones instead of the oldest, and
+  filtered completed session / prior-day POIs through `_level_state()` so
+  already closed-through levels drop out of `pois` while `levels` stays intact.
+- **Consensus eval (`gold_bot/consensus_eval.py`):** skipped fills across a
+  feed gap (`"feed gap at the fill"`), flattened open trades on mid-week feed
+  gaps (`"gap flat"`, keeping `"weekend flat"` on Friday), and fixed the
+  literal `\n` escape in `_report_fvg_slices()`.
+- **Pruning & misc (`gold_bot/alerts.py`, `gold_bot/choch_alerts.py`,
+  `gold_bot/structure.py`, `gold_bot/sessions.py`):** pruned `order_blocks`
+  chronologically by `(formed_at, time, side)`, pruned `choch_alerts.Alerter.alerted`
+  in insertion order via `_alerted_order` while keeping `alerted` as a `set`,
+  keyed `structure.breaks()` `broken_levels` by pivot `index` instead of
+  rounded price, and made `sessions.extremes()` `developing` prefer `ny` over
+  `london` during overlap (matching `session_of()`).
+- Added regression tests across `tests/test_choch.py`, `tests/test_entries.py`,
+  `tests/test_poi.py`, `tests/test_consensus_eval.py`, `tests/test_alerts.py`,
+  `tests/test_choch_alerts.py`, `tests/test_structure.py`, and
+  `tests/test_sessions.py`.
+
 ## 2026-12-21 · Show journal close reason and null net R on /today
 
 - Exposed each closed trade's `reason` in `GET /api/today` and set
