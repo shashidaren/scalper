@@ -363,5 +363,127 @@
       hint: c.hint || ''};
   }
 
-  return {chartZones, summary, structureMarks, pipeline, chochModel};
+  // London-zone research approximation: a pure view model over the
+  // server's `london_zone` block. It only describes closed-bar states
+  // (candidate -> tap -> confirmation -> valid plan); it never derives a
+  // signal, a size, or an order, and it fails closed when the block is
+  // missing, stale, or disabled.
+  const LONDON_ZONE_STEPS = [
+    {key: 'candidate', label: '1 · Candidate'},
+    {key: 'tap', label: '2 · Tap'},
+    {key: 'confirmation', label: '3 · Confirmation close'},
+    {key: 'plan', label: '4 · Plan levels valid'},
+  ];
+  const LONDON_ZONE_CHECK_NAMES = {
+    formed_in_london: 'Formed inside the London session window',
+    tapped_closed_overlap: 'Tap: a later closed M5 bar overlapped the zone',
+    tap_before_confirmation: 'The tap printed before the confirmation bar',
+    bullish_confirmation: 'Confirmation candle is bullish (close > open)',
+    closes_above_zone: 'Confirmation closes above the zone top',
+    closes_above_prev_high: "Confirmation closes above the previous bar's high",
+    confirmation_touches_zone: 'Confirmation candle still touches the zone (rejection)',
+    contiguous_feed: 'No missing M5 bar while the candidate was live',
+    in_session: 'Candidate is inside the London session',
+    plan_levels_valid: 'Stop/target levels are valid (target is confirmed resistance)',
+    risk_reward_ok: 'Reward/risk clears the configured gate',
+  };
+
+  function londonZoneModel(data) {
+    const z = data && data.london_zone;
+    const digits = _priceDigits(data?.live_status?.point_size);
+    const fmt = v => _fmtPrice(v, digits);
+    const steps = LONDON_ZONE_STEPS.map(step => ({...step, done: false, current: false}));
+    const base = {steps, checks: [], missing: [], plan: null, candidate: null,
+                  side: null, tone: 'NEUTRAL', headline: '', detail: '',
+                  hint: '', label: 'UNAVAILABLE', step: -1, state: 'off',
+                  sessionText: '', configText: '',
+                  alertText: 'Telegram: off — dashboard-only research, no Telegram path'};
+    const cfg = (z && z.config) || {};
+    const session = (z && z.session) || {};
+    const configText = cfg.timezone
+      ? `${cfg.session_start}–${cfg.session_end} ${cfg.timezone} · min ${Number(cfg.min_r || 0).toFixed(1)}R`
+        + ` · stop zone low − max($${Number(cfg.stop_buffer_abs || 0).toFixed(2)}, ${Number(cfg.stop_buffer_atr || 0).toFixed(2)}×ATR)`
+        + ` · entry assumes spread ≥ $${Number(cfg.min_assumed_spread || 0).toFixed(2)} + $${Number(cfg.entry_slippage || 0).toFixed(2)} slippage`
+      : '';
+    const sessionText = session.date
+      ? `${session.date} · ${session.in_session ? 'in session' : 'outside session'}`
+        + (session.start_utc ? ` · ${fmtSessionUtc(session.start_utc)}–${fmtSessionUtc(session.end_utc)} UTC` : '')
+      : '';
+    function fmtSessionUtc(iso) {
+      return String(iso || '').replace('T', ' ').slice(5, 16);
+    }
+    if (!z || typeof z.state !== 'string') {
+      return {...base, configText, sessionText,
+        headline: 'London-zone module not reporting',
+        detail: 'The server did not include a london_zone block; nothing is tracked.'};
+    }
+    const candidate = z.candidate && typeof z.candidate === 'object' ? z.candidate : null;
+    const plan = candidate && candidate.plan && typeof candidate.plan === 'object'
+      ? candidate.plan : (z.plan && typeof z.plan === 'object' ? z.plan : null);
+    const checks = Object.keys(LONDON_ZONE_CHECK_NAMES).map(key => ({
+      key, name: LONDON_ZONE_CHECK_NAMES[key],
+      passed: !!(candidate && candidate.checks && candidate.checks[key] === true),
+    }));
+    const state = z.state;
+    const blocked = z.ready === false || state === 'STALE' || state === 'DISABLED'
+      || cfg.enabled === false;
+    const done = {
+      candidate: !!candidate,
+      tap: !!(candidate && candidate.tapped_at),
+      confirmation: !!(candidate && candidate.confirmed_at),
+      plan: !!(plan && plan.valid === true && state === 'CONFIRMED'),
+    };
+    const order = ['candidate', 'tap', 'confirmation', 'plan'];
+    const currentKey = blocked ? null
+      : (!done.candidate ? 'candidate'
+        : !done.tap ? 'tap'
+        : !done.confirmation ? 'confirmation'
+        : !done.plan ? 'plan' : null);
+    steps.forEach(step => {
+      step.done = !!done[step.key];
+      step.current = step.key === currentKey;
+    });
+    const stepIndex = order.findIndex(k => k === currentKey);
+    const missing = Array.isArray(z.missing) ? z.missing.slice(0, 4)
+      : (candidate && Array.isArray(candidate.missing) ? candidate.missing.slice(0, 4) : []);
+    let headline, detail, tone = 'NEUTRAL';
+    if (blocked) {
+      headline = state === 'STALE' ? 'Withheld — stale feed' : 'Disabled / unavailable';
+      detail = z.reason || 'The London-zone block is not available right now.';
+    } else if (!candidate) {
+      headline = state === 'NO_SESSION' ? 'Outside the London session' : 'No candidate';
+      detail = z.reason || 'No eligible bullish London demand candidate today.';
+    } else if (state === 'INVALIDATED') {
+      headline = 'Candidate invalidated';
+      detail = (candidate.terminal_reason || missing[0] || 'A closed bar closed below the zone low.');
+    } else if (state === 'EXPIRED' || state === 'GAP_RESET') {
+      headline = state === 'EXPIRED' ? 'Candidate expired' : 'Reset — feed gap';
+      detail = candidate.terminal_reason || missing[0] || 'The candidate is no longer live.';
+    } else if (state === 'REJECTED_PLAN') {
+      headline = 'Confirmation candle — plan rejected';
+      detail = plan && Array.isArray(plan.reject_reasons) && plan.reject_reasons.length
+        ? plan.reject_reasons.join('; ')
+        : 'Levels or reward/risk failed the gates; no entry is recorded.';
+    } else if (state === 'CONFIRMED' && plan && plan.valid) {
+      headline = 'Research confirmation — hypothetical plan only';
+      detail = `Bullish rejection closed above ${fmt(candidate.hi)} and the previous high. `
+        + `Reference entry ${fmt(plan.entry)} (confirmation close ${fmt(plan.entry_raw_close)} + assumed costs), `
+        + `stop ${fmt(plan.stop)}, target ${fmt(plan.target)}. Not a fill and not a signal.`;
+      tone = 'BUY';
+    } else if (state === 'TAPPED') {
+      headline = 'Tapped — waiting for the confirmation close';
+      detail = `Closed bar overlapped ${fmt(candidate.lo)}–${fmt(candidate.hi)} at ${fmtSessionUtc(candidate.tapped_at)} UTC. `
+        + 'No plan exists until a later bullish candle closes above the zone and the previous high.';
+    } else {
+      headline = 'Candidate formed — waiting for a tap';
+      detail = `Bullish demand candidate ${fmt(candidate.lo)}–${fmt(candidate.hi)} formed ${fmtSessionUtc(candidate.formed_at)} UTC. `
+        + 'Nothing is tracked until a closed M5 bar overlaps the zone.';
+    }
+    return {...base, state, label: blocked ? state : state.replace(/_/g, ' '),
+      step: stepIndex, tone, headline, detail, checks, candidate, plan,
+      side: candidate ? 'long' : null, missing, sessionText, configText,
+      hint: z.hint || ''};
+  }
+
+  return {chartZones, summary, structureMarks, pipeline, chochModel, londonZoneModel};
 });

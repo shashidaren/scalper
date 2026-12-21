@@ -342,6 +342,71 @@
     $("choch-hint").textContent = [model.hint, model.alertText].filter(Boolean).join(" ");
   }
 
+  function renderLondonZone(data) {
+    const note = $("london-zone-note");
+    if (!note) return;
+    const model = ZoneVisuals.londonZoneModel ? ZoneVisuals.londonZoneModel(data) : null;
+    if (!model) return;
+    const badge = $("london-zone-state");
+    if (badge) {
+      badge.className = `badge ${model.tone || "NEUTRAL"}`;
+      badge.textContent = `RESEARCH ONLY · ${model.label || "UNAVAILABLE"}`;
+    }
+    note.textContent = model.detail
+      ? `${model.headline} · ${model.detail}` : model.headline;
+    const sessionEl = $("london-zone-session");
+    if (sessionEl) {
+      sessionEl.textContent = [model.sessionText, model.configText].filter(Boolean).join(" · ")
+        || "Session —";
+    }
+    $("london-zone-steps").innerHTML = model.steps.map(step =>
+      `<span class="choch-step${step.current ? " current" : step.done ? " done" : ""}">${esc(step.label)}</span>`
+    ).join("");
+    const cand = model.candidate;
+    const plan = model.plan;
+    const fmtTime = v => v ? `${timeText(v)} UTC` : "—";
+    $("london-zone-facts").innerHTML = [
+      metric("State", model.state === "off" ? "UNAVAILABLE" : model.label, "research only · not a signal"),
+      metric("Bullish demand zone", cand ? `${price(cand.lo)}–${price(cand.hi)}` : "—",
+        cand ? `formed ${fmtTime(cand.formed_at)} · width ${price(cand.zone_width)}` : "no candidate today"),
+      metric("Tap (closed overlap)", cand && cand.tapped_at ? fmtTime(cand.tapped_at) : "—",
+        cand && cand.tapped_at ? `${cand.tap_count || 1} tap bar(s)` : "waiting for a closed M5 overlap"),
+      metric("Confirmation close", cand && cand.confirmed_at ? fmtTime(cand.confirmed_at) : "—",
+        cand && cand.confirmed_at ? "later bullish rejection close" : "no plan before this close"),
+      metric("Hypothetical entry", plan ? price(plan.entry) : "—",
+        plan ? `close ${price(plan.entry_raw_close)} + spread ${price(plan.assumed_spread)}/2 + slip ${price(plan.entry_slippage)}` : "reference only, not a fill"),
+      metric("Stop (below zone + buffer)", plan ? price(plan.stop) : "—",
+        plan ? esc(plan.stop_basis || "") : "zone low − buffer at confirmation"),
+      metric("Target (confirmed resistance)", plan && plan.target != null ? price(plan.target) : "—",
+        plan ? esc(plan.target_basis || "") : "no invented target"),
+      metric("Risk / reward", plan && plan.risk != null ? `${number(plan.rr, 2)}R` : "—",
+        plan ? `risk ${price(plan.risk)}${plan.reward != null ? ` · reward ${price(plan.reward)}` : ""}` : "levels pending"),
+    ].join("");
+    $("london-zone-checks").innerHTML = model.checks.length
+      ? model.checks.map(check =>
+          `<li class="${check.passed ? "up" : "dim"}"><b>${check.passed ? "✓" : "·"} ${esc(check.name)}</b></li>`).join("")
+      : '<li>Not evaluated yet.</li>';
+    const planRows = [];
+    if (cand) {
+      planRows.push(`<li class="up"><b>Zone ${price(cand.lo)}–${price(cand.hi)}</b> · bullish order-block candidate · formed ${fmtTime(cand.formed_at)}</li>`);
+      if (cand.tapped_at) planRows.push(`<li><b>Tap ${fmtTime(cand.tapped_at)}</b> · closed M5 overlap (close held at/above zone low)</li>`);
+      if (cand.invalidated_at) planRows.push(`<li class="down"><b>Invalidated ${fmtTime(cand.invalidated_at)}</b> · closed below the zone low</li>`);
+    }
+    if (plan) {
+      planRows.push(`<li><b>Entry reference ${price(plan.entry)}</b> · confirmation close ${price(plan.entry_raw_close)} + assumed spread ${price(plan.assumed_spread)}/2 + slippage ${price(plan.entry_slippage)} (not a fill)</li>`);
+      planRows.push(`<li><b>Stop ${price(plan.stop)}</b> · ${esc(plan.stop_basis || "below zone plus buffer")}</li>`);
+      planRows.push(`<li><b>Target ${plan.target != null ? price(plan.target) : "— none invented —"}</b> · ${esc(plan.target_basis || "")}${plan.rr != null ? ` · ${number(plan.rr, 2)}R` : ""}</li>`);
+      if (plan.valid === false) planRows.push('<li class="down"><b>Plan rejected</b> · no hypothetical entry is recorded.</li>');
+    }
+    $("london-zone-plan").innerHTML = planRows.length ? planRows.join("")
+      : '<li>No confirmed candidate — nothing to plan.</li>';
+    $("london-zone-missing").innerHTML = model.missing.length
+      ? model.missing.map(item => `<li class="dim">${esc(item)}</li>`).join("")
+      : '<li class="dim">Nothing missing for the current state.</li>';
+    const hint = $("london-zone-hint");
+    if (hint) hint.textContent = [model.hint, model.alertText].filter(Boolean).join(" ");
+  }
+
   function renderZones(data) {
     const g = data.zone_guide;
     if (!g || !g.ok) {
@@ -414,6 +479,7 @@
     renderZones(data);
     renderStructure(data);
     renderChoch(data);
+    renderLondonZone(data);
     maybeBeepSweep(data);
     drawChart(data);
   }
@@ -437,6 +503,7 @@
       $("zone-guide").innerHTML = '<div class="empty">Dashboard unavailable — stand aside.</div>';
       renderStructure({structure: null});
       renderChoch({choch: null});
+      renderLondonZone({london_zone: null});
       renderGauge({live_status:{configured:true, active:false, connected:false, quote_fresh:false, market_data_stale:true},
                    timing:{status:"NO TRADE", reason:error.message},
                    zone_guide:{ok:false, reason:"Dashboard unavailable."},

@@ -238,6 +238,39 @@ python3 -m gold_bot.choch_eval --csv data/GOLD_M5_TICKS.csv \
     --provenance "XM ticks, 2026-12-06..12-17" --explore
 ```
 
+### London-zone approximation — research only, no evidence yet
+
+`gold_bot/london_zone.py` adds a separate, read-only research card: on
+closed M5 bars it tracks bullish structure/order-block candidates formed
+inside a configurable `Europe/London` session window (default
+08:00–17:00 London, DST-correct via `zoneinfo`, **not** read off any
+screenshot), requires a closed-bar tap into the zone and then a *later*
+bullish rejection close above the zone and the previous bar's high, and
+only then records a hypothetical entry (confirmation close plus assumed
+spread/slippage), a stop below the zone plus buffer, and a target taken
+solely from the next confirmed structural resistance — candidates with
+invalid levels or under the configured reward/risk gate are marked
+rejected, never given an invented target. It is excluded from the
+4-of-7 majority and every other live path, sends no Telegram (there is
+no notification code for it), and is withheld entirely on a stale feed.
+Full rules, env vars (`GOLD_LONDON_ZONE`, `GOLD_LONDON_SESSION_START/END`,
+…) and lifecycle in [`docs/london-zone.md`](docs/london-zone.md).
+
+It is **not validated**. A descriptive replay over the bundled fixture
+printed 41 candidates → 27 taps → 13 confirmation candles → **0 valid
+plans** (every plan rejected on reward/risk), and the fixture itself
+(~11 days, zero observed spread, one unaligned partial bar) cannot price
+anything. `gold_bot/london_zone_eval.py` is the chronological
+train/validation/out-of-sample screen (next-open fills, spread +
+slippage, 2× stress, session-end flattening) that a long, spread-observed
+broker export would need before anyone could even discuss evidence:
+
+```bash
+python3 -m gold_bot.london_zone_eval --csv data/GOLD_M5_real.csv \
+    --provenance "broker, symbol, feed, date range, export date" \
+    --validation-start 2026-01-01 --holdout-start 2026-04-01
+```
+
 ### Does the quick-test panel pay on dummy money? Screen it, don't assume
 
 `gold_bot/quicktest_eval.py` replays the `/chart` quick-test panel's exact

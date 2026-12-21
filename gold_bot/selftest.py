@@ -81,6 +81,17 @@ def run() -> Checker:
              datetime(2026, 1, 1, 12, 0), "to_naive_utc")
     c.check("timezone convention", timezone_hygiene)
 
+    def london_zone_dst():
+        from gold_bot import london_zone
+        # 2026-03-29: BST starts — the 08:00 London open is 07:00 UTC.
+        s = london_zone.session_summary(datetime(2026, 3, 29, 12, 0))
+        c.eq(s["start_utc"], "2026-03-29T07:00:00", "DST open in UTC")
+        # The research block must never present a plan from a stale feed.
+        out = london_zone.evaluate(_bars(5), 4, feed_fresh=False)
+        c.eq(out["state"], "STALE", "stale feed withholds the block")
+        c.eq(out["candidate"], None, "no candidate from stale bars")
+    c.check("london zone DST + stale fail-closed", london_zone_dst)
+
     # ----------------------------------------------------- fill pricing
     def fills_pay_the_spread():
         from gold_bot import engine

@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const {summary, chartZones, structureMarks, pipeline, chochModel} = require('../../gold_bot/static/zone_visuals.js');
+const {summary, chartZones, structureMarks, pipeline, chochModel, londonZoneModel} = require('../../gold_bot/static/zone_visuals.js');
 
 function base() {
   return {live_status: {configured:true, active:true, connected:true, quote_fresh:true, market_data_stale:false,
@@ -363,4 +363,127 @@ test('structure character names the last transition and clears on unavailable fe
   scope.renderStructure({structure:null});
   assert.match($('structure-character').textContent, /unavailable/);
   assert.doesNotMatch($('structure-character').textContent, /bearish/);
+});
+
+// --- London-zone research card model ----------------------------------------
+
+function londonZoneBase() {
+  return {
+    live_status: {point_size: 0.01, active: true, connected: true, quote_fresh: true, market_data_stale: false},
+    london_zone: {
+      ready: true, state: 'CONFIRMED', research_only: true,
+      config: {enabled: true, timezone: 'Europe/London', session_start: '08:00',
+        session_end: '17:00', min_r: 1.2, stop_buffer_abs: 0.10, stop_buffer_atr: 0.15,
+        min_assumed_spread: 0.30, entry_slippage: 0.05},
+      session: {date: '2026-01-15', in_session: true,
+        start_utc: '2026-01-15T08:00:00', end_utc: '2026-01-15T17:00:00'},
+      candidate: {lo: 4000, hi: 4005, zone_width: 5, formed_at: '2026-01-15T09:00:00',
+        tapped_at: '2026-01-15T10:00:00', tap_count: 1, confirmed_at: '2026-01-15T10:05:00',
+        checks: {formed_in_london: true, tapped_closed_overlap: true,
+          tap_before_confirmation: true, bullish_confirmation: true,
+          closes_above_zone: true, closes_above_prev_high: true,
+          confirmation_touches_zone: true, contiguous_feed: true, in_session: true,
+          plan_levels_valid: true, risk_reward_ok: true},
+        plan: {valid: true, entry: 4020.20, entry_raw_close: 4020,
+          assumed_spread: 0.30, entry_slippage: 0.05,
+          stop: 3998.70, stop_basis: 'zone low 4000.00 - max(0.10, 0.15 x ATR)',
+          target: 4100, target_basis: 'next confirmed swing high',
+          risk: 21.5, reward: 79.8, rr: 3.71, reject_reasons: []}},
+      plan: null, missing: [],
+      alerts: {enabled: false, telegram: false},
+      hint: 'Research-only approximation.',
+    },
+  };
+}
+
+test('london zone model fails closed when the block is missing', () => {
+  const m = londonZoneModel({});
+  assert.equal(m.state, 'off');
+  assert.equal(m.step, -1);
+  assert.match(m.headline, /not reporting/);
+  assert.deepEqual(m.checks, []);
+  assert.equal(m.plan, null);
+});
+
+test('london zone model walks candidate -> tap -> confirmation -> valid plan', () => {
+  const m = londonZoneModel(londonZoneBase());
+  assert.equal(m.state, 'CONFIRMED');
+  assert.equal(m.tone, 'BUY');
+  assert.match(m.headline, /hypothetical plan only/);
+  assert.match(m.detail, /Not a fill and not a signal/);
+  assert.deepEqual(m.steps.map(s => s.done), [true, true, true, true]);
+  assert.ok(m.checks.length >= 10 && m.checks.every(c => c.passed));
+  assert.equal(m.plan.target, 4100);
+  assert.match(m.sessionText, /2026-01-15/);
+  assert.match(m.configText, /Europe\/London/);
+  assert.match(m.alertText, /no Telegram path/);
+});
+
+test('london zone model shows tapped and rejected states honestly', () => {
+  let d = londonZoneBase();
+  d.london_zone.state = 'TAPPED';
+  d.london_zone.candidate.confirmed_at = null;
+  d.london_zone.candidate.plan = null;
+  let m = londonZoneModel(d);
+  assert.deepEqual(m.steps.map(s => s.done), [true, true, false, false]);
+  assert.deepEqual(m.steps.map(s => s.current), [false, false, true, false]);
+  assert.match(m.headline, /waiting for the confirmation close/);
+  assert.equal(m.plan, null);
+
+  d = londonZoneBase();
+  d.london_zone.state = 'REJECTED_PLAN';
+  d.london_zone.candidate.plan.valid = false;
+  d.london_zone.candidate.plan.reject_reasons = ['reward/risk 0.40R is below the 1.2R gate'];
+  d.london_zone.missing = ['reward/risk 0.40R is below the 1.2R gate'];
+  m = londonZoneModel(d);
+  assert.match(m.headline, /plan rejected/);
+  assert.equal(m.steps[3].done, false);
+  assert.match(m.detail, /reward\/risk/);
+});
+
+test('london zone model withholds stale/disabled blocks and invalidated candidates', () => {
+  let d = londonZoneBase();
+  d.london_zone = {ready: false, state: 'STALE', reason: 'Live M5 feed is stale.',
+    config: d.london_zone.config, session: d.london_zone.session,
+    candidates: [], candidate: null, plan: null, checks: {}, missing: ['fresh bars']};
+  let m = londonZoneModel(d);
+  assert.match(m.headline, /stale/i);
+  assert.equal(m.tone, 'NEUTRAL');
+  assert.deepEqual(m.steps.map(s => s.done), [false, false, false, false]);
+
+  d = londonZoneBase();
+  d.london_zone.config.enabled = false;
+  d.london_zone.state = 'DISABLED';
+  d.london_zone.candidate = null;
+  m = londonZoneModel(d);
+  assert.match(m.headline, /Disabled/);
+
+  d = londonZoneBase();
+  d.london_zone.state = 'INVALIDATED';
+  d.london_zone.candidate.terminal_reason = 'closed below the zone low before confirmation';
+  m = londonZoneModel(d);
+  assert.match(m.headline, /invalidated/);
+  assert.match(m.detail, /below the zone low/);
+});
+
+test('london zone card renders research-only wording and the plan rows', () => {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const script = fs.readFileSync('gold_bot/static/consensus.js', 'utf8');
+  const render = script.slice(script.indexOf('  function renderLondonZone(data)'),
+    script.indexOf('  function renderZones(data)'));
+  const elements = {};
+  const $ = id => (elements[id] ||= {innerHTML: '', textContent: '', className: ''});
+  const scope = {$, esc: String, price: v => (v == null ? '—' : Number(v).toFixed(2)),
+    timeText: String, number: (v, d) => Number(v).toFixed(d), metric: () => '',
+    ZoneVisuals: {londonZoneModel}};
+  vm.createContext(scope); vm.runInContext(render, scope);
+  scope.renderLondonZone(londonZoneBase());
+  assert.match($('london-zone-state').textContent, /RESEARCH ONLY/);
+  assert.match($('london-zone-note').textContent, /hypothetical plan only/);
+  assert.doesNotMatch($('london-zone-note').textContent, /trade approval|BUY NOW/);
+  assert.match($('london-zone-plan').innerHTML, /Entry reference/);
+  assert.match($('london-zone-plan').innerHTML, /Stop/);
+  assert.match($('london-zone-checks').innerHTML, /✓/);
+  scope.renderLondonZone({london_zone: null});
+  assert.match($('london-zone-note').textContent, /not reporting/);
 });
