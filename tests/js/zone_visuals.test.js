@@ -345,3 +345,22 @@ test('pipeline zone stage reports inside-zone sizing block honestly and uses zon
   assert.equal(p.stages[1].state, 'ok');
   assert.match(p.stages[1].headline, /Inside buy zone/);
 });
+
+test('structure character names the last transition and clears on unavailable feed', () => {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const script = fs.readFileSync('gold_bot/static/consensus.js', 'utf8');
+  const render = script.slice(script.indexOf('  function renderStructure(data)'), script.indexOf('  function renderChoch(data)'));
+  const elements = {};
+  const $ = id => (elements[id] ||= {innerHTML:'', textContent:''});
+  const scope = {$, esc:String, price:n=>Number(n).toFixed(2), timeText:String, metric:()=>''};
+  vm.createContext(scope); vm.runInContext(render, scope);
+  scope.renderStructure({structure:{ready:true, vote:'BUY', trend:'bullish', strength:3,
+    state:'CHoCH up', last_event:{bars_ago:1,displacement:true}, fvgs:[], events:[],
+    character:{current:'bullish',basis:'break sequence',choppy:true,
+      last_change:{from:'bearish',to:'bullish',bars_ago:1,level:100,displacement:true}}}});
+  assert.match($('structure-character').textContent, /bearish → bullish/);
+  assert.match($('structure-character').textContent, /choppy/);
+  scope.renderStructure({structure:null});
+  assert.match($('structure-character').textContent, /unavailable/);
+  assert.doesNotMatch($('structure-character').textContent, /bearish/);
+});
