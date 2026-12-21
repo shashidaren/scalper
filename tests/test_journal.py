@@ -171,6 +171,21 @@ def test_mixed_timestamp_short_tp_and_stop_first(tmp_path):
     assert result[0]["outcome"] == "stop"
 
 
+def test_outcome_tracking_marks_missing_closed_bars_unknown(tmp_path):
+    j = Journal(FakeTelegram(), enabled=True, send_telegram=False, path=tmp_path / "j.jsonl")
+    j.open_from_record({"event": "CONSENSUS_READY", "time": "2026-12-21T08:05:00",
+                        "side": "long", "entry": 100, "stop": 98, "t1": 102},
+                       "CONSENSUS_READY")
+    # The first available bar is ten minutes after the signal: do not infer
+    # whether stop or target was hit during the missing interval.
+    result = j.check_outcomes([
+        {"time": "2026-12-21T08:15:00", "high": 103, "low": 97, "close": 100},
+    ], 0)
+    assert len(result) == 1 and result[0]["outcome"] == "unknown_gap"
+    assert result[0]["r"] is None
+    assert "history has a gap" in result[0]["reason"]
+
+
 def test_invalid_timestamp_fails_closed_instead_of_guessing(tmp_path):
     import pytest
 

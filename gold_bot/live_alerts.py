@@ -94,8 +94,11 @@ class LiveAlerts:
             enabled=journal_enabled_from_env(),
             send_telegram=True,
         )
-        if self.journal.open_trades:
-            self.journal.close_unknown("Service restarted; bars during downtime are unobserved")
+        # Persisted hypothetical signals are reconciled against the first
+        # fresh MT5 history snapshot in submit(). If that history cannot
+        # establish an outcome (gap/coverage), Journal.check_outcomes closes
+        # them as unknown rather than guessing. Do not close them here before
+        # the bridge has had a chance to provide its retained closed bars.
         self.paper = paper.PaperSimulator(enabled=os.environ.get("GOLD_PAPER", "0") == "1")
         self.lock = threading.Lock()
         self.status_lock = threading.Lock()
@@ -167,7 +170,11 @@ class LiveAlerts:
         old = self.previous
         self.previous = last.copy()
         new_bar = old is not None and last["time"] != old["time"]
-        if not new_bar and not self.paper.enabled:
+        # On the first post-restart snapshot, reconcile persisted hypothetical
+        # journal entries against the bridge's closed-bar history even though
+        # this snapshot is only a baseline for alert generation.
+        journal_recovery = old is None and bool(self.journal.open_trades)
+        if not new_bar and not self.paper.enabled and not journal_recovery:
             return
         contiguous = (not new_bar or (last["time"] - old["time"] == timedelta(minutes=5)
                       and len(bars) > 1 and bars[-2] == old))
@@ -226,13 +233,15 @@ class LiveAlerts:
                         self._paper_call("quote", status)
                     else:
                         self._paper_call("unknown", "Live feed unavailable or stale")
+                    # Update already-open hypothetical signals before evaluating
+                    # this bar for new entries, so the signal bar never counts.
+                    # This also runs on the first baseline snapshot after restart
+                    # to recover outcomes from bars retained by the MT5 bridge.
+                    self.journal.check_outcomes(bars, len(bars) - 1)
                     if not new_bar:
                         self._publish_status()
                         continue
                     g = live_guide.compute(bars, status, self.balance, self.risk_pct)
-                    # Update already-open hypothetical signals before evaluating
-                    # this bar for new entries, so the signal bar never counts.
-                    self.journal.check_outcomes(bars, len(bars) - 1)
                     # Run observe() without holding status_lock so HTTP status reads
                     # never stall behind Telegram network timeouts.
                     if g.get("ok"):
