@@ -254,11 +254,30 @@ test('layer toggles actually suppress their overlay group', () => {
   const model = TC.overlayModel(d);
   const ctx = mockCtx();
   TC.drawChart(ctx, {width:800, height:420, bars:d.chart, model,
-    show:{plan:false, zones:false, structure:false, liquidity:false, alerts:false, quote:false},
+    show:{plan:false, zones:false, structure:false, ob:false, liquidity:false, alerts:false, quote:false},
     alertMarks:[{index:1, price:100.5, event:'TRIGGER'}], priceDigits:2});
   const texts = ctx.calls.filter(c => c.name === 'fillText').map(c => c.text).join(' | ');
   assert.ok(!/ENTRY|SL 99|TP1|MID |BUY ZONE|BOS|FVG|Bullish OB|TRIGGER|Swing|SWEEP|Tick vol/.test(texts),
     'all layers off should leave only candles/axes: ' + texts);
+});
+
+test('order-block layer toggles independently of the structure layer', () => {
+  const d = base();
+  const model = TC.overlayModel(d);
+  // OB on, structure off: the OB overlay still draws (its own layer).
+  const obOn = mockCtx();
+  TC.drawChart(obOn, {width:800, height:420, bars:d.chart, model,
+    show:{plan:false, zones:false, structure:false, ob:true, liquidity:false, alerts:false, quote:false},
+    priceDigits:2});
+  assert.match(obOn.calls.filter(c => c.name === 'fillText').map(c => c.text).join(' | '), /Bullish OB/);
+  // OB off, structure on: no OB overlay text, but BOS still there.
+  const obOff = mockCtx();
+  TC.drawChart(obOff, {width:800, height:420, bars:d.chart, model,
+    show:{plan:false, zones:false, structure:true, ob:false, liquidity:false, alerts:false, quote:false},
+    priceDigits:2});
+  const offTexts = obOff.calls.filter(c => c.name === 'fillText').map(c => c.text).join(' | ');
+  assert.ok(!/Bullish OB/.test(offTexts), 'OB hidden when its own layer is off: ' + offTexts);
+  assert.match(offTexts, /BOS/);
 });
 
 function flowBars(count, baseTimeMs, stepMinutes, volumeFn, spreadFn) {
