@@ -228,6 +228,11 @@ def run(bars: list[dict], *, market_slip: float = DEFAULT_MARKET_SLIP,
             skipped["weekend boundary"] = skipped.get("weekend boundary", 0) + 1
             i += 1
             continue
+        if (entry_bar["time"] - bars[i]["time"]
+                > timedelta(minutes=engine.GAP_MINUTES)):
+            skipped["feed gap at the fill"] = skipped.get("feed gap at the fill", 0) + 1
+            i += 1
+            continue
         entry = _entry_fill(entry_bar, side, market_slip * spread_multiplier,
                             spread_multiplier)
         stop, target = float(plan["stop"]), float(plan["targets"][0])
@@ -247,13 +252,13 @@ def run(bars: list[dict], *, market_slip: float = DEFAULT_MARKET_SLIP,
         for j in range(i + 1, last_i + 1):
             b = bars[j]
             if (j > pos["entry_i"]
-                    and bars[j - 1]["time"].weekday() == 4
                     and b["time"] - bars[j - 1]["time"]
                     > timedelta(minutes=engine.GAP_MINUTES)):
                 prior = bars[j - 1]
+                exit_reason = "weekend flat" if prior["time"].weekday() == 4 else "gap flat"
                 exit_info = (_exit_fill(prior["close"], prior, side,
                                         market_slip * spread_multiplier,
-                                        spread_multiplier), "weekend flat")
+                                        spread_multiplier), exit_reason)
                 exit_i = j - 1
                 break
             if engine.weekend_blocked(b["time"]):
@@ -325,7 +330,7 @@ def _report_fvg_slices(result: RunResult, name: str) -> None:
     """Report matched trade outcomes split by decision-time FVG tag."""
     tagged = [t for t in result.trades if t.fvg_confluence]
     untagged = [t for t in result.trades if not t.fvg_confluence]
-    print(f"\\n{name} · FVG CONTEXT (same baseline trades; observational only)")
+    print(f"\n{name} · FVG CONTEXT (same baseline trades; observational only)")
     print(f"  touched, direction-aligned unfilled FVG: {len(tagged)}/{len(result.trades)} signals")
     for label, rows in (("FVG-tagged", tagged), ("No FVG tag", untagged)):
         edge = V.edge_report([t.r for t in rows])

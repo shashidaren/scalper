@@ -303,3 +303,61 @@ def test_swing_origin_is_the_swing_that_produced_the_last_extreme():
     assert up["pivot"]["index"] < up["anchor"]["index"]
     assert down["pivot"]["kind"] == "low" and down["anchor"]["kind"] == "high"
     assert structure.swing_origin(pivots, local, "sideways") is None
+
+
+# ------------------------------------------------------- rolling windows
+
+def test_observer_advances_and_expires_on_fixed_length_rolling_window(monkeypatch):
+    monkeypatch.setattr(choch, "SETUP_MAX_BARS", 3)
+    full = _bars()
+    window_len = ARM_INDEX + 1
+    observer = choch.ChochObserver()
+    # Arm on the right edge of a fixed-length window.
+    w0 = full[:window_len]
+    status, recs = observer.observe(w0, len(w0) - 1, poi_result=_poi_result())
+    assert recs and recs[0]["event"] == choch.EVENT_POI
+    assert status["bars_to_expiry"] == 3
+
+    # Re-polling the exact same bar timestamp at the same index does nothing.
+    again, recs_again = observer.observe(w0, len(w0) - 1, poi_result=_poi_result())
+    assert recs_again == [] and again["time"] == status["time"]
+
+    # Slide the window forward by 1 bar at a time (len stays fixed at window_len).
+    seen_times = [status["time"]]
+    for shift in range(1, 5):
+        w = full[shift:shift + window_len]
+        assert len(w) == window_len
+        status, recs = observer.observe(w, len(w) - 1, poi_result=_poi_result())
+        seen_times.append(status["time"])
+    assert len(set(seen_times)) == 5
+    assert status["state"] == choch.EXPIRED
+    assert observer.setup is None
+
+
+def test_rolling_window_enforces_sweep_max_bars_and_opposing_break():
+    full = _bars()
+    window_len = SWEEP_INDEX + 1
+    poi_res = _poi_result()
+    # Arm and sweep with window_len fixed so local index stays constant.
+    setup = None
+    for end in range(ARM_INDEX, SWEEP_INDEX + 1):
+        w = full[max(0, end - window_len + 1):end + 1]
+        res = choch.evaluate(w, len(w) - 1, setup=setup, poi_result=poi_res)
+        setup = res["setup"]
+    assert setup is not None and setup["state"] == choch.SWEPT
+
+    # Insert 9 quiet bars after the sweep while keeping window_len constant.
+    quiet = []
+    t = full[SWEEP_INDEX]["time"]
+    for k in range(1, 10):
+        quiet.append(_bar(t + timedelta(minutes=5 * k), 4007.0, 4008.0, 4006.0, 4007.0))
+    late_choch = _bar(t + timedelta(minutes=50), *CHOCH)
+    extended = full[:SWEEP_INDEX + 1] + quiet + [late_choch]
+    for end in range(SWEEP_INDEX + 1, len(extended)):
+        w = extended[end - window_len + 1:end + 1]
+        assert len(w) == window_len
+        res = choch.evaluate(w, len(w) - 1, setup=setup, poi_result=poi_res)
+        setup = res["setup"]
+    assert res["state"] == choch.SWEPT
+    assert res["status"]["checks"]["location"] is False
+    assert any("after the sweep" in m for m in res["status"]["missing"])

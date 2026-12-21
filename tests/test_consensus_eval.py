@@ -119,3 +119,38 @@ def test_screening_verdict_fails_short_unverified_sample(capsys):
     assert "FAIL — not enough evidence" in output
     assert "need at least 60 holdout days" in output
     assert "need at least 30 holdout trades" in output
+
+
+def test_entry_gap_is_skipped_and_midweek_gap_flattens(monkeypatch):
+    # Signal on bar 60, then a 2-hour midweek gap before bar 61 -> skip fill.
+    monday = datetime(2026, 12, 7, 9, 30)
+    bars = [_bar(i, time=monday + timedelta(minutes=5 * i)) for i in range(75)]
+    for i in range(61, len(bars)):
+        bars[i]["time"] = bars[i]["time"] + timedelta(hours=2)
+    plan = {"side": "long", "stop": 99.0, "targets": [101.0]}
+    monkeypatch.setattr(CE.consensus, "analyze",
+                        lambda _bars, i, quote=None: {"i": i, "levels": plan if i == 60 else None})
+    monkeypatch.setattr(CE.consensus, "entry_timing",
+                        lambda result, _bars, _live: {
+                            "technical_checks_passed": result["i"] == 60,
+                            "side": "BUY", "status": "WAIT — RISK NOT VERIFIED"})
+    res = CE.run(bars)
+    assert res.trades == []
+    assert res.skipped.get("feed gap at the fill") == 1
+
+    # Signal on bar 60, fills on bar 61, then 2-hour gap on Wednesday -> gap flat.
+    wed = datetime(2026, 12, 9, 9, 30)
+    bars2 = [_bar(i, time=wed + timedelta(minutes=5 * i)) for i in range(75)]
+    for i in range(62, len(bars2)):
+        bars2[i]["time"] = bars2[i]["time"] + timedelta(hours=2)
+    res2 = CE.run(bars2)
+    assert len(res2.trades) == 1
+    assert res2.trades[0].exit_reason == "gap flat"
+    assert res2.trades[0].exit_time == bars2[61]["time"].isoformat()
+
+
+def test_fvg_slice_report_uses_real_newline(capsys):
+    CE._report_fvg_slices(CE.RunResult([], {}), "TEST")
+    out = capsys.readouterr().out
+    assert out.startswith("\nTEST · FVG CONTEXT")
+    assert "\\n" not in out

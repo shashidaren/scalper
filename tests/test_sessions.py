@@ -127,3 +127,11 @@ def test_empty_and_short_input_is_reported_not_guessed():
     short = _bars(datetime(2026, 1, 15), 1)
     out = sessions.extremes(short, len(short) - 1)
     assert out["ready"] is False and out["reason"]
+
+
+def test_developing_session_prefers_ny_during_london_ny_overlap():
+    # 2026-01-15 14:55 UTC is 09:55 ET (inside both London and NY sessions).
+    bars = _bars(datetime(2026, 1, 15, 0, 0), 15)
+    out = sessions.extremes(bars, len(bars) - 1)
+    assert out["developing"] is not None
+    assert out["developing"]["name"] == sessions.session_of(bars[-1]["time"]) == "ny"
