@@ -113,3 +113,11 @@ def test_parser_reports_synthesised_spreads_mt5_import():
     real = mt5_import.parse_export(_export(), timezone_name="UTC")["report"]
     assert real["spread_observed"] is True
     assert real["spread_median_price"] == pytest.approx(0.30)
+
+
+def test_tz_aware_holdout_start_is_normalized_to_utc(tmp_path):
+    src = _write(tmp_path, _export(days=3))
+    out = tmp_path / "out.csv"
+    code = mt5_research_import.prepare(
+        src, out, timezone_name="UTC", holdout_start="2026-01-01T00:00:00Z")
+    assert code == 4  # refused honestly for short span, never crashes with TypeError

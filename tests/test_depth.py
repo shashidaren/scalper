@@ -298,3 +298,14 @@ def test_cli_main_does_not_crash_on_aware_bars(monkeypatch):
                         lambda **kw: aware_bars(kw.get("d1"), kw.get("d2")))
     monkeypatch.setattr("sys.argv", ["depth", "--intervals", "1h", "--years", "1"])
     D.main()                        # raises if the tz bug returns
+
+
+def test_limit_report_notes_truncation_on_shortest_rung():
+    res = {
+        "interval": "5m", "limit_days": 0, "span_days": 1,
+        "history": [(3, True)],
+        "best": {"bars": 100, "earliest": datetime(2026, 12, 6), "latest": datetime(2026, 12, 7)},
+    }
+    text = D.limit_report(res)
+    assert "shortest window (3d) was truncated" in text
+    assert "~0 days" not in text

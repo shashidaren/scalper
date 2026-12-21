@@ -170,6 +170,7 @@ def parse_export(text: str, *, timezone_name: str = "", point_size: float = 0.01
                           ". Need OHLC and Tick Volume (or Volume)")
 
     bars_by_time: dict[datetime, dict] = {}
+    raw_spread_points: dict[datetime, float | None] = {}
     source_times: list[datetime] = []
     spread_points_seen = False
     errors: list[str] = []
@@ -203,12 +204,12 @@ def parse_export(text: str, *, timezone_name: str = "", point_size: float = 0.01
                 # fallback below, and research must never mistake the engine's
                 # $0.30 default for broker-observed cost.
                 spread_points_seen = True
-            spread_price = spread_points * point_size if spread_points else 0.30
             if stamp in bars_by_time:
                 raise ImportError(f"Duplicate timestamp {stamp.isoformat(sep=' ')}")
+            raw_spread_points[stamp] = spread_points
             bars_by_time[stamp] = {"time": stamp, "open": o, "high": h,
                                    "low": l, "close": c, "volume": vol,
-                                   "spread": spread_price}
+                                   "spread": 0.30}
             source_times.append(stamp)
         except (KeyError, TypeError, ImportError) as exc:
             errors.append(f"row {line_no}: {exc}")
@@ -220,13 +221,25 @@ def parse_export(text: str, *, timezone_name: str = "", point_size: float = 0.01
     if data_rows == 0 or not bars_by_time:
         raise ImportError("No valid bars found in the export")
 
+    for stamp, bar in bars_by_time.items():
+        pts = raw_spread_points[stamp]
+        if spread_points_seen:
+            # Preserve genuine zero-spread quotes on observed-spread exports
+            # instead of silently substituting the $0.30 default.
+            bar["spread"] = pts * point_size if pts is not None else 0.30
+        else:
+            bar["spread"] = pts * point_size if pts else 0.30
+
     bars = [bars_by_time[t] for t in sorted(bars_by_time)]
     out = io.StringIO(newline="")
     writer = csv.writer(out)
     writer.writerow(["time", "open", "high", "low", "close", "tick_volume", "spread"])
     for b in bars:
         # Engine format uses hundredths of a dollar for spread points.
-        spread = round(b["spread"] * 100) if b["spread"] else ""
+        if spread_points_seen and raw_spread_points[b["time"]] is not None:
+            spread = str(round(b["spread"] * 100))
+        else:
+            spread = round(b["spread"] * 100) if b["spread"] else ""
         writer.writerow([b["time"].strftime("%Y-%m-%d %H:%M:%S"),
                          f"{b['open']:.8f}", f"{b['high']:.8f}",
                          f"{b['low']:.8f}", f"{b['close']:.8f}",

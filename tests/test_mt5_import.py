@@ -66,3 +66,15 @@ def test_rejects_ambiguous_dst_wall_time():
 """
     with pytest.raises(mt5_import.ImportError, match="ambiguous"):
         mt5_import.parse_export(text, timezone_name="Europe/Berlin")
+
+
+def test_preserves_genuine_zero_spread_when_export_has_observed_spreads():
+    text = """Date,Time,Open,High,Low,Close,Tick Volume,Spread
+2025.01.02,12:00,2650.00,2651.00,2649.50,2650.50,123,20
+2025.01.02,12:05,2650.50,2652.00,2650.00,2651.50,140,0
+2025.01.02,12:10,2651.50,2652.50,2651.00,2652.00,150,25
+"""
+    result = mt5_import.parse_export(text, timezone_name="UTC", point_size=0.01)
+    assert result["report"]["spread_observed"] is True
+    assert result["bars"][1]["spread"] == 0.0
+    assert "2025-01-02 12:05:00,2650.50000000,2652.00000000,2650.00000000,2651.50000000,140.00000000,0" in result["csv_text"]

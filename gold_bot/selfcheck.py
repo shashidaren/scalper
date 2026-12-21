@@ -54,13 +54,16 @@ REQUIRED = [
     "gold_bot/sessions.py", "gold_bot/poi.py", "gold_bot/choch.py",
     "gold_bot/choch_alerts.py", "gold_bot/choch_eval.py", "gold_bot/quicktest_eval.py",
     "gold_bot/liquidity.py", "gold_bot/liquidity_alerts.py",
+    "gold_bot/journal.py", "gold_bot/journal_report.py", "gold_bot/paper.py",
+    "gold_bot/research_capture.py", "gold_bot/mt5_import.py",
     "gold_bot/mt5_research_import.py", "gold_bot/tick_import.py",
+    "gold_bot/backfill.py", "gold_bot/backfill_yahoo.py", "gold_bot/depth.py",
     "gold_bot/server.py", "gold_bot/notify.py", "gold_bot/validate.py",
     "gold_bot/evaluate.py",
     "gold_bot/static/consensus.html", "gold_bot/static/consensus.js",
     "gold_bot/static/today.html", "gold_bot/static/trade_chart.html", "gold_bot/static/trade_chart.js",
     "gold_bot/static/trade_chart_helpers.js", "gold_bot/static/zone_visuals.js",
-    "gold_bot/static/ui_helpers.js",
+    "gold_bot/static/ui_helpers.js", "gold_bot/static/liquidity_beep.js",
     "data/GOLD_M5.csv", "data/xauusd_annual.csv",
     "CHANGELOG.md", "README.md",
 ]
@@ -157,7 +160,9 @@ def check_imports(rep: Report) -> None:
         "structure_eval", "risk_estimate", "server", "notify", "validate",
         "evaluate", "sessions", "poi", "choch", "choch_alerts", "choch_eval", "quicktest_eval",
         "liquidity", "liquidity_alerts",
-        "mt5_research_import", "tick_import",
+        "journal", "journal_report", "paper", "research_capture",
+        "mt5_import", "mt5_research_import", "tick_import",
+        "backfill", "backfill_yahoo", "depth",
     ]
     bad = []
     for m in mods:
@@ -403,6 +408,7 @@ def check_js_tests(rep: Report) -> None:
         "gold_bot/static/consensus.js",
         "gold_bot/static/trade_chart_helpers.js",
         "gold_bot/static/trade_chart.js",
+        "gold_bot/static/liquidity_beep.js",
     ]
     try:
         for path in js_files:
@@ -414,7 +420,11 @@ def check_js_tests(rep: Report) -> None:
                         fix="fix JS syntax errors before deploying")
                 return
         out = subprocess.run(
-            ["node", "--test", "tests/js/zone_visuals.test.js", "tests/js/trade_chart.test.js"],
+            ["node", "--test",
+             "tests/js/zone_visuals.test.js",
+             "tests/js/trade_chart.test.js",
+             "tests/js/today_paper.test.js",
+             "tests/js/liquidity_beep.test.js"],
             cwd=str(ROOT), capture_output=True, text=True, timeout=60)
     except FileNotFoundError:
         rep.add("javascript tests", ok=True, fatal=False,

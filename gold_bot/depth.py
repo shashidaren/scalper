@@ -258,6 +258,11 @@ def limit_report(res: dict) -> str:
         tried = ", ".join(f"{d}d" for d, _ in res["history"][:4]) or "none"
         return f"  {iv:4s}  NOTHING servable (tried {tried})"
     b = res["best"]
+    if res["limit_days"] <= 0:
+        first_rung = res["history"][0][0] if res["history"] else "?"
+        return (f"  {iv:4s}  even the shortest window ({first_rung}d) was truncated "
+                f"-> {b['bars']:,} bars spanning {res['span_days']} days "
+                f"({b['earliest']:%Y-%m-%d} .. {b['latest']:%Y-%m-%d})")
     return (f"  {iv:4s}  longest window served: ~{res['limit_days']} days "
             f"-> {b['bars']:,} bars spanning {res['span_days']} days "
             f"({b['earliest']:%Y-%m-%d} .. {b['latest']:%Y-%m-%d})")

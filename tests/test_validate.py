@@ -674,3 +674,17 @@ def test_relative_tolerance_scales_with_price_level():
          "low": 2688, "close": 2695}
     # 2705 vs 2700 = +0.19% -> inside a 1% pad at this level too
     assert V.check_against_reference([b], low_ref).ok
+
+
+def test_audit_flags_out_of_order_and_ignores_weekend_when_counting_missing_weekdays():
+    # Sun (2026-12-06) .. Thu (2026-12-10): Mon/Wed/Thu present, Tue missing.
+    # Sunday must not mask the missing Tuesday, and Wed -> Mon must warn.
+    bars = [
+        {"time": datetime(2026, 12, 6, 22, 0), "volume": 10},
+        {"time": datetime(2026, 12, 9, 10, 0), "volume": 10},
+        {"time": datetime(2026, 12, 7, 10, 0), "volume": 10},
+        {"time": datetime(2026, 12, 10, 10, 0), "volume": 10},
+    ]
+    audit = V.audit_bars(bars, provenance="test")
+    assert audit.missing_sessions == 1
+    assert any("out-of-order" in w for w in audit.warnings)

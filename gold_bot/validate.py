@@ -191,6 +191,7 @@ def audit_bars(bars: list[dict], provenance: str | None = None,
     days = max((end.date() - start.date()).days + 1, 1)
 
     dupes = len(times) - len(set(times))
+    out_of_order = sum(1 for a, b in zip(times, times[1:]) if b < a)
     # Bars carry "volume" (tick volume) in this codebase; older exports used
     # "tick_volume". Accept either rather than silently reporting zero.
     zero_vol = sum(1 for b in bars
@@ -205,7 +206,7 @@ def audit_bars(bars: list[dict], provenance: str | None = None,
 
     # Sessions actually present vs. sessions a weekday-rhythm sample implies.
     from datetime import timedelta
-    present = {t.date() for t in times}
+    present = {t.date() for t in times if t.weekday() < 5}
     start_day = start.date()
     weekday_span = sum(1 for i in range(days)
                        if (start_day + timedelta(days=i)).weekday() < 5)
@@ -221,6 +222,9 @@ def audit_bars(bars: list[dict], provenance: str | None = None,
             "a week of one market says nothing about the next week.")
     if dupes:
         warnings.append(f"{dupes} duplicate timestamps — likely merged feeds.")
+    if out_of_order:
+        warnings.append(f"{out_of_order} out-of-order timestamps — sort before "
+                        "replaying or evaluating gaps.")
     if weekend:
         warnings.append(f"{weekend} weekend bars — gold's market is closed "
                         "from Friday 21:00 UTC until Sunday 22:00 UTC.")

@@ -283,7 +283,8 @@
       const label = alertLabels[e.event] || e.event || "ALERT";
       const side = e.side === "long" ? "BUY" : e.side === "short" ? "SELL" : "";
       const text = String(e.text || "").replace(/<[^>]+>/g, "").split("\n")[0];
-      return `<div class="alert-row"><b>${esc(label)}</b> · ${esc(timeText(e.time))} UTC${Number.isFinite(Number(e.price)) ? ` · ${price(e.price)}` : ""}${side ? ` · ${side}` : ""}${e.kind ? ` · ${esc(e.kind)}` : ""}${e.sent ? " · sent" : ""}${text ? `<br>${esc(text)}` : ""}</div>`;
+      const hasPrice = e.price != null && e.price !== "" && Number.isFinite(Number(e.price));
+      return `<div class="alert-row"><b>${esc(label)}</b> · ${esc(timeText(e.time))} UTC${hasPrice ? ` · ${price(e.price)}` : ""}${side ? ` · ${side}` : ""}${e.kind ? ` · ${esc(e.kind)}` : ""}${e.sent ? " · sent" : ""}${text ? `<br>${esc(text)}` : ""}</div>`;
     }).join("") : '<div class="empty">No live alerts yet.</div>';
   }
 

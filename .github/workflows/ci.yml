@@ -38,9 +38,10 @@ jobs:
           node --check gold_bot/static/consensus.js
           node --check gold_bot/static/trade_chart_helpers.js
           node --check gold_bot/static/trade_chart.js
+          node --check gold_bot/static/liquidity_beep.js
 
       - name: JavaScript unit tests
-        run: node --test tests/js/zone_visuals.test.js tests/js/trade_chart.test.js
+        run: node --test tests/js/zone_visuals.test.js tests/js/trade_chart.test.js tests/js/today_paper.test.js tests/js/liquidity_beep.test.js
 
       - name: Shell syntax checks
         run: bash -n scripts/*.sh
