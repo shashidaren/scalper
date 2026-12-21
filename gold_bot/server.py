@@ -26,7 +26,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import alerts, consensus, entries, journal, levels, live_guide, live_alerts, structure
+from . import (alerts, consensus, entries, journal, levels, live_guide,
+               live_alerts, london_zone, structure)
 from . import engine, risk_estimate
 from .research_capture import ResearchCapture
 
@@ -128,6 +129,10 @@ class Desk:
         self.journal_path = journal.JOURNAL_FILE
         self.research_capture = ResearchCapture(
             self.ingest_state_path.parent / "research_capture")
+        # Research-only London-zone approximation: explicit config (session
+        # window, kill switch) read once at startup. It is computed purely
+        # per consensus request below — no worker, no Telegram, no votes.
+        self.london_zone_config = london_zone.config_from_env()
         self.ingest_attempts = 0
         self.ingest_rejects = 0
         self._last_reject_save = 0.0
@@ -702,6 +707,12 @@ class Desk:
                         # closed bars in the alert worker, never in this request.
                         "choch": self.live_alerts.choch_status(),
                         "liquidity": self.live_alerts.liquidity_status(),
+                        # Research-only London-zone block: fail-closed with no
+                        # live MT5 bars (never substituted from replay/CSV).
+                        "london_zone": london_zone.disabled_status(
+                            getattr(self, "london_zone_config", None)
+                            or london_zone.config_from_env(),
+                            "Waiting for authenticated live MT5 GOLD M5 data."),
                         "build": self.info}
             bars = list(self.live_bars)
             m1_bars = list(self.live_m1_bars)
@@ -740,6 +751,29 @@ class Desk:
         # last bar-close state plus its Telegram switches (off unless
         # GOLD_LIQUIDITY_ALERTS=1). Additive: older clients ignore it.
         result["liquidity"] = self.live_alerts.liquidity_status()
+        # Research-only London-zone approximation (docs/london-zone.md).
+        # Pure closed-bar read over this same snapshot, reusing the structure
+        # read above; withheld entirely when the feed is stale. It is NOT
+        # part of the 7-vote majority, the entry-timing gate, journal, paper
+        # or any Telegram path, and an error here must never break the
+        # established dashboard — hence the fail-closed fallback.
+        try:
+            lz_feed_fresh = bool(
+                live_status.get("active") and live_status.get("connected")
+                and live_status.get("quote_fresh")
+                and not live_status.get("market_data_stale"))
+            result["london_zone"] = london_zone.evaluate(
+                bars, idx,
+                getattr(self, "london_zone_config", None)
+                or london_zone.config_from_env(),
+                feed_fresh=lz_feed_fresh,
+                structure_result=result["structure"])
+        except Exception as exc:  # noqa: BLE001 — research block only
+            result["london_zone"] = london_zone.disabled_status(
+                getattr(self, "london_zone_config", None)
+                or london_zone.config_from_env(),
+                f"London-zone research block unavailable "
+                f"({type(exc).__name__}); existing dashboard unaffected.")
         result["zone_guide"] = live_guide.compute(bars, live_status,
                                                   bal0, risk_pct)
         result["m1_status"] = m1_status

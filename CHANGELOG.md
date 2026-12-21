@@ -9,6 +9,39 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-21 · Add research-only London-zone approximation (dashboard-only, no evidence)
+
+- **`gold_bot/london_zone.py` (new):** conservative, predeclared
+  approximation of a London-session demand-zone setup on closed M5 bars.
+  Session is `Europe/London` via `zoneinfo` (default 08:00–17:00,
+  configurable via `GOLD_LONDON_SESSION_START/END`, malformed values
+  disable fail-closed). Bullish `structure.order_blocks` candidates formed
+  in-session wait for a closed-bar tap, then a later bullish rejection
+  close above the zone and the previous high; only then is a hypothetical
+  entry (close + assumed spread/2 + slippage), a stop below the zone plus
+  buffer, and a target at the next confirmed structural resistance
+  recorded — invalid/under-gated plans are rejected with reasons, never
+  given an invented target. Expiry, close-through invalidation,
+  gap-reset and stale-feed withholding are explicit. Research-only: no
+  orders, no Telegram path, excluded from consensus/timing/journal/paper.
+- **`gold_bot/london_zone_eval.py` (new):** chronological
+  train/validation/out-of-sample screen replaying the same detector with
+  next-open, spread/slippage-charged, stop-first, session-end-flattened
+  fills, a 2× stress run, funnel/drawdown reporting, and an `--explore`
+  mode that always exits 1. Unpriced or short data is refused, not scored.
+- **Dashboard/server:** read-only `london_zone` block in `/api/consensus`
+  (pure per-request read reusing the structure read; withheld when the
+  feed is stale; errors fall back without touching existing blocks) plus a
+  research-only card (`londonZoneModel` / `renderLondonZone`). Existing
+  signal behaviour is unchanged.
+- **Evidence status (honest):** descriptive replay over the bundled
+  fixture: 41 candidates → 27 taps → 13 confirmations → **0 valid plans**
+  (all rejected on reward/risk); the fixture (~11 days, zero observed
+  spread, one unaligned bar) cannot support a verdict. No win
+  rate/expectancy is claimed — see `docs/london-zone.md`.
+- Tests: `tests/test_london_zone.py`, `tests/test_london_zone_eval.py`,
+  JS model/render cases in `tests/js/zone_visuals.test.js`.
+
 ## 2026-12-21 · Fix second-pass audit bugs in importers, evaluation, sources, validation, and UI
 
 - **`gold_bot/choch_eval.py`:** gated `explore()` pricing/expectancy reporting on
