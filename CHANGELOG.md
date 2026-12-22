@@ -9,6 +9,21 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-22 · Add TP/partial-close/BE ladder to zone calls
+
+- **Management ladder on confirmed zone plans** (`tpLadderModel` in
+  `zone_visuals.js`): splits the trader's volume across TP1/TP2/TP3
+  (37.5%/25%/25%, step-rounded — **0.03/0.02/0.02 at the default 0.08
+  lot**) with a trailing runner, and states the stop after each partial:
+  BE+buffer after TP1 (buffer = max(spread, 5%×ATR, $0.10) around the
+  reference entry — applied in MT5 around the actual fill), TP1 level
+  after TP2, TP2 level after TP3, runner trailing the last swing. Inputs
+  (volume/step/oz-per-lot/optional max-risk-$) persist on the device; if
+  the full stop risk at the chosen volume exceeds the budget, the card
+  warns and suggests the largest fitting step-rounded volume (or
+  skip-the-setup below one step). Estimates are at the reference entry —
+  display only, no orders/modifications are ever sent.
+
 ## 2026-12-22 · Add Buy/Sell zone calls tab (pay attention → confirmation → NOW)
 
 - **New tab at `/zones`** (`zone_calls.html`/`zone_calls.js`): the two-step

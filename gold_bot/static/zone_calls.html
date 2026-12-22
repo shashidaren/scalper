@@ -80,6 +80,19 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
 .tf-list li{background:#0c1219;border:1px solid var(--line);border-radius:10px;padding:11px 13px;font-size:12px;color:var(--muted)}
 .tf-list b{color:var(--text);display:block;font-size:12px;margin-bottom:3px}
 .empty{color:var(--muted);font-size:13px;padding:6px 0}
+.ladder-controls{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px}
+.ladder-controls label{display:block;color:var(--muted);font-size:9px;letter-spacing:.12em;text-transform:uppercase}
+.ladder-controls input{margin-top:4px;width:104px;background:#0c1219;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:inherit;font-size:13px}
+.ladder-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px}
+.ladder-table th{text-align:left;color:var(--muted);font-size:9px;letter-spacing:.1em;text-transform:uppercase;padding:6px 8px;border-bottom:1px solid var(--line)}
+.ladder-table td{padding:7px 8px;border-bottom:1px solid rgba(37,49,64,.6);vertical-align:top}
+.ladder-table tr:last-child td{border-bottom:none}
+.ladder-table tr.next td{background:rgba(240,180,41,.07)}
+.ladder-table tr.done td{opacity:.62}
+.ladder-table .st{font-weight:800;white-space:nowrap}
+.ladder-table .meta{color:var(--muted);font-size:11px}
+.ladder-warn{border:1px solid rgba(255,101,122,.55);background:rgba(255,101,122,.09);border-radius:9px;padding:9px 12px;font-size:12px;margin-top:10px}
+.ladder-warn b{color:var(--down)}
 .footer{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:10px;margin-top:16px}
 @media(max-width:900px){.grid{grid-template-columns:1fr}.heading{display:block}.stamp{text-align:left;margin-top:8px}}
 @media(max-width:520px){.levelgrid{grid-template-columns:repeat(2,1fr)}.level.wide{grid-column:1/-1}#zc-chart{height:260px}}
@@ -129,6 +142,14 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
     <section class="card" style="margin-top:13px" aria-label="Call plan">
       <h2>Call plan · frozen at the confirmation close</h2>
       <div id="zc-plan"><div class="empty">Waiting for a zone to arm.</div></div>
+      <h2 style="margin-top:16px">TP · partial-close · breakeven ladder</h2>
+      <div class="ladder-controls">
+        <label for="zc-ladder-volume">Volume (lot)<input id="zc-ladder-volume" type="number" min="0.01" step="0.01" value="0.08"></label>
+        <label for="zc-ladder-step">Lot step<input id="zc-ladder-step" type="number" min="0.01" step="0.01" value="0.01"></label>
+        <label for="zc-ladder-contract">Oz per lot<input id="zc-ladder-contract" type="number" min="1" step="1" value="100"></label>
+        <label for="zc-ladder-risk">Max risk $ (optional)<input id="zc-ladder-risk" type="number" min="0" step="1" placeholder="your budget"></label>
+      </div>
+      <div id="zc-ladder"><div class="empty">The ladder arms at confirmation, from the frozen plan.</div></div>
       <h2 style="margin-top:16px">What are we waiting for?</h2>
       <ul class="checks" id="zc-missing"><li>Waiting for the live feed.</li></ul>
       <h2 style="margin-top:16px">Confluence checks</h2>
@@ -149,7 +170,7 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
       <li><b>M5 closed candle · trigger (the NOW)</b>The tap alone never calls. A later closed M5 bar must wick through the zone level and close strongly back across it. Intrabar ticks and the forming candle never confirm — that is the wait that keeps you out of run entries.</li>
       <li><b>M1 · context only</b>Like the rest of this dashboard, M1 (when the bridge sends it) is for watching price travel. It never triggers, arms, or confirms a zone call.</li>
     </ul>
-    <p class="note" style="margin-top:10px"><b>How to use a call:</b> ① PAY ATTENTION — a zone range is armed; do nothing yet. ② IN ZONE — price tapped it; still do nothing, wait for the rejection close. ③ BUY/SELL NOW — confirmation closed <i>and</i> live price is still inside the tightened range, with SL/TPs printed. If confirmation prints but price has already run away, the tab says <b>MISSED — do not chase</b> and you wait for the next zone. Either way: check spread, verify your own risk, and remember the plan levels are references from closed bars, not fills.</p>
+    <p class="note" style="margin-top:10px"><b>How to use a call:</b> ① PAY ATTENTION — a zone range is armed; do nothing yet. ② IN ZONE — price tapped it; still do nothing, wait for the rejection close. ③ BUY/SELL NOW — confirmation closed <i>and</i> live price is still inside the tightened range, with SL/TPs printed and a partial-close/BE ladder below the plan (default 0.08 lot — adjust volume/step/oz to your broker's XAUUSD spec). If confirmation prints but price has already run away, the tab says <b>MISSED — do not chase</b> and you wait for the next zone. Either way: check spread, verify your own risk, and remember the plan levels are references from closed bars, not fills.</p>
   </section>
 
   <div class="footer"><span>Read-only feed · no trade execution · zone calls are not orders or trade approval</span><span id="zc-build">Build —</span></div>

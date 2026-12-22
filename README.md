@@ -86,8 +86,11 @@ Never publish or share that token.
   Zones come from prior-day value, M5 order blocks and unfilled FVGs;
   H1/M15 are shown as bias checks and M5 is the only trigger timeframe.
   A NOW headline is a zone-confirmation statement, never account-risk
-  verification or trade approval. See `docs/zone-calls.md`; disable with
-  `GOLD_ZONE_CALLS=0`.
+  verification or trade approval. Confirmed plans also carry a
+  TP/partial-close/BE ladder (default 0.08 lot, adjustable volume/step/
+  contract/risk-$ inputs) showing how much to close at each TP and where
+  to move the stop after each partial — display only, executed by hand in
+  MT5. See `docs/zone-calls.md`; disable with `GOLD_ZONE_CALLS=0`.
 
 These are decision-support heuristics, not financial advice or a promise of
 profit. Always independently verify the quote, contract specifications, risk,
