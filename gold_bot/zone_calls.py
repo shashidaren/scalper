@@ -76,7 +76,7 @@ DISABLED = "DISABLED"
 
 TERMINAL = frozenset({REJECTED_PLAN, INVALIDATED, EXPIRED, GAP_RESET})
 # Why a confirmed call can no longer be entered, most serious first.
-SPENT_ORDER = ("stop", "tp1", "missed")
+SPENT_ORDER = ("stop", "tp1", "opposed", "missed")
 SWITCHED_OFF = "Zone-call display is switched off (GOLD_ZONE_CALLS=0)."
 
 HINT = (
@@ -882,6 +882,11 @@ def _side_word(side: str) -> str:
     return "BUY" if side == "long" else "SELL"
 
 
+def _other_side(side_word: str) -> tuple[str, str]:
+    """The call that can oppose this one, and where its zone sits."""
+    return ("SELL", "above") if side_word == "BUY" else ("BUY", "below")
+
+
 def _call_text(cand: dict, digits: int, *, now: bool = False,
                missed: bool = False) -> str:
     side_word = _side_word(cand["side"])
@@ -911,6 +916,14 @@ def _call_text(cand: dict, digits: int, *, now: bool = False,
                 "No new entry: the first target has already traded. "
                 "Wait for a new zone.",
             ])
+        if cand.get("spent") == "opposed":
+            other, where = _other_side(side_word)
+            return "\n".join([
+                f"⚪ No {side_word} — a {other} also confirmed",
+                "",
+                f"A {other} zone {where} confirmed too. Do not "
+                f"{side_word.lower()}. Wait for a new zone.",
+            ])
         if missed:
             return "\n".join([
                 f"⚪ {side_word} confirmed — MISSED, do not chase",
@@ -939,9 +952,11 @@ def _call_text(cand: dict, digits: int, *, now: bool = False,
             "",
             cand.get("terminal_reason") or state,
         ])
+    touched = ("Price is in the zone" if cand.get("position") == "inside_zone"
+               else "Price has touched the zone")
     watch_line = (f"Wait for the {side_word} NOW text. Do not {side_word.lower()} yet."
                   if state == WATCHING else
-                  "Price is in the zone — wait for a confirmation candle. "
+                  f"{touched} — wait for a confirmation candle. "
                   f"Do not {side_word.lower()} yet.")
     return "\n".join([
         f"👀 Looking for {side_word}s — pay attention",
@@ -950,6 +965,55 @@ def _call_text(cand: dict, digits: int, *, now: bool = False,
         "",
         watch_line,
     ])
+
+
+def _opposed(cand: dict, walked: list[dict], cfg: ZoneCallConfig,
+             memory: CallMemory) -> bool:
+    """A SELL above this BUY (or a BUY below this SELL) has confirmed too.
+
+    That call counts if it confirmed within the hour before this one, or since,
+    whether or not it ever lit NOW. It does not count if it was already over
+    (stopped, broken or timed out) when this one confirmed.
+    """
+    confirmed = cand["confirmed_index"]
+    sign = 1.0 if cand["side"] == "long" else -1.0
+    for other in walked:
+        at = other["confirmed_index"]
+        if (other["side"] != cand["side"] and at is not None
+                and other["plan"]["valid"]
+                and sign * (other["lo"] + other["hi"]
+                            - cand["lo"] - cand["hi"]) > 0
+                and at >= confirmed - cfg.confirm_ttl_bars
+                and (other["terminal_index"] is None
+                     or other["terminal_index"] > confirmed)
+                and memory.spent(other["id"]) != "stop"):
+            return True
+    return False
+
+
+def _waiting_pair(ranked: list[dict]) -> list[dict]:
+    """The best uncalled zone on each side, higher first, else nothing.
+
+    The headline zone is the one price is in or nearest, so with a buy zone and
+    a sell zone both waiting it would change sides as price moved between them.
+    Showing the two together keeps the message still.
+    """
+    waiting = [c for c in ranked if c["state"] in (WATCHING, IN_ZONE)]
+    if not ranked or not waiting or ranked[0] is not waiting[0]:
+        return []  # the headline is a call, not a zone still waiting
+    other = next((c for c in waiting if c["side"] != waiting[0]["side"]), None)
+    if other is None:
+        return []
+    return sorted([waiting[0], other], key=lambda c: -float(c["lo"]))
+
+
+def _pair_text(pair: list[dict], digits: int) -> str:
+    lines = ["👀 No call yet — do not trade", ""]
+    for cand in pair:
+        lines += [f"{_side_word(cand['side'])} ZONE RANGE: "
+                  f"{_fmt(cand['lo'], digits)} - {_fmt(cand['hi'], digits)}", ""]
+    lines.append("Wait for the BUY NOW or SELL NOW text.")
+    return "\n".join(lines)
 
 
 def _confluence(cand: dict, consensus_result: dict | None,
@@ -1012,7 +1076,8 @@ def _confluence(cand: dict, consensus_result: dict | None,
 
 def _apply_live(cand: dict, *, bars: list[dict], index: int, mid: float,
                 bid: float | None, ask: float | None, spread_ok: bool,
-                cfg: ZoneCallConfig, memory: CallMemory) -> None:
+                cfg: ZoneCallConfig, memory: CallMemory,
+                opposed: bool) -> None:
     """Overlay the live quote on a confirmed call with a valid plan."""
     plan = cand["plan"]
     long_side = cand["side"] == "long"
@@ -1028,7 +1093,8 @@ def _apply_live(cand: dict, *, bars: list[dict], index: int, mid: float,
     elif atr and _past_range(cand["side"], mid,
                              plan["entry_range"]) > cfg.chase_atr * atr:
         live = "missed"
-    seen = {memory.spent(cand["id"]), cand["spent"], live}
+    seen = {memory.spent(cand["id"]), cand["spent"], live,
+            "opposed" if opposed else None}
     spent = next((reason for reason in SPENT_ORDER if reason in seen), None)
     if spent:
         memory.mark_spent(cand["id"], spent)
@@ -1054,6 +1120,10 @@ def _apply_live(cand: dict, *, bars: list[dict], index: int, mid: float,
                          if plan.get("risk") else None)
     if spent == "tp1":
         cand["missing"] = ["TP1 has already traded — wait for a new zone"]
+    elif spent == "opposed":
+        other, where = _other_side("BUY" if long_side else "SELL")
+        cand["missing"] = [f"a {other} zone {where} also confirmed — wait for "
+                           "a new zone"]
     elif spent == "missed":
         cand["missing"] = ["price ran past the entry range — wait for a new zone"]
     elif cand["held"]:
@@ -1182,6 +1252,11 @@ def evaluate(bars: list[dict], index: int | None = None, *,
     walked = [c for c in walked
               if c.get("offered_now", True) or c["confirmed_index"] is not None]
 
+    # A buy and a sell confirming toward each other within the hour is no
+    # call. Read before any quote is applied, so no result depends on order.
+    opposed = {c["id"] for c in walked
+               if c["state"] == CONFIRMED and _opposed(c, walked, cfg, memory)}
+
     for cand in walked:
         lo, hi = float(cand["lo"]), float(cand["hi"])
         if lo <= mid <= hi:
@@ -1197,14 +1272,17 @@ def evaluate(bars: list[dict], index: int | None = None, *,
         plan = cand.get("plan")
         if plan and cand["state"] == CONFIRMED and plan.get("valid"):
             _apply_live(cand, bars=bars, index=index, mid=mid, bid=bid,
-                        ask=ask, spread_ok=spread_ok, cfg=cfg, memory=memory)
+                        ask=ask, spread_ok=spread_ok, cfg=cfg, memory=memory,
+                        opposed=cand["id"] in opposed)
         cand["confluence"] = _confluence(
             cand, consensus_result, structure_result,
             spread_ok=spread_ok,
             in_entry_range=bool(cand.get("in_entry_range")))
 
-    walked = sorted(_dedupe(walked), key=_rank)[:MAX_CANDIDATES]
+    ranked = sorted(_dedupe(walked), key=_rank)
+    walked = ranked[:MAX_CANDIDATES]
     primary = walked[0] if walked else None
+    pair = _waiting_pair(ranked)
 
     if primary is None:
         state, headline = IDLE, "👀 NO ZONE ARMED"
@@ -1235,6 +1313,13 @@ def evaluate(bars: list[dict], index: int | None = None, *,
             sub = ("Price has already reached the first target, so there is "
                    "no new entry here. If you are already in, manage it with "
                    "the ladder; otherwise wait for a new zone.")
+        elif state == CONFIRMED and primary.get("spent") == "opposed":
+            other, where = _other_side(side_word)
+            headline = f"⚪ NO {side_word} — {other} ALSO CONFIRMED"
+            sub = (f"A {other} zone {where} confirmed too, within the hour. "
+                   "They point at each other, so there is no call. If you are "
+                   "already in, leave your stop where it is; otherwise wait "
+                   "for a new zone.")
         elif state == CONFIRMED and primary.get("missed"):
             headline = f"⚪ {side_word} CONFIRMED — MISSED, DO NOT CHASE"
             sub = (f"The rejection confirmed, but price has run more than "
@@ -1250,7 +1335,9 @@ def evaluate(bars: list[dict], index: int | None = None, *,
                    f"entry range ({dist_text}). Wait for a return into the "
                    "range or a fresh zone — do not chase.")
         elif state == IN_ZONE:
-            headline = f"👀 IN THE {side_word} ZONE — WAIT FOR CONFIRMATION"
+            headline = (f"👀 IN THE {side_word} ZONE — WAIT FOR CONFIRMATION"
+                        if primary["position"] == "inside_zone" else
+                        f"👀 {side_word} ZONE TOUCHED — WAIT FOR CONFIRMATION")
             sub = (f"Price tapped {rng} ({primary['kind']}). The tap is not a "
                    "call: wait for a later closed M5 rejection candle.")
         elif state == WATCHING:
@@ -1264,9 +1351,23 @@ def evaluate(bars: list[dict], index: int | None = None, *,
         call_text = _call_text(primary, digits, now=bool(primary.get("now")),
                                missed=bool(primary.get("missed")))
         missing = list(primary.get("missing") or [])
+        if pair:
+            named = " and the ".join(
+                f"{_side_word(c['side'])} zone {_fmt(c['lo'], digits)}–"
+                f"{_fmt(c['hi'], digits)}" for c in pair)
+            inside = " and ".join(_side_word(c["side"]) for c in pair
+                                  if c["position"] == "inside_zone")
+            headline = "👀 WAIT — NO CALL YET"
+            sub = (f"Watching the {named}. Neither has confirmed, so there is "
+                   "nothing to enter. "
+                   + (f"Price is inside the {inside} zone." if inside
+                      else "Price is not inside either zone."))
+            call_text = _pair_text(pair, digits)
+            missing = ["a later closed M5 rejection candle inside one of these "
+                       "zones, shown as BUY NOW or SELL NOW"]
 
     return {**base, "state": state, "headline": headline, "sub": sub,
-            "call_text": call_text, "primary": primary,
+            "call_text": call_text, "primary": primary, "pair": pair,
             "candidates": walked, "missing": missing,
             "counts": {
                 "watching": sum(1 for c in walked if c["state"] == WATCHING),

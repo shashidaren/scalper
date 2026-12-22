@@ -284,9 +284,13 @@ class Journal:
                 last_seen = btime
                 entry["last_bar_time"] = btime.isoformat()
                 entry["bars_held"] = int(entry.get("bars_held") or 0) + 1
-                high, low, close = float(b["high"]), float(b["low"]), float(b["close"])
-                fav = (high - entry["entry"]) * sign / risk
-                adv = (low - entry["entry"]) * sign / risk
+                # MT5 bars are bid prices. A short is closed by buying at the
+                # ask, so its stop, target and time exit sit a spread higher.
+                spread = 0.0 if sign > 0 else max(float(b.get("spread") or 0.0), 0.0)
+                high, low, close = (float(b[k]) + spread
+                                    for k in ("high", "low", "close"))
+                fav = ((high if sign > 0 else low) - entry["entry"]) * sign / risk
+                adv = ((low if sign > 0 else high) - entry["entry"]) * sign / risk
                 entry["mfe_r"] = max(float(entry.get("mfe_r") or 0.0), fav)
                 entry["mae_r"] = min(float(entry.get("mae_r") or 0.0), adv)
                 stop_hit = low <= entry["stop"] if entry["side"] == "long" else high >= entry["stop"]

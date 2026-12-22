@@ -200,6 +200,95 @@ def test_evaluate_watch_and_in_zone_call_texts_match_two_step_flow():
     assert "BUY NOW" not in ev["call_text"].split("\n\n")[-1].replace("SELL NOW text", "")
 
 
+def _quote_at(mid):
+    return {"bid": mid - 0.25, "ask": mid + 0.25, "point_size": 0.01}
+
+
+def test_waiting_buy_and_sell_zones_show_together_and_do_not_flip():
+    structure_result = _structure([_ob(), _ob(side="bearish", lo=4006, hi=4010)])
+    seen = set()
+    for mid in (4005.9, 4006.1):  # either side of the sell zone's edge
+        ev = _evaluate([TAP], structure_result=structure_result,
+                       quote=_quote_at(mid))
+        assert [c["side"] for c in ev["pair"]] == ["short", "long"]
+        seen.add((ev["headline"], ev["call_text"]))
+    assert seen == {(
+        "👀 WAIT — NO CALL YET",
+        "👀 No call yet — do not trade\n\n"
+        "SELL ZONE RANGE: 4006.00 - 4010.00\n\n"
+        "BUY ZONE RANGE: 3990.00 - 4000.00\n\n"
+        "Wait for the BUY NOW or SELL NOW text.")}
+
+    # A call is never diluted by the zone waiting on the other side.
+    ev = _evaluate([TAP, CONFIRM_NEAR], structure_result=structure_result)
+    assert ev["pair"] == [] and ev["headline"].startswith("🟢 BUY NOW")
+
+
+def test_a_tapped_zone_does_not_claim_price_is_still_inside_it():
+    ev = _evaluate([TAP], quote=_quote_at(4005))
+    assert ev["pair"] == []
+    assert ev["headline"].startswith("👀 BUY ZONE TOUCHED")
+    assert "Price has touched the zone" in ev["call_text"]
+    assert "Price is in the zone" in _evaluate([TAP])["call_text"]
+
+
+SELL_ZONE_TAP = (4000, 4007, 3999, 4003)
+SELL_ZONE_REJECT = (4005, 4009, 3996, 3997)
+
+
+def test_a_buy_is_dropped_when_a_sell_confirmed_within_the_hour():
+    both = _structure([_ob(), _ob(side="bearish", lo=4006, hi=4010)])
+    bars = [SELL_ZONE_TAP, SELL_ZONE_REJECT, CONFIRM_NEAR]
+    at = _quote_at(3997.5)  # clear of the tiny gap these bars also leave
+    assert _evaluate(bars, quote=at)["primary"]["now"] is True  # no sell zone
+
+    ev = _evaluate(bars, structure_result=both, quote=at)
+    prim = ev["primary"]
+    assert prim["side"] == "long" and prim["spent"] == "opposed"
+    assert not any(c["now"] for c in ev["candidates"])
+    assert ev["headline"] == "⚪ NO BUY — SELL ALSO CONFIRMED"
+    assert "Do not buy" in ev["call_text"]
+
+    # The sell turning up later does not overwrite what already happened.
+    memory = zc.CallMemory()
+    memory.mark_spent(prim["id"], "tp1")
+    again = _evaluate(bars, structure_result=both, quote=at, memory=memory)
+    assert [c["spent"] for c in again["candidates"] if c["id"] == prim["id"]] == ["tp1"]
+
+    # A sell whose stop had traded before the buy confirmed argues nothing.
+    stopped = [SELL_ZONE_TAP, SELL_ZONE_REJECT, (4004, 4012, 3999, 4003),
+               CONFIRM_NEAR]
+    ev = _evaluate(stopped, structure_result=both, quote=at)
+    assert ev["primary"]["side"] == "long" and ev["primary"]["now"] is True
+
+
+def test_an_opposite_call_counts_for_one_hour_while_it_stands():
+    buy = {"side": "long", "confirmed_index": 30}
+
+    buy.update(lo=3990.0, hi=4000.0)
+
+    def sell(at, ended=None, valid=True, lo=4006.0):
+        return {"id": "s", "side": "short", "confirmed_index": at,
+                "terminal_index": ended, "plan": {"valid": valid},
+                "lo": lo, "hi": lo + 4}
+
+    def opposed(other):
+        return zc._opposed(buy, [other], zc.ZoneCallConfig(), zc.CallMemory())
+
+    assert opposed(sell(18)) and opposed(sell(31)) and opposed(sell(20, 31))
+    assert not opposed(sell(17))              # more than an hour before
+    assert not opposed(sell(20, 30))          # over by the time of the buy
+    assert not opposed(sell(20, valid=False))  # never a call
+    assert not opposed(sell(20, lo=3980.0))    # a sell below the buy
+
+    # The mirror: a buy below a sell blocks it, a buy above does not.
+    short = {"side": "short", "confirmed_index": 30, "lo": 4006.0, "hi": 4010.0}
+    other = {**sell(28, lo=3990.0), "side": "long"}
+    assert zc._opposed(short, [other], zc.ZoneCallConfig(), zc.CallMemory())
+    other.update(lo=4012.0, hi=4016.0)
+    assert not zc._opposed(short, [other], zc.ZoneCallConfig(), zc.CallMemory())
+
+
 def test_evaluate_confirmed_but_missed_when_price_ran_away():
     # Past the 0.5 x ATR chase limit above the range, short of TP1.
     ev = _evaluate([TAP, CONFIRM_NEAR],
