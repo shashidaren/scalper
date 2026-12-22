@@ -1,8 +1,8 @@
 """The server-side check of recorded calls against the captured prices."""
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from gold_bot import journal, journal_check
+from gold_bot import engine, journal, journal_check
 from tests.test_rule_eval import _walk
 
 
@@ -50,3 +50,20 @@ def test_nothing_recorded_yet(tmp_path, capsys):
     journal_check.main(["--journal", str(tmp_path / "none.jsonl"),
                         "--capture", str(tmp_path / "capture")])
     assert "Nothing to compare yet" in capsys.readouterr().out
+
+
+def test_replaying_a_price_history_gives_the_calls_the_server_would_record(tmp_path, capsys):
+    with open(engine.DEFAULT_CSV) as f:
+        (tmp_path / "m5.csv").write_text("".join(f.readlines()[:621]))
+    bars = engine.load_bars(tmp_path / "m5.csv", now=None)
+
+    calls = journal_check.replay(bars, workers=1)
+    assert calls and {c["source"] for c in calls} == {"ZONE_CALL"}
+    for c in calls:
+        sign = 1 if c["side"] == "long" else -1
+        assert sign * (c["entry"] - c["stop"]) > 0 and sign * (c["tp1"] - c["entry"]) > 0
+    later = journal_check.replay(bars, datetime.fromisoformat(calls[1]["time"]), workers=1)
+    assert [c["time"] for c in later] == [c["time"] for c in calls[1:]]
+
+    journal_check.main(["--csv", str(tmp_path / "m5.csv"), "--replay"])
+    assert f"{len(calls)} recorded would-be calls" in capsys.readouterr().out

@@ -8,7 +8,8 @@ over to the next session.
 ## Where things stand (2026-12-22)
 
 - **Nothing in this repository has shown an edge.** That includes nine years of
-  broker 5-minute bars, the 4-of-7 vote and the London zone (results below).
+  broker 5-minute bars, the 4-of-7 vote, the London zone and a year of the zone
+  BUY/SELL NOW calls (results below).
 - **Costs decide short trades** (below).
 - **Buy/sell signals are off** (`GOLD_SIGNALS` unset). The zones tab shows
   zones for reference, and no Telegram message tells you to buy or sell.
@@ -29,7 +30,8 @@ over to the next session.
 | Earlier H1 strategy (`CHANGELOG.md`, 2026-12-08) | 120 trades | -0.079 R, 95% CI -0.29 to +0.13. Parked. |
 | BOS / CHoCH structure read (`README.md`) | 66 trades | +0.06 R, 95% CI -0.24 to +0.37. Fail. |
 
-The 4-of-7 vote and the London zone are covered in the nine-year test below.
+The 4-of-7 vote and the London zone are covered in the nine-year test below,
+and a year of the zone calls after it.
 
 One cell looked positive: previous-day high/low at a 2R target, +0.16 R over
 133 trades. With ten such cells, one like that is expected by luck. It counts
@@ -137,6 +139,24 @@ per call (same month and hour, side, ATR-scaled stop and target) by more than 3
 standard errors clustered by day; and both halves are above zero and above
 random. A pass still needs bars recorded after 2026-12-22.
 
+### Result
+
+Not a pass. 474 calls over 251 trading days, about two a day (4 more were too
+close to the weekend close to score).
+
+| Calls | Count | Ended in profit | R per call | Random | t |
+|---|---|---|---|---|---|
+| All | 474 | 51.5% | -0.127 | -0.186 | +1.3 |
+| First half | 237 | 52.3% | -0.119 | -0.196 | +1.2 |
+| Second half | 237 | 50.6% | -0.135 | -0.177 | +0.7 |
+
+Looked at afterwards, not part of the rule: before spread and slippage the calls
+made +0.025 R and random entries -0.019 R (t +0.9), close to a coin flip. The
+median stop was $3.81, TP1 was 1.12 stops away and the median spread $0.61.
+
+Run it again: `python3 -m gold_bot.journal_check --csv m5.csv --replay --from
+2025-09-01`, with the nine-year file above (about ten minutes).
+
 ## Pass bar for any new idea
 
 1. Write the rule down before looking at results.
@@ -189,12 +209,12 @@ large edge shows.
 1. Ask for a fresh capture export and the journal report.
 2. Run `level_eval` and `rule_eval` on the export (bars after 2026-12-22 are
    new to every rule here).
-3. On the server, `python3 -m gold_bot.journal_check` compares the journalled
-   calls with random entries on the captured broker prices; no export needed.
-   Seeing a 0.2 R edge takes about 225 calls; at the 2 a day of 17-22 December
-   that is five months. Months of MT5 history (Symbols > Bars > Export Bars),
-   replayed through the live code, would answer it now; December 2026 does not
-   count, the zone rules were set on it.
+3. To check the zone calls on the broker's own prices: on the server,
+   `python3 -m gold_bot.journal_check` scores the journalled ones (about 225
+   calls are needed, months of them). Sooner: export M5 history from MT5
+   (Symbols > Bars > Export Bars), convert it with `mt5_research_import` and add
+   `--csv FILE --replay`. Leave December 2026 out, the zone rules were set on
+   it.
 4. If the other trader's messages were saved, score them.
 
 ### Proposed, not yet agreed: score the other trader's calls

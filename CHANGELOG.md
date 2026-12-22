@@ -9,11 +9,14 @@ corrected, when there was one).
 
 ---
 
-## 2026-12-22 · Check the recorded calls against real prices with one command
+## 2026-12-22 · Zone BUY/SELL NOW calls tested on a year of data: no edge
 
-- `python3 -m gold_bot.journal_check`, run on the server, compares the would-be
-  calls in the journal with random entries on the captured MT5 prices and
-  spread, and says how many more calls it takes to judge.
+- The live code replayed over broker 5-minute bars, September 2025 to August
+  2026: 474 would-be calls lost 0.13 R each after spread, random entries 0.19 R.
+  The difference could be luck.
+- New: `python3 -m gold_bot.journal_check` compares recorded would-be calls with
+  random entries on real prices (run it on the server), or with
+  `--csv FILE --replay` works the calls out from a price history.
 - No change to the dashboard or Telegram.
 
 ## 2026-12-22 · Seven more rules tested on nine years of data: none beat random
