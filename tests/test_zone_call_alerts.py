@@ -124,12 +124,15 @@ def test_switched_off_means_no_thread_and_no_message(tmp_path, off):
     assert alerts._thread is None
 
 
-@pytest.mark.parametrize("live, switch, expected", [
-    ("1", "", True), ("1", "0", False), ("0", "", False)])
+@pytest.mark.parametrize("live, switch, signals, expected", [
+    ("1", "", "1", True), ("1", "0", "1", False), ("0", "", "1", False),
+    ("1", "", "", False)])  # signals are off unless asked for
 def test_live_alerts_sends_from_ingested_snapshots(monkeypatch, tmp_path,
-                                                   live, switch, expected):
+                                                   live, switch, signals,
+                                                   expected):
     monkeypatch.setenv("GOLD_LIVE_ALERTS", live)
     monkeypatch.setenv("GOLD_ZONE_CALL_ALERTS", switch)
+    monkeypatch.setenv("GOLD_SIGNALS", signals)
     monkeypatch.setenv("GOLD_JOURNAL", "0")
     monkeypatch.setenv("GOLD_PAPER", "0")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
@@ -141,6 +144,11 @@ def test_live_alerts_sends_from_ingested_snapshots(monkeypatch, tmp_path,
     monitor = live_alerts.LiveAlerts(200, 1)
     try:
         assert monitor.status()["zone_call_alerts"]["enabled"] is expected
+        if not signals:   # nothing that says buy or sell can leave
+            assert monitor.alerter.send_enabled is False
+            assert monitor.consensus_alerter.send_enabled is False
+            assert monitor.choch_alerter.send_enabled is False
+            assert monitor.journal.send_telegram is False
         # The very first snapshot: a locked phone must not wait for a new bar.
         monitor.submit(_bars([TAP, CONFIRM_NEAR]), STATUS)
         assert telegram.delivered.wait(10 if expected else 0.3) is expected

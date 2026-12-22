@@ -960,3 +960,14 @@ test('zone calls page ignores a hidden-tab event and still beeps on a new NOW', 
   await page.tick();
   assert.equal(page.beeps, 1);
 });
+
+test('signals off is carried into the view model, with no plan', () => {
+  const data = zoneCallBase();
+  assert.equal(zoneCallModel(data).signalsOff, false);
+  data.zone_calls.signals = false;
+  data.zone_calls.primary = {...data.zone_calls.primary, now: false, plan: null};
+  const model = zoneCallModel(data);
+  assert.equal(model.signalsOff, true);
+  assert.equal(model.now, false);
+  assert.equal(model.plan, null);
+});

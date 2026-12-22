@@ -1,0 +1,18 @@
+# For AI assistants working in this repository
+
+**Read `docs/research-notes.md` first.** You do not remember earlier sessions;
+that file is the memory. Add results, mistakes and decisions to it, with dates.
+
+- Buy/sell signals are **off** (`GOLD_SIGNALS`). Nothing tested so far beats
+  random. Do not turn them on or add a new signal unless it passes the bar in
+  the notes and the owner asks.
+- Before building or fixing anything about a signal, test whether the idea
+  beats random (`python3 -m gold_bot.level_eval`).
+- The repository is **public**: never commit server addresses, credentials,
+  account or trade details, or other people's signal messages.
+- The app is read-only. It never places orders.
+- The owner runs the server commands by hand. After a merge:
+  `cd ~/scalper-app && git pull --ff-only && bash scripts/restart_engine.sh`
+- Checks: `python -m pytest -q`, `python -m gold_bot.selftest`, and the
+  `node --test` line in `.github/workflows/ci.yml`.
+- Log every PR in `CHANGELOG.md`.

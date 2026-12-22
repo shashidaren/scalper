@@ -851,6 +851,7 @@ class Desk:
                                   tz_offset_min)
         view["journal_enabled"] = journal.journal_enabled_from_env()
         view["journal_exists"] = Path(self.journal_path).exists()
+        view["signals"] = zone_calls.config_from_env().signals
         return view
 
     def private_risk_estimate(self) -> dict:

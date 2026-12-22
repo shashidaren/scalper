@@ -236,6 +236,24 @@ SELL_ZONE_TAP = (4000, 4007, 3999, 4003)
 SELL_ZONE_REJECT = (4005, 4009, 3996, 3997)
 
 
+def test_signals_off_keeps_the_zones_but_never_calls():
+    on = _evaluate([TAP, CONFIRM_NEAR])
+    off = _evaluate([TAP, CONFIRM_NEAR], config=zc.ZoneCallConfig(signals=False))
+    assert on["primary"]["now"] is True and on["signals"] is True
+    assert off["signals"] is False
+    assert off["headline"] == "⚪ SIGNALS OFF — ZONES FOR REFERENCE"
+    assert off["primary"]["lo"] == on["primary"]["lo"]
+    assert not any(c["now"] or c["plan"] for c in off["candidates"])
+    assert off["counts"]["now"] == 0
+
+
+def test_the_server_leaves_signals_off_unless_asked(monkeypatch):
+    monkeypatch.delenv("GOLD_SIGNALS", raising=False)
+    assert zc.config_from_env().signals is False
+    monkeypatch.setenv("GOLD_SIGNALS", "1")
+    assert zc.config_from_env().signals is True
+
+
 def test_a_buy_is_dropped_when_a_sell_confirmed_within_the_hour():
     both = _structure([_ob(), _ob(side="bearish", lo=4006, hi=4010)])
     bars = [SELL_ZONE_TAP, SELL_ZONE_REJECT, CONFIRM_NEAR]
@@ -683,11 +701,14 @@ def test_one_call_is_journaled_once_while_the_guide_zone_breathes(
 def test_kill_switch_stops_the_journal_too(monkeypatch, tmp_path, switch,
                                            journaled):
     monkeypatch.setenv("GOLD_ZONE_CALLS", switch)
+    monkeypatch.delenv("GOLD_SIGNALS", raising=False)
     monitor = _journaling(monkeypatch, tmp_path, _structure([_ob()]))
     bars = _bars([TAP, CONFIRM_NEAR])
     try:
         assert bool(monitor._journal_zone_call(
             bars, STATUS, {"ok": False})) is journaled
         assert bool(monitor.journal.open_trades) is journaled
+        # Signals off: recorded for later review, never sent.
+        assert monitor.journal.send_telegram is False
     finally:
         monitor.stop()

@@ -5,6 +5,7 @@
   const Beep = window.GoldLiquidityBeep;
   let prevModel = null;
   let lastCallText = "";
+  let signals;              // what the server last said; false hides every call
   const beepPlayer = Beep ? Beep.createPlayer() : null;
   const esc = UI.esc;
   const number = UI.number;
@@ -35,7 +36,7 @@
   }
 
   function bannerClass(model) {
-    if (!model.fresh || model.oldPrice || model.state === "off" || model.state === "STALE" || model.state === "DISABLED") return "off";
+    if (!model.fresh || model.oldPrice || model.signalsOff || model.state === "off" || model.state === "STALE" || model.state === "DISABLED") return "off";
     if (model.now) return model.side === "long" ? "now-buy" : "now-sell";
     if (model.pair.length) return "watch";
     if (model.missed || model.spent || model.held) return "missed";
@@ -79,7 +80,12 @@
       return `<div class="level target"><label>TP${i + 1}${plan ? ` · ${esc((plan.target_sources || [])[i] || "")}` : ""}${hit ? " · touched" : ""}</label><b>${plan ? price(plan.targets[i]) : "—"}</b><small>${plan ? rrText(plan, i) : ""}</small></div>`;
     };
     let head;
-    if (model.pair.length) {
+    if (model.signalsOff) {
+      // Zones only: no entry, stop or targets to act on.
+      head = `<div class="levelgrid">${(model.pair.length ? model.pair : [prim]).map(c => `
+        <div class="level wide entry"><label>${c.side === "long" ? "BUY" : "SELL"} zone</label><b>${price(c.lo)} – ${price(c.hi)}</b><small>${esc(c.kind)} · formed ${esc(timeText(c.formed_at))} UTC · reference only</small></div>`).join("")}
+      </div>`;
+    } else if (model.pair.length) {
       head = `<div class="levelgrid">${model.pair.map(c => `
         <div class="level wide entry"><label>${c.side === "long" ? "BUY" : "SELL"} zone range (watch)</label><b>${price(c.lo)} – ${price(c.hi)}</b><small>${esc(c.kind)} · formed ${esc(timeText(c.formed_at))} UTC</small></div>`).join("")}
       </div>
@@ -293,7 +299,9 @@
     ctx.fillStyle = "#93a1b2"; ctx.font = "10px system-ui";
     ctx.fillText(bars[0].time.replace("T", " ").slice(5, 16), pad.l, height - 5);
     ctx.fillText(bars[bars.length - 1].time.replace("T", " ").slice(5, 16), Math.max(pad.l, width - pad.r - 95), height - 5);
-    $("zc-chart-note").textContent = prim && fresh
+    $("zc-chart-note").textContent = model.signalsOff
+      ? "Closed M5 candles. Shaded bands are reference zones, shown only on a fresh live feed."
+      : prim && fresh
       ? `Closed M5 candles · ${model.pair.length ? "green band = buy zone, red band = sell zone" : `${model.side === "long" ? "BUY" : "SELL"} zone band with the frozen plan levels`}. Bands/lines withheld when the feed is stale.`
       : "Closed M5 candles. Zone band and plan lines appear only on a fresh live feed.";
   }
@@ -365,6 +373,10 @@
     const shown = fresh.old ? ZoneVisuals.withholdOldCall(data) : data;
     renderStatus(data);
     const model = ZoneVisuals.zoneCallModel(shown);
+    if (typeof data?.zone_calls?.signals === "boolean") {
+      signals = data.zone_calls.signals;
+      document.body?.classList.toggle("signals-off", !signals);
+    }
     paintAge(fresh);
     const banner = $("zc-banner");
     banner.className = "banner " + bannerClass(model);
@@ -461,7 +473,7 @@
     const sub = "No answer from the dashboard server — stand aside. Do not act on anything this page showed before.";
     render({
       live_status: {configured: true, active: false, connected: false, quote_fresh: false, market_data_stale: true},
-      zone_calls: {state: "STALE", ready: false, headline: "⏳ WAIT · DASHBOARD UNAVAILABLE",
+      zone_calls: {state: "STALE", ready: false, signals, headline: "⏳ WAIT · DASHBOARD UNAVAILABLE",
         sub, call_text: "", primary: null, candidates: [], missing: [sub]},
       chart: [],
     });
