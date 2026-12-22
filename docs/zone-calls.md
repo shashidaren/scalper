@@ -20,6 +20,13 @@ premium-channel trader (the example in the feature request was a CallistoFx
    expires with the 12-bar action window. The tab says so instead of letting
    you chase a run entry at worse prices.
 
+**Two zones waiting.** With a buy zone and a sell zone both waiting (neither
+confirmed), the banner shows both, higher first, under **WAIT — NO CALL YET**
+and takes no side; the chart shades both. The headline zone is the one price is
+in or nearest, so showing only that one made the message flip between BUY and
+SELL as price moved between them. The confluence checks cover one zone and say
+which.
+
 There is no validated edge behind this any more than behind the dashboard's
 other rules. It is a *presentation and discipline* layer over levels the
 bot already computes: it exists so the sequence "zone first, confirmation

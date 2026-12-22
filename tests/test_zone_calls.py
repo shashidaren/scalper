@@ -200,6 +200,38 @@ def test_evaluate_watch_and_in_zone_call_texts_match_two_step_flow():
     assert "BUY NOW" not in ev["call_text"].split("\n\n")[-1].replace("SELL NOW text", "")
 
 
+def _quote_at(mid):
+    return {"bid": mid - 0.25, "ask": mid + 0.25, "point_size": 0.01}
+
+
+def test_waiting_buy_and_sell_zones_show_together_and_do_not_flip():
+    structure_result = _structure([_ob(), _ob(side="bearish", lo=4006, hi=4010)])
+    seen = set()
+    for mid in (4005.9, 4006.1):  # either side of the sell zone's edge
+        ev = _evaluate([TAP], structure_result=structure_result,
+                       quote=_quote_at(mid))
+        assert [c["side"] for c in ev["pair"]] == ["short", "long"]
+        seen.add((ev["headline"], ev["call_text"]))
+    assert seen == {(
+        "👀 WAIT — NO CALL YET",
+        "👀 No call yet — do not trade\n\n"
+        "SELL ZONE RANGE: 4006.00 - 4010.00\n\n"
+        "BUY ZONE RANGE: 3990.00 - 4000.00\n\n"
+        "Wait for the BUY NOW or SELL NOW text.")}
+
+    # A call is never diluted by the zone waiting on the other side.
+    ev = _evaluate([TAP, CONFIRM_NEAR], structure_result=structure_result)
+    assert ev["pair"] == [] and ev["headline"].startswith("🟢 BUY NOW")
+
+
+def test_a_tapped_zone_does_not_claim_price_is_still_inside_it():
+    ev = _evaluate([TAP], quote=_quote_at(4005))
+    assert ev["pair"] == []
+    assert ev["headline"].startswith("👀 BUY ZONE TOUCHED")
+    assert "Price has touched the zone" in ev["call_text"]
+    assert "Price is in the zone" in _evaluate([TAP])["call_text"]
+
+
 def test_evaluate_confirmed_but_missed_when_price_ran_away():
     # Past the 0.5 x ATR chase limit above the range, short of TP1.
     ev = _evaluate([TAP, CONFIRM_NEAR],

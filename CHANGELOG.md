@@ -9,6 +9,16 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-22 · The zone page no longer flips between BUY and SELL
+
+- **Two waiting zones show together.** The page headlined whichever zone price
+  was in or nearest, so with a buy zone below and a sell zone above the whole
+  message switched sides each time price crossed a zone's edge. It now shows
+  both under **WAIT — NO CALL YET** until one confirms. BUY/SELL NOW and the
+  Telegram alert are unchanged.
+- **"Price is in the zone" only when it is.** Once price leaves a tapped zone
+  the page says it has *touched* the zone.
+
 ## 2026-12-22 · Zone calls reach a locked phone, and old NOWs are withheld
 
 - **Telegram alert on BUY/SELL NOW.** The `/zones` banner only reaches a

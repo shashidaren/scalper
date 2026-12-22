@@ -537,6 +537,21 @@ test('zoneCallModel: watching state lights step 1 only and formats the range', (
   assert.equal(m.progress, null); // no plan before confirmation
 });
 
+test('zoneCallModel: a waiting buy and sell zone show together and take no side', () => {
+  const d = zoneCallBase();
+  const sell = {...d.zone_calls.primary, id:'s1'};
+  const buy = {...sell, id:'b1', side:'long', lo:94, hi:99, state:'IN_ZONE'};
+  Object.assign(d.zone_calls, {pair:[sell, buy], candidates:[sell, buy], primary:sell});
+  const m = zoneCallModel(d);
+  assert.equal(m.tone, 'NEUTRAL');
+  assert.deepEqual(m.pair.map(c => c.id), ['s1', 'b1']);
+  assert.equal(m.others.length, 0);
+  Object.assign(d.zone_calls, {primary:buy, state:'IN_ZONE'});
+  const swapped = zoneCallModel(d);
+  assert.deepEqual(swapped.steps.map(s => s.current), m.steps.map(s => s.current));
+  assert.equal(swapped.tone, 'NEUTRAL');
+});
+
 test('zoneCallModel: NOW state labels step 3 with the side word and computes progress', () => {
   const d = zoneCallBase();
   d.zone_calls.state = 'CONFIRMED';

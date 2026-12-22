@@ -539,7 +539,7 @@
     const steps = ZONE_CALL_STEPS.map(step => ({...step, done: false, current: false}));
     const base = {steps, primary: null, candidates: [], others: [], side: null, tone: 'NEUTRAL',
       state: 'off', now: false, missed: false, spent: null, held: false, fresh: false,
-      oldPrice: false,
+      oldPrice: false, pair: [],
       headline: '⏳ WAIT · ZONE CALLS UNAVAILABLE',
       sub: 'The server did not include a zone_calls block; nothing is armed.',
       callText: '', missing: [], checks: [], progress: null, hint: '', fmt};
@@ -549,7 +549,12 @@
     const state = z.state;
     const terminal = ['INVALIDATED', 'EXPIRED', 'GAP_RESET', 'REJECTED_PLAN'].includes(state);
     const order = ['WATCHING', 'IN_ZONE', 'CONFIRMED'];
-    const idx = order.indexOf(prim ? prim.state : state);
+    // A buy and a sell zone waiting together: the page shows both and takes
+    // no side, so nothing flips as price moves between them.
+    const pair = Array.isArray(z.pair) && z.pair.length === 2 ? z.pair : [];
+    const idx = pair.length
+      ? Math.max(...pair.map(c => order.indexOf(c.state)))
+      : order.indexOf(prim ? prim.state : state);
     // A terminal zone died at whatever stage it had reached: after a tap
     // (step 2) or after confirmation (step 3), else still at pay-attention.
     const effIdx = terminal
@@ -565,7 +570,7 @@
       steps[2].label = prim && prim.now ? `3 · ${word} NOW` : '3 · Confirmation';
     }
     let tone = 'NEUTRAL';
-    if (side && !terminal) tone = side === 'long' ? 'BUY' : 'SELL';
+    if (side && !terminal && !pair.length) tone = side === 'long' ? 'BUY' : 'SELL';
     const primMid = prim && prim.mid != null && Number.isFinite(Number(prim.mid))
       ? Number(prim.mid) : null;
     const mid = primMid !== null ? primMid
@@ -601,11 +606,11 @@
         distanceText: c.position === 'inside_zone' ? 'inside the zone'
           : c.distance_atr != null ? `${Number(c.distance_atr).toFixed(2)} × ATR away` : '—'};
     });
-    // "Other armed zones": live ones only, never the zone already in the banner.
+    // "Other armed zones": live ones only, never a zone already in the banner.
+    const shown = new Set([prim, ...pair].map(c => c?.id).filter(Boolean));
     const others = candidates.filter(c =>
-      ['WATCHING', 'IN_ZONE', 'CONFIRMED'].includes(c.state)
-      && !(prim && prim.id && c.id === prim.id));
-    return {...base, state, side, tone, primary: prim, plan, others,
+      ['WATCHING', 'IN_ZONE', 'CONFIRMED'].includes(c.state) && !shown.has(c.id));
+    return {...base, state, side, tone, primary: prim, plan, others, pair,
       now: !!(prim && prim.now === true),
       missed: !!(prim && prim.missed === true),
       spent: prim && typeof prim.spent === 'string' ? prim.spent : null,

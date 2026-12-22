@@ -37,6 +37,7 @@
   function bannerClass(model) {
     if (!model.fresh || model.oldPrice || model.state === "off" || model.state === "STALE" || model.state === "DISABLED") return "off";
     if (model.now) return model.side === "long" ? "now-buy" : "now-sell";
+    if (model.pair.length) return "watch";
     if (model.missed || model.spent || model.held) return "missed";
     if (model.state === "CONFIRMED") return "inzone";
     if (model.state === "IN_ZONE") return "inzone";
@@ -78,7 +79,12 @@
       return `<div class="level target"><label>TP${i + 1}${plan ? ` · ${esc((plan.target_sources || [])[i] || "")}` : ""}${hit ? " · touched" : ""}</label><b>${plan ? price(plan.targets[i]) : "—"}</b><small>${plan ? rrText(plan, i) : ""}</small></div>`;
     };
     let head;
-    if (plan) {
+    if (model.pair.length) {
+      head = `<div class="levelgrid">${model.pair.map(c => `
+        <div class="level wide entry"><label>${c.side === "long" ? "BUY" : "SELL"} zone range (watch)</label><b>${price(c.lo)} – ${price(c.hi)}</b><small>${esc(c.kind)} · formed ${esc(timeText(c.formed_at))} UTC</small></div>`).join("")}
+      </div>
+      <p class="note" style="margin-top:8px">No stop or targets until one of these confirms. Wait for BUY NOW or SELL NOW.</p>`;
+    } else if (plan) {
       const er = plan.entry_range;
       head = `<div class="planstatus note">${esc(prim.kind)} · ${esc(prim.source.replace(/_/g, " "))} · formed ${esc(timeText(prim.formed_at))} UTC · ${esc(prim.detail || "")}</div>
       <div class="levelgrid">
@@ -116,7 +122,8 @@
       ? model.missing.map(m => `<li><span class="mark">○</span><span>${esc(m)}</span></li>`).join("")
       : `<li class="ok"><span class="mark">✓</span><span>Nothing missing on the zone lifecycle — the remaining gates are the confluence checks and your own risk verification below.</span></li>`;
     $("zc-checks").innerHTML = (model.checks || []).length
-      ? model.checks.map(c => `<li class="${c.passed ? "ok" : "no"}"><span class="mark">${c.passed ? "✓" : "○"}</span><span><b>${esc(c.label)}</b><br><span class="detail">${esc(c.detail)}</span></span></li>`).join("")
+      ? (model.pair.length ? `<li><span class="mark">ℹ</span><span class="detail">These checks are for the ${sideWord} zone only.</span></li>` : "")
+        + model.checks.map(c => `<li class="${c.passed ? "ok" : "no"}"><span class="mark">${c.passed ? "✓" : "○"}</span><span><b>${esc(c.label)}</b><br><span class="detail">${esc(c.detail)}</span></span></li>`).join("")
       : "<li>Waiting for an armed zone.</li>";
   }
 
@@ -216,7 +223,9 @@
     ctx.clearRect(0, 0, width, height);
     const bars = data?.chart || [];
     const prim = model.primary;
-    $("zc-chart-title").textContent = `GOLD · M5${prim ? ` · ${prim.side === "long" ? "BUY" : "SELL"} zone ${price(prim.lo)}–${price(prim.hi)}` : ""}`;
+    const zones = model.pair.length ? model.pair : prim ? [prim] : [];
+    const word = z => z.side === "long" ? "BUY" : "SELL";
+    $("zc-chart-title").textContent = `GOLD · M5${zones.map(z => ` · ${word(z)} zone ${price(z.lo)}–${price(z.hi)}`).join("")}`;
     if (!bars.length) {
       ctx.fillStyle = "#93a1b2"; ctx.font = "13px system-ui";
       ctx.fillText("Waiting for live MT5 closed bars…", 18, 32);
@@ -228,8 +237,8 @@
     const lines = [];
     const live = data.live_status || {};
     const fresh = live.active === true && live.connected === true && live.quote_fresh === true && live.market_data_stale === false;
+    zones.forEach(z => { hi = Math.max(hi, z.hi); lo = Math.min(lo, z.lo); });
     if (prim) {
-      hi = Math.max(hi, prim.hi); lo = Math.min(lo, prim.lo);
       if (model.plan) {
         lines.push({p: model.plan.stop, n: "SL", c: "#ff657a"});
         (model.plan.targets || []).forEach((t, i) => lines.push({p: t, n: `TP${i + 1}`, c: "#36d39a"}));
@@ -247,9 +256,9 @@
       ctx.fillStyle = "#93a1b2"; ctx.fillText(v.toFixed(priceDigits()), width - pad.r + 7, yy);
     }
     ctx.save(); ctx.beginPath(); ctx.rect(pad.l, pad.t, plotW, plotH); ctx.clip();
-    if (prim && fresh) {
-      const buy = prim.side === "long";
-      const top = y(Math.min(prim.hi, hi)), bottom = y(Math.max(prim.lo, lo));
+    if (fresh) zones.forEach(z => {
+      const buy = z.side === "long";
+      const top = y(Math.min(z.hi, hi)), bottom = y(Math.max(z.lo, lo));
       ctx.fillStyle = buy ? "rgba(54,211,154,.13)" : "rgba(255,101,122,.13)";
       ctx.fillRect(pad.l, top, plotW, Math.max(1, bottom - top));
       ctx.strokeStyle = buy ? "rgba(54,211,154,.6)" : "rgba(255,101,122,.6)";
@@ -257,7 +266,7 @@
       for (const edge of [top, bottom]) { ctx.beginPath(); ctx.moveTo(pad.l, edge); ctx.lineTo(pad.l + plotW, edge); ctx.stroke(); }
       ctx.setLineDash([]);
       ctx.fillStyle = buy ? "#36d39a" : "#ff657a"; ctx.font = "700 10px system-ui";
-      ctx.fillText(`${buy ? "BUY" : "SELL"} ZONE ${price(prim.lo)}–${price(prim.hi)}`, pad.l + 6, Math.max(pad.t + 8, top - 8));
+      ctx.fillText(`${buy ? "BUY" : "SELL"} ZONE ${price(z.lo)}–${price(z.hi)}`, pad.l + 6, Math.max(pad.t + 8, top - 8));
       if (model.plan && model.plan.entry_range) {
         const er = model.plan.entry_range;
         const et = y(Math.min(er.hi, hi)), eb = y(Math.max(er.lo, lo));
@@ -266,7 +275,7 @@
         ctx.fillStyle = buy ? "#36d39a" : "#ff657a";
         ctx.fillText(`${buy ? "BUY" : "SELL"} RANGE ${price(er.lo)}–${price(er.hi)}`, pad.l + 6, Math.min(pad.t + plotH - 8, eb + 8));
       }
-    }
+    });
     bars.forEach((b, i) => {
       const x = pad.l + i * step + step / 2, up = b.close >= b.open, color = up ? "#36d39a" : "#ff657a";
       ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y(b.high)); ctx.lineTo(x, y(b.low)); ctx.stroke();
@@ -285,7 +294,7 @@
     ctx.fillText(bars[0].time.replace("T", " ").slice(5, 16), pad.l, height - 5);
     ctx.fillText(bars[bars.length - 1].time.replace("T", " ").slice(5, 16), Math.max(pad.l, width - pad.r - 95), height - 5);
     $("zc-chart-note").textContent = prim && fresh
-      ? `Closed M5 candles · ${model.side === "long" ? "BUY" : "SELL"} zone band with the frozen plan levels. Bands/lines withheld when the feed is stale.`
+      ? `Closed M5 candles · ${model.pair.length ? "green band = buy zone, red band = sell zone" : `${model.side === "long" ? "BUY" : "SELL"} zone band with the frozen plan levels`}. Bands/lines withheld when the feed is stale.`
       : "Closed M5 candles. Zone band and plan lines appear only on a fresh live feed.";
   }
 
