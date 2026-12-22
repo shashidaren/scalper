@@ -66,7 +66,8 @@ Lifecycle per zone:
 - **Gap reset** — any non-5-minute M5 spacing while the zone or call is live.
 
 Plan, frozen at the confirmation close (nothing moves afterwards; the server
-saves it, so an old swing leaving the bridge's bar window cannot move a target):
+keeps it in memory, so an old swing leaving the bridge's bar window cannot move
+a target. A restart rebuilds it from the bars it then has):
 
 - **Entry range** — inner 60% of the zone (20% trimmed per edge), the
   equivalent of Callisto's tighter "SELL RANGE". Reference entry is the

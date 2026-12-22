@@ -23,7 +23,7 @@ corrected, when there was one).
   dashboard is fresher. An EA already running keeps its saved input: set
   `InpPollSeconds` to 10 in MT5.
 - **A confirmed call's targets stay put** when the swing they came from drops
-  out of the bridge's bar window.
+  out of the bridge's bar window (until the server restarts).
 - The ladder says "Enter" only on NOW; before, a confirmed call waiting for
   price to return said it too.
 
