@@ -64,6 +64,8 @@ large edge shows.
 - Tried filters on a few days of calls (an EMA filter made the kept calls
   worse). A handful of calls proves nothing.
 - Asked for a data export before checking `data/`, which already had two years.
+- Kept giving a manual update command without checking that autosync was
+  already installed on the server (`install_autosync.sh --status` shows it).
 
 ## Data
 

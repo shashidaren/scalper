@@ -11,8 +11,11 @@ that file is the memory. Add results, mistakes and decisions to it, with dates.
 - The repository is **public**: never commit server addresses, credentials,
   account or trade details, or other people's signal messages.
 - The app is read-only. It never places orders.
-- The owner runs the server commands by hand. After a merge:
-  `cd ~/scalper-app && git pull --ff-only && bash scripts/restart_engine.sh`
+- **Merging to `main` deploys to the live server.** Autosync runs there from
+  cron every 15 minutes: it pulls, restarts the engine when code changes, and
+  pushes edits to tracked files back. No manual pull is needed. Status:
+  `cd ~/scalper-app && bash scripts/install_autosync.sh --status`
+- The owner runs any server command themselves: give one to copy and paste.
 - Checks: `python -m pytest -q`, `python -m gold_bot.selftest`, and the
   `node --test` line in `.github/workflows/ci.yml`.
 - Log every PR in `CHANGELOG.md`.

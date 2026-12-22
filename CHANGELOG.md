@@ -9,6 +9,11 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-22 · Notes: merging to main deploys by itself
+
+- `AGENTS.md` said the server is updated by hand. Autosync is installed there
+  and picks up `main` within 15 minutes, so a merge is a deployment.
+
 ## 2026-12-22 · Buy/sell signals off: the zones did no better than random
 
 - **Zones were tested against random levels** for the first time: two years of
