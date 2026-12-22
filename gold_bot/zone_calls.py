@@ -36,8 +36,12 @@ structure, the *bias* checks shown alongside come from M15/H1 trend and the
 M5 7-vote consensus, and the *trigger* is a closed M5 rejection candle. M1
 is never a trigger here. Nothing is an order, nothing is account-risk
 verified, and a "NOW" headline is a zone-confirmation statement — not trade
-approval and not a promise. This block joins no vote, opens no timing,
-journal or paper path, and sends no Telegram message.
+approval and not a promise. This block joins no vote and opens no timing
+or paper path, and sends no Telegram message itself. One downstream
+exception, in `live_alerts` (not here): when journaling is enabled
+(`GOLD_JOURNAL=1`), the worker records the first BUY/SELL NOW of each
+candidate as a hypothetical journal entry (source ``ZONE_CALL``) so the
+calls can be reviewed later — the pure evaluation above is unchanged.
 
 Non-repainting contract (same as `london_zone` / `choch`): everything is
 read through an explicit `index` on closed bars, zone edges and the plan

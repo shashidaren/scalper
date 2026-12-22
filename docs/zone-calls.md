@@ -126,8 +126,47 @@ Conversely, before NOW (PAY ATTENTION / IN ZONE) the answer is simply:
 do not click. The zone watch exists to stop early entries, and the
 MISSED state exists to stop late ones.
 
-Explicitly **not** wired: no Telegram, no journal/paper entries, no votes,
-no entry-timing changes, no orders of any kind. If this presentation earns
-its keep, the honest next step is a `zone_calls_eval`-style replay screen
-(like `london_zone_eval`) that replays exactly the detector above with
-costs — until then, treat every call as an unvalidated hypothesis.
+### TP / partial-close / breakeven ladder
+
+The plan card carries a management ladder generated from the frozen plan
+(`tpLadderModel` in `zone_visuals.js`), parameterised by the trader's own
+broker inputs — volume (default **0.08** lot), lot step (0.01), contract
+size (100 oz/lot), and an optional max-risk-$ budget, remembered on the
+device. The default split of the position is TP1 37.5% / TP2 25% / TP3
+25% (step-rounded: 0.03 / 0.02 / 0.02 at 0.08) with the remainder as a
+trailing runner. Stop progression: printed SL at entry → **BE + buffer**
+after TP1 → **TP1 level** after TP2 → **TP2 level** after TP3 → runner
+trails behind the last confirmed swing, never looser than the lock. The
+BE buffer is `max(live spread, 5% × M5 ATR, $0.10)` around the reference
+entry — in MT5 it must be applied around the trader's *actual fill*.
+Estimated P/L per partial is shown at the reference entry (before
+swaps/fees), with touched stages ticked from the server's target-touch
+tracking and the next stage highlighted. If the full-position stop risk
+at the chosen volume (`distance × volume × oz/lot`) exceeds the entered
+risk budget, the ladder warns and suggests the largest step-rounded
+volume that fits — or says to skip the setup when even one step is too
+much. On a netting account the same ladder is executed as partial closes
+on the single merged position. This is display arithmetic only: no order,
+SL modification, or partial close is ever sent by the dashboard.
+
+### Journal recording (review later)
+
+When journaling is enabled (`GOLD_JOURNAL=1`, the same opt-in as every
+other signal), the live-alert worker records the **first BUY/SELL NOW of
+each zone candidate exactly once** (source `ZONE_CALL`) in
+`data/journal.jsonl` — entry reference, stop, TP1–TP3, risk, zone kind,
+votes and confluence count — and the existing outcome tracker closes it
+on later closed bars as TP1 hit / stop hit / 12-bar timeout / unknown
+across a feed gap. Entries appear on the **Today** tab and in
+`python -m gold_bot.journal_report` under `by_source: ZONE_CALL`
+(`zone_calls_journal` counts are exposed in `/api/live-alerts`). It
+records the *hypothetical* call at the reference entry, not your MT5
+fills. Restarts do not replay unobserved NOWs.
+
+Still **not** wired: no dedicated zone-call Telegram path (the standard
+journal Telegram messages apply only if journaling + credentials are on),
+no paper-simulator entries, no votes, no entry-timing changes, no orders
+of any kind. If this presentation earns its keep, the honest next step is
+a `zone_calls_eval`-style replay screen (like `london_zone_eval`) that
+replays exactly the detector above with costs, plus the journal's
+forward record — until then, treat every call as an unvalidated hypothesis.

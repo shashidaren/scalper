@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const {summary, chartZones, structureMarks, pipeline, chochModel, londonZoneModel, zoneCallModel} = require('../../gold_bot/static/zone_visuals.js');
+const {summary, chartZones, structureMarks, pipeline, chochModel, londonZoneModel, zoneCallModel, tpLadderModel} = require('../../gold_bot/static/zone_visuals.js');
 
 function base() {
   return {live_status: {configured:true, active:true, connected:true, quote_fresh:true, market_data_stale:false,
@@ -628,4 +628,90 @@ test('zone calls page wires the banner, copy button, beep and chart canvas', () 
   assert.match(js, /may market/);
   assert.match(js, /Do not click in MT5 yet/);
   assert.match(js, /treat it as missed/);
+});
+
+test('tpLadderModel: 0.08 ladder splits 0.03/0.02/0.02 with a 0.01 runner and BE after TP1', () => {
+  const d = zoneCallBase();
+  d.zone_calls.state = 'CONFIRMED';
+  d.zone_calls.spread = 0.2; d.zone_calls.atr = 2.0;
+  d.zone_calls.primary = {...d.zone_calls.primary, state:'CONFIRMED', now:true, missed:false,
+    targets_touched:['TP1'],
+    plan:{side:'short', entry:105, stop:106.5, risk:1.5, entry_range:{lo:104.4, hi:105.6},
+      targets:[103.5, 102.75, 102], target_sources:['structure swing','level','level'],
+      rr:[1, 1.5, 2], confirmed_close:104.6}};
+  d.structure = {ready:true, swing_high:{price:106.9}, swing_low:{price:100}};
+  const lad = tpLadderModel(d, {volume:0.08, step:0.01, contractOz:100});
+  assert.equal(lad.ready, true);
+  assert.equal(lad.totalSteps, 8);
+  // BE buffer = max(spread .2, 5% ATR .1, .1) = .2 -> short BE = 105 - .2
+  assert.equal(lad.beBuffer, 0.2);
+  assert.equal(lad.beStop, 104.8);
+  const byStage = Object.fromEntries(lad.rows.map(r => [r.stage, r]));
+  assert.equal(byStage.ENTRY.remainingVolume, 0.08);
+  assert.equal(byStage.ENTRY.newStop, 106.5);
+  assert.equal(byStage.TP1.closeVolume, 0.03);
+  assert.equal(byStage.TP1.remainingVolume, 0.05);
+  assert.equal(byStage.TP1.newStop, 104.8);          // BE + buffer
+  assert.equal(byStage.TP1.touched, true);
+  assert.equal(byStage.TP1.estProfitUsd, 4.5);       // (105-103.5)*3oz
+  assert.equal(byStage.TP2.closeVolume, 0.02);
+  assert.equal(byStage.TP2.remainingVolume, 0.03);
+  assert.equal(byStage.TP2.newStop, 103.5);          // lock at TP1
+  assert.equal(byStage.TP2.isNext, true);
+  assert.equal(byStage.TP3.closeVolume, 0.02);
+  assert.equal(byStage.TP3.newStop, 102.75);         // lock at TP2
+  assert.equal(byStage.RUNNER.closeVolume, 0.01);
+  assert.equal(byStage.RUNNER.remainingVolume, 0);
+  // Short runner: min(lock TP2 102.75, swing high 106.9) = 102.75
+  assert.equal(byStage.RUNNER.newStop, 102.75);
+  assert.equal(lad.fullRiskUsd, 12);                 // 1.5 * 8oz
+});
+
+test('tpLadderModel: risk budget warning suggests a step-rounded smaller volume', () => {
+  const d = zoneCallBase();
+  d.zone_calls.primary = {...d.zone_calls.primary, state:'CONFIRMED',
+    plan:{side:'short', entry:105, stop:106.5, targets:[103.5,102.75,102]}};
+  const lad = tpLadderModel(d, {volume:0.08, step:0.01, contractOz:100, riskUsd:10});
+  assert.equal(lad.overRisk, true);
+  assert.equal(lad.suggestedVolume, 0.06); // floor(10/(1.5*100)/0.01)*0.01
+  const tiny = tpLadderModel(d, {volume:0.08, step:0.01, contractOz:100, riskUsd:1});
+  assert.equal(tiny.suggestedVolume, 0);   // below one step: skip-the-setup case
+});
+
+test('tpLadderModel: allocation generalises and degenerates safely', () => {
+  const d = zoneCallBase();
+  d.zone_calls.primary = {...d.zone_calls.primary, side:'long', state:'CONFIRMED',
+    plan:{side:'long', entry:100, stop:98.5, targets:[101.5,102.25,103]}};
+  let lad = tpLadderModel(d, {volume:0.20, step:0.01, contractOz:100});
+  let closes = lad.rows.filter(r => r.stage.startsWith('TP')).map(r => r.closeVolume);
+  assert.deepEqual(closes, [0.07, 0.05, 0.05]);
+  assert.equal(lad.rows.at(-1).stage, 'RUNNER');
+  assert.equal(lad.rows.at(-1).closeVolume, 0.03);
+  lad = tpLadderModel(d, {volume:0.02, step:0.01, contractOz:100});
+  closes = lad.rows.filter(r => r.stage.startsWith('TP')).map(r => r.closeVolume);
+  assert.deepEqual(closes, [0.01]); // TP1 part, then runner rides
+  assert.equal(lad.rows.at(-1).closeVolume, 0.01);
+  // Long BE sits ABOVE entry (stop below price).
+  assert.ok(lad.rows.find(r => r.stage === 'TP1').newStop > 100);
+});
+
+test('tpLadderModel: no confirmed plan means no ladder', () => {
+  const lad = tpLadderModel(zoneCallBase(), {volume:0.08});
+  assert.equal(lad.ready, false);
+  assert.deepEqual(lad.rows, []);
+  assert.equal(tpLadderModel({}, {volume:0.08}).ready, false);
+});
+
+test('zone calls page wires the ladder controls and persistence', () => {
+  const fs = require('node:fs');
+  const html = fs.readFileSync('gold_bot/static/zone_calls.html', 'utf8');
+  const js = fs.readFileSync('gold_bot/static/zone_calls.js', 'utf8');
+  for (const id of ['zc-ladder','zc-ladder-volume','zc-ladder-step','zc-ladder-contract','zc-ladder-risk']) {
+    assert.match(html, new RegExp(`id="${id}"`), id);
+  }
+  assert.match(html, /value="0\.08"/);            // 0.08 default volume
+  assert.match(js, /tpLadderModel/);
+  assert.match(js, /gold-zone-ladder/);          // remembered on this device
+  assert.match(js, /BE \+ buffer|breakeven/i);
+  assert.match(js, /netting/);
 });

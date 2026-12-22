@@ -118,6 +118,73 @@
       : "<li>Waiting for an armed zone.</li>";
   }
 
+  // TP/partial/BE ladder: user's own volume inputs (remembered on this
+  // device), rendered from the frozen plan by ZoneVisuals.tpLadderModel.
+  const LADDER_KEY = "gold-zone-ladder";
+  let ladderOpts = {volume: 0.08, step: 0.01, contractOz: 100, riskUsd: null};
+  try {
+    const saved = JSON.parse(localStorage.getItem(LADDER_KEY) || "null");
+    if (saved && typeof saved === "object") ladderOpts = {...ladderOpts, ...saved};
+  } catch (_) { /* private mode: defaults */ }
+  function fmtVol(v) {
+    if (v == null || !Number.isFinite(Number(v))) return "—";
+    const step = Number(ladderOpts.step) || 0.01;
+    const digits = Math.max(0, Math.min(4, String(step).split(".")[1]?.length || 2));
+    return Number(v).toFixed(digits);
+  }
+  function syncLadderInputs() {
+    $("zc-ladder-volume").value = ladderOpts.volume;
+    $("zc-ladder-step").value = ladderOpts.step;
+    $("zc-ladder-contract").value = ladderOpts.contractOz;
+    $("zc-ladder-risk").value = ladderOpts.riskUsd ?? "";
+  }
+  function readLadderInputs() {
+    const num = id => { const v = Number($(id).value); return Number.isFinite(v) ? v : NaN; };
+    ladderOpts = {
+      volume: num("zc-ladder-volume") || 0.08,
+      step: num("zc-ladder-step") || 0.01,
+      contractOz: num("zc-ladder-contract") || 100,
+      riskUsd: num("zc-ladder-risk") > 0 ? num("zc-ladder-risk") : null,
+    };
+    try { localStorage.setItem(LADDER_KEY, JSON.stringify(ladderOpts)); } catch (_) {}
+  }
+  ["zc-ladder-volume", "zc-ladder-step", "zc-ladder-contract", "zc-ladder-risk"].forEach(id => {
+    $(id).addEventListener("input", () => { readLadderInputs(); if (state) render(state); });
+  });
+  syncLadderInputs();
+
+  function renderLadder(data, model) {
+    const box = $("zc-ladder");
+    if (!model.plan || !model.primary) {
+      box.innerHTML = `<div class="empty">No ladder yet — it arms at confirmation from the frozen plan: partials at TP1/TP2/TP3, SL to breakeven after TP1, then locked at each prior TP, last slice trails.</div>`;
+      return;
+    }
+    const lad = ZoneVisuals.tpLadderModel(data, ladderOpts);
+    if (!lad.ready) {
+      box.innerHTML = `<div class="empty">Ladder unavailable for these inputs — check volume/step are positive.</div>`;
+      return;
+    }
+    const money = v => v == null || !Number.isFinite(Number(v)) ? "—" : `$${number(Math.abs(Number(v)), 2)}`;
+    const signedMoney = v => v == null || !Number.isFinite(Number(v)) ? "—"
+      : `${Number(v) >= 0 ? "+" : "−"}$${number(Math.abs(Number(v)), 2)}`;
+    const rows = lad.rows.map(r => {
+      const cls = r.touched ? "done" : r.isNext ? "next" : "";
+      const trigger = r.triggerPrice == null ? '<span class="meta">trail</span>' : price(r.triggerPrice);
+      const close = r.closeVolume ? fmtVol(r.closeVolume) : "—";
+      const stopTxt = r.newStop == null ? "—" : `${price(r.newStop)}<br><span class="meta">${esc(r.newStopLabel)}</span>`;
+      return `<tr class="${cls}"><td class="st">${r.touched ? "✓ " : ""}${esc(r.stage)}</td><td>${trigger}</td><td>${close}</td><td>${fmtVol(r.remainingVolume)}</td><td>${stopTxt}</td><td>${signedMoney(r.estProfitUsd)}${r.cumulativeUsd != null ? `<br><span class="meta">banked ${signedMoney(r.cumulativeUsd)}</span>` : ""}</td></tr>`;
+    }).join("");
+    const warn = lad.overRisk
+      ? `<div class="ladder-warn"><b>⚠ Size check failed:</b> at ${fmtVol(lad.volume)} lot the full stop (${price(lad.entryRef)} → ${price(model.plan.stop)}) risks <b>${money(lad.fullRiskUsd)}</b>, above your ${money(lad.riskBudgetUsd)} budget. Suggested volume: <b>${lad.suggestedVolume > 0 ? fmtVol(lad.suggestedVolume) : "below one step — skip this setup or widen your budget"}</b>. Do not force the full size into a wide zone.</div>`
+      : `<p class="note" style="margin-top:8px">Full-position stop risk at ${fmtVol(lad.volume)} lot ≈ <b>${money(lad.fullRiskUsd)}</b>${lad.riskBudgetUsd ? ` (budget ${money(lad.riskBudgetUsd)})` : ""} at the reference entry — before any partials.</p>`;
+    box.innerHTML = `
+      <table class="ladder-table" aria-label="TP partial close and breakeven ladder">
+        <thead><tr><th>Stage</th><th>Price</th><th>Close (lot)</th><th>Left (lot)</th><th>SL after</th><th>≈ P/L on close*</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>${warn}
+      <p class="note" style="margin-top:8px">*At the reference entry ${price(lad.entryRef)}, ${lad.contractOz} oz/lot, before swaps/fees; your fill differs. BE buffer $${number(lad.beBuffer, 2)} = max(spread, 5%×ATR, $0.10) around the reference — in MT5 apply BE around <b>your actual fill</b>. On a netting account, do the same ladder as partial closes on the one position.</p>`;
+  }
+
   function renderCandidates(model) {
     const rows = model.candidates || [];
     if (!rows.length) {
@@ -251,6 +318,7 @@
     $("zc-copy").disabled = !lastCallText;
     renderSteps(model);
     renderPlan(model);
+    renderLadder(data, model);
     renderCandidates(model);
     drawChart(data, model);
     // Beep once on the fresh transition into BUY/SELL NOW — never on the

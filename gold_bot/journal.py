@@ -1,7 +1,9 @@
 """Hypothetical signal journal: learn from the engine's own calls.
 
-Every live BUY/SELL signal — consensus READY (7-vote majority + timing) and
-prior-value zone TRIGGER — is recorded as one journal entry with its entry,
+Every live BUY/SELL signal — consensus READY (7-vote majority + timing),
+prior-value zone TRIGGER, and buy/sell zone-call NOW (rejection-confirmed
+zone with live price still in the entry range, source ``ZONE_CALL``) — is
+recorded as one journal entry with its entry,
 stop and targets, then closed on a later closed bar as TP1 hit, stop hit,
 timeout (12 bars, matching consensus_eval), invalidated, or unknown (feed
 gap). Entries and outcomes are appended to ``data/journal.jsonl`` and, when
@@ -159,7 +161,7 @@ class Journal:
         if not self.enabled or not isinstance(rec, dict):
             return None
         event = rec.get("event")
-        if event not in ("CONSENSUS_READY", "TRIGGER"):
+        if event not in ("CONSENSUS_READY", "TRIGGER", "ZONE_CALL"):
             return None
         try:
             entry = float(rec.get("entry") if rec.get("entry") is not None

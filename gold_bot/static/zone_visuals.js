@@ -574,5 +574,124 @@
       candidates, progress, hint: z.hint || '', fmt};
   }
 
-  return {chartZones, summary, structureMarks, pipeline, chochModel, londonZoneModel, zoneCallModel};
+  // TP / partial-close / breakeven ladder for a confirmed zone plan.
+  // Pure view model over the frozen plan in `zone_calls` plus the user's
+  // own volume inputs (default 0.08 lot, 0.01 step, 100 oz/lot): it splits
+  // the position across TP1/TP2/TP3 (37.5% / 25% / 25%, step-rounded) with
+  // a trailing runner, and says where the stop goes after each partial —
+  // BE+buffer after TP1, the TP1 level after TP2, the TP2 level after TP3.
+  // BE buffer = max(live spread, 5% of M5 ATR, $0.10) around the *reference*
+  // entry; the trader must apply it around their actual fill in MT5. The
+  // risk check compares the full-position stop risk at the chosen volume
+  // with an optional user risk-$ budget and suggests a step-rounded volume
+  // that fits. Read-only arithmetic: it places nothing and sizes nothing.
+  function tpLadderModel(data, opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const num = (v, dflt) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : dflt;
+    };
+    const step = num(o.step, 0.01);
+    const contractOz = num(o.contractOz, 100);
+    const totalSteps = Math.max(0, Math.round(num(o.volume, 0.08) / step));
+    const volume = Number((totalSteps * step).toFixed(8));
+    const riskBudget = o.riskUsd != null && Number.isFinite(Number(o.riskUsd))
+      && Number(o.riskUsd) > 0 ? Number(o.riskUsd) : null;
+    const base = {ready: false, rows: [], volume, step, contractOz, totalSteps,
+      riskBudgetUsd: riskBudget, fullRiskUsd: null, overRisk: false,
+      suggestedVolume: null, beBuffer: null};
+    const z = data && data.zone_calls;
+    const prim = z && z.primary && typeof z.primary === 'object' ? z.primary : null;
+    const plan = prim && prim.plan && typeof prim.plan === 'object' ? prim.plan : null;
+    const targets = plan && Array.isArray(plan.targets)
+      ? plan.targets.map(Number).filter(Number.isFinite) : [];
+    const entryRef = plan ? Number(plan.entry) : NaN;
+    const stop0 = plan ? Number(plan.stop) : NaN;
+    if (!plan || !targets.length || !Number.isFinite(entryRef)
+        || !Number.isFinite(stop0) || totalSteps < 1) return base;
+
+    const sign = prim.side === 'short' ? -1 : 1;
+    const riskDist = Math.abs(entryRef - stop0);
+    const spread = z.spread != null && Number.isFinite(Number(z.spread)) ? Number(z.spread)
+      : (data.live_status && Number.isFinite(Number(data.live_status.spread))
+        ? Number(data.live_status.spread) : 0);
+    const atr = z.atr != null && Number.isFinite(Number(z.atr)) ? Number(z.atr) : null;
+    const beBuffer = Math.max(spread || 0, atr ? 0.05 * atr : 0, 0.10);
+    const beStop = entryRef + sign * beBuffer;
+
+    // Step allocation across TP closes; the remainder is the runner.
+    let closeSteps;
+    if (totalSteps === 1) closeSteps = [1];
+    else if (totalSteps === 2) closeSteps = [1];
+    else if (totalSteps === 3) closeSteps = [1, 1];
+    else {
+      closeSteps = [Math.max(1, Math.floor(totalSteps * 3 / 8)),
+                    Math.max(1, Math.floor(totalSteps * 2 / 8)),
+                    Math.max(1, Math.floor(totalSteps * 2 / 8))];
+      let runnerSteps = totalSteps - closeSteps.reduce((a, b) => a + b, 0);
+      while (runnerSteps < 1) {
+        const i = closeSteps.indexOf(Math.max(...closeSteps));
+        closeSteps[i] -= 1;
+        runnerSteps += 1;
+      }
+    }
+    const volOf = steps => Number((steps * step).toFixed(8));
+    const touched = new Set(Array.isArray(prim.targets_touched) ? prim.targets_touched : []);
+    const rows = [];
+    let remainingSteps = totalSteps;
+    let cumulative = 0;
+    const stopAfter = i => {
+      if (i === 0) return {price: beStop, label: 'BE + buffer'};
+      const lock = targets[i - 1];
+      return {price: lock, label: `lock at TP${i}`};
+    };
+    rows.push({stage: 'ENTRY', label: 'Enter (MT5 market, set SL now)',
+      triggerPrice: entryRef, closeVolume: 0, remainingVolume: volume,
+      newStop: stop0, newStopLabel: 'initial SL (printed plan)',
+      estProfitUsd: null, cumulativeUsd: null, touched: false, isNext: false});
+    let nextMarked = false;
+    targets.forEach((tp, i) => {
+      const cs = closeSteps[i] || 0;
+      if (!cs) return;
+      remainingSteps -= cs;
+      const closeVol = volOf(cs);
+      const profit = sign * (tp - entryRef) * closeVol * contractOz;
+      cumulative += profit;
+      const sa = stopAfter(i);
+      const isTouched = touched.has(`TP${i + 1}`);
+      rows.push({stage: `TP${i + 1}`, label: `Close part at TP${i + 1}`,
+        triggerPrice: tp, closeVolume: closeVol,
+        remainingVolume: volOf(remainingSteps),
+        newStop: sa.price, newStopLabel: sa.label,
+        estProfitUsd: profit, cumulativeUsd: cumulative,
+        touched: isTouched, isNext: !isTouched && !nextMarked});
+      if (!isTouched) nextMarked = true;
+    });
+    if (remainingSteps > 0) {
+      const lock = targets.length >= 2 ? targets[targets.length - 2] : beStop;
+      const swing = data.structure && data.structure.ready
+        ? Number(sign > 0 ? data.structure.swing_low?.price : data.structure.swing_high?.price)
+        : NaN;
+      const trail = Number.isFinite(swing) ? (sign > 0 ? Math.max(lock, swing) : Math.min(lock, swing)) : lock;
+      rows.push({stage: 'RUNNER', label: 'Trail the rest (close on structure break)',
+        triggerPrice: null, closeVolume: volOf(remainingSteps), remainingVolume: 0,
+        newStop: trail,
+        newStopLabel: Number.isFinite(swing) ? 'trail behind last swing, never looser than lock' : 'lock level (no swing available)',
+        estProfitUsd: null, cumulativeUsd: cumulative,
+        touched: false, isNext: !nextMarked});
+    }
+
+    const fullRiskUsd = riskDist * volume * contractOz;
+    let suggestedVolume = null;
+    if (riskBudget !== null && riskDist > 0) {
+      const s = Math.floor(riskBudget / (riskDist * contractOz) / step);
+      suggestedVolume = s >= 1 ? volOf(s) : 0;
+    }
+    return {...base, ready: true, rows, targets, entryRef, sign,
+      beBuffer, beStop, riskDist, fullRiskUsd,
+      overRisk: riskBudget !== null && fullRiskUsd > riskBudget,
+      suggestedVolume};
+  }
+
+  return {chartZones, summary, structureMarks, pipeline, chochModel, londonZoneModel, zoneCallModel, tpLadderModel};
 });

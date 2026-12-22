@@ -238,3 +238,36 @@ def test_today_view_exposes_reason_and_null_net_r_when_all_closed_unknown():
     assert mixed["trades"][0]["reason"] == "Alert queue overflow; bars were missed"
     assert mixed["trades"][1]["reason"] == "first hypothetical target reached"
     assert mixed["trades"][2]["reason"] is None
+
+
+def test_zone_call_records_open_outcome_and_report(tmp_path):
+    """A zone-call NOW record journals like any signal (source ZONE_CALL)."""
+    from datetime import date
+
+    j = Journal(FakeTelegram(), enabled=True, send_telegram=False,
+                path=tmp_path / "j.jsonl")
+    rec = {"event": "ZONE_CALL", "time": "2026-01-01T00:00:00", "price": 3666,
+           "side": "short", "entry": 3666, "stop": 3673, "t1": 3652,
+           "t2": 3648, "t3": 3638, "risk": 7, "kind": "Order block (M5)",
+           "votes_for": 2, "total_votes": 7, "strength": "zone NOW",
+           "confluence": "4/6 zone checks"}
+    opened = j.open_from_record(rec, "ZONE_CALL")
+    assert opened and opened["source"] == "ZONE_CALL"
+    assert opened["tp1"] == 3652 and opened["tp3"] == 3638
+    # Next closed bar trades through TP1 (3652): outcome tp1 at +2R.
+    bars = [{"time": "2026-01-01T00:05:00", "high": 3668, "low": 3650, "close": 3655}]
+    closes = j.check_outcomes(bars, 0)
+    assert closes[0]["outcome"] == "tp1" and closes[0]["r"] == 2.0
+    # Non-journalable events still rejected.
+    assert j.open_from_record({**rec, "event": "ZONE_WATCHING"}, "ZONE_CALL") is None
+    # Report and Today view surface the source for later review.
+    report = summarize(j.opened, j.closed)
+    assert report["by_source"]["ZONE_CALL"]["expectancy_r"] == 2.0
+    view = today_view(j.opened, j.closed, date(2026, 1, 1), 0)
+    assert view["trades"][0]["source"] == "ZONE_CALL"
+    assert view["trades"][0]["status"] == "tp1"
+    assert view["summary"]["net_r"] == 2.0
+    # Persisted to disk for journal_report / restart recovery.
+    reloaded = Journal(FakeTelegram(), enabled=False, path=tmp_path / "j.jsonl")
+    assert reloaded.opened[0]["source"] == "ZONE_CALL"
+    assert reloaded.closed[0]["outcome"] == "tp1"

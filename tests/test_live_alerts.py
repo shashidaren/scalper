@@ -194,3 +194,95 @@ def test_live_worker_records_outcome_for_datetime_bar(monkeypatch, tmp_path):
         assert stored.closed[0]['bars_held'] == 1
     finally:
         monitor.stop()
+
+
+def _zone_now_block(cid="order_block|short|4000.00|4010.00|2026-01-15T09:00:00"):
+    return {"primary": {
+        "id": cid, "side": "short", "kind": "Order block (M5)",
+        "now": True, "state": "CONFIRMED",
+        "plan": {"entry": 4005.0, "stop": 4010.5, "risk": 5.5,
+                 "targets": [4000.0, 3995.0, 3990.0]},
+        "confluence": [{"passed": True}, {"passed": True}, {"passed": False}]}}
+
+
+def test_zone_call_journaled_once_per_candidate(monkeypatch, tmp_path):
+    """First BUY/SELL NOW opens one ZONE_CALL journal entry; repeats don't.
+
+    Also: not-NOW primaries and a disabled journal record nothing.
+    """
+    from gold_bot.journal import Journal
+
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    monkeypatch.setenv('GOLD_JOURNAL', '1')
+    monitor = live_alerts.LiveAlerts(200, 1)
+    try:
+        path = tmp_path / 'journal.jsonl'
+        monitor.journal = Journal(enabled=True, send_telegram=False, path=path)
+        t = datetime(2026, 1, 15, 9, 30)
+        bars = [{'time': t, 'open': 4005, 'high': 4006, 'low': 4004,
+                 'close': 4005, 'volume': 10, 'spread': 0.2}]
+        status = {'active': True, 'connected': True, 'quote_fresh': True,
+                  'market_data_stale': False, 'bid': 4004.9, 'ask': 4005.1,
+                  'point_size': 0.01, 'quote_time_utc': t.isoformat()}
+        monkeypatch.setattr(live_alerts.structure, 'read',
+                            lambda *a, **k: {'ready': True})
+        monkeypatch.setattr(live_alerts.consensus, 'analyze',
+                            lambda *a, **k: {'ready': True, 'buy_votes': 2,
+                                             'sell_votes': 5, 'total_votes': 7})
+        monkeypatch.setattr(live_alerts.zone_calls, 'evaluate',
+                            lambda *a, **k: _zone_now_block())
+        opened = monitor._journal_zone_call(bars, status, {'ok': False})
+        assert opened and opened['source'] == 'ZONE_CALL'
+        assert opened['side'] == 'short' and opened['tp1'] == 4000.0
+        assert opened['votes_for'] == 5 and opened['strength'] == 'zone NOW'
+        assert '2/3 zone checks' in opened['confluence']
+        # Same candidate lit again next bar: still exactly one entry.
+        assert monitor._journal_zone_call(bars, status, {'ok': False}) is None
+        assert len(monitor.journal.open_trades) == 1
+        assert monitor.status()['zone_calls_journal']['open'] == 1
+        assert monitor.status()['zone_calls_journal']['recorded_candidates'] == 1
+        # A different candidate records separately.
+        monkeypatch.setattr(live_alerts.zone_calls, 'evaluate',
+                            lambda *a, **k: _zone_now_block('fvg|long|1|2|x'))
+        assert monitor._journal_zone_call(bars, status, {'ok': False}) is not None
+        assert len(monitor.journal.open_trades) == 2
+    finally:
+        monitor.stop()
+
+
+def test_zone_call_not_journaled_when_not_now_or_disabled(monkeypatch, tmp_path):
+    from gold_bot.journal import Journal
+
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    monkeypatch.setenv('GOLD_JOURNAL', '0')
+    monitor = live_alerts.LiveAlerts(200, 1)
+    try:
+        t = datetime(2026, 1, 15, 9, 30)
+        bars = [{'time': t, 'open': 4005, 'high': 4006, 'low': 4004,
+                 'close': 4005, 'volume': 10, 'spread': 0.2}]
+        status = {'active': True, 'connected': True, 'quote_fresh': True,
+                  'market_data_stale': False, 'bid': 4004.9, 'ask': 4005.1,
+                  'point_size': 0.01, 'quote_time_utc': t.isoformat()}
+        monkeypatch.setattr(live_alerts.structure, 'read',
+                            lambda *a, **k: {'ready': True})
+        monkeypatch.setattr(live_alerts.consensus, 'analyze',
+                            lambda *a, **k: {'ready': False})
+        watching = _zone_now_block()
+        watching['primary']['now'] = False
+        monkeypatch.setattr(live_alerts.zone_calls, 'evaluate',
+                            lambda *a, **k: watching)
+        # Journal disabled (default opt-in path): nothing recorded.
+        assert monitor._journal_zone_call(bars, status, {'ok': False}) is None
+        # Enable journaling: a watching (not NOW) zone still records nothing.
+        monitor.journal = Journal(enabled=True, send_telegram=False,
+                                  path=tmp_path / 'j.jsonl')
+        assert monitor._journal_zone_call(bars, status, {'ok': False}) is None
+        assert not monitor.journal.open_trades
+        # Stale feed: nothing, even on NOW.
+        monkeypatch.setattr(live_alerts.zone_calls, 'evaluate',
+                            lambda *a, **k: _zone_now_block())
+        stale = {**status, 'quote_fresh': False}
+        assert monitor._journal_zone_call(bars, stale, {'ok': False}) is None
+        assert not monitor.journal.open_trades
+    finally:
+        monitor.stop()

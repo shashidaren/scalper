@@ -86,8 +86,14 @@ Never publish or share that token.
   Zones come from prior-day value, M5 order blocks and unfilled FVGs;
   H1/M15 are shown as bias checks and M5 is the only trigger timeframe.
   A NOW headline is a zone-confirmation statement, never account-risk
-  verification or trade approval. See `docs/zone-calls.md`; disable with
-  `GOLD_ZONE_CALLS=0`.
+  verification or trade approval. Confirmed plans also carry a
+  TP/partial-close/BE ladder (default 0.08 lot, adjustable volume/step/
+  contract/risk-$ inputs) showing how much to close at each TP and where
+  to move the stop after each partial — display only, executed by hand in
+  MT5. With `GOLD_JOURNAL=1`, the first NOW of each zone is also recorded
+  in the hypothetical signal journal (source `ZONE_CALL`) for later
+  review on the Today tab / `journal_report`. See `docs/zone-calls.md`;
+  disable the tab with `GOLD_ZONE_CALLS=0`.
 
 These are decision-support heuristics, not financial advice or a promise of
 profit. Always independently verify the quote, contract specifications, risk,
@@ -525,8 +531,8 @@ with pushes off. These remain **proxies only**: reactive heuristics from the
 live quote, the closed-bar spread/volume baseline and swing sweeps — not a
 signal, not trade approval, and no order is placed.
 
-The optional **hypothetical signal journal** logs BUY/SELL `CONSENSUS_READY` and
-zone `TRIGGER` calls (not real MT5 positions) to local `data/journal.jsonl` and
+The optional **hypothetical signal journal** logs BUY/SELL `CONSENSUS_READY`,
+zone `TRIGGER`, and buy/sell zone-call `ZONE_CALL` NOW calls (not real MT5 positions) to local `data/journal.jsonl` and
 sends one Telegram message at entry and one at outcome. Enable it separately
 with `GOLD_JOURNAL=1`; Telegram journal messages use the configured Telegram
 credentials and do not require the live alert opt-in. WAIT/STALK/INVALID/CANCEL
