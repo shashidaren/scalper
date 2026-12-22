@@ -219,6 +219,10 @@ class LiveAlerts:
         journal_recovery = old is None and bool(self.journal.open_trades)
         if not new_bar and not self.paper.enabled and not journal_recovery:
             return
+        # A quote-only sample for the paper bot is dropped while the worker is
+        # behind (a slow Telegram send): an overflow would reset every tracker.
+        if not new_bar and not journal_recovery and self.jobs.qsize():
+            return
         contiguous = (not new_bar or (last["time"] - old["time"] == timedelta(minutes=5)
                       and len(bars) > 1 and bars[-2] == old))
         try:
@@ -357,7 +361,11 @@ class LiveAlerts:
                     # Buy/sell zone calls: journal the first BUY/SELL NOW of
                     # each candidate (source ZONE_CALL) for later review.
                     # Gated by GOLD_JOURNAL inside the helper; never raises.
-                    self._journal_zone_call(bars, status, g)
+                    call = self._journal_zone_call(bars, status, g)
+                    if call and paper_fresh:
+                        self._paper_call("open_signal", {**call, "event": "ZONE_CALL",
+                                                         "t1": call["tp1"]},
+                                         "ZONE_CALL", status)
                     # CHoCH reversal lifecycle: independent of the 4-of-7 vote,
                     # read-only, off unless GOLD_CHOCH_ALERTS=1.
                     self.choch_alerter.observe(bars, len(bars) - 1)

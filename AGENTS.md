@@ -3,9 +3,11 @@
 **Read `docs/research-notes.md` first.** You do not remember earlier sessions;
 that file is the memory. Add results, mistakes and decisions to it, with dates.
 
-- Buy/sell signals are **off** (`GOLD_SIGNALS`). Nothing tested so far beats
-  random. Do not turn them on or add a new signal unless it passes the bar in
-  the notes and the owner asks.
+- The owner turned buy/sell signals and the paper-trading bot **on, for
+  reference** (2026-12-23, in `scripts/restart_engine.sh`). Nothing tested so
+  far beats random. Leave them as set unless the owner asks, do not present
+  them as working, and do not add a new signal unless it passes the bar in the
+  notes and the owner asks.
 - Before building or fixing anything about a signal, test whether the idea
   beats random (`python3 -m gold_bot.level_eval` for levels,
   `python3 -m gold_bot.rule_eval` for entry rules).

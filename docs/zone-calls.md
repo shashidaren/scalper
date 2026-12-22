@@ -1,8 +1,9 @@
 # Buy/sell zone calls — the two-step lifecycle tab
 
 > **Signals are off by default** (since 2026-12-22): the tab shows zones for
-> reference only. Everything below describes `GOLD_SIGNALS=1`. Why:
-> [research-notes.md](research-notes.md).
+> reference only. Everything below describes `GOLD_SIGNALS=1`, which
+> `scripts/restart_engine.sh` sets since 2026-12-23 (owner's request). Why they
+> were off: [research-notes.md](research-notes.md).
 
 `/zones` turns the dashboard's existing zone machinery into the cadence a
 premium-channel trader (the example in the feature request was a CallistoFx

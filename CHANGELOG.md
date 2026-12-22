@@ -9,6 +9,17 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-23 · Signals and the paper-trading bot on, for reference
+
+- The owner asked. The server's launch script now sets `GOLD_SIGNALS=1` and
+  `GOLD_PAPER=1`; either can be set to `0` in `.env`. Neither has beaten random.
+- BUY/SELL NOW and the Telegram buy/sell messages are back.
+- The paper bot (dummy money, no orders) now takes BUY/SELL NOW calls too.
+- A feed gap or restart no longer stops the paper bot for good: that trade is
+  left out of the balance and counted on the Today page.
+- A slow Telegram send can no longer make quote samples overflow the queue and
+  reset the trackers.
+
 ## 2026-12-22 · Zone BUY/SELL NOW calls tested on a year of data: no edge
 
 - The live code replayed over broker 5-minute bars, September 2025 to August
