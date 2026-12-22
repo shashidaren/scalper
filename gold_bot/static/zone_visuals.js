@@ -600,6 +600,7 @@
         stateLabel: c.now ? `${cSide} NOW`
           : c.old_price ? 'OLD PRICE'
           : c.spent === 'tp1' ? 'TP1 TRADED'
+          : c.spent === 'opposed' ? 'STAND ASIDE'
           : c.spent === 'missed' ? 'MISSED'
           : c.held ? 'STAND ASIDE'
           : String(c.state || '').replace(/_/g, ' '),

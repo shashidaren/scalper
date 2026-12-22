@@ -384,6 +384,7 @@
       clickNote.innerHTML = `👉 <b>In MT5 you may market ${word} now</b> — while the live mid stays inside the range (${price(model.plan.entry_range.lo)}–${price(model.plan.entry_range.hi)}), the exact entry tick matters little; zone + confirmation + stop are the trade. Immediately set SL ${price(model.plan.stop)} and the TPs (${(model.plan.targets || []).map(t => price(t)).join(" / ")}), and size from the stop distance (risk $ ÷ distance). If price leaves the range before your fill, treat it as missed — do not chase, do not average down.`;
     } else if (model.state === "CONFIRMED" && (model.spent || model.held)) {
       const why = model.spent === "tp1" ? "TP1 has already traded"
+        : model.spent === "opposed" ? `a ${model.side === "long" ? "SELL" : "BUY"} also confirmed within the hour`
         : model.spent === "missed" ? "price already ran past the entry range"
         : "the prior-value guide no longer offers this zone";
       clickNote.innerHTML = `⛔ <b>Do not click in MT5.</b> No new entry on this call: ${why}. Wait for a fresh zone.`;

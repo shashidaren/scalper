@@ -9,6 +9,19 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-22 · No BUY NOW when a sell has just confirmed above it
+
+- **Two calls pointing at each other are no call.** On 22 Dec a sell zone
+  confirmed too late to enter, and 20 minutes later the page called BUY NOW
+  below it; the buy stopped out. Each zone was judged alone. Now a BUY is not
+  called if a SELL zone above it confirmed within the hour, and the mirror for
+  a SELL: **NO BUY — SELL ALSO CONFIRMED**. On the 2–16 December bars this
+  removes only 2 calls, both losers: too few to show it helps.
+- **The journal counts the spread on sells.** MT5 bars are bid prices and a
+  sell closes at the ask, so its stop triggers earlier than the journal said.
+  Sell MFE/MAE were also measured from the wrong ends of the candle. Records
+  already closed are not corrected.
+
 ## 2026-12-22 · The zone page no longer flips between BUY and SELL
 
 - **Two waiting zones show together.** The page headlined whichever zone price

@@ -56,6 +56,21 @@ def test_conservative_stop_precedence_and_unknown_excluded(tmp_path):
     assert json.loads((tmp_path / "j.jsonl").read_text().splitlines()[-1])["outcome"] == "unknown_gap"
 
 
+def test_a_short_exits_on_the_ask_and_its_excursions_point_the_right_way(tmp_path):
+    j = Journal(FakeTelegram(), enabled=True, send_telegram=False, path=tmp_path / "j.jsonl")
+    rec = {"event": "ZONE_CALL", "time": "2026-01-01T00:00:00", "price": 4000,
+           "side": "short", "entry": 4000, "stop": 4010, "t1": 3990, "risk": 10}
+    j.open_from_record(rec, "ZONE_CALL")
+    # MT5 bars are bid prices: with a 0.50 spread the ask reaches 3990.3 (not
+    # the 3990 target) on the first bar and 4010.1 (the stop) on the second.
+    bars = [{"time": "2026-01-01T00:05:00", "high": 4004, "low": 3989.8, "close": 4000, "spread": 0.5},
+            {"time": "2026-01-01T00:10:00", "high": 4009.6, "low": 3999, "close": 4005, "spread": 0.5}]
+    assert j.check_outcomes(bars, 0) == []
+    closed = j.check_outcomes(bars, 1)[0]
+    assert closed["outcome"] == "stop" and closed["r"] == -1
+    assert closed["mfe_r"] == 0.97 and closed["mae_r"] == -1.01
+
+
 def test_skips_non_actionable_or_missing_levels(tmp_path):
     j = Journal(FakeTelegram(), enabled=True, path=tmp_path / "j.jsonl")
     assert j.open_from_record({"event": "TRIGGER", "side": "long"}, "ZONE") is None

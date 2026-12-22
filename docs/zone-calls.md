@@ -20,6 +20,18 @@ premium-channel trader (the example in the feature request was a CallistoFx
    expires with the 12-bar action window. The tab says so instead of letting
    you chase a run entry at worse prices.
 
+**Buy and sell pointing at each other.** A BUY is not called if a SELL zone
+above it has confirmed too, and a SELL is not called if a BUY zone below it
+has. The other call counts if it confirmed within the hour (12 bars) before,
+or at any time after, whether or not it ever showed NOW. It does not count if
+it was already stopped, broken or timed out when this one confirmed. The page
+says **NO BUY — SELL ALSO CONFIRMED**, and that call stays closed. A NOW
+already on screen is withdrawn the same way; this does not close a trade you
+have taken. Each zone used to be judged alone: on 22 Dec a sell zone confirmed
+too late to enter, the page then called a buy below it, and the buy stopped
+out. On the bundled 2–16 December bars the rule removes only 2 calls, both
+losers, which is too few to show it helps.
+
 **Two zones waiting.** With a buy zone and a sell zone both waiting (neither
 confirmed), the banner shows both, higher first, under **WAIT — NO CALL YET**
 and takes no side; the chart shades both. The headline zone is the one price is
@@ -68,6 +80,8 @@ Lifecycle per zone:
   than 0.5 × ATR past the entry range, on a closed bar or the live quote. A
   live touch counts even if the bar closes back; it is remembered until the
   server restarts.
+- **Opposed** — no new entry once a call the other way, toward this one, has
+  also confirmed (see above).
 - **Expiry** — no tap within 72 bars (6 h); no confirmation within 12 bars
   (1 h) of the tap; confirmation older than 12 bars.
 - **Gap reset** — any non-5-minute M5 spacing while the zone or call is live.
@@ -206,7 +220,8 @@ each zone candidate exactly once** per server run (source `ZONE_CALL`) in
 `data/journal.jsonl` — entry reference, stop, TP1–TP3, risk, zone kind,
 votes and confluence count — and the existing outcome tracker closes it
 on later closed bars as TP1 hit / stop hit / 12-bar timeout / unknown
-across a feed gap. Entries appear on the **Today** tab and in
+across a feed gap. A SELL is checked at the ask (the bar price plus the
+bar's spread). Entries appear on the **Today** tab and in
 `python -m gold_bot.journal_report` under `by_source: ZONE_CALL`
 (`zone_calls_journal` counts are exposed in `/api/live-alerts`). It
 records the *hypothetical* call at the reference entry, not your MT5

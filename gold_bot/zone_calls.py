@@ -76,7 +76,7 @@ DISABLED = "DISABLED"
 
 TERMINAL = frozenset({REJECTED_PLAN, INVALIDATED, EXPIRED, GAP_RESET})
 # Why a confirmed call can no longer be entered, most serious first.
-SPENT_ORDER = ("stop", "tp1", "missed")
+SPENT_ORDER = ("stop", "tp1", "opposed", "missed")
 SWITCHED_OFF = "Zone-call display is switched off (GOLD_ZONE_CALLS=0)."
 
 HINT = (
@@ -882,6 +882,11 @@ def _side_word(side: str) -> str:
     return "BUY" if side == "long" else "SELL"
 
 
+def _other_side(side_word: str) -> tuple[str, str]:
+    """The call that can oppose this one, and where its zone sits."""
+    return ("SELL", "above") if side_word == "BUY" else ("BUY", "below")
+
+
 def _call_text(cand: dict, digits: int, *, now: bool = False,
                missed: bool = False) -> str:
     side_word = _side_word(cand["side"])
@@ -910,6 +915,14 @@ def _call_text(cand: dict, digits: int, *, now: bool = False,
                 "",
                 "No new entry: the first target has already traded. "
                 "Wait for a new zone.",
+            ])
+        if cand.get("spent") == "opposed":
+            other, where = _other_side(side_word)
+            return "\n".join([
+                f"⚪ No {side_word} — a {other} also confirmed",
+                "",
+                f"A {other} zone {where} confirmed too. Do not "
+                f"{side_word.lower()}. Wait for a new zone.",
             ])
         if missed:
             return "\n".join([
@@ -952,6 +965,30 @@ def _call_text(cand: dict, digits: int, *, now: bool = False,
         "",
         watch_line,
     ])
+
+
+def _opposed(cand: dict, walked: list[dict], cfg: ZoneCallConfig,
+             memory: CallMemory) -> bool:
+    """A SELL above this BUY (or a BUY below this SELL) has confirmed too.
+
+    That call counts if it confirmed within the hour before this one, or since,
+    whether or not it ever lit NOW. It does not count if it was already over
+    (stopped, broken or timed out) when this one confirmed.
+    """
+    confirmed = cand["confirmed_index"]
+    sign = 1.0 if cand["side"] == "long" else -1.0
+    for other in walked:
+        at = other["confirmed_index"]
+        if (other["side"] != cand["side"] and at is not None
+                and other["plan"]["valid"]
+                and sign * (other["lo"] + other["hi"]
+                            - cand["lo"] - cand["hi"]) > 0
+                and at >= confirmed - cfg.confirm_ttl_bars
+                and (other["terminal_index"] is None
+                     or other["terminal_index"] > confirmed)
+                and memory.spent(other["id"]) != "stop"):
+            return True
+    return False
 
 
 def _waiting_pair(ranked: list[dict]) -> list[dict]:
@@ -1039,7 +1076,8 @@ def _confluence(cand: dict, consensus_result: dict | None,
 
 def _apply_live(cand: dict, *, bars: list[dict], index: int, mid: float,
                 bid: float | None, ask: float | None, spread_ok: bool,
-                cfg: ZoneCallConfig, memory: CallMemory) -> None:
+                cfg: ZoneCallConfig, memory: CallMemory,
+                opposed: bool) -> None:
     """Overlay the live quote on a confirmed call with a valid plan."""
     plan = cand["plan"]
     long_side = cand["side"] == "long"
@@ -1055,7 +1093,8 @@ def _apply_live(cand: dict, *, bars: list[dict], index: int, mid: float,
     elif atr and _past_range(cand["side"], mid,
                              plan["entry_range"]) > cfg.chase_atr * atr:
         live = "missed"
-    seen = {memory.spent(cand["id"]), cand["spent"], live}
+    seen = {memory.spent(cand["id"]), cand["spent"], live,
+            "opposed" if opposed else None}
     spent = next((reason for reason in SPENT_ORDER if reason in seen), None)
     if spent:
         memory.mark_spent(cand["id"], spent)
@@ -1081,6 +1120,10 @@ def _apply_live(cand: dict, *, bars: list[dict], index: int, mid: float,
                          if plan.get("risk") else None)
     if spent == "tp1":
         cand["missing"] = ["TP1 has already traded — wait for a new zone"]
+    elif spent == "opposed":
+        other, where = _other_side("BUY" if long_side else "SELL")
+        cand["missing"] = [f"a {other} zone {where} also confirmed — wait for "
+                           "a new zone"]
     elif spent == "missed":
         cand["missing"] = ["price ran past the entry range — wait for a new zone"]
     elif cand["held"]:
@@ -1209,6 +1252,11 @@ def evaluate(bars: list[dict], index: int | None = None, *,
     walked = [c for c in walked
               if c.get("offered_now", True) or c["confirmed_index"] is not None]
 
+    # A buy and a sell confirming toward each other within the hour is no
+    # call. Read before any quote is applied, so no result depends on order.
+    opposed = {c["id"] for c in walked
+               if c["state"] == CONFIRMED and _opposed(c, walked, cfg, memory)}
+
     for cand in walked:
         lo, hi = float(cand["lo"]), float(cand["hi"])
         if lo <= mid <= hi:
@@ -1224,7 +1272,8 @@ def evaluate(bars: list[dict], index: int | None = None, *,
         plan = cand.get("plan")
         if plan and cand["state"] == CONFIRMED and plan.get("valid"):
             _apply_live(cand, bars=bars, index=index, mid=mid, bid=bid,
-                        ask=ask, spread_ok=spread_ok, cfg=cfg, memory=memory)
+                        ask=ask, spread_ok=spread_ok, cfg=cfg, memory=memory,
+                        opposed=cand["id"] in opposed)
         cand["confluence"] = _confluence(
             cand, consensus_result, structure_result,
             spread_ok=spread_ok,
@@ -1264,6 +1313,13 @@ def evaluate(bars: list[dict], index: int | None = None, *,
             sub = ("Price has already reached the first target, so there is "
                    "no new entry here. If you are already in, manage it with "
                    "the ladder; otherwise wait for a new zone.")
+        elif state == CONFIRMED and primary.get("spent") == "opposed":
+            other, where = _other_side(side_word)
+            headline = f"⚪ NO {side_word} — {other} ALSO CONFIRMED"
+            sub = (f"A {other} zone {where} confirmed too, within the hour. "
+                   "They point at each other, so there is no call. If you are "
+                   "already in, leave your stop where it is; otherwise wait "
+                   "for a new zone.")
         elif state == CONFIRMED and primary.get("missed"):
             headline = f"⚪ {side_word} CONFIRMED — MISSED, DO NOT CHASE"
             sub = (f"The rejection confirmed, but price has run more than "
