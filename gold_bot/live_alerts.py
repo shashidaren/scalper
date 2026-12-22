@@ -439,7 +439,8 @@ class LiveAlerts:
                 "strength": "zone NOW",
                 "confluence": f"{passed}/{len(checks)} zone checks",
             }
-            return self.journal.open_from_record(rec, "ZONE_CALL")
+            return self.journal.open_from_record(
+                rec, "ZONE_CALL", self._signal_context(guide, status))
         except Exception:
             return None
 
