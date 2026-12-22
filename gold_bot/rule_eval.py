@@ -20,6 +20,7 @@ import random
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import cached_property
 from multiprocessing import Pool
 from typing import Callable
 
@@ -28,6 +29,7 @@ from .engine import (AUTO_COOLDOWN, GAP_COOLDOWN, GAP_MINUTES, MKT_SLIP,
                      STOP_SLIP, weekend_blocked)
 
 CONTROLS = 20              # random entries per trade
+LIVE_BARS = 1200           # M5 history the MT5 bridge sends
 PASS_T = 3.0               # standard errors above the control, clustered by day
 GAP = timedelta(minutes=GAP_MINUTES)
 
@@ -62,6 +64,32 @@ class Market:
         for i in range(1, len(bars)):
             if bars[i]["time"] - bars[i - 1]["time"] > GAP:
                 self.reopen.update(range(i, i + GAP_COOLDOWN))
+
+    @cached_property
+    def london_events(self) -> list[dict]:
+        """`london_zone.collect_events`, seeing only as far back as the live
+        server does (the card rescans all of it for every plan)."""
+        cfg = london_zone.LondonZoneConfig()
+        after = cfg.max_tap_wait_bars + cfg.confirm_window_bars + 3
+        events, seen = [], set()
+        for start in range(0, len(self.bars), 1500):
+            low = max(0, start - LIVE_BARS)
+            window = self.bars[low:start + 1500 + after]
+            for i in range(start - low, min(start + 1500, len(self.bars)) - low):
+                if not london_zone.in_session(window[i]["time"], cfg):
+                    continue
+                for c in london_zone.formation_candidates(window, i, cfg):
+                    key = (c["formed_at"], c["origin_time"], c["lo"], c["hi"])
+                    if c["formed_index"] != i or key in seen:
+                        continue
+                    seen.add(key)
+                    event = london_zone.walk_candidate(
+                        window, c, min(len(window) - 1, i + after - 1), cfg,
+                        stop_at_confirmation=True)
+                    if event.get("confirmed_index") is not None:
+                        event["confirmed_index"] += low
+                    events.append(event)
+        return events
 
     def fillable(self, i: int) -> bool:
         b = self.bars
@@ -223,7 +251,7 @@ def london(m: Market) -> list[Signal]:
     """The London-zone card's confirmed plans."""
     cfg = london_zone.LondonZoneConfig()
     out = []
-    for e in london_zone.collect_events(m.bars, cfg):
+    for e in m.london_events:
         if e["state"] != london_zone.CONFIRMED or not e["plan"]["valid"]:
             continue
         i = e["confirmed_index"]
@@ -241,7 +269,7 @@ def london12(m: Market) -> list[Signal]:
     gate rejects the plan. Risk limits are kept."""
     cfg = london_zone.LondonZoneConfig()
     out = []
-    for e in london_zone.collect_events(m.bars, cfg):
+    for e in m.london_events:
         plan, i = e.get("plan"), e.get("confirmed_index")
         if not plan or i is None or any(
                 r.startswith(("risk ", "ATR ", "invalid levels: stop"))

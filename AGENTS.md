@@ -7,7 +7,8 @@ that file is the memory. Add results, mistakes and decisions to it, with dates.
   random. Do not turn them on or add a new signal unless it passes the bar in
   the notes and the owner asks.
 - Before building or fixing anything about a signal, test whether the idea
-  beats random (`python3 -m gold_bot.level_eval`).
+  beats random (`python3 -m gold_bot.level_eval` for levels,
+  `python3 -m gold_bot.rule_eval` for entry rules).
 - The repository is **public**: never commit server addresses, credentials,
   account or trade details, or other people's signal messages.
 - The app is read-only. It never places orders.

@@ -7,12 +7,13 @@ over to the next session.
 
 ## Where things stand (2026-12-22)
 
-- **Nothing in this repository has shown an edge.**
+- **Nothing in this repository has shown an edge.** That includes nine years of
+  broker 5-minute bars, the 4-of-7 vote and the London zone (results below).
+- **Costs decide short trades** (below).
 - **Buy/sell signals are off** (`GOLD_SIGNALS` unset). The zones tab shows
   zones for reference, and no Telegram message tells you to buy or sell.
 - The server keeps recording prices, and the journal silently records what the
   engine would have called.
-- The owner wants to revisit this another day.
 
 ## What was tested
 
@@ -27,13 +28,15 @@ over to the next session.
 | Earlier H1 strategy (`CHANGELOG.md`, 2026-12-08) | 120 trades | -0.079 R, 95% CI -0.29 to +0.13. Parked. |
 | BOS / CHoCH structure read (`README.md`) | 66 trades | +0.06 R, 95% CI -0.24 to +0.37. Fail. |
 
-Not validated here at all: the 4-of-7 consensus vote and the London zone.
+The 4-of-7 vote and the London zone are covered in the nine-year test below.
 
 One cell looked positive: previous-day high/low at a 2R target, +0.16 R over
 133 trades. With ten such cells, one like that is expected by luck. It counts
 only if it repeats on data recorded after 2026-12-22.
 
-## Predeclared 2026-12-22: nine years of broker M5 bars
+## Nine years of broker M5 bars (2026-12-22)
+
+### Rules, written down before the results
 
 Written and committed before any result was seen.
 
@@ -72,12 +75,57 @@ control by more than 3 standard errors.
 The spread scaling, the B5 control and the positive control's wording were
 fixed before the first run.
 
+### Results
+
+Every rule failed. R is profit per trade as a multiple of the amount risked,
+after costs. t is the gap to random in standard errors (more than 3 needed).
+
+| Test | Trades | Win | R | Random | t |
+|---|---|---|---|---|---|
+| A1 4-of-7 vote | 3,732 | 46.5% | -0.095 | -0.125 | +1.7 |
+| A2 London card | 22 | 45.5% | +0.013 | -0.149 | +0.6 |
+| A2b London entries, 1.2R | 1,918 | 40.4% | -0.164 | -0.161 | -0.1 |
+| B1 Asian range breakout | 1,872 | 48.6% | -0.074 | -0.077 | +0.2 |
+| B2 1-hour breakout | 2,424 | 36.3% | -0.016 | -0.028 | +0.4 |
+| B3 Fade a stretch | 22,715 | 45.2% | -0.188 | -0.195 | +1.3 |
+| B4 Follow a big candle | 3,629 | 43.7% | -0.277 | -0.233 | -2.9 |
+| B5 Asian-hours drift | 2,354 | 47.6% | -0.012 | -0.003 | -0.9 |
+| Positive control (peeks, 55%) | 17,184 | 44.8% | -0.286 | -0.324 | +5.4 |
+
+No rule was above zero in both halves. The positive control shows the test can
+see a small edge. London events were scanned with 1,200 bars of history, as the
+live server holds. Fading big candles (B4 reversed) was not predeclared, and
+would not cover costs.
+
+### Costs decide short trades
+
+At the owner's spread ($0.51) and December 2026 volatility (median M5 ATR
+$3.73), a round trip costs $0.61: 16% of a one-ATR stop. Random entries on the
+5-minute-sized rules lost 0.08 to 0.32 R a trade to costs; on the hourly-sized
+ones, 0.00 to 0.03 R. A tight stop starts far behind, whatever picks the entry.
+
+### Run it again
+
+`python3 -m gold_bot.rule_eval --csv m5.csv` (add `--rules vote --from ...
+--split ...` for the vote, which takes about 20 minutes). The nine-year file:
+
+```python
+import pandas as pd            # xauusd_m1_full.parquet from the repo above
+m1 = pd.read_parquet("xauusd_m1_full.parquet")
+m5 = m1.resample("5min").agg({"open": "first", "high": "max", "low": "min",
+                              "close": "last", "tick_volume": "sum"}).dropna()
+m5["spread"] = (51 * m5.close / 3675).round()      # points of $0.01
+m5.index = m5.index.tz_localize(None).rename("time")
+m5.to_csv("m5.csv", date_format="%Y-%m-%d %H:%M:%S")
+```
+
 ## Pass bar for any new idea
 
 1. Write the rule down before looking at results.
 2. Compare with random: the same rule at shifted levels, and at random times
    with the same side, stop and target distance. For levels:
-   `python3 -m gold_bot.level_eval` (add `--csv FILE` for other data).
+   `python3 -m gold_bot.level_eval` (add `--csv FILE` for other data). For
+   entry rules: add it to `gold_bot/rule_eval.py`.
 3. Check the test can see an edge: the positive control must score far above
    random.
 4. No look-ahead: a level exists only after the bar that reveals it has closed.
@@ -120,7 +168,8 @@ large edge shows.
 ## Next time
 
 1. Ask for a fresh capture export and the journal report.
-2. Run `level_eval` on the export.
+2. Run `level_eval` and `rule_eval` on the export (bars after 2026-12-22 are
+   new to every rule here).
 3. Compare the journalled calls with random entries (pass bar, step 2).
 4. If the other trader's messages were saved, score them.
 
@@ -148,3 +197,5 @@ Known issues to fix first if that day comes:
 - The "If you are already in..." text on a SELL card can mislead a BUY holder.
 - Step "In the zone" can stay lit when price is in neither zone.
 - The consensus tab was not checked for the two-zone display.
+- The London card almost never produces a plan: its target is the nearest swing
+  high, usually too close for its own 1.2R gate (22 plans in nine years).
