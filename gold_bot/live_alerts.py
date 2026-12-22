@@ -30,8 +30,8 @@ class LiveAlerts:
         # value was silently ignored (Telegram() loads .env later).
         notify.load_env(notify.ENV_FILE)
         self.send_enabled = os.environ.get("GOLD_LIVE_ALERTS", "0") == "1"
-        # No message says buy or sell unless GOLD_SIGNALS=1: nothing tested so
-        # far beats chance (docs/research-notes.md). The journal still records.
+        # No message tells anyone to buy or sell unless GOLD_SIGNALS=1: nothing
+        # tested so far beats chance (docs/research-notes.md). Still journaled.
         self.signals = consensus_alerts.parse_bool(
             os.environ.get("GOLD_SIGNALS"), False)
         send_calls = self.send_enabled and self.signals

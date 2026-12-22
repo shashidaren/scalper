@@ -76,6 +76,10 @@ Never publish or share that token.
   live data) is in [`docs/trade-chart-preview.png`](docs/trade-chart-preview.png).
 - Session range, volatility, momentum, volume
   profile, and M15/H1 context.
+- **Buy/sell signals are off by default.** In tests the zones turned price no
+  more often than random levels, so `/zones` shows them for reference only and
+  no Telegram message tells you to buy or sell. `GOLD_SIGNALS=1` turns signals on. See
+  `docs/research-notes.md`. What follows describes them switched on.
 - A separate **Buy/Sell zone calls** tab at `/zones`: the two-step
   premium-channel lifecycle over the same live snapshot — PAY ATTENTION
   (a buy/sell zone range is armed) → IN ZONE (price tapped it on a closed

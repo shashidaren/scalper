@@ -9,6 +9,22 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-22 · Buy/sell signals off: the zones did no better than random
+
+- **Zones were tested against random levels** for the first time: two years of
+  1-hour bars and three weeks of 5-minute bars. Price turned at them no more
+  often than at random levels. Earlier fixes corrected how calls behaved, not
+  whether they were any good.
+- **Signals are off unless `GOLD_SIGNALS=1`.** `/zones` shows zones and the
+  chart for reference, with no entry, stop, targets or CHoCH card. No Telegram
+  message tells you to buy or sell (zone NOW, consensus, prior-value, CHoCH, journal).
+  Liquidity notices are unchanged.
+- **Still recording.** The journal keeps what would have been called, and MT5
+  bars are still captured, for a later review.
+- **New: `python3 -m gold_bot.level_eval`** repeats the random-level test.
+  Results, method and next steps are in `docs/research-notes.md`; `AGENTS.md`
+  sends future sessions there.
+
 ## 2026-12-22 · No BUY NOW when a sell has just confirmed above it
 
 - **Two calls pointing at each other are no call.** On 22 Dec a sell zone
