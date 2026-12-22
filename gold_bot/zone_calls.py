@@ -1,0 +1,963 @@
+"""Buy/sell zone calls — the two-step "pay attention, then NOW" lifecycle.
+
+A trader friend's premium channel works in two messages: first a *watch*
+call ("Looking for SELLS — pay attention. SELL ZONE RANGE: 3661–3671. Wait
+for the SELL NOW text"), and only later, when price actually reached the
+zone and rejected from it, a *now* call with the tightened entry range, the
+stop and the three targets. This module is that lifecycle, computed from
+this dashboard's own closed-bar data instead of a human's chart read:
+
+    WATCHING -> IN_ZONE (tapped) -> CONFIRMED (BUY NOW / SELL NOW)
+
+* **WATCHING** ("pay attention") — a buy/sell zone is identified below/above
+  price and price has not tapped it yet on a closed M5 bar.
+* **IN_ZONE** ("wait for confirmation") — a closed bar has tapped the zone.
+  The tap bar itself can never confirm: a later closed bar must reject the
+  zone (wick through its level, strong close back across it).
+* **CONFIRMED** — the rejection close printed. A plan is frozen at that
+  close: a tightened entry range (inner 60% of the zone), a stop beyond the
+  far edge plus a buffer, and three targets (opposing confirmed swings when
+  they exist, labelled R projections otherwise). The headline only says
+  "BUY NOW / SELL NOW" while the live mid is still inside the entry range
+  and the spread is acceptable; if price has already run more than
+  ``CHASE_ATR`` x ATR past the range the call is **MISSED — do not chase**.
+
+Zone sources (all descriptive, all on closed M5 bars)
+------------------------------------------------------
+1. Prior-value zones from the live zone guide (`guide.py` via
+   `live_guide.compute`): previous VAL/VAH, LVNs and acceptance retests.
+   These are the highest priority and carry the guide's own stop/targets.
+2. M5 order-block candidates from `structure.read` (last opposing candle
+   before a displaced BOS/CHoCH).
+3. Unfilled M5 FVGs from `structure.read`.
+
+Timeframes, honestly: the *location* comes from prior-day value and M5
+structure, the *bias* checks shown alongside come from M15/H1 trend and the
+M5 7-vote consensus, and the *trigger* is a closed M5 rejection candle. M1
+is never a trigger here. Nothing is an order, nothing is account-risk
+verified, and a "NOW" headline is a zone-confirmation statement — not trade
+approval and not a promise. This block joins no vote, opens no timing,
+journal or paper path, and sends no Telegram message.
+
+Non-repainting contract (same as `london_zone` / `choch`): everything is
+read through an explicit `index` on closed bars, zone edges and the plan
+are frozen at formation/confirmation, and evaluating at bar `k` gives the
+same answer no matter what bars arrive later.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
+
+from . import entries, levels
+
+WATCHING = "WATCHING"
+IN_ZONE = "IN_ZONE"
+CONFIRMED = "CONFIRMED"
+REJECTED_PLAN = "REJECTED_PLAN"
+INVALIDATED = "INVALIDATED"
+EXPIRED = "EXPIRED"
+GAP_RESET = "GAP_RESET"
+IDLE = "IDLE"
+STALE = "STALE"
+DISABLED = "DISABLED"
+
+TERMINAL = frozenset({REJECTED_PLAN, INVALIDATED, EXPIRED, GAP_RESET})
+
+HINT = (
+    "Zone calls are a read-only two-step lifecycle on closed M5 bars: "
+    "PAY ATTENTION (zone identified) -> IN ZONE (tapped, wait) -> "
+    "BUY/SELL NOW (rejection close confirmed, price still in the entry "
+    "range). A NOW headline is not trade approval: account equity, broker "
+    "contract and actual-fill risk are not verified by this dashboard, no "
+    "order is placed, and a confirmed call whose price has run away is "
+    "MISSED — do not chase it."
+)
+
+# --- lifecycle windows (in closed M5 bars) ----------------------------------
+MAX_WAIT_BARS = 72        # 6 h for price to tap an armed zone
+CONFIRM_WINDOW_BARS = 12  # 1 h after the tap for the rejection close
+CONFIRM_TTL_BARS = 12     # a confirmation stays actionable for 1 h
+# --- plan -------------------------------------------------------------------
+STOP_BUFFER_ATR = 0.15
+STOP_BUFFER_ABS = 0.10
+MIN_RISK_ATR = 0.5        # tighter than this is spread/noise, not a stop
+MAX_RISK_ATR = 3.5        # wider than this is undisciplined
+ENTRY_TRIM = 0.20         # entry range = inner 60% of the zone
+STRONG_CLOSE_LO = 0.40    # sell confirmation: close in lower 40% of range
+STRONG_CLOSE_HI = 0.60    # buy confirmation: close in upper 40% of range
+CHASE_ATR = 0.5           # farther than this past the range = missed, no chase
+SPREAD_MAX_ATR = 0.25     # same spread hygiene as the entry-timing gate
+MAX_CANDIDATES = 6
+
+
+@dataclass(frozen=True)
+class ZoneCallConfig:
+    """Predeclared parameters. Defaults are code, not screenshots."""
+
+    enabled: bool = True
+    max_wait_bars: int = MAX_WAIT_BARS
+    confirm_window_bars: int = CONFIRM_WINDOW_BARS
+    confirm_ttl_bars: int = CONFIRM_TTL_BARS
+    stop_buffer_atr: float = STOP_BUFFER_ATR
+    stop_buffer_abs: float = STOP_BUFFER_ABS
+    entry_trim: float = ENTRY_TRIM
+    min_risk_atr: float = MIN_RISK_ATR
+    max_risk_atr: float = MAX_RISK_ATR
+    chase_atr: float = CHASE_ATR
+    strength: int = 3
+    config_error: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.max_wait_bars < 1 or self.confirm_window_bars < 1 \
+                or self.confirm_ttl_bars < 1:
+            raise ValueError("zone-call windows must be at least 1 bar")
+        if not 0.0 <= self.entry_trim < 0.5:
+            raise ValueError("entry_trim must be in [0, 0.5)")
+        if self.stop_buffer_atr < 0 or self.stop_buffer_abs < 0:
+            raise ValueError("stop buffers must be >= 0")
+        if self.min_risk_atr <= 0 or self.max_risk_atr <= self.min_risk_atr:
+            raise ValueError("risk bounds are inconsistent")
+        if self.chase_atr < 0:
+            raise ValueError("chase_atr must be >= 0")
+
+    def summary(self) -> dict:
+        return {
+            "enabled": bool(self.enabled),
+            "max_wait_bars": int(self.max_wait_bars),
+            "confirm_window_bars": int(self.confirm_window_bars),
+            "confirm_ttl_bars": int(self.confirm_ttl_bars),
+            "stop_buffer_atr": float(self.stop_buffer_atr),
+            "stop_buffer_abs": float(self.stop_buffer_abs),
+            "entry_trim": float(self.entry_trim),
+            "min_risk_atr": float(self.min_risk_atr),
+            "max_risk_atr": float(self.max_risk_atr),
+            "chase_atr": float(self.chase_atr),
+        }
+
+
+def _env_bool(raw: str | None, default: bool) -> bool:
+    if raw is None or not raw.strip():
+        return default
+    token = raw.strip().lower()
+    if token in ("1", "true", "yes", "on"):
+        return True
+    if token in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def config_from_env() -> ZoneCallConfig:
+    """Server config. ``GOLD_ZONE_CALLS=0`` is the kill switch."""
+    try:
+        return ZoneCallConfig(
+            enabled=_env_bool(os.environ.get("GOLD_ZONE_CALLS"), True))
+    except ValueError as exc:  # pragma: no cover - defaults are valid
+        return replace(ZoneCallConfig(), enabled=False, config_error=str(exc))
+
+
+# --------------------------------------------------------------------- helpers
+
+def _digits(point_size) -> int:
+    try:
+        text = f"{float(point_size or 0.01):.8f}".rstrip("0").rstrip(".")
+    except (TypeError, ValueError):
+        return 2
+    return max(0, min(6, len(text.partition(".")[2])))
+
+
+def _fmt(value, digits: int = 2) -> str:
+    return f"{float(value):.{digits}f}" if value is not None else "—"
+
+
+def _naive_utc(value) -> datetime | None:
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value:
+        try:
+            parsed = datetime.fromisoformat(
+                value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value)
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def _iso(value) -> str | None:
+    stamp = _naive_utc(value)
+    return stamp.isoformat() if stamp else None
+
+
+def _atr_at(bars: list[dict], index: int) -> float | None:
+    if not bars or index < 1:
+        return None
+    index = min(index, len(bars) - 1)
+    return entries._atr(bars[max(0, index - entries.ATR_N):index + 1])
+
+
+def _close_position(bar: dict) -> float:
+    span = float(bar["high"]) - float(bar["low"])
+    if span <= 0:
+        return 0.5
+    return (float(bar["close"]) - float(bar["low"])) / span
+
+
+def _session_start_index(bars: list[dict], index: int) -> int:
+    """First bar index of the trading session containing bar `index`."""
+    key = levels.session_of(bars[index]["time"])
+    if key is None:
+        return index
+    j = index
+    while j > 0 and levels.session_of(bars[j - 1]["time"]) == key:
+        j -= 1
+    return j
+
+
+def _checks() -> dict:
+    return {"zone_formed": False, "tapped": False,
+            "confirmation_after_tap": False, "rejection_close": False,
+            "strong_close": False, "contiguous_feed": True,
+            "plan_levels_valid": False}
+
+
+# ------------------------------------------------------------------ candidates
+
+def _candidate(side: str, source: str, kind: str, lo: float, hi: float,
+               level: float, formed_index: int, formed_at, priority: int,
+               detail: str = "", guide_plan: dict | None = None) -> dict:
+    return {
+        "id": f"{source}|{side}|{lo:.2f}|{hi:.2f}|{_iso(formed_at) or formed_index}",
+        "side": side, "source": source, "kind": kind,
+        "lo": round(float(lo), 2), "hi": round(float(hi), 2),
+        "level": round(float(level), 2),
+        "formed_index": int(formed_index), "formed_at": _iso(formed_at),
+        "priority": int(priority), "detail": detail,
+        "guide_plan": guide_plan,
+    }
+
+
+def candidates_from(bars: list[dict], index: int, *,
+                    zone_guide: dict | None = None,
+                    structure_result: dict | None = None) -> list[dict]:
+    """All buy/sell zone candidates known at `index`, highest priority first."""
+    if not bars or not 0 <= index < len(bars):
+        return []
+    out: list[dict] = []
+
+    # 1) Prior-value zones (previous VAL/VAH, LVNs, acceptance retests).
+    guide = zone_guide or {}
+    if guide.get("ok"):
+        formed = _session_start_index(bars, index)
+        for z in guide.get("zones") or []:
+            side = z.get("side")
+            if side not in ("long", "short"):
+                continue
+            try:
+                lo, hi = float(z["lo"]), float(z["hi"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if lo >= hi or "invalid" in str(z.get("status") or "") \
+                    or "burned" in str(z.get("status") or ""):
+                continue
+            level = float(z.get("level") or (lo + hi) / 2)
+            guide_plan = None
+            if z.get("stop") is not None and z.get("t1") is not None:
+                guide_plan = {
+                    "stop": float(z["stop"]),
+                    "targets": [float(z[k]) for k in ("t1", "t2", "t3")
+                                if z.get(k) is not None],
+                    "target_sources": [z.get(f"t{i}_source") or "level"
+                                       for i in (1, 2, 3) if z.get(f"t{i}") is not None],
+                    "stop_basis": "guide: beyond HVN/value edge + buffer",
+                }
+            out.append(_candidate(
+                side, "prior_value", str(z.get("kind") or "prior value"),
+                lo, hi, level, formed, bars[formed]["time"], 3,
+                "prior-session value zone (live zone guide)", guide_plan))
+
+    st = structure_result or {}
+    if st.get("ready"):
+        # 2) M5 order-block candidates (bullish block = buy zone below).
+        for block in st.get("order_blocks") or []:
+            if block.get("status") == "invalidated":
+                continue
+            side = "long" if block.get("side") == "bullish" else \
+                "short" if block.get("side") == "bearish" else None
+            try:
+                lo, hi = float(block["low"]), float(block["high"])
+                formed = int(block["formed_index"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if side is None or lo >= hi or not 0 <= formed <= index:
+                continue
+            out.append(_candidate(
+                side, "order_block", "Order block (M5)", lo, hi, (lo + hi) / 2,
+                formed, block.get("formed_at") or bars[formed]["time"], 2,
+                str(block.get("detail") or "last opposing candle before a "
+                                           "displaced structure break")))
+
+        # 3) Unfilled M5 fair-value gaps (bullish FVG = buy zone below).
+        for gap in st.get("fvgs") or []:
+            side = "long" if gap.get("side") == "bullish" else \
+                "short" if gap.get("side") == "bearish" else None
+            try:
+                lo, hi = float(gap["lo"]), float(gap["hi"])
+                formed = int(gap["index"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if side is None or lo >= hi or not 0 <= formed <= index:
+                continue
+            out.append(_candidate(
+                side, "fvg", "FVG (M5)", lo, hi, (lo + hi) / 2,
+                formed, gap.get("time") or bars[formed]["time"], 1,
+                "unfilled three-bar imbalance"))
+
+    # De-duplicate near-identical same-side zones: keep the best source.
+    out.sort(key=lambda c: (-c["priority"], -c["formed_index"], c["id"]))
+    kept: list[dict] = []
+    for cand in out:
+        duplicate = False
+        for other in kept:
+            if other["side"] != cand["side"]:
+                continue
+            overlap = max(0.0, min(cand["hi"], other["hi"])
+                          - max(cand["lo"], other["lo"]))
+            narrower = min(cand["hi"] - cand["lo"], other["hi"] - other["lo"])
+            if narrower > 0 and overlap >= 0.8 * narrower:
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(cand)
+    return kept[:MAX_CANDIDATES]
+
+
+# ------------------------------------------------------------------------ plan
+
+def _opposing_swings(bars: list[dict], index: int, side: str,
+                     strength: int) -> list[float]:
+    from . import structure
+    targets = []
+    for pivot in structure.swings(bars[:index + 1], strength):
+        if pivot["confirmed_at"] > index:
+            continue
+        if side == "long" and pivot["kind"] == "high":
+            targets.append(float(pivot["price"]))
+        elif side == "short" and pivot["kind"] == "low":
+            targets.append(float(pivot["price"]))
+    return sorted(set(targets))
+
+
+def build_plan(bars: list[dict], cand: dict, confirm_index: int,
+               config: ZoneCallConfig | None = None) -> dict:
+    """Entry range / SL / TPs frozen at the confirmation close (pure)."""
+    cfg = config or ZoneCallConfig()
+    side = cand["side"]
+    sign = 1.0 if side == "long" else -1.0
+    lo, hi = float(cand["lo"]), float(cand["hi"])
+    bar = bars[confirm_index]
+    atr = _atr_at(bars, confirm_index)
+    reasons: list[str] = []
+
+    if atr is None:
+        reasons.append("ATR is unavailable at the confirmation bar")
+        buffer = cfg.stop_buffer_abs
+    else:
+        buffer = max(cfg.stop_buffer_abs, cfg.stop_buffer_atr * atr)
+
+    guide_plan = cand.get("guide_plan") or {}
+    guide_stop = guide_plan.get("stop")
+    if guide_stop is not None and sign * (float(guide_stop) - lo) < 0 \
+            and (side == "long" and float(guide_stop) < lo
+                 or side == "short" and float(guide_stop) > hi):
+        stop = round(float(guide_stop), 2)
+        stop_basis = guide_plan.get("stop_basis") or "guide stop"
+    else:
+        stop = round(lo - buffer if side == "long" else hi + buffer, 2)
+        stop_basis = (f"zone {'low' if side == 'long' else 'high'} "
+                      f"{lo if side == 'long' else hi:.2f} "
+                      f"{'-' if side == 'long' else '+'} max({cfg.stop_buffer_abs:.2f}, "
+                      f"{cfg.stop_buffer_atr:.2f} x ATR)")
+
+    observed_spread = float(bar.get("spread") or 0.0)
+    # Reference entry is the zone midpoint, inside the tightened entry
+    # range — the "SELL RANGE: 3663–3669" of the two-step call. Pricing the
+    # entry off the confirmation close instead would put it *outside* (for
+    # a buy, above) the zone it just rejected from, inflating the distance
+    # to a stop beyond the far edge and rejecting most honest zones. The
+    # NOW gate separately requires the live mid to be inside the range, so
+    # this reference is always within half a range-width of live price
+    # whenever the call is actually actionable. It is a reference, not a
+    # claimed fill: the real fill is the live bid/ask plus spread/slippage.
+    entry = round((lo + hi) / 2.0, 2)
+    if sign * (stop - entry) >= 0:
+        reasons.append("invalid levels: stop is not on the risk side of entry")
+        stop = round(entry - sign * max(buffer, 0.01), 2)
+    risk = round(abs(entry - stop), 2)
+    if atr:
+        if risk < cfg.min_risk_atr * atr:
+            reasons.append(f"risk {risk:.2f} is below {cfg.min_risk_atr:.1f} x ATR "
+                           "(inside spread/noise)")
+        if risk > cfg.max_risk_atr * atr:
+            reasons.append(f"risk {risk:.2f} exceeds {cfg.max_risk_atr:.1f} x ATR "
+                           "(undisciplined stop distance)")
+
+    # Targets: guide levels / opposing confirmed swings first (nearest
+    # first), R projections only where no real level pays enough. Every
+    # target is labelled with where it came from — no invented precision.
+    guide_targets = [float(t) for t in guide_plan.get("targets") or []]
+    levels_pool = guide_targets or _opposing_swings(
+        bars, confirm_index, side, cfg.strength)
+    ordered = sorted({round(t, 2) for t in levels_pool
+                      if sign * (t - entry) > 0}, key=lambda t: sign * (t - entry))
+
+    def _rr(price: float) -> float:
+        return sign * (price - entry) / risk if risk > 0 else 0.0
+
+    targets: list[float] = []
+    sources: list[str] = []
+    need = ((0.8, 1.0), (1.3, 1.5), (2.0, 2.0))  # (min R at a level, fallback R)
+    for min_r, fallback_r in need:
+        level_target = next((t for t in ordered
+                             if _rr(t) >= min_r and sign * (t - entry) > 0
+                             and (not targets or sign * (t - targets[-1]) > 0)),
+                            None)
+        if level_target is not None:
+            targets.append(level_target)
+            sources.append("guide level" if guide_targets else "structure swing")
+        else:
+            proj = entry + sign * fallback_r * risk
+            if targets:
+                proj = max(proj, targets[-1] + sign * max(risk * 0.25,
+                                                          (atr or 0) * 0.05),
+                           key=lambda v: sign * v)
+            targets.append(round(proj, 2))
+            sources.append(f"{fallback_r:.1f}R projection")
+    # Guarantee strictly increasing targets after rounding.
+    for i in range(1, len(targets)):
+        if sign * (targets[i] - targets[i - 1]) <= 0:
+            targets[i] = round(targets[i - 1] + sign * 0.01, 2)
+
+    trim = (hi - lo) * cfg.entry_trim
+    return {
+        "side": side,
+        "entry": entry,
+        "entry_basis": ("zone midpoint inside the entry range (reference "
+                        "only, not a fill — the real fill is the live "
+                        "bid/ask plus spread and slippage)"),
+        "observed_spread_at_confirmation": round(observed_spread, 4),
+        "confirmed_close": round(float(bar["close"]), 2),
+        "entry_range": {
+            "lo": round(lo + trim, 2), "hi": round(hi - trim, 2),
+            "basis": "inner 60% of the zone (20% trimmed from each edge) — "
+                     "only act while live price is inside this range",
+        },
+        "stop": stop, "stop_basis": stop_basis,
+        "targets": targets, "target_sources": sources,
+        "risk": risk,
+        "rr": [round(_rr(t), 2) if risk > 0 else None for t in targets],
+        "atr_at_confirmation": round(atr, 2) if atr else None,
+        "valid": not reasons,
+        "reject_reasons": reasons,
+    }
+
+
+# ------------------------------------------------------------------------ walk
+
+def walk_candidate(bars: list[dict], cand: dict, index: int,
+                   config: ZoneCallConfig | None = None) -> dict:
+    """Walk one candidate from formation through `index` on closed bars (pure).
+
+    Lifecycle on closed M5 bars, strictly in bar order:
+
+    * **tap** — first bar after formation overlapping the zone that does not
+      close through its far edge;
+    * **confirmation** — a *later* bar that still touches the zone, wicks
+      through the zone level and closes back across it with a strong close
+      (buy: close > open, close in the upper 40% of its range; sell mirror).
+      The tap bar itself can never confirm;
+    * **invalidation** — any closed bar (before or after confirmation)
+      closing through the far edge;
+    * **expiry** — no tap within ``max_wait_bars``, no confirmation within
+      ``confirm_window_bars`` of the tap, or the confirmation TTL lapses;
+    * **gap reset** — any non-5-minute spacing while the zone is live.
+    """
+    cfg = config or ZoneCallConfig()
+    out = {**cand}
+    side = cand["side"]
+    long_side = side == "long"
+    lo, hi = float(cand["lo"]), float(cand["hi"])
+    level = float(cand["level"])
+    formed = int(cand["formed_index"])
+    index = max(formed, min(index, len(bars) - 1)) if bars else formed
+    checks = _checks()
+    checks["zone_formed"] = bool(bars and 0 <= formed < len(bars))
+    out.update({
+        "state": WATCHING, "checks": checks, "missing": [],
+        "tapped_at": None, "tapped_index": None, "tap_count": 0,
+        "confirmed_at": None, "confirmed_index": None,
+        "invalidated_at": None, "invalidated_index": None,
+        "terminal_at": None, "terminal_index": None, "terminal_reason": None,
+        "plan": None, "targets_touched": [],
+    })
+    if not checks["zone_formed"]:
+        out.update(state=EXPIRED,
+                   missing=["formation bar is not in the supplied bars"])
+        return out
+
+    confirmed = False
+    for j in range(formed + 1, index + 1):
+        bar = bars[j]
+        stamp = _naive_utc(bar.get("time"))
+        prev_stamp = _naive_utc(bars[j - 1].get("time"))
+        if stamp is None or prev_stamp is None \
+                or stamp - prev_stamp != timedelta(minutes=5):
+            checks["contiguous_feed"] = False
+            if not confirmed:
+                out.update(state=GAP_RESET, gap_at=_iso(bar.get("time")),
+                           terminal_at=_iso(bar.get("time")), terminal_index=j,
+                           terminal_reason=(
+                               "feed gap while the zone was live (expected "
+                               "exact 5-minute M5 spacing) — zone re-arm needed"))
+                break
+            # The plan was already frozen at confirmation; a later gap does
+            # not un-confirm it, but tracking stops here.
+            out["gap_at"] = _iso(bar.get("time"))
+            break
+
+        close = float(bar["close"])
+        # Invalidation wins on any bar, including a would-be confirmation.
+        closed_through = close < lo if long_side else close > hi
+        if closed_through and not confirmed:
+            out.update(state=INVALIDATED,
+                       invalidated_at=_iso(bar["time"]), invalidated_index=j,
+                       terminal_at=_iso(bar["time"]), terminal_index=j,
+                       terminal_reason=(
+                           f"closed {'below' if long_side else 'above'} the zone "
+                           f"{'low' if long_side else 'high'} "
+                           f"{lo if long_side else hi:.2f}"))
+            break
+        if closed_through and confirmed:
+            out.update(state=INVALIDATED,
+                       invalidated_at=_iso(bar["time"]), invalidated_index=j,
+                       terminal_at=_iso(bar["time"]), terminal_index=j,
+                       terminal_reason=(
+                           "closed through the zone far edge after confirmation "
+                           "— plan invalidated"),
+                       invalidated_after_confirmation=True)
+            break
+
+        overlaps = float(bar["low"]) <= hi and float(bar["high"]) >= lo
+        tapped = out["tapped_index"] is not None
+        if overlaps and not tapped:
+            out["tapped_at"] = _iso(bar["time"])
+            out["tapped_index"] = j
+            out["tap_count"] = 1
+            checks["tapped"] = True
+            tapped = True
+        elif overlaps and tapped and not confirmed:
+            out["tap_count"] = int(out["tap_count"]) + 1
+
+        if confirmed:
+            plan = out.get("plan") or {}
+            for k, target in enumerate(plan.get("targets") or [], 1):
+                hit = float(bar["high"]) >= target if long_side \
+                    else float(bar["low"]) <= target
+                if hit and f"TP{k}" not in out["targets_touched"]:
+                    out["targets_touched"].append(f"TP{k}")
+            if j - int(out["confirmed_index"]) > cfg.confirm_ttl_bars:
+                out.update(state=EXPIRED,
+                           terminal_at=_iso(bar["time"]), terminal_index=j,
+                           terminal_reason=(
+                               f"confirmation is older than the "
+                               f"{cfg.confirm_ttl_bars}-bar action window — "
+                               "do not chase it now"))
+                break
+            continue
+
+        if not tapped and j - formed > cfg.max_wait_bars:
+            out.update(state=EXPIRED,
+                       terminal_at=_iso(bar["time"]), terminal_index=j,
+                       terminal_reason=(
+                           f"no tap within {cfg.max_wait_bars} closed bars "
+                           "of the zone forming"))
+            break
+        if tapped and j - int(out["tapped_index"]) > cfg.confirm_window_bars:
+            out.update(state=EXPIRED,
+                       terminal_at=_iso(bar["time"]), terminal_index=j,
+                       terminal_reason=(
+                           f"no rejection confirmation within "
+                           f"{cfg.confirm_window_bars} bars of the tap — "
+                           "the zone moment has passed"))
+            break
+
+        if tapped and j > int(out["tapped_index"]) and overlaps:
+            pos = _close_position(bar)
+            if long_side:
+                rejection = float(bar["low"]) < level < close \
+                    and close > float(bar["open"])
+                strong = pos >= STRONG_CLOSE_HI
+            else:
+                rejection = float(bar["high"]) > level > close \
+                    and close < float(bar["open"])
+                strong = pos <= STRONG_CLOSE_LO
+            checks["rejection_close"] = bool(rejection)
+            checks["strong_close"] = bool(rejection and strong)
+            if rejection and strong:
+                checks["confirmation_after_tap"] = True
+                plan = build_plan(bars, cand, j, cfg)
+                out["plan"] = plan
+                out["confirmed_at"] = _iso(bar["time"])
+                out["confirmed_index"] = j
+                checks["plan_levels_valid"] = bool(plan["valid"])
+                confirmed = True
+                if not plan["valid"]:
+                    out.update(state=REJECTED_PLAN,
+                               terminal_at=_iso(bar["time"]), terminal_index=j,
+                               terminal_reason=("confirmation plan rejected: "
+                                                + "; ".join(plan["reject_reasons"])))
+                    break
+                out["state"] = CONFIRMED
+
+    if out["state"] == WATCHING:
+        if out["tapped_index"] is not None and not confirmed:
+            out["state"] = IN_ZONE
+        elif confirmed:
+            out["state"] = CONFIRMED
+
+    # "Missing" doubles as the dashboard's "what are we waiting for" text.
+    if out["state"] == WATCHING:
+        left = cfg.max_wait_bars - (index - formed)
+        out["missing"] = [
+            f"Wait for price to tap {lo:.2f}–{hi:.2f} on a closed M5 bar",
+            f"{max(left, 0)} bar(s) of watch window left"]
+    elif out["state"] == IN_ZONE:
+        left = cfg.confirm_window_bars - (index - int(out["tapped_index"]))
+        out["missing"] = [
+            f"Wait for a later closed M5 rejection candle (wick through "
+            f"{level:.2f}, strong close back across it) — the tap alone is "
+            "not a call",
+            f"{max(left, 0)} bar(s) of confirmation window left"]
+    elif out["state"] == CONFIRMED:
+        out["missing"] = []
+    elif out["state"] == REJECTED_PLAN:
+        plan = out.get("plan") or {}
+        out["missing"] = list(plan.get("reject_reasons")
+                              or ["confirmation plan rejected"])
+    else:
+        out["missing"] = [out.get("terminal_reason") or out["state"]]
+    return out
+
+
+# -------------------------------------------------------------------- evaluate
+
+def _disabled_status(config: ZoneCallConfig, reason: str,
+                     bar_time=None, index=None, state: str = DISABLED) -> dict:
+    return {
+        "ready": False, "enabled": bool(config.enabled),
+        "state": state, "reason": reason,
+        "config": config.summary(), "config_error": config.config_error,
+        "headline": "⏳ WAIT · ZONE CALLS UNAVAILABLE",
+        "sub": reason, "call_text": "",
+        "primary": None, "candidates": [], "missing": [reason],
+        "hint": HINT,
+        "time": _iso(bar_time), "index": index,
+        "atr": None, "mid": None, "spread": None,
+    }
+
+
+def disabled_status(config: ZoneCallConfig | None = None,
+                    reason: str = "Waiting for a live MT5 snapshot.") -> dict:
+    return _disabled_status(config or ZoneCallConfig(), reason)
+
+
+def _side_word(side: str) -> str:
+    return "BUY" if side == "long" else "SELL"
+
+
+def _call_text(cand: dict, digits: int, *, now: bool = False,
+               missed: bool = False) -> str:
+    side_word = _side_word(cand["side"])
+    emoji = "🟢" if cand["side"] == "long" else "🔴"
+    lo, hi = _fmt(cand["lo"], digits), _fmt(cand["hi"], digits)
+    state = cand["state"]
+    if state == CONFIRMED and cand.get("plan"):
+        plan = cand["plan"]
+        er = plan["entry_range"]
+        if now:
+            tps = " / ".join(_fmt(t, digits) for t in plan["targets"])
+            return "\n".join([
+                f"{emoji} {side_word} NOW {emoji}",
+                "",
+                f"{emoji} XAUUSD {emoji}",
+                "",
+                f"{side_word} RANGE: {_fmt(er['lo'], digits)}-{_fmt(er['hi'], digits)}",
+                "",
+                f"SL {_fmt(plan['stop'], digits)}",
+                "",
+                f"TP: {tps}",
+            ])
+        if missed:
+            return "\n".join([
+                f"⚪ {side_word} confirmed — MISSED, do not chase",
+                "",
+                f"Price has left the {side_word} range "
+                f"({lo}–{hi}). Wait for a new zone.",
+            ])
+        return "\n".join([
+            f"{emoji} {side_word} confirmed — waiting for price in range",
+            "",
+            f"{side_word} RANGE: {_fmt(er['lo'], digits)}-{_fmt(er['hi'], digits)}",
+            "",
+            "Confirmation candle has closed, but live price is outside the "
+            "entry range. Do not chase — wait for a return or a new zone.",
+        ])
+    if state in TERMINAL:
+        return "\n".join([
+            f"⚪ {side_word} zone {'invalidated' if state == INVALIDATED else 'ended'}",
+            "",
+            cand.get("terminal_reason") or state,
+        ])
+    watch_line = (f"Wait for the {side_word} NOW text. Do not {side_word.lower()} yet."
+                  if state == WATCHING else
+                  "Price is in the zone — wait for a confirmation candle. "
+                  f"Do not {side_word.lower()} yet.")
+    return "\n".join([
+        f"👀 Looking for {side_word}s — pay attention",
+        "",
+        f"{side_word} ZONE RANGE: {lo} - {hi}",
+        "",
+        watch_line,
+    ])
+
+
+def _confluence(cand: dict, consensus_result: dict | None,
+                structure_result: dict | None, *, spread_ok: bool,
+                in_entry_range: bool) -> list[dict]:
+    side_word = _side_word(cand["side"])
+    res = consensus_result or {}
+    facts = res.get("facts") or {}
+    checks: list[dict] = []
+
+    h1 = (facts.get("trend_1h") or {}).get("direction")
+    want = "bullish" if cand["side"] == "long" else "bearish"
+    checks.append({
+        "key": "htf", "label": "H1 bias aligned",
+        "passed": h1 == want,
+        "detail": f"H1 is {h1 or 'unknown'}; a {side_word} zone wants {want}",
+    })
+
+    st = structure_result or {}
+    checks.append({
+        "key": "structure", "label": "M5 structure aligned",
+        "passed": bool(st.get("ready")) and st.get("vote") == side_word,
+        "detail": (f"structure vote {st.get('vote') or '—'} "
+                   f"({st.get('trend') or 'not ready'})"),
+    })
+
+    checks.append({
+        "key": "majority", "label": "4-of-7 consensus majority",
+        "passed": res.get("indication") == side_word,
+        "detail": (f"{res.get('buy_votes', '—')} BUY / "
+                   f"{res.get('sell_votes', '—')} SELL votes"
+                   if res.get("ready") else "consensus not ready"),
+    })
+
+    checks.append({
+        "key": "spread", "label": "Spread acceptable (≤ 0.25 × ATR)",
+        "passed": bool(spread_ok),
+        "detail": "live spread vs M5 ATR (entry-timing hygiene)",
+    })
+
+    checks.append({
+        "key": "confirmation", "label": "Rejection confirmation closed",
+        "passed": bool(cand.get("checks", {}).get("confirmation_after_tap"))
+        and cand.get("state") == CONFIRMED,
+        "detail": (f"confirmed {_iso(cand.get('confirmed_at')) or '—'} UTC"
+                   if cand.get("confirmed_at") else
+                   "waiting for a later rejection candle after the tap"),
+    })
+
+    checks.append({
+        "key": "price_in_range", "label": "Live price inside entry range",
+        "passed": bool(in_entry_range),
+        "detail": ("outside the range: do not chase" if cand.get("plan")
+                   and not in_entry_range else
+                   "inside the entry range" if in_entry_range else
+                   "entry range exists only after confirmation"),
+    })
+    return checks
+
+
+def evaluate(bars: list[dict], index: int | None = None, *,
+             zone_guide: dict | None = None,
+             structure_result: dict | None = None,
+             consensus_result: dict | None = None,
+             feed_fresh: bool = True, quote: dict | None = None,
+             config: ZoneCallConfig | None = None) -> dict:
+    """Dashboard block as of the close of `index`. Pure and fail-closed."""
+    cfg = config or ZoneCallConfig()
+    if not cfg.enabled:
+        return _disabled_status(
+            cfg, cfg.config_error
+            or "Zone-call display is switched off (GOLD_ZONE_CALLS=0).")
+    if not bars:
+        return _disabled_status(cfg, "Waiting for closed M5 bars.")
+    index = len(bars) - 1 if index is None else max(0, min(index, len(bars) - 1))
+    bar = bars[index]
+    digits = _digits((quote or {}).get("point_size"))
+    atr = _atr_at(bars, index)
+    mid = None
+    spread = None
+    if quote and quote.get("bid") is not None and quote.get("ask") is not None:
+        try:
+            mid = (float(quote["bid"]) + float(quote["ask"])) / 2
+            spread = float(quote["ask"]) - float(quote["bid"])
+        except (TypeError, ValueError):
+            mid = spread = None
+    if mid is None:
+        mid = float(bar["close"])
+    spread_ok = bool(spread is not None and atr and spread <= SPREAD_MAX_ATR * atr)
+
+    base = {
+        "ready": True, "enabled": True,
+        "config": cfg.summary(), "config_error": cfg.config_error,
+        "hint": HINT, "time": _iso(bar["time"]), "index": index,
+        "atr": round(atr, 2) if atr else None,
+        "mid": round(mid, digits), "spread": round(spread, 4) if spread is not None else None,
+        "digits": digits,
+    }
+    if not feed_fresh:
+        reason = ("Live M5 feed is stale or disconnected; zone calls are "
+                  "withheld rather than shown from old bars.")
+        return {**base, "ready": False, "state": STALE, "reason": reason,
+                "headline": "⏳ WAIT · FEED STALE",
+                "sub": "No zone call while the feed is stale — stand aside "
+                       "until fresh MT5 data arrives.",
+                "call_text": "", "primary": None, "candidates": [],
+                "missing": ["fresh closed M5 bars and quote required"]}
+
+    walked = [walk_candidate(bars, cand, index, cfg)
+              for cand in candidates_from(bars, index, zone_guide=zone_guide,
+                                         structure_result=structure_result)]
+
+    for cand in walked:
+        lo, hi = float(cand["lo"]), float(cand["hi"])
+        if lo <= mid <= hi:
+            cand["distance_atr"] = 0.0
+            cand["position"] = "inside_zone"
+        else:
+            dist = (lo - mid) if mid < lo else (mid - hi)
+            cand["distance_atr"] = round(dist / atr, 2) if atr else None
+            cand["position"] = "below_zone" if mid < lo else "above_zone"
+        plan = cand.get("plan")
+        cand["now"] = False
+        cand["missed"] = False
+        if plan and cand["state"] == CONFIRMED and plan.get("valid"):
+            er = plan["entry_range"]
+            in_range = float(er["lo"]) <= mid <= float(er["hi"])
+            sign = 1.0 if cand["side"] == "long" else -1.0
+            past_range = sign * (mid - float(er["hi"] if sign > 0 else er["lo"]))
+            cand["now"] = bool(in_range and spread_ok)
+            cand["missed"] = bool(atr and past_range > cfg.chase_atr * atr)
+            cand["in_entry_range"] = bool(in_range)
+            cand["current_r"] = (round(sign * (mid - float(plan["entry"]))
+                                       / float(plan["risk"]), 2)
+                                 if plan.get("risk") else None)
+        else:
+            cand["in_entry_range"] = False
+            cand["current_r"] = None
+        cand["confluence"] = _confluence(
+            cand, consensus_result, structure_result,
+            spread_ok=spread_ok,
+            in_entry_range=bool(cand.get("in_entry_range")))
+
+    def _rank(cand: dict) -> tuple:
+        if cand.get("now"):
+            bucket = 0
+        elif cand["state"] == CONFIRMED:
+            bucket = 1
+        elif cand["state"] == IN_ZONE:
+            bucket = 2
+        elif cand["state"] == WATCHING:
+            bucket = 3
+        else:
+            bucket = 4
+        dist = cand.get("distance_atr")
+        return (bucket, dist if dist is not None else 1e9,
+                -int(cand["formed_index"]), cand["id"])
+
+    walked.sort(key=_rank)
+    if walked and walked[0]["state"] in TERMINAL and len(walked) > 1:
+        # Show the most recent terminal only when nothing is live.
+        live = [c for c in walked if c["state"] not in TERMINAL]
+        if live:
+            cand_rank = {id(c): i for i, c in enumerate(live)}
+            walked.sort(key=lambda c: (0, cand_rank[id(c)]) if c in live
+                        else (1, -int(c.get("terminal_index")
+                                      or c["formed_index"])))
+    primary = walked[0] if walked else None
+
+    if primary is None:
+        state, headline = IDLE, "👀 NO ZONE ARMED"
+        sub = ("No buy/sell zone is identified right now. Stand by — the "
+               "tab arms itself when prior-value, order-block or FVG zones "
+               "appear near price.")
+        call_text = "👀 No buy/sell zone armed right now — standing by."
+        missing = ["a buy or sell zone near price (prior-day value, "
+                   "M5 order block, or unfilled FVG)"]
+    else:
+        state = primary["state"]
+        side_word = _side_word(primary["side"])
+        emoji = "🟢" if primary["side"] == "long" else "🔴"
+        rng = f"{_fmt(primary['lo'], digits)}–{_fmt(primary['hi'], digits)}"
+        dist = primary.get("distance_atr")
+        dist_text = ("price is inside the zone" if primary["position"] == "inside_zone"
+                     else f"price is {dist:.2f} × ATR from the zone"
+                     if dist is not None else "distance unavailable")
+        if primary.get("now"):
+            headline = f"{emoji} {side_word} NOW {emoji}"
+            er = primary["plan"]["entry_range"]
+            sub = (f"Confirmation candle closed and live price is still in the "
+                   f"{side_word} range {_fmt(er['lo'], digits)}–{_fmt(er['hi'], digits)}. "
+                   "This is a zone-confirmation statement, not account-risk "
+                   "verification — size only what you can afford to lose.")
+        elif state == CONFIRMED and primary.get("missed"):
+            headline = f"⚪ {side_word} CONFIRMED — MISSED, DO NOT CHASE"
+            sub = (f"The rejection confirmed, but price has run more than "
+                   f"{cfg.chase_atr:.1f} × ATR past the entry range. Chasing "
+                   "here turns a planned trade into a gamble; wait for a new zone.")
+        elif state == CONFIRMED:
+            headline = f"{emoji} {side_word} CONFIRMED — WAIT FOR PRICE IN RANGE"
+            sub = (f"The rejection close is in, but live price is outside the "
+                   f"entry range ({dist_text}). Wait for a return into the "
+                   "range or a fresh zone — do not chase.")
+        elif state == IN_ZONE:
+            headline = f"👀 IN THE {side_word} ZONE — WAIT FOR CONFIRMATION"
+            sub = (f"Price tapped {rng} ({primary['kind']}). The tap is not a "
+                   "call: wait for a later closed M5 rejection candle.")
+        elif state == WATCHING:
+            headline = f"👀 PAY ATTENTION — LOOKING FOR {side_word}S"
+            sub = (f"{side_word} zone {rng} ({primary['kind']}); {dist_text}. "
+                   f"Wait for the {side_word} NOW text — reacting early is "
+                   "how stops get run.")
+        else:
+            headline = f"⚪ {side_word} ZONE {state.replace('_', ' ')}"
+            sub = primary.get("terminal_reason") or state
+        call_text = _call_text(primary, digits, now=bool(primary.get("now")),
+                               missed=bool(primary.get("missed")))
+        missing = list(primary.get("missing") or [])
+
+    return {**base, "state": state, "headline": headline, "sub": sub,
+            "call_text": call_text, "primary": primary,
+            "candidates": walked, "missing": missing,
+            "counts": {
+                "watching": sum(1 for c in walked if c["state"] == WATCHING),
+                "in_zone": sum(1 for c in walked if c["state"] == IN_ZONE),
+                "confirmed": sum(1 for c in walked if c["state"] == CONFIRMED),
+                "now": sum(1 for c in walked if c.get("now")),
+                "terminal": sum(1 for c in walked if c["state"] in TERMINAL),
+            }}

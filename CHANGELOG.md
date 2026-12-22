@@ -9,6 +9,44 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-22 · Add Buy/Sell zone calls tab (pay attention → confirmation → NOW)
+
+- **New tab at `/zones`** (`zone_calls.html`/`zone_calls.js`): the two-step
+  premium-channel lifecycle as a discipline aid for the "running entries,
+  late stops, chased targets" problem — **PAY ATTENTION** (buy/sell zone
+  range armed, do nothing yet) → **IN ZONE** (closed-M5 tap, wait) →
+  **BUY NOW / SELL NOW** (a later closed-M5 rejection candle confirmed and
+  live price still inside the tightened entry range), plus
+  **MISSED — do not chase** when price runs > 0.5 × ATR past the range.
+  The banner pulses on NOW (honouring `prefers-reduced-motion`), shows a
+  copyable Callisto-style call text, the frozen SL/TP1-3 plan, live
+  progress in R, confluence checks, other armed zones and a zone chart;
+  the shared beep fires once on the fresh transition into NOW. A
+  "click in MT5" guidance line under the banner sanctions a market click
+  **only** on NOW (exact entry tick inside the range matters little —
+  zone + confirmation + stop are the trade; size from stop distance,
+  treat a fill outside the range as missed) and says do-not-click in
+  every other state; the dashboard itself remains read-only with no
+  trade buttons.
+- **`gold_bot/zone_calls.py` (new):** pure, fail-closed lifecycle over
+  closed M5 bars reusing the prior-value guide zones (with their own
+  stops/targets), M5 order-block candidates and unfilled FVGs. Tap bar can
+  never confirm; confirmation = later rejection close through the zone
+  level (upper/lower-40% close); invalidation, expiry (72-bar watch /
+  12-bar confirm / 12-bar TTL) and gap-reset are explicit. Plan freezes at
+  confirmation: inner-60% entry range, stop beyond the far edge, targets
+  at guide levels/opposing swings or labelled R projections, risk outside
+  0.5–3.5 × ATR rejected with reasons. Kill switch `GOLD_ZONE_CALLS=0`.
+  No votes, timing, journal/paper, Telegram or order path changed.
+- **Server:** additive read-only `zone_calls` block in `/api/consensus`
+  (withheld on stale feed, `ready: false` with no live feed, errors fall
+  back without touching existing blocks); `/zones` route (plus `/calls`,
+  `/zone-calls` aliases); nav links from Guide, Chart and Today tabs.
+- **Timeframes, made explicit on the tab:** H1/M15 = bias context,
+  prior-day value + M5 structure = zone location, closed M5 = the only
+  trigger, M1 = context only. See `docs/zone-calls.md` for the full rule
+  set and the honest limits (no validated edge; NOW ≠ risk-verified).
+
 ## 2026-12-21 · Add a Quick-test ALL PRESENT confirmation beep
 
 - Added a distinct single high confirmation ping when the Quick-test newly

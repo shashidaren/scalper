@@ -76,6 +76,18 @@ Never publish or share that token.
   live data) is in [`docs/trade-chart-preview.png`](docs/trade-chart-preview.png).
 - Session range, volatility, momentum, volume
   profile, and M15/H1 context.
+- A separate **Buy/Sell zone calls** tab at `/zones`: the two-step
+  premium-channel lifecycle over the same live snapshot — PAY ATTENTION
+  (a buy/sell zone range is armed) → IN ZONE (price tapped it on a closed
+  M5 bar; wait) → BUY NOW / SELL NOW (a later closed-M5 rejection candle
+  confirmed and live price is still inside the tightened entry range),
+  with the frozen SL/TP1/TP2/TP3 plan, live progress in R, and a
+  MISSED — do not chase state when price runs away before you can act.
+  Zones come from prior-day value, M5 order blocks and unfilled FVGs;
+  H1/M15 are shown as bias checks and M5 is the only trigger timeframe.
+  A NOW headline is a zone-confirmation statement, never account-risk
+  verification or trade approval. See `docs/zone-calls.md`; disable with
+  `GOLD_ZONE_CALLS=0`.
 
 These are decision-support heuristics, not financial advice or a promise of
 profit. Always independently verify the quote, contract specifications, risk,
