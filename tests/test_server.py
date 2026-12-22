@@ -131,6 +131,52 @@ def test_trade_chart_tab_is_served_and_linked_from_the_guide(tmp_path):
         httpd.shutdown()
 
 
+def test_zone_calls_tab_is_served_and_linked_from_all_tabs(tmp_path):
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        code, ctype, body = _get(base + "/zones")
+        assert code == 200 and "text/html" in ctype
+        assert "Buy / sell zone calls" in body
+        assert "zone_calls.js" in body and "zone_visuals.js" in body
+        assert 'id="zc-headline"' in body and 'id="zc-chart"' in body
+        assert "PAY ATTENTION" in body and "BUY NOW" in body
+        # Every existing tab links to the new one.
+        for page in ("/", "/chart", "/today"):
+            code, _, linked = _get(base + page)
+            assert code == 200 and 'href="/zones"' in linked
+        code, _, script = _get(base + "/zone_calls.js")
+        assert code == 200 and "zoneCallModel" in script
+        # With no live MT5 feed the payload block fails closed, never
+        # substituting replay/CSV history.
+        result = json.loads(_get(base + "/api/consensus")[2])
+        zc = result["zone_calls"]
+        assert zc["ready"] is False and zc["primary"] is None
+        assert zc["candidates"] == [] and zc["call_text"] == ""
+    finally:
+        httpd.shutdown()
+
+
+def test_consensus_payload_carries_zone_calls_block_with_live_feed(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOLD_MT5_INGEST_TOKEN", "x" * 40)
+    monkeypatch.setenv("GOLD_LIVE_ALERTS", "0")
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        headers = {"Authorization": "Bearer " + "x" * 40}
+        code, resp = _post(base + "/api/mt5/ingest", _live_mt5_payload(n=200), headers)
+        assert code == 200
+        result = json.loads(_get(base + "/api/consensus")[2])
+        zc = result["zone_calls"]
+        assert zc["state"] in ("IDLE", "WATCHING", "IN_ZONE", "CONFIRMED",
+                               "INVALIDATED", "EXPIRED", "GAP_RESET", "STALE")
+        assert isinstance(zc["candidates"], list)
+        assert "headline" in zc and "hint" in zc
+        # Existing blocks are untouched by the additive zone_calls block.
+        assert "london_zone" in result and "zone_guide" in result
+        assert "structure" in result and "timing" in result
+    finally:
+        httpd.shutdown()
+
+
 def test_trade_chart_wide_series_is_live_only_and_additive(tmp_path, monkeypatch):
     monkeypatch.setenv("GOLD_MT5_INGEST_TOKEN", "x" * 40)
     monkeypatch.setenv("GOLD_LIVE_ALERTS", "0")

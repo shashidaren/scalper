@@ -485,5 +485,94 @@
       hint: z.hint || ''};
   }
 
-  return {chartZones, summary, structureMarks, pipeline, chochModel, londonZoneModel};
+  // Buy/sell zone calls: a pure view model over the server's `zone_calls`
+  // block (the two-step PAY ATTENTION -> IN ZONE -> BUY/SELL NOW lifecycle).
+  // The server owns the state, the plan and the Callisto-style call text;
+  // this model only formats prices, builds the 3-step strip, lists the
+  // other armed zones, and computes live progress (current R, distance to
+  // TP1 / SL) from the live mid. It never derives a signal of its own and
+  // fails closed to a WAIT model when the block is missing or stale.
+  const ZONE_CALL_STEPS = [
+    {key: 'WATCHING', label: '1 · Pay attention'},
+    {key: 'IN_ZONE', label: '2 · In the zone — wait'},
+    {key: 'CONFIRMED', label: '3 · Confirmation'},
+  ];
+
+  function zoneCallModel(data) {
+    const z = data && data.zone_calls;
+    const digits = _priceDigits(data?.live_status?.point_size ?? z?.digits);
+    const fmt = v => _fmtPrice(v, digits);
+    const steps = ZONE_CALL_STEPS.map(step => ({...step, done: false, current: false}));
+    const base = {steps, primary: null, candidates: [], side: null, tone: 'NEUTRAL',
+      state: 'off', now: false, missed: false, fresh: false,
+      headline: '⏳ WAIT · ZONE CALLS UNAVAILABLE',
+      sub: 'The server did not include a zone_calls block; nothing is armed.',
+      callText: '', missing: [], checks: [], progress: null, hint: '', fmt};
+    if (!z || typeof z.state !== 'string') return base;
+    const prim = z.primary && typeof z.primary === 'object' ? z.primary : null;
+    const side = prim && (prim.side === 'long' || prim.side === 'short') ? prim.side : null;
+    const state = z.state;
+    const terminal = ['INVALIDATED', 'EXPIRED', 'GAP_RESET', 'REJECTED_PLAN'].includes(state);
+    const order = ['WATCHING', 'IN_ZONE', 'CONFIRMED'];
+    const idx = order.indexOf(prim ? prim.state : state);
+    // A terminal zone died at whatever stage it had reached: after a tap
+    // (step 2) or after confirmation (step 3), else still at pay-attention.
+    const effIdx = terminal
+      ? (prim && prim.confirmed_at ? 2 : prim && prim.tapped_at ? 1 : (idx >= 0 ? idx : 0))
+      : idx;
+    steps.forEach((step, i) => {
+      step.done = effIdx >= 0 && (terminal ? i < effIdx : i <= effIdx);
+      step.current = idx >= 0 && i === idx && !terminal;
+      step.dead = terminal && i === effIdx;
+    });
+    if (steps[2]) {
+      const word = side === 'long' ? 'BUY' : side === 'short' ? 'SELL' : 'NOW';
+      steps[2].label = prim && prim.now ? `3 · ${word} NOW` : '3 · Confirmation';
+    }
+    let tone = 'NEUTRAL';
+    if (side && !terminal) tone = side === 'long' ? 'BUY' : 'SELL';
+    const primMid = prim && prim.mid != null && Number.isFinite(Number(prim.mid))
+      ? Number(prim.mid) : null;
+    const mid = primMid !== null ? primMid
+      : (z.mid != null && Number.isFinite(Number(z.mid)) ? Number(z.mid) : null);
+    let progress = null;
+    const plan = prim && prim.plan && typeof prim.plan === 'object' ? prim.plan : null;
+    if (prim && plan && Number.isFinite(Number(plan.entry)) && mid !== null) {
+      const sign = side === 'long' ? 1 : -1;
+      const risk = Number(plan.risk);
+      const entry = Number(plan.entry);
+      const tp1 = Array.isArray(plan.targets) ? Number(plan.targets[0]) : NaN;
+      const stop = Number(plan.stop);
+      progress = {
+        mid, entry,
+        currentR: prim.current_r != null ? Number(prim.current_r)
+          : (Number.isFinite(risk) && risk > 0 ? sign * (mid - entry) / risk : null),
+        toTP1: Number.isFinite(tp1) ? sign * (tp1 - mid) : null,
+        toSL: Number.isFinite(stop) ? sign * (mid - stop) : null,
+        targetsTouched: Array.isArray(prim.targets_touched) ? prim.targets_touched : [],
+        pastSL: Number.isFinite(stop) && sign * (mid - stop) <= 0,
+      };
+    }
+    const candidates = (Array.isArray(z.candidates) ? z.candidates : []).map(c => {
+      const cSide = c.side === 'long' ? 'BUY' : c.side === 'short' ? 'SELL' : '—';
+      return {...c, sideWord: cSide,
+        rangeText: `${fmt(c.lo)}–${fmt(c.hi)}`,
+        stateLabel: c.now ? `${cSide} NOW` : String(c.state || '').replace(/_/g, ' '),
+        distanceText: c.position === 'inside_zone' ? 'inside the zone'
+          : c.distance_atr != null ? `${Number(c.distance_atr).toFixed(2)} × ATR away` : '—'};
+    });
+    return {...base, state, side, tone, primary: prim, plan,
+      now: !!(prim && prim.now === true),
+      missed: !!(prim && prim.missed === true),
+      fresh: z.ready === true,
+      headline: z.headline || base.headline,
+      sub: z.sub || '',
+      callText: typeof z.call_text === 'string' ? z.call_text : '',
+      missing: Array.isArray(z.missing) ? z.missing : [],
+      checks: prim && Array.isArray(prim.confluence) ? prim.confluence : [],
+      counts: z.counts || null,
+      candidates, progress, hint: z.hint || '', fmt};
+  }
+
+  return {chartZones, summary, structureMarks, pipeline, chochModel, londonZoneModel, zoneCallModel};
 });

@@ -1,0 +1,302 @@
+(() => {
+  const $ = id => document.getElementById(id);
+  const UI = window.GoldUI;
+  const ZoneVisuals = window.ZoneVisuals;
+  const Beep = window.GoldLiquidityBeep;
+  let prevModel = null;
+  let lastCallText = "";
+  const beepPlayer = Beep ? Beep.createPlayer() : null;
+  const esc = UI.esc;
+  const number = UI.number;
+  const priceDigits = () => UI.priceDigits(state?.live_status?.point_size);
+  const price = v => UI.formatPrice(v, state?.live_status?.point_size);
+  const timeText = UI.timeText;
+  let state = null;
+
+  const STEP_CLASS = {WATCHING: "current-watch", IN_ZONE: "current-watch", CONFIRMED: "current-now"};
+
+  function renderStatus(data) {
+    const s = data.live_status || {};
+    const pill = $("zc-status");
+    pill.className = "status";
+    let label;
+    if (!s.configured) { label = "SETUP REQUIRED"; pill.classList.add("bad"); }
+    else if (!s.active || !s.connected) { label = s.active ? "DISCONNECTED" : "WAITING FOR MT5"; pill.classList.add(s.active ? "bad" : "warn"); }
+    else if (!s.quote_fresh || s.market_data_stale) { label = "STALE DATA"; pill.classList.add("warn"); }
+    else { label = "LIVE · READ ONLY"; pill.classList.add("live"); }
+    $("zc-status-text").textContent = label;
+    $("zc-last-bar").textContent = s.last_bar_utc ? `Last closed bar · ${timeText(s.last_bar_utc)} UTC` : "No live closed bar received";
+    $("zc-freshness").textContent = s.active
+      ? `snapshot ${s.received_age_seconds}s ago · quote ${s.quote_age_seconds}s ago · ${s.bars} bars loaded`
+      : s.configured ? `waiting for ${s.expected_symbol || "GOLD"} M5 bridge snapshot` : "live bridge is disabled on the server";
+    $("zc-build").textContent = data.build?.commit ? `build ${data.build.commit}` : "Read-only · no orders";
+  }
+
+  function bannerClass(model) {
+    if (!model.fresh || model.state === "off" || model.state === "STALE" || model.state === "DISABLED") return "off";
+    if (model.now) return model.side === "long" ? "now-buy" : "now-sell";
+    if (model.missed) return "missed";
+    if (model.state === "CONFIRMED") return "inzone";
+    if (model.state === "IN_ZONE") return "inzone";
+    if (model.state === "WATCHING") return "watch";
+    if (["INVALIDATED", "EXPIRED", "GAP_RESET", "REJECTED_PLAN"].includes(model.state)) return "terminal";
+    return "off";
+  }
+
+  function renderSteps(model) {
+    const sell = model.side === "short";
+    $("zc-steps").innerHTML = model.steps.map(step => {
+      let cls = "step";
+      if (step.dead) cls += " dead";
+      else if (step.current) cls += " " + (STEP_CLASS[step.key] || "");
+      else if (step.done) cls += " done";
+      if (step.current && step.key === "CONFIRMED" && sell) cls += " sell";
+      return `<span class="${cls}">${esc(step.label)}</span>`;
+    }).join('<span aria-hidden="true" style="color:var(--muted)">→</span>');
+  }
+
+  function rrText(plan, i) {
+    const r = plan.rr && plan.rr[i];
+    return r != null ? ` · ${number(r, 2)}R` : "";
+  }
+
+  function renderPlan(model) {
+    const prim = model.primary;
+    const plan = model.plan;
+    if (!prim) {
+      $("zc-plan").innerHTML = `<div class="empty"><b>No zone armed</b>${esc(model.sub || "Stand by for a prior-value, order-block or FVG zone near price.")}</div>`;
+      $("zc-missing").innerHTML = (model.missing || []).map(m => `<li><span class="mark">○</span><span>${esc(m)}</span></li>`).join("") || "<li>No zone armed.</li>";
+      $("zc-checks").innerHTML = "<li>Waiting for an armed zone.</li>";
+      return;
+    }
+    const sideWord = model.side === "long" ? "BUY" : model.side === "short" ? "SELL" : "—";
+    const touched = model.progress ? model.progress.targetsTouched : [];
+    const tpBox = i => {
+      const hit = touched.includes(`TP${i + 1}`);
+      return `<div class="level target"><label>TP${i + 1}${plan ? ` · ${esc((plan.target_sources || [])[i] || "")}` : ""}${hit ? " · touched" : ""}</label><b>${plan ? price(plan.targets[i]) : "—"}</b><small>${plan ? rrText(plan, i) : ""}</small></div>`;
+    };
+    let head;
+    if (plan) {
+      const er = plan.entry_range;
+      head = `<div class="planstatus note">${esc(prim.kind)} · ${esc(prim.source.replace(/_/g, " "))} · formed ${esc(timeText(prim.formed_at))} UTC · ${esc(prim.detail || "")}</div>
+      <div class="levelgrid">
+        <div class="level wide entry"><label>${sideWord} zone range (watch)</label><b>${price(prim.lo)} – ${price(prim.hi)}</b><small>first message: pay attention, do not act yet</small></div>
+        <div class="level wide entry"><label>${sideWord} range (entry)</label><b>${price(er.lo)} – ${price(er.hi)}</b><small>${esc(er.basis)}</small></div>
+        <div class="level stop"><label>Stop loss</label><b>${price(plan.stop)}</b><small>${esc(plan.stop_basis)}</small></div>
+        ${tpBox(0)}${tpBox(1)}${tpBox(2)}
+      </div>
+      <div class="planstatus note" style="margin-top:8px">Reference entry ${price(plan.entry)} (zone midpoint) · risk ${price(plan.risk)} · targets: ${(plan.target_sources || []).map(esc).join(", ")} · confirmation close ${price(plan.confirmed_close)} at ${esc(timeText(prim.confirmed_at))} UTC. Reference levels only — not a fill, not an order.</div>`;
+    } else {
+      head = `<div class="planstatus note">${esc(prim.kind)} · ${esc(prim.source.replace(/_/g, " "))} · formed ${esc(timeText(prim.formed_at))} UTC</div>
+      <div class="levelgrid">
+        <div class="level wide entry"><label>${sideWord} zone range (watch)</label><b>${price(prim.lo)} – ${price(prim.hi)}</b><small>pay attention — no plan exists until a rejection candle confirms</small></div>
+        <div class="level stop"><label>Stop loss</label><b>—</b><small>set only at confirmation (beyond the far edge + buffer)</small></div>
+        <div class="level target"><label>TP1</label><b>—</b></div>
+        <div class="level target"><label>TP2</label><b>—</b></div>
+      </div>
+      <p class="note" style="margin-top:8px">No stop/targets are printed before confirmation — inventing them early is how entries get run. SL/TPs freeze at the confirmation close.</p>`;
+    }
+    // Live progress against the frozen plan, so a running trade is tracked
+    // in R instead of guessed from the flashing quote.
+    if (model.progress) {
+      const p = model.progress;
+      const rCls = p.currentR == null ? "" : p.currentR >= 0 ? "good" : "bad";
+      head += `<div class="progress">
+        <div class="pbox"><label>Live mid</label><b>${price(p.mid)}</b></div>
+        <div class="pbox"><label>From reference entry</label><b class="${rCls}">${p.currentR == null ? "—" : `${p.currentR >= 0 ? "+" : ""}${number(p.currentR, 2)}R`}</b></div>
+        <div class="pbox"><label>Distance to TP1</label><b>${p.toTP1 == null ? "—" : price(Math.abs(p.toTP1))}</b></div>
+        <div class="pbox"><label>Distance to SL</label><b class="${p.pastSL ? "bad" : ""}">${p.toSL == null ? "—" : price(Math.abs(p.toSL))}${p.pastSL ? " · past SL" : ""}</b></div>
+      </div>
+      ${p.pastSL ? '<p class="note" style="margin-top:8px"><b style="color:var(--down)">Live mid is beyond the SL reference.</b> The plan is dead on price — do not widen the stop to fit hope.</p>' : ""}`;
+    }
+    $("zc-plan").innerHTML = head;
+    $("zc-missing").innerHTML = (model.missing || []).length
+      ? model.missing.map(m => `<li><span class="mark">○</span><span>${esc(m)}</span></li>`).join("")
+      : `<li class="ok"><span class="mark">✓</span><span>Nothing missing on the zone lifecycle — the remaining gates are the confluence checks and your own risk verification below.</span></li>`;
+    $("zc-checks").innerHTML = (model.checks || []).length
+      ? model.checks.map(c => `<li class="${c.passed ? "ok" : "no"}"><span class="mark">${c.passed ? "✓" : "○"}</span><span><b>${esc(c.label)}</b><br><span class="detail">${esc(c.detail)}</span></span></li>`).join("")
+      : "<li>Waiting for an armed zone.</li>";
+  }
+
+  function renderCandidates(model) {
+    const rows = model.candidates || [];
+    if (!rows.length) {
+      $("zc-candidates").innerHTML = `<div class="empty">No buy/sell zone is armed right now. Zones arm themselves from prior-day value, M5 order blocks and unfilled FVGs as price approaches them.</div>`;
+      return;
+    }
+    $("zc-candidates").innerHTML = rows.map(c => {
+      const chipCls = c.now ? (c.side === "long" ? "now-buy" : "now-sell")
+        : c.state === "WATCHING" || c.state === "IN_ZONE" ? "watch"
+        : c.side === "long" ? "side-buy" : c.side === "short" ? "side-sell" : "";
+      return `<div class="zone-row">
+        <span class="chip ${chipCls}">${esc(c.stateLabel)}</span>
+        <span><b>${esc(c.sideWord)} zone ${esc(c.rangeText)}</b> · ${esc(c.kind)}</span>
+        <span class="meta">${esc(c.distanceText)} · formed ${esc(timeText(c.formed_at))} UTC · ${esc(String(c.source || "").replace(/_/g, " "))}</span>
+      </div>`;
+    }).join("");
+  }
+
+  function drawChart(data, model) {
+    const cv = $("zc-chart"), ctx = cv.getContext("2d"), dpr = window.devicePixelRatio || 1;
+    const width = cv.clientWidth, height = cv.clientHeight;
+    if (!width || !height) return;
+    if (cv.width !== Math.round(width * dpr) || cv.height !== Math.round(height * dpr)) {
+      cv.width = Math.round(width * dpr); cv.height = Math.round(height * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    const bars = data?.chart || [];
+    const prim = model.primary;
+    $("zc-chart-title").textContent = `GOLD · M5${prim ? ` · ${prim.side === "long" ? "BUY" : "SELL"} zone ${price(prim.lo)}–${price(prim.hi)}` : ""}`;
+    if (!bars.length) {
+      ctx.fillStyle = "#93a1b2"; ctx.font = "13px system-ui";
+      ctx.fillText("Waiting for live MT5 closed bars…", 18, 32);
+      $("zc-chart-note").textContent = "No live candles yet — replay data is never substituted.";
+      return;
+    }
+    const pad = {l: 18, r: 96, t: 16, b: 22}, plotW = width - pad.l - pad.r, plotH = height - pad.t - pad.b;
+    let hi = Math.max(...bars.map(b => b.high)), lo = Math.min(...bars.map(b => b.low));
+    const lines = [];
+    const live = data.live_status || {};
+    const fresh = live.active === true && live.connected === true && live.quote_fresh === true && live.market_data_stale === false;
+    if (prim) {
+      hi = Math.max(hi, prim.hi); lo = Math.min(lo, prim.lo);
+      if (model.plan) {
+        lines.push({p: model.plan.stop, n: "SL", c: "#ff657a"});
+        (model.plan.targets || []).forEach((t, i) => lines.push({p: t, n: `TP${i + 1}`, c: "#36d39a"}));
+        hi = Math.max(hi, ...lines.map(l => l.p)); lo = Math.min(lo, ...lines.map(l => l.p));
+      }
+    }
+    if (fresh && live.bid != null && live.ask != null) lines.push({p: (Number(live.bid) + Number(live.ask)) / 2, n: "MID", c: "#69a8ff"});
+    const padP = (hi - lo) * .08 || 1; hi += padP; lo -= padP;
+    const y = p => pad.t + (hi - p) / (hi - lo) * plotH;
+    const step = plotW / bars.length, candleW = Math.max(2, Math.min(9, step * .62));
+    ctx.font = "10px system-ui"; ctx.textBaseline = "middle";
+    for (let k = 0; k <= 4; k++) {
+      const v = hi - (hi - lo) * k / 4, yy = y(v);
+      ctx.strokeStyle = "rgba(255,255,255,.07)"; ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(width - pad.r, yy); ctx.stroke();
+      ctx.fillStyle = "#93a1b2"; ctx.fillText(v.toFixed(priceDigits()), width - pad.r + 7, yy);
+    }
+    ctx.save(); ctx.beginPath(); ctx.rect(pad.l, pad.t, plotW, plotH); ctx.clip();
+    if (prim && fresh) {
+      const buy = prim.side === "long";
+      const top = y(Math.min(prim.hi, hi)), bottom = y(Math.max(prim.lo, lo));
+      ctx.fillStyle = buy ? "rgba(54,211,154,.13)" : "rgba(255,101,122,.13)";
+      ctx.fillRect(pad.l, top, plotW, Math.max(1, bottom - top));
+      ctx.strokeStyle = buy ? "rgba(54,211,154,.6)" : "rgba(255,101,122,.6)";
+      ctx.setLineDash([3, 4]);
+      for (const edge of [top, bottom]) { ctx.beginPath(); ctx.moveTo(pad.l, edge); ctx.lineTo(pad.l + plotW, edge); ctx.stroke(); }
+      ctx.setLineDash([]);
+      ctx.fillStyle = buy ? "#36d39a" : "#ff657a"; ctx.font = "700 10px system-ui";
+      ctx.fillText(`${buy ? "BUY" : "SELL"} ZONE ${price(prim.lo)}–${price(prim.hi)}`, pad.l + 6, Math.max(pad.t + 8, top - 8));
+      if (model.plan && model.plan.entry_range) {
+        const er = model.plan.entry_range;
+        const et = y(Math.min(er.hi, hi)), eb = y(Math.max(er.lo, lo));
+        ctx.fillStyle = buy ? "rgba(54,211,154,.28)" : "rgba(255,101,122,.28)";
+        ctx.fillRect(pad.l, et, plotW, Math.max(1, eb - et));
+        ctx.fillStyle = buy ? "#36d39a" : "#ff657a";
+        ctx.fillText(`${buy ? "BUY" : "SELL"} RANGE ${price(er.lo)}–${price(er.hi)}`, pad.l + 6, Math.min(pad.t + plotH - 8, eb + 8));
+      }
+    }
+    bars.forEach((b, i) => {
+      const x = pad.l + i * step + step / 2, up = b.close >= b.open, color = up ? "#36d39a" : "#ff657a";
+      ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y(b.high)); ctx.lineTo(x, y(b.low)); ctx.stroke();
+      ctx.fillStyle = color; const top = y(Math.max(b.open, b.close)), bottom = y(Math.min(b.open, b.close));
+      ctx.fillRect(x - candleW / 2, top, candleW, Math.max(1.5, bottom - top));
+    });
+    ctx.restore();
+    for (const item of lines) {
+      const yy = y(item.p); if (yy < pad.t || yy > pad.t + plotH) continue;
+      ctx.strokeStyle = item.c; ctx.globalAlpha = .7; ctx.setLineDash(item.n === "MID" ? [2, 4] : [5, 4]);
+      ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(width - pad.r, yy); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      ctx.fillStyle = item.c; ctx.font = "700 10px system-ui";
+      ctx.fillText(`${item.n} ${item.p.toFixed(priceDigits())}`, width - pad.r + 7, yy);
+    }
+    ctx.fillStyle = "#93a1b2"; ctx.font = "10px system-ui";
+    ctx.fillText(bars[0].time.replace("T", " ").slice(5, 16), pad.l, height - 5);
+    ctx.fillText(bars[bars.length - 1].time.replace("T", " ").slice(5, 16), Math.max(pad.l, width - pad.r - 95), height - 5);
+    $("zc-chart-note").textContent = prim && fresh
+      ? `Closed M5 candles · ${model.side === "long" ? "BUY" : "SELL"} zone band with the frozen plan levels. Bands/lines withheld when the feed is stale.`
+      : "Closed M5 candles. Zone band and plan lines appear only on a fresh live feed.";
+  }
+
+  function render(data) {
+    state = data;
+    renderStatus(data);
+    const model = ZoneVisuals.zoneCallModel(data);
+    const banner = $("zc-banner");
+    banner.className = "banner " + bannerClass(model);
+    $("zc-headline").textContent = model.headline;
+    $("zc-sub").textContent = model.sub;
+    lastCallText = model.callText || "";
+    $("zc-call-text").textContent = lastCallText || "—";
+    // The click itself, in MT5 (this dashboard has no trade buttons and
+    // never will): on NOW, a market click inside the entry range is the
+    // intended execution — the exact tick inside the range matters far
+    // less than zone + confirmation + stop. Outside NOW, don't click.
+    const clickNote = $("zc-click-note");
+    if (model.now && model.plan) {
+      const word = model.side === "long" ? "BUY" : "SELL";
+      clickNote.innerHTML = `👉 <b>In MT5 you may market ${word} now</b> — while the live mid stays inside the range (${price(model.plan.entry_range.lo)}–${price(model.plan.entry_range.hi)}), the exact entry tick matters little; zone + confirmation + stop are the trade. Immediately set SL ${price(model.plan.stop)} and the TPs (${(model.plan.targets || []).map(t => price(t)).join(" / ")}), and size from the stop distance (risk $ ÷ distance). If price leaves the range before your fill, treat it as missed — do not chase, do not average down.`;
+    } else if (model.state === "CONFIRMED" && model.plan) {
+      clickNote.innerHTML = `⛔ <b>Do not click in MT5 yet.</b> Confirmation closed, but live price is outside the entry range — clicking now is chasing. Wait for a return into ${price(model.plan.entry_range.lo)}–${price(model.plan.entry_range.hi)} or a fresh zone.`;
+    } else if (model.state === "WATCHING" || model.state === "IN_ZONE") {
+      clickNote.innerHTML = `⛔ <b>Do not click in MT5 yet.</b> Wait for the BUY/SELL NOW banner (rejection confirmation + price still in range). Clicking early is how entries get run.`;
+    } else if (["INVALIDATED", "EXPIRED", "GAP_RESET", "REJECTED_PLAN"].includes(model.state)) {
+      clickNote.innerHTML = `⛔ <b>This zone is dead — do not click.</b> Wait for a fresh PAY ATTENTION zone.`;
+    } else {
+      clickNote.textContent = "Waiting for a zone — do not click BUY/SELL in MT5 yet. This dashboard is read-only and has no trade buttons; any click happens in MT5, only on a NOW call.";
+      if (!model.fresh) clickNote.textContent = "Feed not fresh — do not click anything on this page's say-so. Wait for a fresh NOW call.";
+    }
+    $("zc-copy").disabled = !lastCallText;
+    renderSteps(model);
+    renderPlan(model);
+    renderCandidates(model);
+    drawChart(data, model);
+    // Beep once on the fresh transition into BUY/SELL NOW — never on the
+    // first snapshot after (re)load, never while stale, shared 60s cooldown.
+    if (beepPlayer && prevModel && prevModel.fresh && !prevModel.now && model.now && model.fresh) {
+      beepPlayer.playReady();
+    }
+    prevModel = model;
+  }
+
+  function syncBeepUI() {
+    if (!beepPlayer) return;
+    const on = beepPlayer.isEnabled();
+    $("zc-beep-toggle").textContent = on ? "🔔 Beep: On" : "🔔 Beep: Off";
+    $("zc-beep-toggle").setAttribute("aria-pressed", String(on));
+  }
+
+  $("zc-beep-toggle").addEventListener("click", () => {
+    if (!beepPlayer) return;
+    beepPlayer.setEnabled(!beepPlayer.isEnabled());
+    syncBeepUI();
+  });
+  $("zc-beep-test").addEventListener("click", () => { if (beepPlayer) beepPlayer.test(); });
+  $("zc-copy").addEventListener("click", async () => {
+    if (!lastCallText) return;
+    try {
+      await navigator.clipboard.writeText(lastCallText);
+      $("zc-copy").textContent = "Copied ✓";
+    } catch (_) {
+      $("zc-copy").textContent = "Copy failed — select the text";
+    }
+    setTimeout(() => { $("zc-copy").textContent = "Copy call text"; }, 2000);
+  });
+  syncBeepUI();
+
+  let fetching = false;
+  function load() {
+    if (fetching) return;
+    fetching = true;
+    fetch("/api/consensus", {cache: "no-store"})
+      .then(r => { if (!r.ok) throw new Error("status unavailable"); return r.json(); })
+      .then(render)
+      .catch(() => { /* keep last render */ })
+      .finally(() => { fetching = false; });
+  }
+  window.addEventListener("resize", () => { if (state) drawChart(state, ZoneVisuals.zoneCallModel(state)); });
+  load();
+  setInterval(load, 3000);
+})();

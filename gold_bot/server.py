@@ -1,7 +1,9 @@
 """Read-only live GOLD trade-guide dashboard (standard library only).
 
   GET  /                 single live entry-timing and risk-guide dashboard
+  GET  /zones            buy/sell zone-call lifecycle tab (pay attention -> NOW)
   GET  /api/consensus    live-only technical context, timing, and SL/TP guide
+                         (carries the `zone_calls` block the /zones tab reads)
   GET  /api/mt5/status   bridge connection and quote/bar freshness
   POST /api/mt5/ingest   authenticated closed GOLD M5 bars and bid/ask quote
   GET  /health           liveness and bridge status
@@ -27,7 +29,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import (alerts, consensus, entries, journal, levels, live_guide,
-               live_alerts, london_zone, structure)
+               live_alerts, london_zone, structure, zone_calls)
 from . import engine, risk_estimate
 from .research_capture import ResearchCapture
 
@@ -713,6 +715,10 @@ class Desk:
                             getattr(self, "london_zone_config", None)
                             or london_zone.config_from_env(),
                             "Waiting for authenticated live MT5 GOLD M5 data."),
+                        # Zone-call lifecycle tab: fail-closed with no live
+                        # MT5 bars, exactly like the London-zone block.
+                        "zone_calls": zone_calls.disabled_status(
+                            reason="Waiting for authenticated live MT5 GOLD M5 data."),
                         "build": self.info}
             bars = list(self.live_bars)
             m1_bars = list(self.live_m1_bars)
@@ -776,6 +782,31 @@ class Desk:
                 f"({type(exc).__name__}); existing dashboard unaffected.")
         result["zone_guide"] = live_guide.compute(bars, live_status,
                                                   bal0, risk_pct)
+        # Buy/sell zone calls for the /zones tab: the two-step lifecycle
+        # (PAY ATTENTION -> IN ZONE -> BUY/SELL NOW) over the same snapshot.
+        # Pure closed-bar read reusing the zone guide, the structure read
+        # and this consensus result above; withheld when the feed is stale.
+        # It is NOT part of the 7-vote majority or the entry-timing gate,
+        # sends no Telegram, and an error here must never break the
+        # established dashboard — hence the fail-closed fallback.
+        try:
+            zc_feed_fresh = bool(
+                live_status.get("active") and live_status.get("connected")
+                and live_status.get("quote_fresh")
+                and not live_status.get("market_data_stale"))
+            result["zone_calls"] = zone_calls.evaluate(
+                bars, idx,
+                zone_guide=result["zone_guide"],
+                structure_result=result["structure"],
+                consensus_result=result,
+                feed_fresh=zc_feed_fresh,
+                quote={"bid": meta["bid"], "ask": meta["ask"],
+                       "point_size": meta["point_size"]})
+        except Exception as exc:  # noqa: BLE001 — zone-call block only
+            result["zone_calls"] = zone_calls.disabled_status(
+                reason=(f"Zone-call block unavailable "
+                        f"({type(exc).__name__}); existing dashboard "
+                        "unaffected."))
         result["m1_status"] = m1_status
         result["chart_m1"] = [{"time": b["time"].isoformat(), "open": b["open"],
                                "high": b["high"], "low": b["low"], "close": b["close"]}
@@ -1025,6 +1056,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.path = "/consensus.html"
         if path in ("/chart", "/chart.html"):
             self.path = "/trade_chart.html"
+        if path in ("/zones", "/zones.html", "/calls", "/zone-calls"):
+            self.path = "/zone_calls.html"
         if path in ("/today", "/today.html"):
             self.path = "/today.html"
         if path in ("/api/changelog", "/changelog"):

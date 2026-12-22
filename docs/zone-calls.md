@@ -1,0 +1,133 @@
+# Buy/sell zone calls — the two-step lifecycle tab
+
+`/zones` turns the dashboard's existing zone machinery into the cadence a
+premium-channel trader (the example in the feature request was a CallistoFx
+"Looking for SELLS pay attention … Wait for the SELL NOW text" call) uses:
+
+1. **PAY ATTENTION** — a zone range is armed and price has not tapped it yet.
+   The tab shows the range and says, in so many words, *do not act yet*.
+2. **IN ZONE — WAIT FOR CONFIRMATION** — a closed M5 bar tapped the zone.
+   The tap alone is never a call.
+3. **BUY NOW / SELL NOW** — a *later* closed M5 bar rejected the zone
+   (wicked through its level, closed strongly back across it) **and** live
+   price is still inside the tightened entry range, with the spread
+   acceptable. Only then does the banner light up, with the entry range,
+   SL and TP1/TP2/TP3 — the second message of the two-step call.
+4. **MISSED — DO NOT CHASE** — the confirmation printed but price ran more
+   than 0.5 × ATR past the entry range, or the confirmation is older than
+   the 12-bar action window. The tab says so instead of letting you chase a
+   run entry at worse prices.
+
+There is no validated edge behind this any more than behind the dashboard's
+other rules. It is a *presentation and discipline* layer over levels the
+bot already computes: it exists so the sequence "zone first, confirmation
+second, chase never" is the thing you look at, instead of entry/stop/target
+numbers scattered across three cards.
+
+## Rules (the whole definition, in `gold_bot/zone_calls.py`)
+
+Zones (closed M5 bars only, frozen at formation, de-duplicated when two
+sources describe the same ground):
+
+| Priority | Source | What it is |
+|---|---|---|
+| 3 | prior-value guide | Previous VAL/VAH ± 0.25 ATR, LVN dip/rip zones, acceptance retests — with the guide's own stop/targets |
+| 2 | M5 order blocks | Last opposing candle before a displaced BOS/CHoCH (`structure.order_blocks`) |
+| 1 | M5 FVGs | Unfilled three-bar imbalances (`structure.fvgs`) |
+
+Lifecycle per zone:
+
+- **Tap** — first closed bar after formation overlapping the zone without
+  closing through its far edge.
+- **Confirmation** — a later bar that still touches the zone, wicks through
+  the zone level, and closes back across it: close on the trade side of
+  open, in the upper (buy) / lower (sell) 40% of its range. The tap bar
+  itself can never confirm.
+- **Invalidation** — any closed bar closing through the far edge, before or
+  after confirmation.
+- **Expiry** — no tap within 72 bars (6 h); no confirmation within 12 bars
+  (1 h) of the tap; confirmation older than 12 bars.
+- **Gap reset** — any non-5-minute M5 spacing while the zone is live.
+
+Plan, frozen at the confirmation close (nothing moves afterwards):
+
+- **Entry range** — inner 60% of the zone (20% trimmed per edge), the
+  equivalent of Callisto's tighter "SELL RANGE". Reference entry is the
+  zone midpoint; a real fill would be at the live bid/ask plus spread and
+  slippage, which the dashboard cannot know.
+- **Stop** — guide stop when the zone came from the guide, else beyond the
+  far edge by `max($0.10, 0.15 × ATR)`. Plans whose risk is under
+  0.5 × ATR (noise) or over 3.5 × ATR (undisciplined) are rejected with
+  reasons shown, never silently widened.
+- **TP1/TP2/TP3** — nearest guide levels / opposing confirmed swings that
+  pay ≥ 0.8R / 1.3R / 2.0R, else labelled 1.0R / 1.5R / 2.0R projections.
+  Projections are arithmetic, not observed levels, and are labelled as such.
+
+Confluence shown beside every call (not gates that silence the call, but
+shown so a fade against the higher timeframe is impossible to miss):
+H1 bias (`trend_1h` from complete ×60 buckets), M15/M5 structure vote,
+the 4-of-7 consensus majority, spread ≤ 0.25 × ATR, confirmation, and
+live price inside the entry range. Account-risk verification is **always**
+false — the bridge cannot verify equity, exposure or contract rules — so a
+NOW headline means "zone confirmed, price in range", never "approved".
+
+## Which timeframes, and why
+
+- **H1/M15 — bias.** Complete, gap-free aggregated buckets (the same
+  `consensus._timeframe_trend` read the guide uses; H1 needs 50 buckets).
+  H4 is not used: the 1,500-bar M5 window cannot build a stable H4 read.
+- **Prior day + M5 — location.** Where value was accepted/traded before.
+- **M5 closed bar — trigger.** The only trigger timeframe. The forming
+  candle and intrabar ticks never confirm (that wait is the point).
+- **M1 — context only**, if the bridge sends it. It never arms, taps, or
+  confirms a zone call, matching the rest of the dashboard.
+
+## Surface
+
+- Backend: `gold_bot/zone_calls.py` — pure `evaluate()`/`walk_candidate()`/
+  `build_plan()`, fail-closed `disabled_status()`, kill switch
+  `GOLD_ZONE_CALLS=0`.
+- Payload: additive `zone_calls` block in `/api/consensus` (withheld —
+  `state: STALE` — when the feed is stale; `ready: false` with no live
+  feed). Errors fall back without touching other blocks.
+- Tab: `/zones` (`zone_calls.html` + `zone_calls.js`, view model
+  `zoneCallModel` in `zone_visuals.js`): pulsing NOW banner (respecting
+  `prefers-reduced-motion`), the 3-step strip, a copyable Callisto-style
+  call text block, the frozen plan, live progress in R (distance to TP1
+  and SL from the live mid, targets-touched flags, "past SL" warning),
+  confluence checks, other armed zones, a zone-on-chart canvas, and the
+  existing shared beep (one confirmation ping on the fresh transition
+  into NOW, 60 s cooldown, never on page load).
+
+### "Can I just click BUY/SELL on NOW?"
+
+Yes — that is the intended execution, with three conditions. The dashboard
+is read-only and has no trade buttons (and never will); the click happens in
+MT5. On a NOW banner, don't obsess over the exact entry tick: NOW only
+displays while live price is inside the entry range, and a market fill
+anywhere inside that range is the trade (the printed reference entry is
+the zone midpoint, a yardstick for R — not a price you must hit). The
+exact tick matters far less than zone + confirmation + stop. But:
+
+1. **Still in range at the click.** Gold can leave the range between the
+   page's 3 s poll and your fill. If your fill lands outside the entry
+   range, treat the trade as missed — do not chase it further in and do
+   not average down to "improve" the entry.
+2. **SL/TPs on immediately.** Set the printed stop (beyond the far edge)
+   and targets in MT5 right after filling; a naked position while you go
+   back to the dashboard to read numbers is unprotected risk.
+3. **Size from the stop distance, every time.** Ounces ≈
+   risk-$ ÷ (entry − stop distance). The same $ risk with a wider stop is
+   a smaller position — that arithmetic, not the entry tick, is what
+   keeps one bad zone from becoming a bad day. The dashboard never
+   verifies this for your account.
+
+Conversely, before NOW (PAY ATTENTION / IN ZONE) the answer is simply:
+do not click. The zone watch exists to stop early entries, and the
+MISSED state exists to stop late ones.
+
+Explicitly **not** wired: no Telegram, no journal/paper entries, no votes,
+no entry-timing changes, no orders of any kind. If this presentation earns
+its keep, the honest next step is a `zone_calls_eval`-style replay screen
+(like `london_zone_eval`) that replays exactly the detector above with
+costs — until then, treat every call as an unvalidated hypothesis.

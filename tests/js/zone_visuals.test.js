@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const {summary, chartZones, structureMarks, pipeline, chochModel, londonZoneModel} = require('../../gold_bot/static/zone_visuals.js');
+const {summary, chartZones, structureMarks, pipeline, chochModel, londonZoneModel, zoneCallModel} = require('../../gold_bot/static/zone_visuals.js');
 
 function base() {
   return {live_status: {configured:true, active:true, connected:true, quote_fresh:true, market_data_stale:false,
@@ -486,4 +486,146 @@ test('london zone card renders research-only wording and the plan rows', () => {
   assert.match($('london-zone-checks').innerHTML, /✓/);
   scope.renderLondonZone({london_zone: null});
   assert.match($('london-zone-note').textContent, /not reporting/);
+});
+
+// ---- zone calls (two-step PAY ATTENTION -> IN ZONE -> BUY/SELL NOW) ----
+
+function zoneCallBase() {
+  return {
+    live_status: {configured:true, active:true, connected:true, quote_fresh:true,
+      market_data_stale:false, bid:100, ask:100.2, point_size:0.01,
+      last_bar_utc:'2026-12-22T09:00:00'},
+    zone_calls: {
+      ready: true, state: 'WATCHING',
+      headline: '👀 PAY ATTENTION — LOOKING FOR SELLs',
+      sub: 'SELL zone 104.00–106.00 (Order block (M5)); price is 1.20 × ATR from the zone.',
+      call_text: '👀 Looking for SELLs — pay attention\n\nSELL ZONE RANGE: 104.00 - 106.00\n\nWait for the SELL NOW text. Do not sell yet.',
+      missing: ['Wait for price to tap 104.00–106.00 on a closed M5 bar'],
+      counts: {watching:1, in_zone:0, confirmed:0, now:0, terminal:0},
+      mid: 102.0, atr: 1.5,
+      primary: {
+        side:'short', source:'order_block', kind:'Order block (M5)',
+        lo:104, hi:106, level:105, state:'WATCHING', plan:null,
+        formed_at:'2026-12-22T08:30:00', detail:'test block',
+        position:'below_zone', distance_atr:1.33, now:false, missed:false,
+        confluence:[{key:'htf', label:'H1 bias aligned', passed:true, detail:'H1 is bearish'}],
+      },
+      candidates: [{
+        side:'short', source:'order_block', kind:'Order block (M5)',
+        lo:104, hi:106, state:'WATCHING', position:'below_zone', distance_atr:1.33,
+        formed_at:'2026-12-22T08:30:00', now:false,
+      }],
+    },
+  };
+}
+
+test('zoneCallModel: watching state lights step 1 only and formats the range', () => {
+  const m = zoneCallModel(zoneCallBase());
+  assert.equal(m.fresh, true);
+  assert.equal(m.side, 'short');
+  assert.equal(m.tone, 'SELL');
+  assert.equal(m.now, false);
+  assert.equal(m.steps[0].current, true);
+  assert.equal(m.steps[1].current, false);
+  assert.equal(m.steps[2].current, false);
+  assert.match(m.callText, /SELL ZONE RANGE: 104\.00 - 106\.00/);
+  assert.match(m.callText, /Wait for the SELL NOW text/);
+  assert.equal(m.candidates[0].rangeText, '104.00–106.00');
+  assert.equal(m.candidates[0].stateLabel, 'WATCHING');
+  assert.match(m.candidates[0].distanceText, /1\.33 × ATR/);
+  assert.equal(m.progress, null); // no plan before confirmation
+});
+
+test('zoneCallModel: NOW state labels step 3 with the side word and computes progress', () => {
+  const d = zoneCallBase();
+  d.zone_calls.state = 'CONFIRMED';
+  d.zone_calls.headline = '🔴 SELL NOW 🔴';
+  d.zone_calls.primary = {...d.zone_calls.primary, state:'CONFIRMED', now:true, missed:false,
+    position:'inside_zone', distance_atr:0, current_r:0.4,
+    plan:{side:'short', entry:105, entry_range:{lo:104.4, hi:105.6},
+      stop:106.5, risk:1.5, targets:[103.5, 102.75, 102],
+      target_sources:['structure swing','1.5R projection','2.0R projection'],
+      stop_basis:'zone high + buffer', rr:[1, 1.5, 2], confirmed_close:104.6},
+    confirmed_at:'2026-12-22T08:55:00', targets_touched:[]};
+  d.zone_calls.mid = 104.4;
+  const m = zoneCallModel(d);
+  assert.equal(m.now, true);
+  assert.equal(m.steps[2].current, true);
+  assert.match(m.steps[2].label, /SELL NOW/);
+  assert.equal(m.progress.currentR, 0.4);
+  // Short: TP1 103.5 is 0.9 below mid 104.4; SL 106.5 is 2.1 above mid.
+  assert.ok(Math.abs(m.progress.toTP1 - 0.9) < 1e-9);
+  assert.ok(Math.abs(m.progress.toSL - 2.1) < 1e-9);
+  assert.equal(m.progress.pastSL, false);
+});
+
+test('zoneCallModel: progress flags a live mid past the SL reference', () => {
+  const d = zoneCallBase();
+  d.zone_calls.primary = {...d.zone_calls.primary, state:'CONFIRMED', now:false, missed:true,
+    current_r:-1.2,
+    plan:{side:'short', entry:105, entry_range:{lo:104.4, hi:105.6},
+      stop:106.5, risk:1.5, targets:[103.5, 102.75, 102], rr:[1,1.5,2]}};
+  d.zone_calls.mid = 107.0; // beyond the 106.5 stop
+  const m = zoneCallModel(d);
+  assert.equal(m.missed, true);
+  assert.equal(m.progress.pastSL, true);
+});
+
+test('zoneCallModel: missed and terminal states are not NOW', () => {
+  const d = zoneCallBase();
+  d.zone_calls.state = 'CONFIRMED';
+  d.zone_calls.primary = {...d.zone_calls.primary, state:'CONFIRMED', now:false, missed:true};
+  let m = zoneCallModel(d);
+  assert.equal(m.now, false);
+  assert.equal(m.missed, true);
+  assert.equal(m.steps[2].current, true); // confirmation happened, price ran
+
+  d.zone_calls.state = 'INVALIDATED';
+  d.zone_calls.primary = {...d.zone_calls.primary, state:'INVALIDATED', now:false, missed:false};
+  m = zoneCallModel(d);
+  assert.equal(m.tone, 'NEUTRAL'); // a dead sell zone is not a buy signal
+  // It died while still watching (never tapped/confirmed), so step 1 is the
+  // dead step — not the confirmation step it never reached.
+  assert.equal(m.steps[0].dead, true);
+  assert.equal(m.steps[2].current, false);
+});
+
+test('zoneCallModel: missing block and stale feed fail closed to WAIT', () => {
+  let m = zoneCallModel({live_status: {point_size: 0.01}});
+  assert.equal(m.state, 'off');
+  assert.equal(m.fresh, false);
+  assert.match(m.headline, /UNAVAILABLE/);
+  assert.equal(m.primary, null);
+
+  const d = zoneCallBase();
+  d.zone_calls = {ready:false, state:'STALE', headline:'⏳ WAIT · FEED STALE',
+    sub:'withheld', call_text:'', primary:null, candidates:[], missing:['fresh data']};
+  m = zoneCallModel(d);
+  assert.equal(m.fresh, false);
+  assert.equal(m.state, 'STALE');
+  assert.equal(m.now, false);
+  assert.match(m.headline, /FEED STALE/);
+});
+
+test('zone calls page wires the banner, copy button, beep and chart canvas', () => {
+  const fs = require('node:fs');
+  const html = fs.readFileSync('gold_bot/static/zone_calls.html', 'utf8');
+  const js = fs.readFileSync('gold_bot/static/zone_calls.js', 'utf8');
+  for (const id of ['zc-banner','zc-headline','zc-sub','zc-steps','zc-call-text','zc-copy',
+                    'zc-click-note','zc-beep-toggle','zc-beep-test','zc-chart','zc-plan','zc-missing',
+                    'zc-checks','zc-candidates','zc-status']) {
+    assert.match(html, new RegExp(`id="${id}"`), id);
+  }
+  assert.match(html, /href="\/zones" aria-current="page"/);
+  assert.match(js, /\/api\/consensus/);
+  assert.match(js, /zoneCallModel/);
+  assert.match(js, /playReady\(\)/);           // beep once on the NOW transition
+  assert.match(js, /clipboard\.writeText/);    // copyable Callisto-style call text
+  assert.match(js, /MISSED|past SL/);          // no-chase guard is visible
+  // The MT5 click guidance: market-click is sanctioned only inside
+  // NOW (inside the range), and explicitly forbidden before confirmation.
+  assert.match(js, /zc-click-note/);
+  assert.match(js, /may market/);
+  assert.match(js, /Do not click in MT5 yet/);
+  assert.match(js, /treat it as missed/);
 });
