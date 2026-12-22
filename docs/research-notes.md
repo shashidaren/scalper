@@ -120,6 +120,23 @@ m5.index = m5.index.tz_localize(None).rename("time")
 m5.to_csv("m5.csv", date_format="%Y-%m-%d %H:%M:%S")
 ```
 
+## Zone BUY/SELL NOW calls on a year of broker bars (2026-12-22)
+
+### Rule, written down before the result
+
+Data: the Exness M5 bars of the nine-year test, spread and slippage as there.
+Calls: the live code's own, replayed bar by bar with 1,200 bars of history
+(`live_guide.compute`, then `_journal_zone_call` with signals on): the first NOW
+of each candidate, as the server journals it. Entry at the next bar's open, its
+own stop and TP1, 12 bars max, each call scored on its own as the journal does.
+Period: 1 September 2025 to 18 August 2026, none of which the zone rules have
+seen. Halves split at the median call.
+
+Passes only if, after costs: mean R is above zero; it beats 200 random entries
+per call (same month and hour, side, ATR-scaled stop and target) by more than 3
+standard errors clustered by day; and both halves are above zero and above
+random. A pass still needs bars recorded after 2026-12-22.
+
 ## Pass bar for any new idea
 
 1. Write the rule down before looking at results.
