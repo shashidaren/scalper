@@ -96,6 +96,28 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
 .footer{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:10px;margin-top:16px}
 @media(max-width:900px){.grid{grid-template-columns:1fr}.heading{display:block}.stamp{text-align:left;margin-top:8px}}
 @media(max-width:520px){.levelgrid{grid-template-columns:repeat(2,1fr)}.level.wide{grid-column:1/-1}#zc-chart{height:260px}}
+.badge{display:inline-block;font-size:10px;letter-spacing:.06em;padding:3px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap;vertical-align:middle;font-weight:700}
+.badge.NEUTRAL{color:var(--muted)}
+.badge.BUY{background:rgba(54,211,154,.12);color:var(--up);border-color:var(--up)}
+.badge.SELL{background:rgba(255,101,122,.12);color:var(--down);border-color:var(--down)}
+.zone-note{font-size:12px;color:var(--muted);margin:8px 0}
+.choch-steps{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+.choch-step{font-size:10px;letter-spacing:.06em;padding:4px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.choch-step.done{color:var(--text);border-color:rgba(54,211,154,.35)}
+.choch-step.current{background:rgba(54,211,154,.12);color:var(--up);border-color:var(--up);font-weight:800}
+.choch-step.dead{background:rgba(255,101,122,.12);color:var(--down);border-color:var(--down)}
+.struct-list{list-style:none;padding:0;margin:0;font-size:12px}
+.struct-list li{padding:3px 0;color:var(--text)}
+.struct-list li.dim{color:var(--muted)}
+.struct-list li.up{color:var(--up)}
+.struct-list li.down{color:var(--down)}
+.struct-hint{font-size:11px;color:var(--muted);margin:10px 0 0;line-height:1.45}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;margin:10px 0}
+.metric{display:flex;flex-direction:column;gap:1px}
+.metric .mlabel{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.metric .mval{font-size:13px;font-weight:700}
+.metric .msub{font-size:10px;color:var(--muted)}
+@media(max-width:520px){.metrics{grid-template-columns:1fr}.struct-grid{grid-template-columns:1fr !important}}
 </style>
 </head>
 <body>
@@ -156,6 +178,19 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
       <ul class="checks" id="zc-checks"><li>Waiting for the live feed.</li></ul>
     </section>
   </div>
+
+  <section class="card" aria-label="CHoCH reversal while waiting" style="margin-top:13px">
+    <h2>CHoCH reversal · opposite-direction setup while waiting <span id="zc-choch-state" class="badge NEUTRAL">IDLE</span></h2>
+    <p class="note">While a zone waits for its confirmation, this independent reversal state machine watches for the <b>opposite direction</b> to arm. A lit setup here is a hypothesis that character changed — not a trade approval, and it is excluded from the zone's own confluence checks.</p>
+    <div class="zone-note" id="zc-choch-note">Waiting for a live MT5 snapshot.</div>
+    <div class="choch-steps" id="zc-choch-steps"></div>
+    <div class="metrics struct-metrics" id="zc-choch-facts"></div>
+    <div class="struct-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:10px">
+      <div><h3>Four checks · all must pass</h3><ul class="struct-list" id="zc-choch-checks"><li>Not evaluated yet.</li></ul></div>
+      <div><h3>Read-only plan · reference only</h3><ul class="struct-list" id="zc-choch-plan"><li>No confirmed setup.</li></ul></div>
+    </div>
+    <p class="struct-hint" id="zc-choch-hint">State machine on closed M5 bars only. Read-only: no order is placed, and a confirmed CHoCH is a hypothesis, not a reversal signal you must act on.</p>
+  </section>
 
   <section class="card" aria-label="Other armed zones">
     <h2>Other armed zones</h2>
