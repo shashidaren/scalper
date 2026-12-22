@@ -9,6 +9,17 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-22 · Seven more rules tested on nine years of data: none beat random
+
+- The 4-of-7 vote, the London zone and five simple rules (range breakouts, a
+  fade, big-candle follow-through, Asian-hours drift) were tested on broker M5
+  bars from 2017 to 2026, with rules written down first. None passed.
+- At the owner's spread, costs alone lose about 0.1 to 0.3 R a trade on tight
+  5-minute stops.
+- **New: `python3 -m gold_bot.rule_eval`** compares entry rules with random
+  entries. Details in `docs/research-notes.md`. No change to the dashboard or
+  Telegram.
+
 ## 2026-12-22 · Notes: merging to main deploys by itself
 
 - `AGENTS.md` said the server is updated by hand. Autosync is installed there
