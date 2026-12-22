@@ -51,6 +51,7 @@ touches both. Flat for the weekend.
 |---|---|---|
 | A1 4-of-7 vote | Exactly the live BUY/SELL message (`entry_timing` checks pass): stop and TP1 from the plan, 12 bars max | Sep 2024 to Aug 2026 |
 | A2 London zone | Exactly `london_zone.collect_events`, long only, flat at session end, 48 bars max | all |
+| A2b London entries, 1.2R | The same confirmations within the card's risk limits, target 1.2R. Added after a smoke test showed the card rejects nearly every plan (target too near); no result for it had been seen | all |
 | B1 Asian range breakout | First M5 close outside the 00:00-07:00 UTC range, between 07:00 and 12:00. Stop at the range middle, target 1R, flat 17:00 | all |
 | B2 1-hour breakout | H1 close beyond the previous 24 H1 highs or lows. Stop 1.5 x H1 ATR, target 3 x, 48 h max | all |
 | B3 Fade a stretch | M5 close more than 4 x ATR from the day's VWAP: trade back. Stop 2 x ATR, target 2 x, 24 bars max | all |
