@@ -220,6 +220,24 @@ def _breaks(bars: list[dict], pivots: list[dict], index: int,
     return events, seq
 
 
+def gap_at(bars: list[dict], j: int, atr: float | None) -> dict | None:
+    """The three-bar imbalance completed by bar `j`, if it clears the size floor."""
+    floor = max(MIN_GAP_ABS, (atr or 0.0) * MIN_GAP_ATR)
+    a, c = bars[j - 2], bars[j]
+    if c["low"] - a["high"] >= floor:
+        return {"side": "bullish", "lo": a["high"], "hi": c["low"], "index": j}
+    if a["low"] - c["high"] >= floor:
+        return {"side": "bearish", "lo": c["high"], "hi": a["low"], "index": j}
+    return None
+
+
+def fills_gap(gap: dict, bar: dict) -> bool:
+    """True when `bar` wicks all the way to the far edge of `gap`."""
+    if gap["side"] == "bullish":
+        return bar["low"] <= gap["lo"]
+    return bar["high"] >= gap["hi"]
+
+
 def fvgs(bars: list[dict], index: int, atr: float | None,
          limit: int = MAX_FVGS, lookback: int = 60) -> list[dict]:
     """Unfilled three-bar imbalances as of `index`, newest first.
@@ -228,22 +246,12 @@ def fvgs(bars: list[dict], index: int, atr: float | None,
     bounded by the small default lookback window).
     """
     out: list[dict] = []
-    floor = max(MIN_GAP_ABS, (atr or 0.0) * MIN_GAP_ATR)
     start = max(2, index - lookback + 1)
     for j in range(index, start - 1, -1):
-        a, c = bars[j - 2], bars[j]
-        gap = None
-        if c["low"] - a["high"] >= floor:
-            gap = {"side": "bullish", "lo": a["high"], "hi": c["low"], "index": j}
-        elif a["low"] - c["high"] >= floor:
-            gap = {"side": "bearish", "lo": c["high"], "hi": a["low"], "index": j}
+        gap = gap_at(bars, j, atr)
         if gap is None:
             continue
-        if gap["side"] == "bullish":
-            filled = any(b["low"] <= gap["lo"] for b in bars[j + 1:index + 1])
-        else:
-            filled = any(b["high"] >= gap["hi"] for b in bars[j + 1:index + 1])
-        if filled:
+        if any(fills_gap(gap, b) for b in bars[j + 1:index + 1]):
             continue
         gap["time"] = bars[j]["time"]
         out.append(gap)

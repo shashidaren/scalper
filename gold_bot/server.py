@@ -718,7 +718,8 @@ class Desk:
                         # Zone-call lifecycle tab: fail-closed with no live
                         # MT5 bars, exactly like the London-zone block.
                         "zone_calls": zone_calls.disabled_status(
-                            reason="Waiting for authenticated live MT5 GOLD M5 data."),
+                            self.live_alerts.zone_call_config,
+                            "Waiting for authenticated live MT5 GOLD M5 data."),
                         "build": self.info}
             bars = list(self.live_bars)
             m1_bars = list(self.live_m1_bars)
@@ -801,12 +802,14 @@ class Desk:
                 consensus_result=result,
                 feed_fresh=zc_feed_fresh,
                 quote={"bid": meta["bid"], "ask": meta["ask"],
-                       "point_size": meta["point_size"]})
+                       "point_size": meta["point_size"]},
+                config=self.live_alerts.zone_call_config,
+                memory=self.live_alerts.zone_call_memory)
         except Exception as exc:  # noqa: BLE001 — zone-call block only
             result["zone_calls"] = zone_calls.disabled_status(
-                reason=(f"Zone-call block unavailable "
-                        f"({type(exc).__name__}); existing dashboard "
-                        "unaffected."))
+                self.live_alerts.zone_call_config,
+                f"Zone-call block unavailable ({type(exc).__name__}); "
+                "existing dashboard unaffected.")
         result["m1_status"] = m1_status
         result["chart_m1"] = [{"time": b["time"].isoformat(), "open": b["open"],
                                "high": b["high"], "low": b["low"], "close": b["close"]}

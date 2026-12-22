@@ -103,6 +103,11 @@ class LiveAlerts:
             enabled=journal_enabled_from_env(),
             send_telegram=True,
         )
+        # Zone-call settings (read after .env is loaded) and what the lifecycle
+        # must remember between evaluations. The /zones payload uses the same
+        # two, so the tab and the journal agree on which calls are enterable.
+        self.zone_call_config = zone_calls.config_from_env()
+        self.zone_call_memory = zone_calls.CallMemory()
         # Zone-call NOW candidates already journaled by this process, keyed
         # by the zone_calls candidate id: one journal entry per armed zone,
         # however many bars the NOW headline stays lit. Restart = reset,
@@ -260,7 +265,6 @@ class LiveAlerts:
                         self.alerter.mode = None
                         self.consensus_alerter.reset()
                         self.choch_alerter.reset("Alert queue overflow; tracking reset.")
-                        self._zone_journal_seen.clear()
                         self.liquidity_alerter.reset("Alert queue overflow; tracking reset.")
                         self.journal.close_unknown("Alert queue overflow; bars were missed")
                         self._paper_call("unknown", "Alert queue overflow; quotes were missed")
@@ -283,7 +287,6 @@ class LiveAlerts:
                         self.alerter.mode = None
                         self.consensus_alerter.reset()
                         self.choch_alerter.reset("Feed gap or stale feed; tracking reset.")
-                        self._zone_journal_seen.clear()
                         self.liquidity_alerter.reset("Feed gap or stale feed; tracking reset.")
                         self.journal.close_unknown("Feed gap or stale feed; outcome is unknown")
                         self._paper_call("unknown", "Feed gap or stale feed")
@@ -356,7 +359,6 @@ class LiveAlerts:
                     self.alerter.mode = None
                     self.consensus_alerter.reset()
                     self.choch_alerter.reset("Alert processing error; tracking reset.")
-                    self._zone_journal_seen.clear()
                     self.liquidity_alerter.reset("Alert processing error; tracking reset.")
                     self.journal.close_unknown(
                         f"Alert processing error ({type(exc).__name__}); outcome unknown")
@@ -379,8 +381,8 @@ class LiveAlerts:
         by the same GOLD_JOURNAL opt-in as every other journal entry, and
         fail-silent: journaling must never break alert processing. The
         seen-set is one-shot per candidate id for this process's lifetime
-        (cleared with the other observers on gap/error resets), so a NOW
-        headline lit for many bars still produces exactly one entry.
+        (resets of the other observers keep it), so a NOW headline lit for
+        many bars still produces exactly one entry.
         """
         if not getattr(self.journal, "enabled", False):
             return None
@@ -400,7 +402,8 @@ class LiveAlerts:
                 bars, idx, zone_guide=guide,
                 structure_result=structure.read(bars, idx),
                 consensus_result=consensus_result, feed_fresh=True,
-                quote=quote)
+                quote=quote, config=self.zone_call_config,
+                memory=self.zone_call_memory)
             prim = block.get("primary") if isinstance(block, dict) else None
             if not prim or not prim.get("now"):
                 return None

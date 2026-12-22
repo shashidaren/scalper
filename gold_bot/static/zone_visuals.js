@@ -503,8 +503,8 @@
     const digits = _priceDigits(data?.live_status?.point_size ?? z?.digits);
     const fmt = v => _fmtPrice(v, digits);
     const steps = ZONE_CALL_STEPS.map(step => ({...step, done: false, current: false}));
-    const base = {steps, primary: null, candidates: [], side: null, tone: 'NEUTRAL',
-      state: 'off', now: false, missed: false, fresh: false,
+    const base = {steps, primary: null, candidates: [], others: [], side: null, tone: 'NEUTRAL',
+      state: 'off', now: false, missed: false, spent: null, held: false, fresh: false,
       headline: '⏳ WAIT · ZONE CALLS UNAVAILABLE',
       sub: 'The server did not include a zone_calls block; nothing is armed.',
       callText: '', missing: [], checks: [], progress: null, hint: '', fmt};
@@ -557,13 +557,23 @@
       const cSide = c.side === 'long' ? 'BUY' : c.side === 'short' ? 'SELL' : '—';
       return {...c, sideWord: cSide,
         rangeText: `${fmt(c.lo)}–${fmt(c.hi)}`,
-        stateLabel: c.now ? `${cSide} NOW` : String(c.state || '').replace(/_/g, ' '),
+        stateLabel: c.now ? `${cSide} NOW`
+          : c.spent === 'tp1' ? 'TP1 TRADED'
+          : c.spent === 'missed' ? 'MISSED'
+          : c.held ? 'STAND ASIDE'
+          : String(c.state || '').replace(/_/g, ' '),
         distanceText: c.position === 'inside_zone' ? 'inside the zone'
           : c.distance_atr != null ? `${Number(c.distance_atr).toFixed(2)} × ATR away` : '—'};
     });
-    return {...base, state, side, tone, primary: prim, plan,
+    // "Other armed zones": live ones only, never the zone already in the banner.
+    const others = candidates.filter(c =>
+      ['WATCHING', 'IN_ZONE', 'CONFIRMED'].includes(c.state)
+      && !(prim && prim.id && c.id === prim.id));
+    return {...base, state, side, tone, primary: prim, plan, others,
       now: !!(prim && prim.now === true),
       missed: !!(prim && prim.missed === true),
+      spent: prim && typeof prim.spent === 'string' ? prim.spent : null,
+      held: !!(prim && prim.held === true),
       fresh: z.ready === true,
       headline: z.headline || base.headline,
       sub: z.sub || '',
@@ -645,7 +655,9 @@
       const lock = targets[i - 1];
       return {price: lock, label: `lock at TP${i}`};
     };
-    rows.push({stage: 'ENTRY', label: 'Enter (MT5 market, set SL now)',
+    rows.push({stage: 'ENTRY',
+      label: prim.spent || prim.held ? 'Entry reference (no new entry now)'
+        : 'Enter (MT5 market, set SL now)',
       triggerPrice: entryRef, closeVolume: 0, remainingVolume: volume,
       newStop: stop0, newStopLabel: 'initial SL (printed plan)',
       estProfitUsd: null, cumulativeUsd: null, touched: false, isNext: false});
