@@ -4,8 +4,9 @@ import queue
 import threading
 from datetime import datetime, timedelta, timezone
 
-from . import (alerts, choch, choch_alerts, consensus_alerts,
-               liquidity_alerts, live_guide, notify, paper)
+from . import (alerts, choch, choch_alerts, consensus, consensus_alerts,
+               liquidity_alerts, live_guide, notify, paper, structure,
+               zone_calls)
 from .journal import Journal, journal_enabled_from_env
 
 
@@ -102,6 +103,11 @@ class LiveAlerts:
             enabled=journal_enabled_from_env(),
             send_telegram=True,
         )
+        # Zone-call NOW candidates already journaled by this process, keyed
+        # by the zone_calls candidate id: one journal entry per armed zone,
+        # however many bars the NOW headline stays lit. Restart = reset,
+        # like the other observers (an unobserved NOW is never replayed).
+        self._zone_journal_seen: set[str] = set()
         # Persisted hypothetical signals are reconciled against the first
         # fresh MT5 history snapshot in submit(). If that history cannot
         # establish an outcome (gap/coverage), Journal.check_outcomes closes
@@ -145,6 +151,12 @@ class LiveAlerts:
                 "choch": self.choch_alerter.status(),
                 "liquidity": self.liquidity_alerter.status(),
                 "journal": self.journal.status(),
+                "zone_calls_journal": {
+                    "recorded_candidates": len(
+                        getattr(self, "_zone_journal_seen", set())),
+                    "open": sum(1 for e in self.journal.open_trades.values()
+                                if e.get("source") == "ZONE_CALL"),
+                },
                 "paper": self.paper.status(),
                 "last_processed": self.last_processed, "warning": self.error,
                 "feed": self._combined_feed()}
@@ -214,6 +226,7 @@ class LiveAlerts:
                         self.alerter.mode = None
                         self.consensus_alerter.reset()
                         self.choch_alerter.reset("Alert queue overflow; tracking reset.")
+                        self._zone_journal_seen.clear()
                         self.liquidity_alerter.reset("Alert queue overflow; tracking reset.")
                         self.journal.close_unknown("Alert queue overflow; bars were missed")
                         self._paper_call("unknown", "Alert queue overflow; quotes were missed")
@@ -236,6 +249,7 @@ class LiveAlerts:
                         self.alerter.mode = None
                         self.consensus_alerter.reset()
                         self.choch_alerter.reset("Feed gap or stale feed; tracking reset.")
+                        self._zone_journal_seen.clear()
                         self.liquidity_alerter.reset("Feed gap or stale feed; tracking reset.")
                         self.journal.close_unknown("Feed gap or stale feed; outcome is unknown")
                         self._paper_call("unknown", "Feed gap or stale feed")
@@ -282,6 +296,10 @@ class LiveAlerts:
                     if paper_fresh:
                         for record in consensus_records or []:
                             self._paper_call("open_signal", record, "CONSENSUS_READY", status)
+                    # Buy/sell zone calls: journal the first BUY/SELL NOW of
+                    # each candidate (source ZONE_CALL) for later review.
+                    # Gated by GOLD_JOURNAL inside the helper; never raises.
+                    self._journal_zone_call(bars, status, g)
                     # CHoCH reversal lifecycle: independent of the 4-of-7 vote,
                     # read-only, off unless GOLD_CHOCH_ALERTS=1.
                     self.choch_alerter.observe(bars, len(bars) - 1)
@@ -301,6 +319,7 @@ class LiveAlerts:
                     self.alerter.mode = None
                     self.consensus_alerter.reset()
                     self.choch_alerter.reset("Alert processing error; tracking reset.")
+                    self._zone_journal_seen.clear()
                     self.liquidity_alerter.reset("Alert processing error; tracking reset.")
                     self.journal.close_unknown(
                         f"Alert processing error ({type(exc).__name__}); outcome unknown")
@@ -309,6 +328,83 @@ class LiveAlerts:
                     self._publish_status()
             finally:
                 self.jobs.task_done()
+
+    def _journal_zone_call(self, bars: list[dict], status: dict,
+                           guide: dict) -> dict | None:
+        """Journal the first BUY/SELL NOW of each zone candidate, once.
+
+        Runs the same pure `zone_calls.evaluate` the /zones tab reads, on
+        this new closed bar. Only a primary with `now` set (rejection
+        confirmed, live mid still in the entry range, spread acceptable,
+        valid frozen plan) is recorded — source ``ZONE_CALL`` — and the
+        existing journal outcome tracker then closes it on later closed
+        bars (TP1 / stop / 12-bar timeout / unknown across a gap). Gated
+        by the same GOLD_JOURNAL opt-in as every other journal entry, and
+        fail-silent: journaling must never break alert processing. The
+        seen-set is one-shot per candidate id for this process's lifetime
+        (cleared with the other observers on gap/error resets), so a NOW
+        headline lit for many bars still produces exactly one entry.
+        """
+        if not getattr(self.journal, "enabled", False):
+            return None
+        try:
+            if not bars or not (status.get("active") and status.get("connected")
+                                and status.get("quote_fresh")
+                                and not status.get("market_data_stale")):
+                return None
+            idx = len(bars) - 1
+            quote = {"bid": status.get("bid"), "ask": status.get("ask"),
+                     "point_size": status.get("point_size") or 0.01,
+                     "time_utc": status.get("quote_time_utc")}
+            consensus_result = consensus.analyze(
+                bars, idx,
+                quote=quote if quote["bid"] is not None else None)
+            block = zone_calls.evaluate(
+                bars, idx, zone_guide=guide,
+                structure_result=structure.read(bars, idx),
+                consensus_result=consensus_result, feed_fresh=True,
+                quote=quote)
+            prim = block.get("primary") if isinstance(block, dict) else None
+            if not prim or not prim.get("now"):
+                return None
+            cid = str(prim.get("id") or "")
+            if not cid or cid in self._zone_journal_seen:
+                return None
+            # One shot per candidate, marked before the write attempt so a
+            # malformed plan can never retry-spam the journal every bar.
+            self._zone_journal_seen.add(cid)
+            plan = prim.get("plan") or {}
+            targets = plan.get("targets") or []
+            if len(targets) < 1:
+                return None
+            side = prim.get("side")
+            votes_for = None
+            if consensus_result.get("ready"):
+                votes_for = (consensus_result.get("buy_votes") if side == "long"
+                             else consensus_result.get("sell_votes"))
+            checks = prim.get("confluence") or []
+            passed = sum(1 for c in checks if c.get("passed"))
+            rec = {
+                "event": "ZONE_CALL",
+                "time": bars[idx]["time"].isoformat(),
+                "side": side,
+                "entry": plan.get("entry"),
+                "stop": plan.get("stop"),
+                "t1": targets[0],
+                "t2": targets[1] if len(targets) > 1 else None,
+                "t3": targets[2] if len(targets) > 2 else None,
+                "risk": plan.get("risk"),
+                "price": float(bars[idx]["close"]),
+                "kind": prim.get("kind"),
+                "votes_for": votes_for,
+                "total_votes": consensus_result.get("total_votes")
+                if consensus_result.get("ready") else None,
+                "strength": "zone NOW",
+                "confluence": f"{passed}/{len(checks)} zone checks",
+            }
+            return self.journal.open_from_record(rec, "ZONE_CALL")
+        except Exception:
+            return None
 
     def choch_status(self) -> dict:
         """Dashboard-shaped CHoCH block for `/api/consensus` (lock-free read)."""
@@ -340,6 +436,13 @@ class LiveAlerts:
                     "active": dict(cons["active"]) if cons["active"] else None,
                     "cooldown": dict(cons["cooldown"]),
                     "feed": list(cons["feed"]),
+                },
+                # Live-computed (not snapshot): zone-call journaling happens
+                # on the worker between publishes.
+                "zone_calls_journal": {
+                    "recorded_candidates": len(self._zone_journal_seen),
+                    "open": sum(1 for e in self.journal.open_trades.values()
+                                if e.get("source") == "ZONE_CALL"),
                 },
                 "choch": {**choch, "feed": list(choch["feed"])},
                 "liquidity": {**liq, "dashboard": dict(liq["dashboard"]),

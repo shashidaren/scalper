@@ -149,8 +149,24 @@ much. On a netting account the same ladder is executed as partial closes
 on the single merged position. This is display arithmetic only: no order,
 SL modification, or partial close is ever sent by the dashboard.
 
-Explicitly **not** wired: no Telegram, no journal/paper entries, no votes,
-no entry-timing changes, no orders of any kind. If this presentation earns
-its keep, the honest next step is a `zone_calls_eval`-style replay screen
-(like `london_zone_eval`) that replays exactly the detector above with
-costs — until then, treat every call as an unvalidated hypothesis.
+### Journal recording (review later)
+
+When journaling is enabled (`GOLD_JOURNAL=1`, the same opt-in as every
+other signal), the live-alert worker records the **first BUY/SELL NOW of
+each zone candidate exactly once** (source `ZONE_CALL`) in
+`data/journal.jsonl` — entry reference, stop, TP1–TP3, risk, zone kind,
+votes and confluence count — and the existing outcome tracker closes it
+on later closed bars as TP1 hit / stop hit / 12-bar timeout / unknown
+across a feed gap. Entries appear on the **Today** tab and in
+`python -m gold_bot.journal_report` under `by_source: ZONE_CALL`
+(`zone_calls_journal` counts are exposed in `/api/live-alerts`). It
+records the *hypothetical* call at the reference entry, not your MT5
+fills. Restarts do not replay unobserved NOWs.
+
+Still **not** wired: no dedicated zone-call Telegram path (the standard
+journal Telegram messages apply only if journaling + credentials are on),
+no paper-simulator entries, no votes, no entry-timing changes, no orders
+of any kind. If this presentation earns its keep, the honest next step is
+a `zone_calls_eval`-style replay screen (like `london_zone_eval`) that
+replays exactly the detector above with costs, plus the journal's
+forward record — until then, treat every call as an unvalidated hypothesis.
