@@ -9,6 +9,24 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-22 · Zone calls reach a locked phone, and old NOWs are withheld
+
+- **Telegram alert on BUY/SELL NOW.** The `/zones` banner only reaches a
+  browser that is awake. With `GOLD_LIVE_ALERTS=1` the server now sends one
+  message per call, read from every MT5 snapshot (`GOLD_ZONE_CALL_ALERTS=0`
+  turns it off; sent calls are remembered across restarts).
+- **The page no longer shows an old NOW.** A background tab or locked phone
+  could show SELL NOW minutes after it was true. The banner now shows the
+  price's age, turns NOW into **WAIT · PRICE IS OLD** past 45 s (or 10 s
+  without an answer from the server), and asks again as soon as you return.
+- **The bridge sends every 10 s by default** (was 30 s), so the price on the
+  dashboard is fresher. An EA already running keeps its saved input: set
+  `InpPollSeconds` to 10 in MT5.
+- **A confirmed call's targets stay put** when the swing they came from drops
+  out of the bridge's bar window (until the server restarts).
+- The ladder says "Enter" only on NOW; before, a confirmed call waiting for
+  price to return said it too.
+
 ## 2026-12-22 · Fix zone calls that repainted, re-lit or froze
 
 - **A call no longer lights NOW after it is over.** Stop traded, TP1 traded,

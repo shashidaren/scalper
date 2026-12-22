@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const {summary, chartZones, structureMarks, pipeline, chochModel, londonZoneModel, zoneCallModel, tpLadderModel} = require('../../gold_bot/static/zone_visuals.js');
+const {summary, chartZones, structureMarks, pipeline, chochModel, londonZoneModel, zoneCallModel, tpLadderModel,
+  zoneFreshness, withholdOldCall} = require('../../gold_bot/static/zone_visuals.js');
 
 function base() {
   return {live_status: {configured:true, active:true, connected:true, quote_fresh:true, market_data_stale:false,
@@ -766,14 +767,17 @@ function zonePage(storage = {}) {
   const element = () => ({textContent:'', innerHTML:'', className:'', value:'', disabled:false,
     clientWidth:0, clientHeight:0, on:{}, classList:{add() {}}, setAttribute() {}, getContext: () => ({}),
     addEventListener(type, fn) { this.on[type] = fn; }});
-  const page = {payload: zoneNowPayload(), server: 'up', fetches: 0, audioContexts: 0, poll: null};
+  const page = {payload: zoneNowPayload(), server: 'up', fetches: 0, audioContexts: 0, beeps: 0,
+    intervals: {}, now: Date.parse('2026-12-22T09:00:00Z'), hidden: false};
   const scope = {
     console: {error() {}}, AbortController,
+    Date: class extends Date { static now() { return page.now; } },
     document: {getElementById: id => (elements[id] ||= element()),
+      get hidden() { return page.hidden; },
       addEventListener: (type, fn) => { listeners[type] = fn; }},
     localStorage: {getItem: k => storage[k] ?? null, setItem: (k, v) => { storage[k] = v; }},
     addEventListener() {},
-    setInterval: fn => { page.poll = fn; },
+    setInterval: (fn, ms) => { page.intervals[ms] = fn; },
     setTimeout: (fn, ms) => { const t = {fn, ms, cleared:false}; timers.push(t); return t; },
     clearTimeout: t => { if (t) t.cleared = true; },
     AudioContext: class { constructor() { page.audioContexts += 1; this.state = 'running'; } },
@@ -789,11 +793,18 @@ function zonePage(storage = {}) {
   scope.window = scope;
   vm.createContext(scope);
   for (const file of ['ui_helpers.js', 'zone_visuals.js', 'liquidity_beep.js', 'zone_calls.js']) {
+    if (file === 'zone_calls.js') {
+      const create = scope.GoldLiquidityBeep.createPlayer;
+      scope.GoldLiquidityBeep = {...scope.GoldLiquidityBeep,
+        createPlayer: () => ({...create(), playReady: () => { page.beeps += 1; }})};
+    }
     vm.runInContext(fs.readFileSync(`gold_bot/static/${file}`, 'utf8'), scope);
   }
   const settle = () => new Promise(resolve => setImmediate(resolve));
   return Object.assign(page, {$: id => elements[id], listeners, timers, settle,
-    async tick() { page.poll(); await settle(); }});
+    async tick() { page.intervals[3000](); await settle(); },
+    // `ms` pass with no answer arriving, then the once-a-second timer runs.
+    wait(ms) { page.now += ms; page.intervals[1000](); }});
 }
 
 test('zone calls page withdraws the NOW banner when the server stops answering', async () => {
@@ -849,4 +860,88 @@ test('zone calls page explains a closed call and lists no dead zones', async () 
   assert.match(page.$('zc-banner').className, /missed/);
   assert.match(page.$('zc-click-note').innerHTML, /Do not click in MT5\..*TP1 has already traded/);
   assert.match(page.$('zc-candidates').innerHTML, /No other buy\/sell zone is armed/);
+});
+
+// ---- a NOW the page has held too long ----
+
+test('zoneFreshness: a call is old once the answer or the MT5 price is', () => {
+  const at = age => ({live_status: {received_age_seconds: age}});
+  assert.deepEqual(zoneFreshness(at(8), 1000),
+    {age: 9, silent: 1, silentTooLong: false, old: false});
+  assert.equal(zoneFreshness(at(33), 3000).old, false);   // normal 30 s bridge
+  assert.equal(zoneFreshness(at(46), 0).old, true);       // MT5 stopped sending
+  assert.equal(zoneFreshness(at(2), 11000).silentTooLong, true);
+  assert.equal(zoneFreshness(at(2), 11000).old, true);    // page was asleep
+  assert.equal(zoneFreshness({}, 0).age, null);
+  assert.equal(zoneFreshness({}, 0).old, false);
+});
+
+test('withholdOldCall: takes back NOW and nothing else', () => {
+  const data = zoneNowPayload();
+  const old = withholdOldCall(data);
+  const model = zoneCallModel(old);
+  assert.equal(model.now, false);
+  assert.equal(model.oldPrice, true);
+  assert.match(model.headline, /WAIT · PRICE IS OLD/);
+  assert.match(model.sub, /BUY call/);
+  assert.equal(model.callText, '');
+  assert.match(model.steps[2].label, /Confirmation/);
+  assert.match(tpLadderModel(old, {}).rows[0].label, /no new entry/);
+  assert.equal(data.zone_calls.primary.now, true);   // the server's answer is kept
+  const quiet = zoneNowPayload();
+  quiet.zone_calls.primary.now = false;
+  quiet.zone_calls.candidates = [quiet.zone_calls.primary];
+  assert.equal(withholdOldCall(quiet), quiet);
+});
+
+test('zone calls page withholds a NOW it has held too long and rechecks on return', async () => {
+  const page = zonePage();
+  page.payload.live_status.received_age_seconds = 4;
+  await page.tick();
+  assert.match(page.$('zc-banner').className, /now-buy/);
+  assert.equal(page.$('zc-age').textContent, 'Price from MT5: 4 s ago');
+  page.wait(2000);
+  assert.equal(page.$('zc-age').textContent, 'Price from MT5: 6 s ago');
+
+  // Phone locked for a minute: no polls ran.
+  page.now += 60000;
+  page.server = 'hung';
+  page.listeners.visibilitychange();
+  assert.match(page.$('zc-banner').className, /\boff\b/);
+  assert.match(page.$('zc-headline').textContent, /PRICE IS OLD/);
+  assert.match(page.$('zc-click-note').innerHTML, /Do not click/);
+  assert.equal(page.$('zc-call-text').textContent, '—');
+  assert.equal(page.$('zc-copy').disabled, true);
+  assert.match(page.$('zc-age').textContent, /last updated \d+ s ago/);
+
+  page.server = 'up';
+  page.now += 3000;
+  page.listeners.visibilitychange();   // replaces the request that hung
+  await page.settle();
+  assert.match(page.$('zc-banner').className, /now-buy/);
+  assert.equal(page.beeps, 0);         // same call: ageing out and back is silent
+});
+
+test('zone calls page never shows NOW on a price MT5 sent long ago', async () => {
+  const page = zonePage();
+  page.payload.live_status.received_age_seconds = 70;
+  await page.tick();
+  assert.match(page.$('zc-headline').textContent, /PRICE IS OLD/);
+  assert.equal(page.$('zc-age').textContent, 'Price from MT5: 70 s ago · too old to act on');
+});
+
+test('zone calls page ignores a hidden-tab event and still beeps on a new NOW', async () => {
+  const page = zonePage();
+  await page.settle();
+  const now = page.payload;
+  page.payload = zoneNowPayload();
+  page.payload.zone_calls.primary.now = false;
+  await page.tick();
+  page.hidden = true;
+  const before = page.fetches;
+  page.listeners.visibilitychange();
+  assert.equal(page.fetches, before);
+  page.payload = now;
+  await page.tick();
+  assert.equal(page.beeps, 1);
 });

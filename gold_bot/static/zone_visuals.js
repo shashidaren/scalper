@@ -498,6 +498,40 @@
     {key: 'CONFIRMED', label: '3 · Confirmation'},
   ];
 
+  // The page can still show NOW after the market has moved on: a background
+  // tab, a locked phone, or a bridge that stopped sending. Past these ages the
+  // call is withheld until a fresh answer arrives.
+  const MAX_ANSWER_AGE_S = 10;  // since the page asked for what it shows
+  const MAX_PRICE_AGE_S = 45;   // since MT5 sent the price (every 10-30 s)
+
+  function zoneFreshness(data, sinceRequestMs) {
+    const silent = Math.max(0, Number(sinceRequestMs) || 0) / 1000;
+    const sent = data?.live_status?.received_age_seconds;
+    const age = sent === null || sent === undefined || !Number.isFinite(Number(sent))
+      ? null : Number(sent) + silent;
+    return {
+      age: age === null ? null : Math.round(age),
+      silent: Math.round(silent),
+      silentTooLong: silent > MAX_ANSWER_AGE_S,
+      old: silent > MAX_ANSWER_AGE_S || (age !== null && age > MAX_PRICE_AGE_S),
+    };
+  }
+
+  // The payload with every NOW taken back, or unchanged when none is showing.
+  function withholdOldCall(data) {
+    const z = data?.zone_calls;
+    const prim = z?.primary;
+    if (!prim?.now && !(z?.candidates || []).some(c => c.now)) return data;
+    const take = c => (c?.now ? {...c, now: false, old_price: true} : c);
+    const calls = {...z, primary: take(prim), candidates: (z.candidates || []).map(take)};
+    if (prim?.now) {
+      const word = prim.side === 'short' ? 'SELL' : 'BUY';
+      Object.assign(calls, {headline: '⏳ WAIT · PRICE IS OLD', call_text: '',
+        sub: `The ${word} call was made on a price that is now too old to act on. Check MT5 and wait for this page to catch up.`});
+    }
+    return {...data, zone_calls: calls};
+  }
+
   function zoneCallModel(data) {
     const z = data && data.zone_calls;
     const digits = _priceDigits(data?.live_status?.point_size ?? z?.digits);
@@ -505,6 +539,7 @@
     const steps = ZONE_CALL_STEPS.map(step => ({...step, done: false, current: false}));
     const base = {steps, primary: null, candidates: [], others: [], side: null, tone: 'NEUTRAL',
       state: 'off', now: false, missed: false, spent: null, held: false, fresh: false,
+      oldPrice: false,
       headline: '⏳ WAIT · ZONE CALLS UNAVAILABLE',
       sub: 'The server did not include a zone_calls block; nothing is armed.',
       callText: '', missing: [], checks: [], progress: null, hint: '', fmt};
@@ -558,6 +593,7 @@
       return {...c, sideWord: cSide,
         rangeText: `${fmt(c.lo)}–${fmt(c.hi)}`,
         stateLabel: c.now ? `${cSide} NOW`
+          : c.old_price ? 'OLD PRICE'
           : c.spent === 'tp1' ? 'TP1 TRADED'
           : c.spent === 'missed' ? 'MISSED'
           : c.held ? 'STAND ASIDE'
@@ -574,6 +610,7 @@
       missed: !!(prim && prim.missed === true),
       spent: prim && typeof prim.spent === 'string' ? prim.spent : null,
       held: !!(prim && prim.held === true),
+      oldPrice: !!(prim && prim.old_price === true),
       fresh: z.ready === true,
       headline: z.headline || base.headline,
       sub: z.sub || '',
@@ -656,8 +693,8 @@
       return {price: lock, label: `lock at TP${i}`};
     };
     rows.push({stage: 'ENTRY',
-      label: prim.spent || prim.held ? 'Entry reference (no new entry now)'
-        : 'Enter (MT5 market, set SL now)',
+      label: prim.now === true ? 'Enter (MT5 market, set SL now)'
+        : 'Entry reference (no new entry now)',
       triggerPrice: entryRef, closeVolume: 0, remainingVolume: volume,
       newStop: stop0, newStopLabel: 'initial SL (printed plan)',
       estProfitUsd: null, cumulativeUsd: null, touched: false, isNext: false});
@@ -705,5 +742,6 @@
       suggestedVolume};
   }
 
-  return {chartZones, summary, structureMarks, pipeline, chochModel, londonZoneModel, zoneCallModel, tpLadderModel};
+  return {chartZones, summary, structureMarks, pipeline, chochModel, londonZoneModel, zoneCallModel, tpLadderModel,
+    zoneFreshness, withholdOldCall};
 });

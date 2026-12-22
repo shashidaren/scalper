@@ -8,7 +8,7 @@ input string InpBearerToken = "";          // Set privately in EA inputs; never 
 input int    InpBarsToSend = 1200;            // Closed bars only; capped by the server at 1500.
 input bool   InpShareRiskSnapshot = false;  // Explicit opt-in: account amounts and broker sizing specs.
 input int    InpM1BarsToSend = 180;           // Optional closed M1 chart candles; 0 disables.
-input int    InpPollSeconds = 30;
+input int    InpPollSeconds = 10;
 input int    InpTimeoutMs = 5000;
 
 string JsonEscape(string value)

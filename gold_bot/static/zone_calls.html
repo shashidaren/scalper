@@ -18,6 +18,8 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
 .banner{border-radius:16px;border:2px solid var(--line);background:linear-gradient(155deg,var(--panel2),var(--panel));padding:20px 22px;box-shadow:0 8px 28px rgba(0,0,0,.22)}
 .banner .banner-headline{font-size:clamp(30px,4.4vw,48px);font-weight:900;letter-spacing:.03em;line-height:1.08}
 .banner .banner-sub{color:var(--muted);margin-top:8px;max-width:900px}
+.banner .age{color:var(--muted);font-size:12px;margin-top:6px}
+.banner .age.old{color:var(--gold2);font-weight:800}
 .banner.watch{border-color:rgba(240,180,41,.55)}
 .banner.watch .banner-headline{color:var(--gold2)}
 .banner.inzone{border-color:var(--gold);background:linear-gradient(155deg,rgba(240,180,41,.14),var(--panel))}
@@ -142,6 +144,7 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
   <section class="banner off" id="zc-banner" aria-live="polite">
     <div class="banner-headline" id="zc-headline">⏳ WAIT · CONNECTING</div>
     <div class="banner-sub" id="zc-sub">Waiting for the live MT5 feed.</div>
+    <div class="age" id="zc-age"></div>
     <div class="steps" id="zc-steps"></div>
     <div class="call-row">
       <pre class="call-text" id="zc-call-text" aria-label="Call text preview">—</pre>
@@ -211,8 +214,8 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
   <div class="footer"><span>Read-only feed · no trade execution · zone calls are not orders or trade approval</span><span id="zc-build">Build —</span></div>
 </main>
 <script src="ui_helpers.js?v=20261217-beep"></script>
-<script src="zone_visuals.js?v=20261222-zonecalls-fix"></script>
+<script src="zone_visuals.js?v=20261222-price-age"></script>
 <script src="liquidity_beep.js?v=20261220-beep-v2"></script>
-<script src="zone_calls.js?v=20261222-zonecalls-fix"></script>
+<script src="zone_calls.js?v=20261222-price-age"></script>
 </body>
 </html>

@@ -29,7 +29,7 @@ on the chart. The consensus, prior-value zones, risk levels and alerts remain
 M5-based, even while viewing M1. M1 is context, not an M1 signal.
 
 The live snapshot is held in memory and is empty after a dashboard restart
-until the EA sends a new one (the EA polls every `InpPollSeconds`, default 30).
+until the EA sends a new one (the EA polls every `InpPollSeconds`, default 10).
 CSV import/replay is not part of the live dashboard workflow.
 
 That means "the dashboard went blank after a reboot" is usually the EA not
@@ -98,7 +98,13 @@ VPN and HTTPS rather than exposing plain HTTP to the Internet.
    it using your existing private inputs. `InpM1BarsToSend` defaults to 180;
    set it to 0 to disable M1. Existing M5-only EAs remain compatible, but the
    M1 chart will say it is waiting until the updated EA publishes M1 data.
-5. Check the dashboard's live-bridge status. The latest closed bar advances
+5. `InpPollSeconds` sets how old the dashboard's price can be. The default is
+   10 (the minimum). An EA already on a chart keeps its saved inputs, so on an
+   existing install change it in MT5: press F7 on the chart, open **Inputs**,
+   set `InpPollSeconds` to 10, **OK**. No recompile is needed. Each push sends
+   the whole bar window (about 180 KB), so 10 s is roughly 1.5 GB a day if the
+   terminal reaches the server over a network.
+6. Check the dashboard's live-bridge status. The latest closed bar advances
    after each completed five-minute candle. Independently check the reported
    UTC offset and point size against the broker's symbol specification.
 
