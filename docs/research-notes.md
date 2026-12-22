@@ -40,8 +40,9 @@ Written and committed before any result was seen.
 Data: `sherwynjoel/xauusd-historical-data` at commit `c6aa574` (Exness MT5
 `XAUUSDm`, M1, April 2017 to August 2026, UTC), resampled to M5 bid bars.
 Third-party and unlicensed, so not committed here. Its hourly returns match
-`data/GOLD_1H.csv` (correlation 0.95). Spread fixed at $0.51, the owner's broker
-median; slippage $0.05, stops $0.10.
+`data/GOLD_1H.csv` (correlation 0.95). Spread is the owner's broker median,
+$0.51 at $3,675, scaled with price (about $0.18 in 2017); slippage $0.05, stops
+$0.10.
 
 Entry at the next bar's open. One position at a time. Stop wins when a bar
 touches both. Flat for the weekend.
@@ -57,13 +58,18 @@ touches both. Flat for the weekend.
 | B5 Asian-hours drift | Buy at 00:00 UTC, sell at 07:00. Safety stop 3 x H1 ATR | all |
 
 Control: 20 random entries per trade, same calendar month and hour of day, same
-side, stop, target (scaled by ATR) and time limit.
+side, stop, target (scaled by ATR) and time limit. For B5 the control starts at
+any hour, since the hour is the rule.
 
 A rule passes only if, after costs: mean R is above zero; it beats its control
 by more than 3 standard errors (clustered by day); and both halves (split at
 1 Jan 2022, or 1 Sep 2025 for A1) are above zero and above control. A pass
 still needs bars recorded after 2026-12-22 before signals are suggested.
-Positive control: a rule that peeks ahead with 55% accuracy must pass.
+Positive control: a rule that peeks ahead with 55% accuracy must beat its
+control by more than 3 standard errors.
+
+The spread scaling, the B5 control and the positive control's wording were
+fixed before the first run.
 
 ## Pass bar for any new idea
 
