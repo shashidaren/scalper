@@ -33,6 +33,38 @@ One cell looked positive: previous-day high/low at a 2R target, +0.16 R over
 133 trades. With ten such cells, one like that is expected by luck. It counts
 only if it repeats on data recorded after 2026-12-22.
 
+## Predeclared 2026-12-22: nine years of broker M5 bars
+
+Written and committed before any result was seen.
+
+Data: `sherwynjoel/xauusd-historical-data` at commit `c6aa574` (Exness MT5
+`XAUUSDm`, M1, April 2017 to August 2026, UTC), resampled to M5 bid bars.
+Third-party and unlicensed, so not committed here. Its hourly returns match
+`data/GOLD_1H.csv` (correlation 0.95). Spread fixed at $0.51, the owner's broker
+median; slippage $0.05, stops $0.10.
+
+Entry at the next bar's open. One position at a time. Stop wins when a bar
+touches both. Flat for the weekend.
+
+| Test | Rule | Bars used |
+|---|---|---|
+| A1 4-of-7 vote | Exactly the live BUY/SELL message (`entry_timing` checks pass): stop and TP1 from the plan, 12 bars max | Sep 2024 to Aug 2026 |
+| A2 London zone | Exactly `london_zone.collect_events`, long only, flat at session end, 48 bars max | all |
+| B1 Asian range breakout | First M5 close outside the 00:00-07:00 UTC range, between 07:00 and 12:00. Stop at the range middle, target 1R, flat 17:00 | all |
+| B2 1-hour breakout | H1 close beyond the previous 24 H1 highs or lows. Stop 1.5 x H1 ATR, target 3 x, 48 h max | all |
+| B3 Fade a stretch | M5 close more than 4 x ATR from the day's VWAP: trade back. Stop 2 x ATR, target 2 x, 24 bars max | all |
+| B4 Follow a big candle | M5 range at least 3 x ATR, closing in the outer 20%. Stop at its middle, target 1R, 12 bars max | all |
+| B5 Asian-hours drift | Buy at 00:00 UTC, sell at 07:00. Safety stop 3 x H1 ATR | all |
+
+Control: 20 random entries per trade, same calendar month and hour of day, same
+side, stop, target (scaled by ATR) and time limit.
+
+A rule passes only if, after costs: mean R is above zero; it beats its control
+by more than 3 standard errors (clustered by day); and both halves (split at
+1 Jan 2022, or 1 Sep 2025 for A1) are above zero and above control. A pass
+still needs bars recorded after 2026-12-22 before signals are suggested.
+Positive control: a rule that peeks ahead with 55% accuracy must pass.
+
 ## Pass bar for any new idea
 
 1. Write the rule down before looking at results.
