@@ -156,8 +156,16 @@ class Journal:
 
     # ------------------------------------------------------------ opening
 
-    def open_from_record(self, rec: dict, source: str) -> dict | None:
-        """Journal one emitted alert record if it is a BUY/SELL signal."""
+    def open_from_record(self, rec: dict, source: str,
+                         context: dict | None = None) -> dict | None:
+        """Journal one emitted alert record if it is a BUY/SELL signal.
+
+        ``context`` optionally carries the market conditions at the moment
+        the signal fired (liquidity level, spread, ATR, regime, mode, ...).
+        It is stored verbatim so later review can correlate conditions with
+        outcomes — e.g. did BUY NOW signals fired under HIGH liquidity stop
+        out more often? Unknown conditions are simply omitted, never guessed.
+        """
         if not self.enabled or not isinstance(rec, dict):
             return None
         event = rec.get("event")
@@ -196,6 +204,7 @@ class Journal:
             "total_votes": rec.get("total_votes"),
             "strength": rec.get("strength"),
             "confluence": rec.get("confluence"),
+            "context": dict(context) if isinstance(context, dict) and context else None,
             "mfe_r": 0.0,
             "mae_r": 0.0,
             "bars_held": 0,
@@ -208,10 +217,11 @@ class Journal:
             self.tg.send(format_open(record, self._stamp(record["time"])))
         return record
 
-    def open_from_records(self, records: list[dict], source: str) -> list[dict]:
+    def open_from_records(self, records: list[dict], source: str,
+                          context: dict | None = None) -> list[dict]:
         out = []
         for rec in records or []:
-            opened = self.open_from_record(rec, source)
+            opened = self.open_from_record(rec, source, context)
             if opened is not None:
                 out.append(opened)
         return out
@@ -360,6 +370,19 @@ def summarize(opens: list[dict], closes: list[dict]) -> dict:
             groups.setdefault(k, []).append(r)
         return {k: stats(v) for k, v in sorted(groups.items())}
 
+    def split_context(key: str) -> dict:
+        """Break down by a context field recorded at signal time (e.g.
+        liquidity_level, regime, mode). Records without that context are
+        grouped as "no data" so totals stay comparable to by_source/by_side.
+        """
+        groups: dict[str, list[dict]] = {}
+        for r in rows:
+            ctx = r["open"].get("context")
+            val = ctx.get(key) if isinstance(ctx, dict) else None
+            k = str(val) if val else "no data"
+            groups.setdefault(k, []).append(r)
+        return {k: stats(v) for k, v in sorted(groups.items())}
+
     return {
         "opened": len(opens),
         "closed": len(rows),
@@ -368,6 +391,9 @@ def summarize(opens: list[dict], closes: list[dict]) -> dict:
         "by_side": split("side"),
         "by_source": split("source"),
         "by_strength": split("strength"),
+        "by_liquidity": split_context("liquidity_level"),
+        "by_regime": split_context("regime"),
+        "by_mode": split_context("mode"),
     }
 
 
@@ -413,6 +439,7 @@ def today_view(opens: list[dict], closes: list[dict], day: date,
             "time": entry.get("time"),
             "side": entry.get("side"),
             "source": entry.get("source"),
+            "context": entry.get("context"),
             "entry": entry.get("entry"),
             "stop": entry.get("stop"),
             "tp1": entry.get("tp1"),

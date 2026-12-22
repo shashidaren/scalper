@@ -205,6 +205,40 @@ class LiveAlerts:
             self.generation += 1  # invalidate every queued job without blocking ingest
             self.previous = None
 
+    def _signal_context(self, g: dict, status: dict) -> dict:
+        """Market conditions at the moment a signal fires, for journal review.
+
+        Captures only facts already computed for the guide/alert path — no
+        extra market work. These fields let a later report correlate conditions
+        (liquidity level, spread, ATR, regime) with each BUY NOW's outcome,
+        answering "why didn't this one work" from recorded data.
+        """
+        ctx: dict = {}
+        if isinstance(g, dict) and g.get("ok"):
+            ctx["guide_price"] = g.get("price")
+            ctx["atr"] = g.get("atr")
+            ctx["spread"] = g.get("spread")
+            ctx["stretch_atr"] = g.get("stretch_atr")
+            reg = g.get("regime")
+            if isinstance(reg, dict):
+                ctx["regime"] = reg.get("name")
+                ctx["regime_overlap"] = reg.get("overlap")
+            if g.get("mode"):
+                ctx["mode"] = g["mode"]
+            ses = g.get("session")
+            if isinstance(ses, dict):
+                ctx["session"] = ses.get("kind")
+        liq = self.liquidity_alerter.dashboard
+        if isinstance(liq, dict):
+            level = liq.get("level")
+            if level:
+                ctx["liquidity_level"] = level
+            # Conservative-state fields from the proxy, if present.
+            for k in ("state", "pace", "regime"):
+                if liq.get(k):
+                    ctx[f"liquidity_{k}"] = liq[k]
+        return ctx
+
     def _paper_call(self, method, *args):
         try:
             getattr(self.paper, method)(*args)
@@ -278,7 +312,9 @@ class LiveAlerts:
                         zone_records = self.alerter.observe(
                             bars, len(bars) - 1, g=g,
                             balance=self.balance, risk_pct=self.risk_pct)
-                        self.journal.open_from_records(zone_records, "ZONE_TRIGGER")
+                        self.journal.open_from_records(
+                            zone_records, "ZONE_TRIGGER",
+                            self._signal_context(g, status))
                         if paper_fresh:
                             for record in zone_records or []:
                                 self._paper_call("open_signal", record, "ZONE_TRIGGER", status)
@@ -292,7 +328,8 @@ class LiveAlerts:
                     consensus_records = self.consensus_alerter.observe(
                         bars, status, guide_result=g)
                     self.journal.open_from_records(
-                        consensus_records, "CONSENSUS_READY")
+                        consensus_records, "CONSENSUS_READY",
+                        self._signal_context(g, status))
                     if paper_fresh:
                         for record in consensus_records or []:
                             self._paper_call("open_signal", record, "CONSENSUS_READY", status)
