@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import (alerts, choch, choch_alerts, consensus, consensus_alerts,
                liquidity_alerts, live_guide, notify, paper, structure,
-               zone_calls)
+               zone_call_alerts, zone_calls)
 from .journal import Journal, journal_enabled_from_env
 
 
@@ -108,6 +108,14 @@ class LiveAlerts:
         # two, so the tab and the journal agree on which calls are enterable.
         self.zone_call_config = zone_calls.config_from_env()
         self.zone_call_memory = zone_calls.CallMemory()
+        # Telegram push when a /zones call turns BUY/SELL NOW, so it reaches a
+        # locked phone. On with live alerts; GOLD_ZONE_CALL_ALERTS=0 stops it.
+        self.zone_call_alerts = zone_call_alerts.ZoneCallAlerts(
+            self.alerter.tg,
+            enabled=self.send_enabled and consensus_alerts.parse_bool(
+                os.environ.get("GOLD_ZONE_CALL_ALERTS"), True),
+            config=self.zone_call_config, memory=self.zone_call_memory,
+            balance=balance, risk_pct=risk_pct)
         # Zone-call NOW candidates already journaled by this process, keyed
         # by the zone_calls candidate id: one journal entry per armed zone,
         # however many bars the NOW headline stays lit. Restart = reset,
@@ -162,6 +170,7 @@ class LiveAlerts:
                     "open": sum(1 for e in self.journal.open_trades.values()
                                 if e.get("source") == "ZONE_CALL"),
                 },
+                "zone_call_alerts": self.zone_call_alerts.status(),
                 "paper": self.paper.status(),
                 "last_processed": self.last_processed, "warning": self.error,
                 "feed": self._combined_feed()}
@@ -173,6 +182,7 @@ class LiveAlerts:
 
     def stop(self, timeout: float = 2.0):
         """Stop the background worker cleanly (safe to call multiple times)."""
+        self.zone_call_alerts.stop(timeout=timeout)
         try:
             self.jobs.put_nowait(None)
         except queue.Full:
@@ -191,6 +201,8 @@ class LiveAlerts:
 
     def submit(self, bars, status):
         """Called in snapshot order under the Desk lock. First snapshot is baseline."""
+        # Every snapshot, on its own thread: NOW depends on the live quote.
+        self.zone_call_alerts.submit(bars, status.copy())
         last = bars[-1]
         old = self.previous
         self.previous = last.copy()
@@ -387,23 +399,12 @@ class LiveAlerts:
         if not getattr(self.journal, "enabled", False):
             return None
         try:
-            if not bars or not (status.get("active") and status.get("connected")
-                                and status.get("quote_fresh")
-                                and not status.get("market_data_stale")):
+            if not bars or not zone_call_alerts.feed_fresh(status):
                 return None
             idx = len(bars) - 1
-            quote = {"bid": status.get("bid"), "ask": status.get("ask"),
-                     "point_size": status.get("point_size") or 0.01,
-                     "time_utc": status.get("quote_time_utc")}
-            consensus_result = consensus.analyze(
-                bars, idx,
-                quote=quote if quote["bid"] is not None else None)
-            block = zone_calls.evaluate(
-                bars, idx, zone_guide=guide,
-                structure_result=structure.read(bars, idx),
-                consensus_result=consensus_result, feed_fresh=True,
-                quote=quote, config=self.zone_call_config,
-                memory=self.zone_call_memory)
+            block, consensus_result = zone_call_alerts.read_calls(
+                bars, status, guide, self.zone_call_config,
+                self.zone_call_memory)
             prim = block.get("primary") if isinstance(block, dict) else None
             if not prim or not prim.get("now"):
                 return None
@@ -485,6 +486,8 @@ class LiveAlerts:
                     "open": sum(1 for e in self.journal.open_trades.values()
                                 if e.get("source") == "ZONE_CALL"),
                 },
+                # Live too: it is sent from its own thread.
+                "zone_call_alerts": self.zone_call_alerts.status(),
                 "choch": {**choch, "feed": list(choch["feed"])},
                 "liquidity": {**liq, "dashboard": dict(liq["dashboard"]),
                               "feed": list(liq["feed"])},

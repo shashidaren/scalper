@@ -12,6 +12,8 @@
   const price = v => UI.formatPrice(v, state?.live_status?.point_size);
   const timeText = UI.timeText;
   let state = null;
+  let dataAt = 0;          // when the request behind `state` was sent
+  let shownOld = false;
 
   const STEP_CLASS = {WATCHING: "current-watch", IN_ZONE: "current-watch", CONFIRMED: "current-now"};
 
@@ -33,7 +35,7 @@
   }
 
   function bannerClass(model) {
-    if (!model.fresh || model.state === "off" || model.state === "STALE" || model.state === "DISABLED") return "off";
+    if (!model.fresh || model.oldPrice || model.state === "off" || model.state === "STALE" || model.state === "DISABLED") return "off";
     if (model.now) return model.side === "long" ? "now-buy" : "now-sell";
     if (model.missed || model.spent || model.held) return "missed";
     if (model.state === "CONFIRMED") return "inzone";
@@ -338,10 +340,23 @@
   }
 
 
+  function paintAge(fresh) {
+    const line = $("zc-age");
+    line.className = fresh.old ? "age old" : "age";
+    line.textContent = fresh.silentTooLong
+      ? `This page last updated ${fresh.silent} s ago · updating…`
+      : fresh.age === null ? ""
+      : `Price from MT5: ${fresh.age} s ago${fresh.old ? " · too old to act on" : ""}`;
+  }
+
   function render(data) {
     state = data;
+    const fresh = ZoneVisuals.zoneFreshness(data, Date.now() - dataAt);
+    shownOld = fresh.old;
+    const shown = fresh.old ? ZoneVisuals.withholdOldCall(data) : data;
     renderStatus(data);
-    const model = ZoneVisuals.zoneCallModel(data);
+    const model = ZoneVisuals.zoneCallModel(shown);
+    paintAge(fresh);
     const banner = $("zc-banner");
     banner.className = "banner " + bannerClass(model);
     $("zc-headline").textContent = model.headline;
@@ -353,7 +368,9 @@
     // intended execution — the exact tick inside the range matters far
     // less than zone + confirmation + stop. Outside NOW, don't click.
     const clickNote = $("zc-click-note");
-    if (model.now && model.plan) {
+    if (model.oldPrice) {
+      clickNote.innerHTML = `⛔ <b>Do not click in MT5.</b> The price behind this call is too old. Check MT5 and wait for this page to catch up.`;
+    } else if (model.now && model.plan) {
       const word = model.side === "long" ? "BUY" : "SELL";
       clickNote.innerHTML = `👉 <b>In MT5 you may market ${word} now</b> — while the live mid stays inside the range (${price(model.plan.entry_range.lo)}–${price(model.plan.entry_range.hi)}), the exact entry tick matters little; zone + confirmation + stop are the trade. Immediately set SL ${price(model.plan.stop)} and the TPs (${(model.plan.targets || []).map(t => price(t)).join(" / ")}), and size from the stop distance (risk $ ÷ distance). If price leaves the range before your fill, treat it as missed — do not chase, do not average down.`;
     } else if (model.state === "CONFIRMED" && (model.spent || model.held)) {
@@ -374,16 +391,27 @@
     $("zc-copy").disabled = !lastCallText;
     renderSteps(model);
     renderPlan(model);
-    renderLadder(data, model);
+    renderLadder(shown, model);
     renderCandidates(model);
     renderChoch(data);
     drawChart(data, model);
     // Beep once on the fresh transition into BUY/SELL NOW — never on the
     // first snapshot after (re)load, never while stale, shared 60s cooldown.
-    if (beepPlayer && prevModel && prevModel.fresh && !prevModel.now && model.now && model.fresh) {
+    // Judged on the server's own answer, so ageing out and back is silent.
+    const answer = shown === data ? model : ZoneVisuals.zoneCallModel(data);
+    if (beepPlayer && prevModel && prevModel.fresh && !prevModel.now && answer.now && answer.fresh && model.now) {
       beepPlayer.playReady();
     }
-    prevModel = model;
+    prevModel = answer;
+  }
+
+  // Runs every second: ages the price line, and withholds a NOW that has gone
+  // old even when no new answer has arrived.
+  function tick() {
+    if (!state) return;
+    const fresh = ZoneVisuals.zoneFreshness(state, Date.now() - dataAt);
+    if (fresh.old !== shownOld) render(state);
+    else paintAge(fresh);
   }
 
   function syncBeepUI() {
@@ -430,31 +458,49 @@
     $("zc-status").className = "status bad";
     $("zc-status-text").textContent = "DASHBOARD ERROR";
     $("zc-freshness").textContent = "no answer from the server · retrying";
+    $("zc-age").textContent = "";
     $("zc-plan").innerHTML = `<div class="empty"><b>Dashboard unavailable</b>${esc(sub)}</div>`;
     $("zc-candidates").innerHTML = `<div class="empty">Dashboard unavailable — stand aside.</div>`;
     state = null;
     prevModel = null; // reconnect must not beep for state we did not watch arrive
   }
 
-  let fetching = false;
-  async function load() {
-    if (fetching) return;
-    fetching = true;
+  let pending = null, requests = 0;
+  async function load(resumed = false) {
+    // After a pause, replace a request that may have been frozen with the tab
+    // instead of waiting for it.
+    if (pending && !(resumed && Date.now() - pending.at > 2000)) return;
+    const request = {id: ++requests, at: Date.now()};
+    pending = request;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
     try {
       const response = await fetch("/api/consensus", {cache: "no-store", signal: controller.signal});
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      render(await response.json());
+      const data = await response.json();
+      if (request.id !== requests) return;  // a newer request replaced it
+      dataAt = request.at;
+      render(data);
     } catch (error) {
+      if (request.id !== requests) return;
       console.error("Zone calls update failed:", error);
       renderOffline();
     } finally {
       clearTimeout(timeout);
-      fetching = false;
+      if (pending === request) pending = null;
     }
   }
+  // Back from the background or a locked screen: withhold an old call at once,
+  // then ask again without waiting for the next poll.
+  function resume() {
+    if (document.hidden) return;
+    tick();
+    load(true);
+  }
+  document.addEventListener("visibilitychange", resume);
+  ["pageshow", "focus", "online"].forEach(type => window.addEventListener(type, resume));
   window.addEventListener("resize", () => { if (state) drawChart(state, ZoneVisuals.zoneCallModel(state)); });
   load();
-  setInterval(load, 3000);
+  setInterval(() => load(), 3000);
+  setInterval(tick, 1000);
 })();

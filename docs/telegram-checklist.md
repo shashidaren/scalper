@@ -109,6 +109,7 @@ curl -s localhost:8080/api/live-alerts | python3 -m json.tool
 | `GOLD_CONSENSUS_MIN_VOTES` | `5` | Minimum majority (`5` = `STRONG`, `6–7` = `VERY STRONG`; clamped `4..7`) |
 | `GOLD_CONSENSUS_SEND_WAIT` | `1` | Send silent `WAIT FOR PULLBACK` / `WAIT FOR CONFIRMATION` updates (`0` disables) |
 | `GOLD_CONSENSUS_COOLDOWN_BARS` | `3` | M5 bars to suppress a side after invalidation (default 15 min; `0..24`) |
+| `GOLD_ZONE_CALL_ALERTS` | `1` | `/zones` BUY NOW / SELL NOW pushes when `GOLD_LIVE_ALERTS=1` (`0` disables) |
 | `GOLD_ZONE_TELEGRAM_EVENTS` | `TRIGGER,STOP,TARGET,INVALID` | Zone events sent to Telegram (`ALL` restores `ORDER_BLOCK`, `MODE`, `STALK`, `CANCEL`; `NONE` mutes zone pushes) |
 | `GOLD_CHOCH_ALERTS` | `0` | CHoCH-reversal pushes (`1` enables **after** `GOLD_LIVE_ALERTS=1`; the card is shown either way) |
 | `GOLD_CHOCH_MIN_R` | `1.2` | First-target reward gate; a setup under it is shown but never pushed (clamped `0.5..5.0`) |

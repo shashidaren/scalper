@@ -184,17 +184,20 @@ class CallMemory:
     * why a confirmed call can no longer be entered: a live quote can touch a
       stop, target or chase limit and come back before the M5 bar closes, and
       the call must not light NOW again when it does;
+    * each confirmed call's plan as first built, so its levels cannot move when
+      an old swing drops out of the bridge's sliding window;
     * past guide zones, cached because rebuilding them calls the guide once
       for every closed bar of the trading date.
 
     Bounded, in-process and safe to share between the web and alert threads.
-    A restart only loses the intrabar touches.
+    A restart loses the intrabar touches and rebuilds plans from the window.
     """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._spent: dict[str, str] = {}
         self._offers: dict[tuple, list | None] = {}
+        self._plans: dict[tuple, dict] = {}
 
     def spent(self, cid: str) -> str | None:
         with self._lock:
@@ -203,6 +206,13 @@ class CallMemory:
     def mark_spent(self, cid: str, reason: str) -> None:
         with self._lock:
             _remember(self._spent, cid, reason)
+
+    def plan(self, key: tuple, built: dict) -> dict:
+        """The plan first built for this confirmation."""
+        with self._lock:
+            if key not in self._plans:
+                _remember(self._plans, key, built)
+            return dict(self._plans[key])
 
     def offers(self, key: tuple, build) -> list | None:
         with self._lock:
@@ -602,7 +612,8 @@ def _past_range(side: str, price: float, entry_range: dict) -> float:
 
 
 def walk_candidate(bars: list[dict], cand: dict, index: int,
-                   config: ZoneCallConfig | None = None) -> dict:
+                   config: ZoneCallConfig | None = None,
+                   memory: CallMemory | None = None) -> dict:
     """Walk one candidate from formation through `index` on closed bars (pure).
 
     Lifecycle on closed M5 bars, strictly in bar order:
@@ -771,6 +782,8 @@ def walk_candidate(bars: list[dict], cand: dict, index: int,
                     known = [p for i, p in guide_plans if i <= j]
                     out["guide_plan"] = known[-1] if known else None
                 plan = build_plan(bars, out, j, cfg)
+                if memory is not None:
+                    plan = memory.plan((out["id"], _iso(bar["time"])), plan)
                 out["plan"] = plan
                 out["confirmed_at"] = _iso(bar["time"])
                 out["confirmed_index"] = j
@@ -1160,7 +1173,7 @@ def evaluate(bars: list[dict], index: int | None = None, *,
                 "missing": ["fresh closed M5 bars and quote required"]}
 
     memory = memory or CallMemory()
-    walked = [walk_candidate(bars, cand, index, cfg)
+    walked = [walk_candidate(bars, cand, index, cfg, memory)
               for cand in candidates_from(bars, index, zone_guide=zone_guide,
                                           structure_result=structure_result,
                                           memory=memory, config=cfg)]

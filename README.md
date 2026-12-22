@@ -92,8 +92,10 @@ Never publish or share that token.
   to move the stop after each partial — display only, executed by hand in
   MT5. With `GOLD_JOURNAL=1`, the first NOW of each zone is also recorded
   in the hypothetical signal journal (source `ZONE_CALL`) for later
-  review on the Today tab / `journal_report`. See `docs/zone-calls.md`;
-  disable the tab with `GOLD_ZONE_CALLS=0`.
+  review on the Today tab / `journal_report`. With `GOLD_LIVE_ALERTS=1` the
+  server also sends one Telegram message the first time a call shows NOW, so
+  it reaches a locked phone (`GOLD_ZONE_CALL_ALERTS=0` turns it off). See
+  `docs/zone-calls.md`; disable the tab with `GOLD_ZONE_CALLS=0`.
 
 These are decision-support heuristics, not financial advice or a promise of
 profit. Always independently verify the quote, contract specifications, risk,
@@ -412,7 +414,7 @@ order-execution symbol.
 ## If the dashboard is blank after a reboot
 
 The MT5 snapshot lives in memory only, so a restart leaves it empty until the
-GoldReadOnlyBridge EA posts again (it polls every 30 s). Check whether the
+GoldReadOnlyBridge EA posts again (every 10 s by default). Check whether the
 token or the EA is the silent side:
 
 ```bash

@@ -65,7 +65,8 @@ Lifecycle per zone:
   (1 h) of the tap; confirmation older than 12 bars.
 - **Gap reset** — any non-5-minute M5 spacing while the zone or call is live.
 
-Plan, frozen at the confirmation close (nothing moves afterwards):
+Plan, frozen at the confirmation close (nothing moves afterwards; the server
+saves it, so an old swing leaving the bridge's bar window cannot move a target):
 
 - **Entry range** — inner 60% of the zone (20% trimmed per edge), the
   equivalent of Callisto's tighter "SELL RANGE". Reference entry is the
@@ -119,6 +120,25 @@ NOW headline means "zone confirmed, price in range", never "approved".
   first click on the page arms the sound). If the server does not answer
   within 8 s, or returns an error, the page withdraws the banner and plan and
   shows **DASHBOARD UNAVAILABLE** until it gets a fresh answer.
+- Price age: the banner shows how long ago MT5 sent the price. A NOW becomes
+  **WAIT · PRICE IS OLD** when that is over 45 s, or when the page has not
+  heard from the server for 10 s (a background tab or locked phone). The page
+  asks again as soon as it is visible.
+
+### Telegram alert
+
+With `GOLD_LIVE_ALERTS=1` and Telegram credentials, the server reads every
+MT5 snapshot (not only new bars) and sends **one message per call** the first
+time it shows BUY NOW or SELL NOW: range, SL, TPs, bid/ask and the zone type.
+It is the same read the tab shows, so it works with the browser closed.
+Calls already sent are saved in `data/zone_call_alerts.json`, so a restart
+does not send one twice; a failed send is retried while the call is still NOW.
+`GOLD_ZONE_CALL_ALERTS=0` turns it off; `GOLD_ZONE_CALLS=0` turns off
+everything zone-call. `zone_call_alerts` in `/api/live-alerts` shows whether it
+is on, how many were sent and the last error.
+
+The price can leave the range between the push and your click, so check MT5
+first: the message is a prompt to look, not an order.
 
 ### "Can I just click BUY/SELL on NOW?"
 
@@ -184,10 +204,11 @@ across a feed gap. Entries appear on the **Today** tab and in
 records the *hypothetical* call at the reference entry, not your MT5
 fills. Restarts do not replay unobserved NOWs.
 
-Still **not** wired: no dedicated zone-call Telegram path (the standard
-journal Telegram messages apply only if journaling + credentials are on),
-no paper-simulator entries, no votes, no entry-timing changes, no orders
-of any kind. If this presentation earns its keep, the honest next step is
+With journaling and Telegram both on, the journal also sends its own
+open/close messages for these entries, after the NOW message above.
+
+Still **not** wired: no paper-simulator entries, no votes, no entry-timing
+changes, no orders of any kind. If this presentation earns its keep, the honest next step is
 a `zone_calls_eval`-style replay screen (like `london_zone_eval`) that
 replays exactly the detector above with costs, plus the journal's
 forward record — until then, treat every call as an unvalidated hypothesis.
