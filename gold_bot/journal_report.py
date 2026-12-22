@@ -40,7 +40,10 @@ def main(argv=None) -> int:
     print(f"Opened {report['opened']} · closed {report['closed']} · still open {report['open']}")
     print("Overall: " + _fmt(report["overall"]))
     for title, key in (("By side", "by_side"), ("By source", "by_source"),
-                       ("By vote strength", "by_strength")):
+                       ("By vote strength", "by_strength"),
+                       ("By liquidity level", "by_liquidity"),
+                       ("By regime", "by_regime"),
+                       ("By guide mode", "by_mode")):
         print(f"\n{title}:")
         if not report[key]:
             print("  (no closed signals)")

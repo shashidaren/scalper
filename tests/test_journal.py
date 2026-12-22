@@ -271,3 +271,49 @@ def test_zone_call_records_open_outcome_and_report(tmp_path):
     reloaded = Journal(FakeTelegram(), enabled=False, path=tmp_path / "j.jsonl")
     assert reloaded.opened[0]["source"] == "ZONE_CALL"
     assert reloaded.closed[0]["outcome"] == "tp1"
+
+
+def test_open_records_market_context(tmp_path):
+    j = Journal(FakeTelegram(), enabled=True, path=tmp_path / "j.jsonl")
+    ctx = {"guide_price": 4000.0, "atr": 12.5, "spread": 0.4,
+           "regime": "bullish", "mode": "trend-long",
+           "liquidity_level": "HIGH"}
+    rec = {"event": "TRIGGER", "time": "2026-01-01T00:00:00", "price": 4000,
+           "side": "long", "entry": 4000, "stop": 3988, "t1": 4012, "risk": 12}
+    opened = j.open_from_record(rec, "ZONE_TRIGGER", ctx)
+    assert opened is not None and opened["context"] == ctx
+    # context must persist to the JSONL file
+    stored = json.loads((tmp_path / "j.jsonl").read_text().splitlines()[0])
+    assert stored["context"] == ctx
+    # context flows through open_from_records too
+    out = j.open_from_records([{**rec, "time": "2026-01-01T00:10:00"}],
+                              "ZONE_TRIGGER", ctx)
+    assert out[0]["context"] == ctx
+    # no context is stored as None, not a fabricated value
+    out2 = j.open_from_records([{**rec, "time": "2026-01-01T00:20:00"}],
+                               "ZONE_TRIGGER")
+    assert out2[0]["context"] is None
+
+
+def test_summarize_breaks_down_by_context(tmp_path):
+    j = Journal(FakeTelegram(), enabled=True, path=tmp_path / "j.jsonl", max_hold_bars=2)
+    base = {"event": "TRIGGER", "side": "long", "entry": 100, "stop": 98,
+            "t1": 104, "risk": 2}
+    # HIGH liquidity signal hits TP1; LOW liquidity signal stops out.
+    j.open_from_record({**base, "time": "2026-01-01T00:00:00"},
+                       "ZONE_TRIGGER", {"liquidity_level": "HIGH"})
+    j.open_from_record({**base, "time": "2026-01-01T00:10:00"},
+                       "ZONE_TRIGGER", {"liquidity_level": "LOW"})
+    bars = [
+        {"time": "2026-01-01T00:00:00", "high": 101, "low": 99, "close": 100},
+        {"time": "2026-01-01T00:05:00", "high": 104, "low": 99, "close": 103},
+        {"time": "2026-01-01T00:10:00", "high": 101, "low": 99, "close": 100},
+        {"time": "2026-01-01T00:15:00", "high": 101, "low": 97, "close": 98},
+    ]
+    j.check_outcomes(bars, 3)
+    report = summarize(j.opened, j.closed)
+    assert set(report["by_liquidity"]) == {"HIGH", "LOW"}
+    assert report["by_liquidity"]["HIGH"]["tp1"] == 1
+    assert report["by_liquidity"]["LOW"]["stop"] == 1
+    # records without context land in "no data"
+    assert "no data" in report["by_regime"]
