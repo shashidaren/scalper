@@ -22,7 +22,7 @@ The Today page can show a separate local paper account using live MT5 quote
 samples. It starts at $200, plans $2 stop risk, takes one consensus or zone
 signal at a time, and exits on the first observed quote at/after 30 minutes,
 stop or TP1. It never sends orders or uses real funds. It is off until
-`GOLD_PAPER=1` is set in the service environment and the service is restarted.
+`GOLD_PAPER=1` is set (`scripts/restart_engine.sh` sets it unless told `0`).
 Its sampled quotes can miss stop/target crossings, commissions are assumed
 zero, and fills are only estimates—not proof of a trading edge. Read
 [`docs/paper-simulation.md`](docs/paper-simulation.md) for the cost model,
@@ -78,7 +78,8 @@ Never publish or share that token.
   profile, and M15/H1 context.
 - **Buy/sell signals are off by default.** In tests the zones turned price no
   more often than random levels, so `/zones` shows them for reference only and
-  no Telegram message tells you to buy or sell. `GOLD_SIGNALS=1` turns signals on. See
+  no Telegram message tells you to buy or sell. `GOLD_SIGNALS=1` turns signals on
+  (`scripts/restart_engine.sh` does, at the owner's request). See
   `docs/research-notes.md`. What follows describes them switched on.
 - A separate **Buy/Sell zone calls** tab at `/zones`: the two-step
   premium-channel lifecycle over the same live snapshot — PAY ATTENTION

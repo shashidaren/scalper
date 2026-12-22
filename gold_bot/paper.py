@@ -58,10 +58,7 @@ class PaperSimulator:
                 elif rec['type'] == 'close' and self.position and rec['id'] == self.position['id']:
                     self.trades[-1].update(rec)
                     self.position = None
-                    if rec['outcome'] == 'unknown':
-                        self.balance = None
-                        self.halted = True
-                    elif self.balance is not None:
+                    if rec['outcome'] != 'unknown':
                         self.balance += float(rec['pnl'])
                 else:
                     raise ValueError('invalid paper ledger sequence')
@@ -83,6 +80,7 @@ class PaperSimulator:
         self.warning = 'Paper simulator error or storage failure; simulation halted.'
 
     def unknown(self, reason):
+        """Drop sight of the open position: record it, leave it out of the balance."""
         if not self.enabled:
             return
         if self.position:
@@ -92,9 +90,6 @@ class PaperSimulator:
             self._append(close)
             self.trades[-1].update(close)
             self.position = None
-            self.balance = None
-            self.halted = True
-            self.warning = 'Unobserved position outcome; paper balance unknown. Simulation halted.'
 
     def quote(self, status):
         if not self.enabled or self.halted:
@@ -136,7 +131,7 @@ class PaperSimulator:
     def open_signal(self, rec, source, status):
         if not self.enabled or self.halted or self.position or self.balance < RISK_USD:
             return
-        if rec.get('event') not in ('CONSENSUS_READY', 'TRIGGER'):
+        if rec.get('event') not in ('CONSENSUS_READY', 'TRIGGER', 'ZONE_CALL'):
             return
         side = rec.get('side')
         if side not in ('long', 'short'):
@@ -170,5 +165,6 @@ class PaperSimulator:
                 'balance': round(self.balance, 2) if self.balance is not None else None,
                 'starting_balance': START_BALANCE, 'risk_usd': RISK_USD,
                 'max_hold_seconds': HOLD_SECONDS, 'open': bool(self.position),
+                'unknown': sum(t.get('outcome') == 'unknown' for t in self.trades),
                 'last_quote': self.last_quote.isoformat() if self.last_quote else None,
                 'trades': [dict(t) for t in self.trades[-100:]]}

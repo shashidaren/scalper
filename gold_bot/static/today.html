@@ -43,7 +43,7 @@ tr:last-child td{border-bottom:none}
 <main>
   <section class="card" style="margin-bottom:22px" aria-label="Dummy-money simulation">
     <h2>Live-price paper simulation</h2>
-    <p class="note">Dummy money only · no MT5 orders. $200 starting balance, $2 planned stop risk, one position at a time, 30-minute exit on the next observed quote. Consensus and zone triggers only.</p>
+    <p class="note">Dummy money only · no MT5 orders. $200 starting balance, $2 planned stop risk, one position at a time, 30-minute exit on the next observed quote. Takes BUY/SELL NOW zone calls, 4-of-7 votes and zone triggers.</p>
     <p id="paper-state">Loading simulator status…</p>
     <div class="metrics">
       <div class="metric"><label>Dummy balance (realized)</label><strong id="paper-balance">—</strong></div>
@@ -173,7 +173,8 @@ tr:last-child td{border-bottom:none}
       var fresh = data.feed_fresh && Number.isFinite(qt) && Date.now() - qt <= 120000;
       state.textContent = !p.enabled ? "Simulation is off (GOLD_PAPER=1 enables it)." :
         p.halted ? (p.warning || "Simulation halted; paper balance is unknown.") :
-        fresh ? "Running on sampled live quotes." : "Waiting for fresh quotes; open positions are not updating.";
+        (fresh ? "Running on sampled live quotes." : "Waiting for fresh quotes; open positions are not updating.") +
+        (p.unknown ? " Trades with no observed result, left out of the balance: " + p.unknown + "." : "");
       document.getElementById("paper-balance").textContent = p.balance == null ? "Unknown" : money(p.balance);
       document.getElementById("paper-open").textContent = p.open ? "Open" : "None";
       var trades = (p.trades || []).slice().reverse();

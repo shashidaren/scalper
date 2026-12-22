@@ -11,10 +11,10 @@ over to the next session.
   broker 5-minute bars, the 4-of-7 vote, the London zone and a year of the zone
   BUY/SELL NOW calls (results below).
 - **Costs decide short trades** (below).
-- **Buy/sell signals are off** (`GOLD_SIGNALS` unset). The zones tab shows
-  zones for reference, and no Telegram message tells you to buy or sell.
-- The server keeps recording prices, and the journal silently records what the
-  engine would have called.
+- **Signals and the paper bot are on, for the owner's reference** (their
+  request, 2026-12-23, after seeing the results below). `scripts/restart_engine.sh`
+  sets them on the server; the code's own defaults stay off.
+- The server keeps recording prices, and the journal records every call.
 
 ## What was tested
 
@@ -225,12 +225,13 @@ recorded bid bars and against random entry times with the same stop and target
 distances. If they are not clearly better, stop trading them. **Keep the
 messages out of this repository: it is public.**
 
-## Turning signals back on
+## Signals and paper trading
 
-`GOLD_SIGNALS=1` in the server's `.env`, then restart. That restores BUY/SELL
-NOW on the zones tab and every buy/sell Telegram message.
+`GOLD_SIGNALS=0` or `GOLD_PAPER=0` in the server's `.env`, then restart, turns
+one off. The paper bot uses dummy money and places no orders; real orders were
+not asked for and are not built.
 
-Known issues to fix first if that day comes:
+Known issues, left as they are so that what is shown matches what was tested:
 
 - A confirmation that closes more than 0.5 x ATR past the range is marked
   MISSED at once.
