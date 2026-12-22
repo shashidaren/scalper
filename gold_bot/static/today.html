@@ -155,6 +155,9 @@ tr:last-child td{border-bottom:none}
     } else if (!data.journal_exists) {
       note.hidden = false;
       note.textContent = "No journal file yet — the first recorded signal today will appear here.";
+    } else if (data.signals === false) {
+      note.hidden = false;
+      note.textContent = "Signals are off. These rows are recorded for later review only — do not trade from them.";
     } else {
       note.hidden = true;
     }

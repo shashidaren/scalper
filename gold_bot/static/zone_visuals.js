@@ -539,7 +539,7 @@
     const steps = ZONE_CALL_STEPS.map(step => ({...step, done: false, current: false}));
     const base = {steps, primary: null, candidates: [], others: [], side: null, tone: 'NEUTRAL',
       state: 'off', now: false, missed: false, spent: null, held: false, fresh: false,
-      oldPrice: false, pair: [],
+      oldPrice: false, pair: [], signalsOff: false,
       headline: '⏳ WAIT · ZONE CALLS UNAVAILABLE',
       sub: 'The server did not include a zone_calls block; nothing is armed.',
       callText: '', missing: [], checks: [], progress: null, hint: '', fmt};
@@ -612,6 +612,7 @@
     const others = candidates.filter(c =>
       ['WATCHING', 'IN_ZONE', 'CONFIRMED'].includes(c.state) && !shown.has(c.id));
     return {...base, state, side, tone, primary: prim, plan, others, pair,
+      signalsOff: z.signals === false,
       now: !!(prim && prim.now === true),
       missed: !!(prim && prim.missed === true),
       spent: prim && typeof prim.spent === 'string' ? prim.spent : null,

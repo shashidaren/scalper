@@ -2,6 +2,7 @@
 import os
 import queue
 import threading
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from . import (alerts, choch, choch_alerts, consensus, consensus_alerts,
@@ -29,11 +30,16 @@ class LiveAlerts:
         # value was silently ignored (Telegram() loads .env later).
         notify.load_env(notify.ENV_FILE)
         self.send_enabled = os.environ.get("GOLD_LIVE_ALERTS", "0") == "1"
+        # No message says buy or sell unless GOLD_SIGNALS=1: nothing tested so
+        # far beats chance (docs/research-notes.md). The journal still records.
+        self.signals = consensus_alerts.parse_bool(
+            os.environ.get("GOLD_SIGNALS"), False)
+        send_calls = self.send_enabled and self.signals
         zone_events = alerts.parse_telegram_events(
             os.environ.get("GOLD_ZONE_TELEGRAM_EVENTS")
         )
         self.alerter = _MemoryAlerter(
-            send=self.send_enabled, telegram_events=zone_events
+            send=send_calls, telegram_events=zone_events
         )
         consensus_enabled = consensus_alerts.parse_bool(
             os.environ.get("GOLD_CONSENSUS_ALERTS"), True
@@ -71,7 +77,7 @@ class LiveAlerts:
         self.choch_alerter = choch_alerts.ChochAlerter(
             telegram=self.alerter.tg,
             enabled=choch_enabled,
-            send=self.send_enabled and choch_enabled,
+            send=send_calls and choch_enabled,
             min_r=choch_min_r,
             displacement=choch_displacement,
             events=choch_events,
@@ -91,7 +97,7 @@ class LiveAlerts:
         self.consensus_alerter = consensus_alerts.ConsensusAlerter(
             telegram=self.alerter.tg,
             enabled=consensus_enabled,
-            send=self.send_enabled and consensus_enabled,
+            send=send_calls and consensus_enabled,
             min_votes=consensus_min_votes,
             send_wait=consensus_send_wait,
             cooldown_bars=consensus_cooldown,
@@ -101,7 +107,7 @@ class LiveAlerts:
         self.journal = Journal(
             telegram=self.alerter.tg,
             enabled=journal_enabled_from_env(),
-            send_telegram=True,
+            send_telegram=self.signals,
         )
         # Zone-call settings (read after .env is loaded) and what the lifecycle
         # must remember between evaluations. The /zones payload uses the same
@@ -112,7 +118,7 @@ class LiveAlerts:
         # locked phone. On with live alerts; GOLD_ZONE_CALL_ALERTS=0 stops it.
         self.zone_call_alerts = zone_call_alerts.ZoneCallAlerts(
             self.alerter.tg,
-            enabled=self.send_enabled and consensus_alerts.parse_bool(
+            enabled=send_calls and consensus_alerts.parse_bool(
                 os.environ.get("GOLD_ZONE_CALL_ALERTS"), True),
             config=self.zone_call_config, memory=self.zone_call_memory,
             balance=balance, risk_pct=risk_pct)
@@ -402,8 +408,10 @@ class LiveAlerts:
             if not bars or not zone_call_alerts.feed_fresh(status):
                 return None
             idx = len(bars) - 1
+            # signals=True: what would have been called is still recorded.
             block, consensus_result = zone_call_alerts.read_calls(
-                bars, status, guide, self.zone_call_config,
+                bars, status, guide,
+                replace(self.zone_call_config, signals=True),
                 self.zone_call_memory)
             prim = block.get("primary") if isinstance(block, dict) else None
             if not prim or not prim.get("now"):

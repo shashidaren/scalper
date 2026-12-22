@@ -112,6 +112,9 @@ class ZoneCallConfig:
     """Predeclared parameters. Defaults are code, not screenshots."""
 
     enabled: bool = True
+    # BUY NOW / SELL NOW. The server leaves them off unless GOLD_SIGNALS=1:
+    # tested zones held no more often than random levels (docs/research-notes.md).
+    signals: bool = True
     max_wait_bars: int = MAX_WAIT_BARS
     confirm_window_bars: int = CONFIRM_WINDOW_BARS
     confirm_ttl_bars: int = CONFIRM_TTL_BARS
@@ -140,6 +143,7 @@ class ZoneCallConfig:
     def summary(self) -> dict:
         return {
             "enabled": bool(self.enabled),
+            "signals": bool(self.signals),
             "max_wait_bars": int(self.max_wait_bars),
             "confirm_window_bars": int(self.confirm_window_bars),
             "confirm_ttl_bars": int(self.confirm_ttl_bars),
@@ -164,10 +168,12 @@ def _env_bool(raw: str | None, default: bool) -> bool:
 
 
 def config_from_env() -> ZoneCallConfig:
-    """Server config. ``GOLD_ZONE_CALLS=0`` is the kill switch."""
+    """Server config. ``GOLD_ZONE_CALLS=0`` is the kill switch;
+    ``GOLD_SIGNALS=1`` turns BUY/SELL NOW on."""
     try:
         return ZoneCallConfig(
-            enabled=_env_bool(os.environ.get("GOLD_ZONE_CALLS"), True))
+            enabled=_env_bool(os.environ.get("GOLD_ZONE_CALLS"), True),
+            signals=_env_bool(os.environ.get("GOLD_SIGNALS"), False))
     except ValueError as exc:  # pragma: no cover - defaults are valid
         return replace(ZoneCallConfig(), enabled=False, config_error=str(exc))
 
@@ -861,6 +867,7 @@ def _disabled_status(config: ZoneCallConfig, reason: str,
         "ready": False, "enabled": bool(config.enabled),
         "state": state, "reason": reason,
         "config": config.summary(), "config_error": config.config_error,
+        "signals": config.signals,
         "headline": "⏳ WAIT · ZONE CALLS UNAVAILABLE",
         "sub": reason, "call_text": "",
         "primary": None, "candidates": [], "missing": [reason],
@@ -1227,6 +1234,7 @@ def evaluate(bars: list[dict], index: int | None = None, *,
     base = {
         "ready": True, "enabled": True,
         "config": cfg.summary(), "config_error": cfg.config_error,
+        "signals": cfg.signals,
         "hint": HINT, "time": _iso(bar["time"]), "index": index,
         "atr": round(atr, 2) if atr else None,
         "mid": round(mid, digits), "spread": round(spread, 4) if spread is not None else None,
@@ -1365,6 +1373,18 @@ def evaluate(bars: list[dict], index: int | None = None, *,
             call_text = _pair_text(pair, digits)
             missing = ["a later closed M5 rejection candle inside one of these "
                        "zones, shown as BUY NOW or SELL NOW"]
+
+    if not cfg.signals:
+        # Zones stay as chart markings; nothing is called, planned or sent.
+        for cand in walked:
+            cand["now"] = False
+            cand["plan"] = None
+        headline = "⚪ SIGNALS OFF — ZONES FOR REFERENCE"
+        sub = ("In testing, these zones turned price no more often than random "
+               "levels did, so BUY NOW and SELL NOW are switched off. Do not "
+               "trade from this page.")
+        call_text = "⚪ Signals off. Zones are for reference only."
+        missing = ["signals are switched off (GOLD_SIGNALS=1 turns them on)"]
 
     return {**base, "state": state, "headline": headline, "sub": sub,
             "call_text": call_text, "primary": primary, "pair": pair,

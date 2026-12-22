@@ -798,7 +798,8 @@ def test_bridge_hint_after_restart_points_at_the_ea(tmp_path, monkeypatch):
         httpd.shutdown()
 
 
-def test_today_api_and_page(tmp_path):
+def test_today_api_and_page(tmp_path, monkeypatch):
+    monkeypatch.delenv("GOLD_SIGNALS", raising=False)
     httpd, base = _serve(tmp_path, autorun=False)
     try:
         journal_path = tmp_path / "journal.jsonl"
@@ -827,6 +828,7 @@ def test_today_api_and_page(tmp_path):
         assert payload["summary"]["opened"] == 1
         assert payload["summary"]["stop"] == 1 and payload["summary"]["net_r"] == -1.0
         assert payload["trades"][0]["status"] == "stop"
+        assert payload["signals"] is False  # the page then says "do not trade"
 
         status, _, body = _get(base + "/api/today?date=2026-08-26&offset=0")
         assert status == 200
