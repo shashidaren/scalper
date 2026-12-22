@@ -11,7 +11,10 @@ risk is never reported verified.
 """
 from datetime import datetime, timedelta
 
-from gold_bot import zone_calls as zc
+import pytest
+
+from gold_bot import (engine, guide, journal, live_alerts, structure,
+                      zone_calls as zc)
 
 START = datetime(2026, 1, 15, 9, 0)
 
@@ -52,6 +55,11 @@ CONFIRM = (3998, 4008, 3994, 4006)
 # Sell mirror for zone 4000-4010, level 4005.
 SELL_TAP = (3996, 4006, 3995, 3999)
 SELL_CONFIRM = (4002, 4006, 3992, 3994)
+# The same rejections closing inside the entry range (3992-3998 buy,
+# 4002-4008 sell), so the call is enterable at the confirmation close. The two
+# above close past every target: price has left before the call exists.
+CONFIRM_NEAR = (3993, 3998, 3991, 3997.5)
+SELL_CONFIRM_NEAR = (4007, 4009, 4002, 4002.5)
 
 
 def _structure(blocks=(), fvgs=(), vote="BUY"):
@@ -172,7 +180,7 @@ def _evaluate(extra, quote=QUOTE_IN, **kw):
 
 
 def test_evaluate_now_only_when_price_still_in_entry_range():
-    ev = _evaluate([TAP, CONFIRM])
+    ev = _evaluate([TAP, CONFIRM_NEAR])
     prim = ev["primary"]
     assert prim["state"] == zc.CONFIRMED and prim["now"] is True
     assert ev["headline"].startswith("🟢 BUY NOW")
@@ -193,8 +201,9 @@ def test_evaluate_watch_and_in_zone_call_texts_match_two_step_flow():
 
 
 def test_evaluate_confirmed_but_missed_when_price_ran_away():
-    ev = _evaluate([TAP, CONFIRM],
-                   quote={"bid": 4020.0, "ask": 4020.2, "point_size": 0.01})
+    # Past the 0.5 x ATR chase limit above the range, short of TP1.
+    ev = _evaluate([TAP, CONFIRM_NEAR],
+                   quote={"bid": 4000.0, "ask": 4000.2, "point_size": 0.01})
     prim = ev["primary"]
     assert prim["state"] == zc.CONFIRMED
     assert prim["now"] is False and prim["missed"] is True
@@ -230,7 +239,7 @@ def test_evaluate_disabled_and_empty_are_fail_closed():
 
 
 def test_evaluate_sell_now_call_text_format():
-    bars = _bars([SELL_TAP, SELL_CONFIRM])
+    bars = _bars([SELL_TAP, SELL_CONFIRM_NEAR])
     ev = zc.evaluate(bars, len(bars) - 1,
                      structure_result=_structure(
                          [_ob("bearish", 4000, 4010)], vote="SELL"),
@@ -255,9 +264,9 @@ def test_confluence_reports_htf_and_majority_without_claiming_risk():
 
 # ------------------------------------------------------------------ sources
 
-def test_candidates_from_guide_ob_and_fvg_with_dedup():
+def test_candidates_from_guide_ob_and_fvg():
     bars = _bars([TAP, CONFIRM])
-    guide = {"ok": True, "zones": [
+    zone_guide = {"ok": True, "zones": [
         {"side": "long", "kind": "prev VAL", "lo": 3998.0, "hi": 4002.0,
          "level": 4000.0, "status": "armed", "stop": 3990.0,
          "t1": 4010.0, "t2": 4020.0, "t3": 4030.0,
@@ -266,18 +275,14 @@ def test_candidates_from_guide_ob_and_fvg_with_dedup():
          "level": 4010.0, "status": "price above — invalid until lost",
          "stop": 4020.0, "t1": 4000.0, "t2": 3990.0, "t3": 3980.0},
     ]}
-    fvg = {"side": "bullish", "lo": 3991.0, "hi": 3999.0, "index": 18,
-           "time": (START + timedelta(minutes=90)).isoformat()}
     cands = zc.candidates_from(
-        bars, len(bars) - 1, zone_guide=guide,
-        structure_result=_structure([_ob()], [fvg]))
+        bars, len(bars) - 1, zone_guide=zone_guide,
+        structure_result=_structure([_ob()]))
     by_source = {(c["source"], c["side"]) for c in cands}
-    # Invalid guide zone is dropped; the OB overlapping the FVG is deduped
-    # to the higher-priority source, so FVG does not also appear.
+    # Invalid guide zone is dropped.
     assert ("prior_value", "long") in by_source
     assert ("order_block", "long") in by_source
     assert ("prior_value", "short") not in by_source
-    assert ("fvg", "long") not in by_source
     guide_cand = next(c for c in cands if c["source"] == "prior_value")
     assert guide_cand["guide_plan"]["stop"] == 3990.0
     assert guide_cand["formed_index"] == 0  # session start (all bars one session)
@@ -294,3 +299,306 @@ def test_guide_zone_walk_uses_its_own_stop():
     assert out["state"] == zc.CONFIRMED
     assert out["plan"]["stop"] == 3990.0
     assert out["plan"]["targets"][0] == 4010.0
+
+
+# --------------------------------------------------------------- non-repainting
+
+# A quiet bar inside the buy range: no stop, no target, no chase.
+QUIET = (3996, 3998, 3994, 3996)
+
+
+def _zone(lo, hi, side="long", level=None, **over):
+    return {"side": side, "kind": "prev VAL", "lo": lo, "hi": hi,
+            "level": (lo + hi) / 2 if level is None else level,
+            "status": "armed", **over}
+
+
+def _guide_from_bar_19(monkeypatch, zones):
+    """Give the guide a history: it offers `zones` from the last flat bar on."""
+    offered = {"ok": True, "zones": zones}
+    monkeypatch.setattr(
+        zc.guide, "compute",
+        lambda bars, j=None, **_: offered if j >= 19 else {"ok": False})
+    return offered
+
+
+def _breathing_guide(bars, j=None, **_):
+    """A guide whose zone width and stop move on every bar, as ATR makes them."""
+    j = len(bars) - 1 if j is None else j
+    if j < 19:
+        return {"ok": False}
+    extra = (j - 19) % 4
+    return {"ok": True, "zones": [_zone(
+        3990.0 - extra, 4000.0 + extra, stop=3988.0 - (j % 4) * 0.5,
+        t1=4010.0, t2=4020.0, t3=4030.0)]}
+
+
+def _only(ev, source):
+    return next(c for c in ev["candidates"] if c["source"] == source)
+
+
+@pytest.mark.parametrize("remember", [True, False])
+def test_prior_value_zone_and_plan_do_not_repaint(monkeypatch, remember):
+    monkeypatch.setattr(zc.guide, "compute", _breathing_guide)
+    bars = _bars([TAP, CONFIRM_NEAR, QUIET, QUIET, QUIET])
+    memory = zc.CallMemory() if remember else None
+    seen = []
+    for k in range(20, len(bars)):
+        ev = zc.evaluate(bars[:k + 1], zone_guide=_breathing_guide(bars, k),
+                         quote=QUOTE_IN, memory=memory)
+        prim = ev["primary"]
+        seen.append((prim["id"], prim["tapped_at"], prim["confirmed_at"],
+                     prim["plan"] and prim["plan"]["stop"]))
+    assert len({row[0] for row in seen}) == 1       # one zone, one identity
+    assert seen[0][2] is None                       # tapped, not yet confirmed
+    # Confirmed on bar 21 with the stop the guide showed on bar 21, for good.
+    confirmed = (seen[0][0], seen[0][1], bars[21]["time"].isoformat(),
+                 3988.0 - (21 % 4) * 0.5)
+    assert seen[1:] == [confirmed] * 4
+
+
+def test_replay_of_bundled_bars_never_rewrites_or_revives_a_zone():
+    bars = engine.load_bars(now=None)
+    memory = zc.CallMemory()
+    facts: dict[str, dict] = {}
+    confirmations = calls = 0
+    for i in range(1500, 1800):
+        window = bars[:i + 1]
+        zone_guide = guide.compute(window, i)
+        st = structure.read(window, i)
+        for cand in zc.candidates_from(window, i, zone_guide=zone_guide,
+                                       structure_result=st, memory=memory):
+            walked = zc.walk_candidate(window, cand, i)
+            known = facts.setdefault(walked["id"], {})
+            for key in ("tapped_at", "confirmed_at", "plan"):
+                if key in known:
+                    assert walked[key] == known[key], (walked["id"], key)
+                elif walked[key] is not None:
+                    known[key] = walked[key]
+                    confirmations += key == "confirmed_at"
+            assert not known.get("dead") or walked["state"] in zc.TERMINAL
+            known["dead"] = walked["state"] in zc.TERMINAL
+        close = window[i]["close"]
+        prim = zc.evaluate(
+            window, i, zone_guide=zone_guide, structure_result=st,
+            memory=memory, quote={"bid": close - 0.1, "ask": close + 0.1,
+                                  "point_size": 0.01})["primary"]
+        if prim and prim["now"]:
+            calls += 1
+            assert not prim["targets_touched"] and not prim["spent"]
+    assert confirmations >= 10 and calls >= 1       # the slice exercises both
+
+
+# ------------------------------------------------------- calls that are over
+
+@pytest.mark.parametrize("bar, spent, headline", [
+    ((3997, 4000.6, 3996, 3997), "tp1", "TP1 ALREADY TRADED"),
+    ((3997, 3999.8, 3996, 3997), "missed", "MISSED"),
+])
+def test_a_call_that_traded_away_does_not_light_again(bar, spent, headline):
+    ev = _evaluate([TAP, CONFIRM_NEAR, bar])          # back inside the range
+    prim = ev["primary"]
+    assert prim["state"] == zc.CONFIRMED and prim["spent"] == spent
+    assert prim["now"] is False and prim["in_entry_range"] is True
+    assert headline in ev["headline"] and "NOW" not in ev["call_text"]
+
+
+def test_confirming_close_already_past_the_targets_is_not_enterable():
+    prim = _evaluate([TAP, CONFIRM])["primary"]       # closes at 4006
+    assert prim["state"] == zc.CONFIRMED and prim["spent"] == "tp1"
+    assert prim["now"] is False
+
+
+@pytest.mark.parametrize("extra, block", [
+    ([TAP, CONFIRM_NEAR, (3997, 3998, 3989, 3993)], _ob()),
+    ([SELL_TAP, SELL_CONFIRM_NEAR, (4003, 4011, 4002, 4006)],
+     _ob("bearish", 4000, 4010)),
+])
+def test_stop_traded_after_confirmation_ends_the_call(extra, block):
+    ev = _evaluate(extra, structure_result=_structure([block]))
+    call = _only(ev, "order_block")                   # closed back in the zone
+    assert call["state"] == zc.INVALIDATED and call["now"] is False
+    assert f"the stop {call['plan']['stop']:.2f} traded" in call["terminal_reason"]
+
+
+@pytest.mark.parametrize("side, bid, ask, spent", [
+    ("long", 3989.3, 3989.5, "stop"),        # longs stop out on the bid
+    ("long", 4000.6, 4000.8, "tp1"),
+    ("long", 3999.7, 3999.9, "missed"),      # past the chase limit, short of TP1
+    ("short", 4010.4, 4010.6, "stop"),       # shorts stop out on the ask
+])
+def test_a_live_touch_is_remembered_after_price_comes_back(side, bid, ask, spent):
+    if side == "long":
+        extra, block, back = [TAP, CONFIRM_NEAR], _ob(), QUOTE_IN
+    else:
+        extra, block = [SELL_TAP, SELL_CONFIRM_NEAR], _ob("bearish", 4000, 4010)
+        back = {"bid": 4004.9, "ask": 4005.1, "point_size": 0.01}
+    run = lambda quote, **kw: _only(_evaluate(
+        extra, quote=quote, structure_result=_structure([block]), **kw),
+        "order_block")
+    memory = zc.CallMemory()
+    assert run(back, memory=memory)["now"] is True
+    run({"bid": bid, "ask": ask, "point_size": 0.01}, memory=memory)
+    after = run(back, memory=memory)
+    assert after["now"] is False and after["spent"] == spent
+    assert run(back)["now"] is True          # the closed bars alone cannot know
+
+
+def test_gap_after_confirmation_withdraws_the_call():
+    bars = _bars([TAP, CONFIRM_NEAR])
+    bars.append(_bar(bars[-1]["time"] + timedelta(minutes=15),
+                     3997, 3998, 3996, 3997))
+    ev = zc.evaluate(bars, structure_result=_structure([_ob()]), quote=QUOTE_IN)
+    call = _only(ev, "order_block")
+    assert call["state"] == zc.GAP_RESET and call["now"] is False
+    assert "after confirmation" in call["terminal_reason"]
+
+
+# ------------------------------------------------------------ hidden live zones
+
+def test_a_dead_zone_never_hides_a_live_one():
+    # The guide zone was tapped by the flat bars and lapsed; the order block
+    # at the same prices formed later and is the one being called.
+    ev = _evaluate([TAP, CONFIRM_NEAR],
+                   zone_guide={"ok": True, "zones": [_zone(3990.0, 4000.0)]})
+    assert "prior_value" not in [c["source"] for c in ev["candidates"]]
+    assert ev["primary"]["source"] == "order_block" and ev["primary"]["now"]
+
+
+def test_dead_zones_cannot_crowd_a_live_one_out_of_the_list():
+    above = [_ob("bullish", 4100 + 10 * i, 4105 + 10 * i, formed=10 + i)
+             for i in range(zc.MAX_CANDIDATES)]       # closed through: dead
+    ev = _evaluate([], structure_result=_structure(
+        above + [_ob("bullish", 3980, 3985, formed=3)]))
+    assert ev["state"] == zc.WATCHING and ev["primary"]["lo"] == 3980.0
+    assert len(ev["candidates"]) == zc.MAX_CANDIDATES
+
+
+def test_near_identical_live_zones_are_listed_once(monkeypatch):
+    offered = _guide_from_bar_19(monkeypatch, [_zone(3990.5, 4000.0)])
+    ev = _evaluate([(4005, 4006, 4001, 4004)] * 2, zone_guide=offered,
+                   structure_result=_structure([_ob()]))
+    assert [c["source"] for c in ev["candidates"]] == ["prior_value"]
+
+
+# ------------------------------------------------------------------------ FVGs
+
+# After the flat bars (high 4001) these leave a buy gap at 4001-4005, then tap it.
+GAP_UP = [(4000, 4009, 4000.5, 4008), (4008, 4010, 4005, 4009),
+          (4008, 4009, 4004, 4006)]
+
+
+def _fvg(ev_or_list):
+    rows = ev_or_list if isinstance(ev_or_list, list) else ev_or_list["candidates"]
+    return [c for c in rows if c["source"] == "fvg" and c["lo"] == 4001.0]
+
+
+def test_the_bar_that_fills_a_gap_can_also_reject_it():
+    ev = _evaluate(GAP_UP + [(4002, 4004.5, 4000.5, 4004)],
+                   structure_result=_structure(),
+                   quote={"bid": 4002.9, "ask": 4003.1, "point_size": 0.01})
+    gap = _fvg(ev)[0]
+    assert gap["state"] == zc.CONFIRMED and gap["now"] is True
+    assert ev["primary"]["id"] == gap["id"]
+
+
+def test_a_gap_filled_without_a_rejection_is_dead():
+    ev = _evaluate(GAP_UP + [(4004, 4005, 4000.5, 4002)],
+                   structure_result=_structure())
+    gap = _fvg(ev)[0]
+    assert gap["state"] == zc.INVALIDATED
+    assert gap["terminal_reason"] == "the gap was filled without a rejection close"
+
+
+def test_later_volatility_does_not_erase_a_gap():
+    small = [(4000, 4003, 3999.5, 4002.5), (4002.5, 4004, 4001.3, 4003.5)]
+    wild = [(4010, 4030, 4005, 4012)] * 14         # ATR ~2 -> ~20, gap unfilled
+    bars = _bars(small + wild)
+    cands = zc.candidates_from(bars, len(bars) - 1,
+                               structure_result=_structure())
+    assert [c["hi"] for c in _fvg(cands)] == [4001.3]
+
+
+# -------------------------------------------------------------- guide offers
+
+def test_a_zone_the_guide_withdraws_cannot_be_called(monkeypatch):
+    offered = _guide_from_bar_19(
+        monkeypatch, [_zone(3990.0, 4000.0), _zone(3970.0, 3975.0)])
+    bars = _bars([TAP, CONFIRM_NEAR])
+    withdrawn = {"ok": True, "zones": []}
+    ev = zc.evaluate(bars, zone_guide=withdrawn, quote=QUOTE_IN)
+    prim = ev["primary"]
+    # The confirmed call stays visible; the untested zone is simply gone.
+    assert [c["lo"] for c in ev["candidates"]] == [3990.0]
+    assert prim["held"] is True and prim["now"] is False
+    assert "STAND ASIDE" in ev["headline"] and "Do not enter" in ev["call_text"]
+    assert zc.evaluate(bars, zone_guide=offered, quote=QUOTE_IN)["primary"]["now"]
+
+
+def test_prior_value_zone_arms_again_at_the_new_york_open(monkeypatch):
+    start = datetime(2026, 1, 15, 7, 0)               # 02:00 ET, overnight
+    bars = [_flat(i, start) for i in range(100)]      # 9:30 ET is bar 90
+    zone_guide = {"ok": True, "zones": [_zone(3980.0, 3985.0)]}
+    monkeypatch.setattr(zc.guide, "compute", lambda *a, **k: zone_guide)
+    overnight = zc.evaluate(bars[:81], zone_guide=zone_guide)
+    assert overnight["state"] == zc.EXPIRED           # 6 h without a tap
+    day = zc.evaluate(bars, zone_guide=zone_guide)
+    assert [c["state"] for c in day["candidates"]] == [zc.WATCHING]
+    assert day["primary"]["formed_at"] == "2026-01-15T14:30:00"
+
+
+# ------------------------------------------------------ journal + kill switch
+
+def _journaling(monkeypatch, tmp_path, structure_result):
+    """A real LiveAlerts whose zone-call journal writes to a temp file."""
+    monkeypatch.setenv("GOLD_LIVE_ALERTS", "0")
+    monkeypatch.setenv("GOLD_JOURNAL", "1")
+    monitor = live_alerts.LiveAlerts(200, 1)
+    monitor.journal = journal.Journal(enabled=True, send_telegram=False,
+                                      path=tmp_path / "journal.jsonl")
+    monkeypatch.setattr(live_alerts.structure, "read",
+                        lambda *a, **k: structure_result)
+    monkeypatch.setattr(live_alerts.consensus, "analyze",
+                        lambda *a, **k: {"ready": False})
+    return monitor
+
+
+STATUS = {"active": True, "connected": True, "quote_fresh": True,
+          "market_data_stale": False, **QUOTE_IN,
+          "quote_time_utc": "2026-01-15T10:50:00"}
+
+
+def test_one_call_is_journaled_once_while_the_guide_zone_breathes(
+        monkeypatch, tmp_path):
+    monkeypatch.setattr(zc.guide, "compute", _breathing_guide)
+    monitor = _journaling(monkeypatch, tmp_path, {"ready": False})
+    # Price waits above the zone, then taps and rejects it.
+    bars = [_bar(b["time"], 4008, 4009, 4007, 4008) if i < 20 else b
+            for i, b in enumerate(
+                _bars([TAP, CONFIRM_NEAR, QUIET, QUIET, QUIET]))]
+    try:
+        opened = [monitor._journal_zone_call(
+            bars[:k + 1], STATUS, _breathing_guide(bars, k))
+            for k in range(21, len(bars))]
+        assert [bool(entry) for entry in opened] == [True, False, False, False]
+        # A queue-overflow reset does not make the same call new again.
+        monitor.jobs.put((bars, STATUS, False, monitor.generation - 1, True))
+        monitor.jobs.join()
+        assert monitor._journal_zone_call(
+            bars, STATUS, _breathing_guide(bars)) is None
+    finally:
+        monitor.stop()
+
+
+@pytest.mark.parametrize("switch, journaled", [("1", True), ("0", False)])
+def test_kill_switch_stops_the_journal_too(monkeypatch, tmp_path, switch,
+                                           journaled):
+    monkeypatch.setenv("GOLD_ZONE_CALLS", switch)
+    monitor = _journaling(monkeypatch, tmp_path, _structure([_ob()]))
+    bars = _bars([TAP, CONFIRM_NEAR])
+    try:
+        assert bool(monitor._journal_zone_call(
+            bars, STATUS, {"ok": False})) is journaled
+        assert bool(monitor.journal.open_trades) is journaled
+    finally:
+        monitor.stop()

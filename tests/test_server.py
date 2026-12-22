@@ -849,3 +849,26 @@ def test_today_api_and_page(tmp_path):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_zone_calls_kill_switch_reaches_the_live_page(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOLD_MT5_INGEST_TOKEN", "x" * 40)
+    monkeypatch.setenv("GOLD_LIVE_ALERTS", "0")
+    monkeypatch.setenv("GOLD_ZONE_CALLS", "0")
+    httpd, base = _serve(tmp_path, autorun=False)
+
+    def block():
+        return json.loads(_get(base + "/api/consensus")[2])["zone_calls"]
+
+    try:
+        waiting = block()                               # before any snapshot
+        headers = {"Authorization": "Bearer " + "x" * 40}
+        assert _post(base + "/api/mt5/ingest", _live_mt5_payload(n=200),
+                     headers)[0] == 200
+        for zone_calls in (waiting, block()):
+            assert zone_calls["state"] == "DISABLED"
+            assert zone_calls["enabled"] is False
+            assert "GOLD_ZONE_CALLS=0" in zone_calls["reason"]
+            assert zone_calls["candidates"] == []
+    finally:
+        httpd.shutdown()

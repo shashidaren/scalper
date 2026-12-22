@@ -13,10 +13,12 @@ premium-channel trader (the example in the feature request was a CallistoFx
    price is still inside the tightened entry range, with the spread
    acceptable. Only then does the banner light up, with the entry range,
    SL and TP1/TP2/TP3 — the second message of the two-step call.
-4. **MISSED — DO NOT CHASE** — the confirmation printed but price ran more
-   than 0.5 × ATR past the entry range, or the confirmation is older than
-   the 12-bar action window. The tab says so instead of letting you chase a
-   run entry at worse prices.
+4. **No new entry** — once price has run more than 0.5 × ATR past the entry
+   range (**MISSED — DO NOT CHASE**) or has traded TP1 (**TP1 ALREADY
+   TRADED**), the call is closed to new entries, even if price comes back
+   into the range. It is over once the stop trades or the feed gaps, and it
+   expires with the 12-bar action window. The tab says so instead of letting
+   you chase a run entry at worse prices.
 
 There is no validated edge behind this any more than behind the dashboard's
 other rules. It is a *presentation and discipline* layer over levels the
@@ -26,14 +28,21 @@ numbers scattered across three cards.
 
 ## Rules (the whole definition, in `gold_bot/zone_calls.py`)
 
-Zones (closed M5 bars only, frozen at formation, de-duplicated when two
-sources describe the same ground):
+Zones (closed M5 bars only, frozen at formation; when two sources describe
+the same ground it is listed once, and a dead or spent zone never hides a
+live one):
 
 | Priority | Source | What it is |
 |---|---|---|
-| 3 | prior-value guide | Previous VAL/VAH ± 0.25 ATR, LVN dip/rip zones, acceptance retests — with the guide's own stop/targets |
+| 3 | prior-value guide | Previous VAL/VAH ± 0.25 ATR, LVN dip/rip zones, acceptance retests — with the guide's own stop/targets as of the confirming bar |
 | 2 | M5 order blocks | Last opposing candle before a displaced BOS/CHoCH (`structure.order_blocks`) |
-| 1 | M5 FVGs | Unfilled three-bar imbalances (`structure.fvgs`) |
+| 1 | M5 FVGs | Three-bar imbalances (`structure.gap_at`), size floor from the ATR of the bar that completed them |
+
+A prior-value zone keeps the edges it had when the guide first offered it that
+session: it arms once for the overnight session and again for the New York
+day, instead of changing width with every new ATR. If the guide stops offering
+a zone, the zone is dropped; a call already confirmed on it stays visible as
+**stand aside** and cannot be entered while withdrawn.
 
 Lifecycle per zone:
 
@@ -44,10 +53,17 @@ Lifecycle per zone:
   open, in the upper (buy) / lower (sell) 40% of its range. The tap bar
   itself can never confirm.
 - **Invalidation** — any closed bar closing through the far edge, before or
-  after confirmation.
+  after confirmation; after confirmation also the stop trading (closed bar,
+  or the live bid for a buy / ask for a sell).
+- **FVG fill** — a gap filled before confirmation ends the zone, unless the
+  bar that filled it is also the rejection close.
+- **No new entry** — after confirmation, TP1 trading or price running more
+  than 0.5 × ATR past the entry range, on a closed bar or the live quote. A
+  live touch counts even if the bar closes back; it is remembered until the
+  server restarts.
 - **Expiry** — no tap within 72 bars (6 h); no confirmation within 12 bars
   (1 h) of the tap; confirmation older than 12 bars.
-- **Gap reset** — any non-5-minute M5 spacing while the zone is live.
+- **Gap reset** — any non-5-minute M5 spacing while the zone or call is live.
 
 Plan, frozen at the confirmation close (nothing moves afterwards):
 
@@ -86,7 +102,9 @@ NOW headline means "zone confirmed, price in range", never "approved".
 
 - Backend: `gold_bot/zone_calls.py` — pure `evaluate()`/`walk_candidate()`/
   `build_plan()`, fail-closed `disabled_status()`, kill switch
-  `GOLD_ZONE_CALLS=0`.
+  `GOLD_ZONE_CALLS=0` (environment or `.env`; it stops the tab and the
+  journal). The server keeps one `CallMemory` for both, so they agree on
+  which calls are still enterable.
 - Payload: additive `zone_calls` block in `/api/consensus` (withheld —
   `state: STALE` — when the feed is stale; `ready: false` with no live
   feed). Errors fall back without touching other blocks.
@@ -95,9 +113,12 @@ NOW headline means "zone confirmed, price in range", never "approved".
   `prefers-reduced-motion`), the 3-step strip, a copyable Callisto-style
   call text block, the frozen plan, live progress in R (distance to TP1
   and SL from the live mid, targets-touched flags, "past SL" warning),
-  confluence checks, other armed zones, a zone-on-chart canvas, and the
-  existing shared beep (one confirmation ping on the fresh transition
-  into NOW, 60 s cooldown, never on page load).
+  confluence checks, other armed zones (live ones only), a zone-on-chart
+  canvas, and the existing shared beep (one confirmation ping on the fresh
+  transition into NOW, 60 s cooldown, never on page load; after a reload the
+  first click on the page arms the sound). If the server does not answer
+  within 8 s, or returns an error, the page withdraws the banner and plan and
+  shows **DASHBOARD UNAVAILABLE** until it gets a fresh answer.
 
 ### "Can I just click BUY/SELL on NOW?"
 
@@ -153,7 +174,7 @@ SL modification, or partial close is ever sent by the dashboard.
 
 When journaling is enabled (`GOLD_JOURNAL=1`, the same opt-in as every
 other signal), the live-alert worker records the **first BUY/SELL NOW of
-each zone candidate exactly once** (source `ZONE_CALL`) in
+each zone candidate exactly once** per server run (source `ZONE_CALL`) in
 `data/journal.jsonl` — entry reference, stop, TP1–TP3, risk, zone kind,
 votes and confluence count — and the existing outcome tracker closes it
 on later closed bars as TP1 hit / stop hit / 12-bar timeout / unknown

@@ -35,7 +35,7 @@
   function bannerClass(model) {
     if (!model.fresh || model.state === "off" || model.state === "STALE" || model.state === "DISABLED") return "off";
     if (model.now) return model.side === "long" ? "now-buy" : "now-sell";
-    if (model.missed) return "missed";
+    if (model.missed || model.spent || model.held) return "missed";
     if (model.state === "CONFIRMED") return "inzone";
     if (model.state === "IN_ZONE") return "inzone";
     if (model.state === "WATCHING") return "watch";
@@ -186,9 +186,9 @@
   }
 
   function renderCandidates(model) {
-    const rows = model.candidates || [];
+    const rows = model.others || [];
     if (!rows.length) {
-      $("zc-candidates").innerHTML = `<div class="empty">No buy/sell zone is armed right now. Zones arm themselves from prior-day value, M5 order blocks and unfilled FVGs as price approaches them.</div>`;
+      $("zc-candidates").innerHTML = `<div class="empty">No other buy/sell zone is armed right now. Zones arm themselves from prior-day value, M5 order blocks and unfilled FVGs as price approaches them.</div>`;
       return;
     }
     $("zc-candidates").innerHTML = rows.map(c => {
@@ -356,6 +356,11 @@
     if (model.now && model.plan) {
       const word = model.side === "long" ? "BUY" : "SELL";
       clickNote.innerHTML = `👉 <b>In MT5 you may market ${word} now</b> — while the live mid stays inside the range (${price(model.plan.entry_range.lo)}–${price(model.plan.entry_range.hi)}), the exact entry tick matters little; zone + confirmation + stop are the trade. Immediately set SL ${price(model.plan.stop)} and the TPs (${(model.plan.targets || []).map(t => price(t)).join(" / ")}), and size from the stop distance (risk $ ÷ distance). If price leaves the range before your fill, treat it as missed — do not chase, do not average down.`;
+    } else if (model.state === "CONFIRMED" && (model.spent || model.held)) {
+      const why = model.spent === "tp1" ? "TP1 has already traded"
+        : model.spent === "missed" ? "price already ran past the entry range"
+        : "the prior-value guide no longer offers this zone";
+      clickNote.innerHTML = `⛔ <b>Do not click in MT5.</b> No new entry on this call: ${why}. Wait for a fresh zone.`;
     } else if (model.state === "CONFIRMED" && model.plan) {
       clickNote.innerHTML = `⛔ <b>Do not click in MT5 yet.</b> Confirmation closed, but live price is outside the entry range — clicking now is chasing. Wait for a return into ${price(model.plan.entry_range.lo)}–${price(model.plan.entry_range.hi)} or a fresh zone.`;
     } else if (model.state === "WATCHING" || model.state === "IN_ZONE") {
@@ -386,6 +391,9 @@
     const on = beepPlayer.isEnabled();
     $("zc-beep-toggle").textContent = on ? "🔔 Beep: On" : "🔔 Beep: Off";
     $("zc-beep-toggle").setAttribute("aria-pressed", String(on));
+    $("zc-beep-status").textContent = `${on
+      ? "On (after a reload, click anywhere once so the browser allows sound)"
+      : "Off · click to enable"} · beeps once when a call first reaches BUY/SELL NOW (shared with the other tabs)`;
   }
 
   $("zc-beep-toggle").addEventListener("click", () => {
@@ -404,17 +412,47 @@
     }
     setTimeout(() => { $("zc-copy").textContent = "Copy call text"; }, 2000);
   });
+  // Browsers keep AudioContext suspended until a gesture: unlock on any
+  // first interaction when the beep was left enabled from a previous visit.
+  document.addEventListener("pointerdown", () => { if (beepPlayer) beepPlayer.unlock(); }, {passive: true});
   syncBeepUI();
 
+  // No answer from the server: withdraw whatever was on screen. A NOW banner
+  // that outlives its data is the one thing this page must never show.
+  function renderOffline() {
+    const sub = "No answer from the dashboard server — stand aside. Do not act on anything this page showed before.";
+    render({
+      live_status: {configured: true, active: false, connected: false, quote_fresh: false, market_data_stale: true},
+      zone_calls: {state: "STALE", ready: false, headline: "⏳ WAIT · DASHBOARD UNAVAILABLE",
+        sub, call_text: "", primary: null, candidates: [], missing: [sub]},
+      chart: [],
+    });
+    $("zc-status").className = "status bad";
+    $("zc-status-text").textContent = "DASHBOARD ERROR";
+    $("zc-freshness").textContent = "no answer from the server · retrying";
+    $("zc-plan").innerHTML = `<div class="empty"><b>Dashboard unavailable</b>${esc(sub)}</div>`;
+    $("zc-candidates").innerHTML = `<div class="empty">Dashboard unavailable — stand aside.</div>`;
+    state = null;
+    prevModel = null; // reconnect must not beep for state we did not watch arrive
+  }
+
   let fetching = false;
-  function load() {
+  async function load() {
     if (fetching) return;
     fetching = true;
-    fetch("/api/consensus", {cache: "no-store"})
-      .then(r => { if (!r.ok) throw new Error("status unavailable"); return r.json(); })
-      .then(render)
-      .catch(() => { /* keep last render */ })
-      .finally(() => { fetching = false; });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch("/api/consensus", {cache: "no-store", signal: controller.signal});
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      render(await response.json());
+    } catch (error) {
+      console.error("Zone calls update failed:", error);
+      renderOffline();
+    } finally {
+      clearTimeout(timeout);
+      fetching = false;
+    }
   }
   window.addEventListener("resize", () => { if (state) drawChart(state, ZoneVisuals.zoneCallModel(state)); });
   load();

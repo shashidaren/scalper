@@ -9,6 +9,29 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-22 · Fix zone calls that repainted, re-lit or froze
+
+- **A call no longer lights NOW after it is over.** Stop traded, TP1 traded,
+  or price run past the chase limit (on a closed bar or the live quote) now
+  closes it for good; before, NOW came back whenever price re-entered the
+  range. On the bundled December bars, 51 of 87 NOW bars came after TP1 had
+  already traded.
+- **No repainting.** A prior-value zone keeps the edges it had when first
+  offered in the session, and its plan uses the guide's stop and targets as of
+  the confirming bar. FVG size floors use the ATR of the completing bar, so
+  later volatility cannot add or remove a gap.
+- **Live zones are no longer hidden** by a dead twin or by the six-zone cap,
+  and a bar that fills an FVG can also be its rejection.
+- **`GOLD_ZONE_CALLS=0` works** — the setting was never passed to the tab or
+  the journal.
+- **One journal entry per call**: stable zone identities (a moving zone width
+  could journal one call several times), and alert-worker resets keep the
+  seen set.
+- **`/zones` page**: withdraws the NOW banner when the server stops answering
+  (8 s timeout; a hung request no longer stops polling), arms the beep on the
+  first click after a reload and shows its real setting, and lists only live
+  zones other than the headline one.
+
 ## 2026-12-22 · Journal zone-call NOWs for later review
 
 - **First BUY/SELL NOW per zone candidate is journaled** (source

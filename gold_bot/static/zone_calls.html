@@ -205,14 +205,14 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
       <li><b>M5 closed candle · trigger (the NOW)</b>The tap alone never calls. A later closed M5 bar must wick through the zone level and close strongly back across it. Intrabar ticks and the forming candle never confirm — that is the wait that keeps you out of run entries.</li>
       <li><b>M1 · context only</b>Like the rest of this dashboard, M1 (when the bridge sends it) is for watching price travel. It never triggers, arms, or confirms a zone call.</li>
     </ul>
-    <p class="note" style="margin-top:10px"><b>How to use a call:</b> ① PAY ATTENTION — a zone range is armed; do nothing yet. ② IN ZONE — price tapped it; still do nothing, wait for the rejection close. ③ BUY/SELL NOW — confirmation closed <i>and</i> live price is still inside the tightened range, with SL/TPs printed and a partial-close/BE ladder below the plan (default 0.08 lot — adjust volume/step/oz to your broker's XAUUSD spec). If confirmation prints but price has already run away, the tab says <b>MISSED — do not chase</b> and you wait for the next zone. Either way: check spread, verify your own risk, and remember the plan levels are references from closed bars, not fills.</p>
+    <p class="note" style="margin-top:10px"><b>How to use a call:</b> ① PAY ATTENTION — a zone range is armed; do nothing yet. ② IN ZONE — price tapped it; still do nothing, wait for the rejection close. ③ BUY/SELL NOW — confirmation closed <i>and</i> live price is still inside the tightened range, with SL/TPs printed and a partial-close/BE ladder below the plan (default 0.08 lot — adjust volume/step/oz to your broker's XAUUSD spec). If price runs away, or TP1 trades first, the call is closed to new entries (<b>MISSED — do not chase</b> / <b>TP1 ALREADY TRADED</b>) even if price comes back: wait for the next zone. Either way: check spread, verify your own risk, and remember the plan levels are references from closed bars, not fills.</p>
   </section>
 
   <div class="footer"><span>Read-only feed · no trade execution · zone calls are not orders or trade approval</span><span id="zc-build">Build —</span></div>
 </main>
 <script src="ui_helpers.js?v=20261217-beep"></script>
-<script src="zone_visuals.js?v=20261222-zonecalls"></script>
+<script src="zone_visuals.js?v=20261222-zonecalls-fix"></script>
 <script src="liquidity_beep.js?v=20261220-beep-v2"></script>
-<script src="zone_calls.js?v=20261222-zonecalls"></script>
+<script src="zone_calls.js?v=20261222-zonecalls-fix"></script>
 </body>
 </html>

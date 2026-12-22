@@ -715,3 +715,138 @@ test('zone calls page wires the ladder controls and persistence', () => {
   assert.match(js, /BE \+ buffer|breakeven/i);
   assert.match(js, /netting/);
 });
+
+// ---- zone calls: closed calls, the armed-zone list, and a dead server ----
+
+const zonePlan = () => ({side:'long', entry:100, entry_range:{lo:99.4, hi:100.6, basis:'inner 60%'},
+  stop:98.5, stop_basis:'zone low + buffer', risk:1.5, targets:[101.5, 102.25, 103],
+  target_sources:['level','level','level'], rr:[1, 1.5, 2], confirmed_close:100.4});
+
+function zoneNowPayload() {
+  const d = zoneCallBase();
+  const primary = {id:'ob|long', side:'long', source:'order_block', kind:'Order block (M5)',
+    lo:99, hi:101, state:'CONFIRMED', now:true, missed:false, spent:null, held:false,
+    plan:zonePlan(), targets_touched:[], formed_at:'2026-12-22T08:00:00',
+    confirmed_at:'2026-12-22T08:55:00', position:'inside_zone', distance_atr:0, confluence:[]};
+  d.zone_calls = {ready:true, state:'CONFIRMED', headline:'🟢 BUY NOW 🟢', sub:'in range',
+    call_text:'BUY NOW', missing:[], mid:100, atr:1.5, primary, candidates:[primary]};
+  return d;
+}
+
+test('zoneCallModel: other armed zones are live ones only, without the headline zone', () => {
+  const d = zoneNowPayload();
+  const row = (id, extra) => ({...d.zone_calls.primary, id, now:false, ...extra});
+  d.zone_calls.candidates = [d.zone_calls.primary,
+    row('a', {state:'WATCHING'}), row('b', {state:'IN_ZONE'}),
+    row('c', {spent:'tp1'}), row('d', {spent:'missed', missed:true}), row('e', {held:true}),
+    row('f', {state:'INVALIDATED'}), row('g', {state:'EXPIRED'}),
+    row('h', {state:'GAP_RESET'}), row('i', {state:'REJECTED_PLAN'})];
+  const m = zoneCallModel(d);
+  assert.deepEqual(m.others.map(c => c.id), ['a','b','c','d','e']);
+  assert.deepEqual(m.others.map(c => c.stateLabel),
+    ['WATCHING','IN ZONE','TP1 TRADED','MISSED','STAND ASIDE']);
+});
+
+test('a call that is closed to new entries never says to enter', () => {
+  for (const closed of [{spent:'tp1'}, {spent:'missed', missed:true}, {held:true}]) {
+    const d = zoneNowPayload();
+    Object.assign(d.zone_calls.primary, {now:false}, closed);
+    const m = zoneCallModel(d);
+    assert.equal(m.spent, closed.spent || null);
+    assert.equal(m.held, !!closed.held);
+    assert.doesNotMatch(tpLadderModel(d, {}).rows[0].label, /^Enter/);
+  }
+  assert.match(tpLadderModel(zoneNowPayload(), {}).rows[0].label, /^Enter/);
+});
+
+// Run the real /zones scripts against a stub DOM with hand-driven timers.
+function zonePage(storage = {}) {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const elements = {}, listeners = {}, timers = [];
+  const element = () => ({textContent:'', innerHTML:'', className:'', value:'', disabled:false,
+    clientWidth:0, clientHeight:0, on:{}, classList:{add() {}}, setAttribute() {}, getContext: () => ({}),
+    addEventListener(type, fn) { this.on[type] = fn; }});
+  const page = {payload: zoneNowPayload(), server: 'up', fetches: 0, audioContexts: 0, poll: null};
+  const scope = {
+    console: {error() {}}, AbortController,
+    document: {getElementById: id => (elements[id] ||= element()),
+      addEventListener: (type, fn) => { listeners[type] = fn; }},
+    localStorage: {getItem: k => storage[k] ?? null, setItem: (k, v) => { storage[k] = v; }},
+    addEventListener() {},
+    setInterval: fn => { page.poll = fn; },
+    setTimeout: (fn, ms) => { const t = {fn, ms, cleared:false}; timers.push(t); return t; },
+    clearTimeout: t => { if (t) t.cleared = true; },
+    AudioContext: class { constructor() { page.audioContexts += 1; this.state = 'running'; } },
+    fetch: (url, {signal}) => {
+      page.fetches += 1;
+      if (page.server === 'down') return Promise.reject(new Error('ECONNREFUSED'));
+      if (page.server === 'hung') {
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+      }
+      return Promise.resolve({ok:true, json: () => Promise.resolve(page.payload)});
+    },
+  };
+  scope.window = scope;
+  vm.createContext(scope);
+  for (const file of ['ui_helpers.js', 'zone_visuals.js', 'liquidity_beep.js', 'zone_calls.js']) {
+    vm.runInContext(fs.readFileSync(`gold_bot/static/${file}`, 'utf8'), scope);
+  }
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  return Object.assign(page, {$: id => elements[id], listeners, timers, settle,
+    async tick() { page.poll(); await settle(); }});
+}
+
+test('zone calls page withdraws the NOW banner when the server stops answering', async () => {
+  const page = zonePage();
+  await page.settle();
+  assert.match(page.$('zc-banner').className, /now-buy/);
+
+  page.server = 'down';
+  await page.tick();
+  assert.match(page.$('zc-banner').className, /\boff\b/);
+  assert.match(page.$('zc-headline').textContent, /DASHBOARD UNAVAILABLE/);
+  assert.equal(page.$('zc-status-text').textContent, 'DASHBOARD ERROR');
+  assert.equal(page.$('zc-call-text').textContent, '—');
+  assert.equal(page.$('zc-copy').disabled, true);
+  assert.match(page.$('zc-click-note').textContent, /do not click/i);
+  assert.doesNotMatch(page.$('zc-plan').innerHTML, /98\.50/);
+
+  page.server = 'up';
+  await page.tick();
+  assert.match(page.$('zc-banner').className, /now-buy/);
+
+  // A hung request is abandoned after 8 s and polling carries on.
+  page.server = 'hung';
+  await page.tick();
+  const before = page.fetches;
+  await page.tick();
+  assert.equal(page.fetches, before);
+  page.timers.find(t => t.ms === 8000 && !t.cleared).fn();
+  await page.settle();
+  assert.match(page.$('zc-headline').textContent, /DASHBOARD UNAVAILABLE/);
+  await page.tick();
+  assert.equal(page.fetches, before + 1);
+});
+
+test('zone calls page shows the beep setting and arms sound on the first tap', async () => {
+  const page = zonePage({'gold-liquidity-beep-enabled': '1'});
+  await page.settle();
+  assert.equal(page.$('zc-beep-toggle').textContent, '🔔 Beep: On');
+  assert.match(page.$('zc-beep-status').textContent, /^On /);
+  assert.equal(page.audioContexts, 0);
+  page.listeners.pointerdown();
+  assert.equal(page.audioContexts, 1);
+  page.$('zc-beep-toggle').on.click();
+  assert.match(page.$('zc-beep-status').textContent, /^Off /);
+});
+
+test('zone calls page explains a closed call and lists no dead zones', async () => {
+  const page = zonePage();
+  Object.assign(page.payload.zone_calls.primary, {now:false, spent:'tp1'});
+  page.payload.zone_calls.candidates.push(
+    {...page.payload.zone_calls.primary, id:'dead', state:'EXPIRED'});
+  await page.settle();
+  assert.match(page.$('zc-banner').className, /missed/);
+  assert.match(page.$('zc-click-note').innerHTML, /Do not click in MT5\..*TP1 has already traded/);
+  assert.match(page.$('zc-candidates').innerHTML, /No other buy\/sell zone is armed/);
+});
