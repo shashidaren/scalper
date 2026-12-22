@@ -164,7 +164,8 @@ class Market:
             down, up = (close - s.stop) / s.atr, (s.target - close) / s.atr
             results = []
             for _attempt in range(per_trade * 3):
-                j = rng.choice(pools[key])
+                # a short capture may have no other bar in that hour
+                j = rng.choice(pools.get(key) or pools[(t.year, t.month)])
                 c, a = self.bars[j]["close"], series[j]
                 done = self.resolve(Signal(j, s.long, c - down * a, c + up * a,
                                            s.hold, a, s.flat))

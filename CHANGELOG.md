@@ -9,6 +9,13 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-22 · Check the recorded calls against real prices with one command
+
+- `python3 -m gold_bot.journal_check`, run on the server, compares the would-be
+  calls in the journal with random entries on the captured MT5 prices and
+  spread, and says how many more calls it takes to judge.
+- No change to the dashboard or Telegram.
+
 ## 2026-12-22 · Seven more rules tested on nine years of data: none beat random
 
 - The 4-of-7 vote, the London zone and five simple rules (range breakouts, a

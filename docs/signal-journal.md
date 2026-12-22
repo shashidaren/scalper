@@ -18,6 +18,10 @@ A timestamp comparison bug before the 2026-12-21 fix could leave signals open or
 
 ## Review results
 
+`python -m gold_bot.journal_check`, on the server, compares the recorded calls
+with random entries on the captured MT5 prices and spread, and says whether
+there are enough calls to judge.
+
 Run `python -m gold_bot.journal_report` to see totals, TP1 rate, expectancy and total R overall and by side, source, consensus strength, **liquidity level, regime and guide mode**. Use `--json` for machine-readable output, or `--path FILE` for an alternate JSONL file. These are descriptive observations, not causal evidence. A small or selected sample is especially unreliable: require enough fresh, unseen signals across different market conditions and report uncertainty before considering any changes. Compare against a holdout/backtest and paper forward-test proposed changes; do not change production rules or trade live based only on this report.
 
 ## Trust and limitations

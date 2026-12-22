@@ -21,10 +21,11 @@ over to the next session.
 |---|---|---|
 | 1-hour zones: order blocks, FVGs, previous day high/low, swings | `data/GOLD_1H.csv`, 10,882 bars, Dec 2024 to Dec 2026 (futures, Yahoo) | Held 37% of 4,388 visits. Shifted random levels 35%, random times 37%. At 2 x ATR: 23 / 23 / 23%. **No edge.** |
 | 1-hour rejection candle, stop beyond the zone | same, 1,190 trades | -0.08 R (1R target), -0.02 R (2R). Random: -0.05 to -0.10 R. **No edge.** |
-| 5-minute zones | 2-16 Dec (`data/GOLD_M5.csv`) plus a 17-22 Dec capture | Held 36% of 925 visits. Shifted 33% (noise +-3), random times 36%. **No edge.** |
+| 5-minute zones | 2-16 Dec (`data/GOLD_M5.csv`, futures) plus a 17-22 Dec capture | Held 36% of 925 visits. Shifted 33% (noise +-3), random times 36%. **No edge.** |
 | 5-minute zone + rejection trades | same, small samples | Worse than shifted levels (-0.30 vs -0.16 R waiting for the range, 38 trades; -0.22 vs -0.11 R at market). |
 | 5-minute real turns that had a zone at them | same | Turns of $10+: 49% (43% had any candle's high or low). Turns of $20+: 28% vs 43%. |
-| BUY NOW / SELL NOW calls, final rules | 2-22 Dec, bid prices, spread counted | 23 calls: 12 reached TP1, 11 stopped, **-1.6 R**. Of 337 bounces off zones, NOW lit on 11. |
+| BUY NOW / SELL NOW calls, final rules | 2-22 Dec (futures to the 16th, then broker), spread counted | 23 calls: 12 reached TP1, 11 stopped, **-1.6 R**. Of 337 bounces off zones, NOW lit on 11. |
+| Would-be calls, broker prices only (live code replayed) | 17-22 Dec capture | 8 scored (4 zone NOW, 4 vote): 3 ended in profit, -0.30 R; random entries -0.16 R. Far too few to judge. |
 | Earlier H1 strategy (`CHANGELOG.md`, 2026-12-08) | 120 trades | -0.079 R, 95% CI -0.29 to +0.13. Parked. |
 | BOS / CHoCH structure read (`README.md`) | 66 trades | +0.06 R, 95% CI -0.24 to +0.37. Fail. |
 
@@ -157,7 +158,8 @@ large edge shows.
 ## Data
 
 - `data/GOLD_1H.csv`, `GOLD_1D.csv`, `GOLD_M5.csv`, `xauusd_annual.csv`: in the
-  repo. No real spread.
+  repo. No real spread. These are Yahoo futures, not the broker's prices,
+  `GOLD_M5.csv` (2-16 December 2026) included.
 - Server `data/research_capture/`: real M5 bid bars and sampled spread, growing
   with every MT5 snapshot. Not committed. Export with
   `python3 -m gold_bot.research_capture --output data/GOLD_M5_CAPTURED.csv`.
@@ -170,7 +172,12 @@ large edge shows.
 1. Ask for a fresh capture export and the journal report.
 2. Run `level_eval` and `rule_eval` on the export (bars after 2026-12-22 are
    new to every rule here).
-3. Compare the journalled calls with random entries (pass bar, step 2).
+3. On the server, `python3 -m gold_bot.journal_check` compares the journalled
+   calls with random entries on the captured broker prices; no export needed.
+   Seeing a 0.2 R edge takes about 225 calls; at the 2 a day of 17-22 December
+   that is five months. Months of MT5 history (Symbols > Bars > Export Bars),
+   replayed through the live code, would answer it now; December 2026 does not
+   count, the zone rules were set on it.
 4. If the other trader's messages were saved, score them.
 
 ### Proposed, not yet agreed: score the other trader's calls
