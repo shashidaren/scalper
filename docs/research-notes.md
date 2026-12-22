@@ -8,7 +8,8 @@ over to the next session.
 ## Where things stand (2026-12-22)
 
 - **Nothing in this repository has shown an edge.** That includes nine years of
-  broker 5-minute bars, the 4-of-7 vote and the London zone (results below).
+  broker 5-minute bars, the 4-of-7 vote, the London zone and a year of the zone
+  BUY/SELL NOW calls (results below).
 - **Costs decide short trades** (below).
 - **Buy/sell signals are off** (`GOLD_SIGNALS` unset). The zones tab shows
   zones for reference, and no Telegram message tells you to buy or sell.
@@ -21,14 +22,16 @@ over to the next session.
 |---|---|---|
 | 1-hour zones: order blocks, FVGs, previous day high/low, swings | `data/GOLD_1H.csv`, 10,882 bars, Dec 2024 to Dec 2026 (futures, Yahoo) | Held 37% of 4,388 visits. Shifted random levels 35%, random times 37%. At 2 x ATR: 23 / 23 / 23%. **No edge.** |
 | 1-hour rejection candle, stop beyond the zone | same, 1,190 trades | -0.08 R (1R target), -0.02 R (2R). Random: -0.05 to -0.10 R. **No edge.** |
-| 5-minute zones | 2-16 Dec (`data/GOLD_M5.csv`) plus a 17-22 Dec capture | Held 36% of 925 visits. Shifted 33% (noise +-3), random times 36%. **No edge.** |
+| 5-minute zones | 2-16 Dec (`data/GOLD_M5.csv`, futures) plus a 17-22 Dec capture | Held 36% of 925 visits. Shifted 33% (noise +-3), random times 36%. **No edge.** |
 | 5-minute zone + rejection trades | same, small samples | Worse than shifted levels (-0.30 vs -0.16 R waiting for the range, 38 trades; -0.22 vs -0.11 R at market). |
 | 5-minute real turns that had a zone at them | same | Turns of $10+: 49% (43% had any candle's high or low). Turns of $20+: 28% vs 43%. |
-| BUY NOW / SELL NOW calls, final rules | 2-22 Dec, bid prices, spread counted | 23 calls: 12 reached TP1, 11 stopped, **-1.6 R**. Of 337 bounces off zones, NOW lit on 11. |
+| BUY NOW / SELL NOW calls, final rules | 2-22 Dec (futures to the 16th, then broker), spread counted | 23 calls: 12 reached TP1, 11 stopped, **-1.6 R**. Of 337 bounces off zones, NOW lit on 11. |
+| Would-be calls, broker prices only (live code replayed) | 17-22 Dec capture | 8 scored (4 zone NOW, 4 vote): 3 ended in profit, -0.30 R; random entries -0.16 R. Far too few to judge. |
 | Earlier H1 strategy (`CHANGELOG.md`, 2026-12-08) | 120 trades | -0.079 R, 95% CI -0.29 to +0.13. Parked. |
 | BOS / CHoCH structure read (`README.md`) | 66 trades | +0.06 R, 95% CI -0.24 to +0.37. Fail. |
 
-The 4-of-7 vote and the London zone are covered in the nine-year test below.
+The 4-of-7 vote and the London zone are covered in the nine-year test below,
+and a year of the zone calls after it.
 
 One cell looked positive: previous-day high/low at a 2R target, +0.16 R over
 133 trades. With ten such cells, one like that is expected by luck. It counts
@@ -119,6 +122,41 @@ m5.index = m5.index.tz_localize(None).rename("time")
 m5.to_csv("m5.csv", date_format="%Y-%m-%d %H:%M:%S")
 ```
 
+## Zone BUY/SELL NOW calls on a year of broker bars (2026-12-22)
+
+### Rule, written down before the result
+
+Data: the Exness M5 bars of the nine-year test, spread and slippage as there.
+Calls: the live code's own, replayed bar by bar with 1,200 bars of history
+(`live_guide.compute`, then `_journal_zone_call` with signals on): the first NOW
+of each candidate, as the server journals it. Entry at the next bar's open, its
+own stop and TP1, 12 bars max, each call scored on its own as the journal does.
+Period: 1 September 2025 to 18 August 2026, none of which the zone rules have
+seen. Halves split at the median call.
+
+Passes only if, after costs: mean R is above zero; it beats 200 random entries
+per call (same month and hour, side, ATR-scaled stop and target) by more than 3
+standard errors clustered by day; and both halves are above zero and above
+random. A pass still needs bars recorded after 2026-12-22.
+
+### Result
+
+Not a pass. 474 calls over 251 trading days, about two a day (4 more were too
+close to the weekend close to score).
+
+| Calls | Count | Ended in profit | R per call | Random | t |
+|---|---|---|---|---|---|
+| All | 474 | 51.5% | -0.127 | -0.186 | +1.3 |
+| First half | 237 | 52.3% | -0.119 | -0.196 | +1.2 |
+| Second half | 237 | 50.6% | -0.135 | -0.177 | +0.7 |
+
+Looked at afterwards, not part of the rule: before spread and slippage the calls
+made +0.025 R and random entries -0.019 R (t +0.9), close to a coin flip. The
+median stop was $3.81, TP1 was 1.12 stops away and the median spread $0.61.
+
+Run it again: `python3 -m gold_bot.journal_check --csv m5.csv --replay --from
+2025-09-01`, with the nine-year file above (about ten minutes).
+
 ## Pass bar for any new idea
 
 1. Write the rule down before looking at results.
@@ -157,7 +195,8 @@ large edge shows.
 ## Data
 
 - `data/GOLD_1H.csv`, `GOLD_1D.csv`, `GOLD_M5.csv`, `xauusd_annual.csv`: in the
-  repo. No real spread.
+  repo. No real spread. These are Yahoo futures, not the broker's prices,
+  `GOLD_M5.csv` (2-16 December 2026) included.
 - Server `data/research_capture/`: real M5 bid bars and sampled spread, growing
   with every MT5 snapshot. Not committed. Export with
   `python3 -m gold_bot.research_capture --output data/GOLD_M5_CAPTURED.csv`.
@@ -170,7 +209,12 @@ large edge shows.
 1. Ask for a fresh capture export and the journal report.
 2. Run `level_eval` and `rule_eval` on the export (bars after 2026-12-22 are
    new to every rule here).
-3. Compare the journalled calls with random entries (pass bar, step 2).
+3. To check the zone calls on the broker's own prices: on the server,
+   `python3 -m gold_bot.journal_check` scores the journalled ones (about 225
+   calls are needed, months of them). Sooner: export M5 history from MT5
+   (Symbols > Bars > Export Bars), convert it with `mt5_research_import` and add
+   `--csv FILE --replay`. Leave December 2026 out, the zone rules were set on
+   it.
 4. If the other trader's messages were saved, score them.
 
 ### Proposed, not yet agreed: score the other trader's calls
