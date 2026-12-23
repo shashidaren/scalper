@@ -440,3 +440,34 @@ Known issues, left as they are so that what is shown matches what was tested:
 - The consensus tab was not checked for the two-zone display.
 - The London card almost never produces a plan: its target is the nearest swing
   high, usually too close for its own 1.2R gate (22 plans in nine years).
+
+## Short range scalps on M1 (2026-12-23)
+
+The owner asked for a tab that picks a range for very short scalps, and whether
+one can "just enter based on the price". Holds of 5-15 minutes, bottom and top of
+the range only, no breakouts.
+
+### Rules, written down before the results
+
+Written and committed before any result was seen. Data: the nine-year test's
+Exness file, as M1 bid bars. Costs, fills and halves as there. Code:
+`gold_bot/range_eval.py`. Buys are described; sells mirror them.
+
+- **Range:** high and low of the 60 closed M1 candles before the decision candle
+  (at most 5 minutes missing). Price must have gone end to end at least twice
+  (bottom-top-bottom or top-bottom-top; an end is the outer 20%).
+- **Wide enough:** spread plus $0.10 slippage is at most 20% of the distance from
+  the middle of the entry area to the target.
+- **`price`:** the candle closes inside the bottom 20%. Nothing else is asked.
+- **`confirm`:** the candle reached the bottom 20%, closed up, in the top 40% of
+  its own height, and no higher than 35% of the range.
+- Buy at the next open. Stop 20% of the range below it, target the middle, out
+  after 15 minutes.
+
+**The 60-minute range is the test**, once for `price` and once for `confirm`. The
+30-minute range is run beside it to see if a shorter one differs.
+
+Two controls: random entries as in `rule_eval`, and `flip`, the opposite trade at
+the same moment with the same distances, so with the same costs. A pass needs the
+nine-year test's bar and more than 3 standard errors above `flip` too, and then
+bars recorded after 2026-12-22. A run without costs is for diagnosis only.
