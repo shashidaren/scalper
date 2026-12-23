@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GOLD · Manual Guide</title>
+<style>
+:root{--bg:#0b0e12;--panel:#11171f;--panel2:#151d27;--line:#253140;--gold:#f0b429;--gold2:#ffd76a;--up:#36d39a;--down:#ff657a;--blue:#69a8ff;--cyan:#53cce0;--text:#e8edf4;--muted:#93a1b2;--flat:#718096}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(900px 460px at 85% -10%,rgba(240,180,41,.08),transparent 62%),var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+header{min-height:62px;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 clamp(14px,3vw,34px);gap:14px;background:rgba(12,16,22,.92);position:sticky;top:0;z-index:5;backdrop-filter:blur(12px);flex-wrap:wrap}.brand{font-weight:800;letter-spacing:.1em}.brand i{color:var(--gold);font-style:normal;margin-right:8px}.tag{border:1px solid var(--line);border-radius:99px;padding:4px 9px;font-size:10px;letter-spacing:.12em;color:var(--muted)}
+.status{margin-left:auto;border:1px solid var(--line);border-radius:99px;padding:5px 11px;font-size:10px;font-weight:800;letter-spacing:.12em;display:flex;align-items:center;gap:7px}.dot{width:7px;height:7px;background:var(--flat);border-radius:50%}.status.live{color:var(--up);border-color:rgba(54,211,154,.38)}.status.live .dot{background:var(--up);box-shadow:0 0 10px var(--up)}.status.warn{color:var(--gold2);border-color:rgba(240,180,41,.38)}.status.bad{color:var(--down);border-color:rgba(255,101,122,.4)}.status.bad .dot{background:var(--down)}
+.tabs{display:flex;gap:6px;padding:10px clamp(14px,2.5vw,30px) 0;max-width:1200px;margin:auto;flex-wrap:wrap}.tabs a{text-decoration:none;color:var(--muted);border:1px solid var(--line);border-bottom:none;border-radius:10px 10px 0 0;padding:8px 14px;font-size:12px;font-weight:700;letter-spacing:.06em;background:rgba(17,23,31,.6)}.tabs a[aria-current="page"]{color:var(--gold2);border-color:var(--gold);background:var(--panel2)}.tabs a:hover{color:var(--text)}
+main{max-width:1200px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
+.heading{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin-bottom:16px}.heading h1{font-size:clamp(25px,3vw,36px);line-height:1.1;margin:0 0 7px;letter-spacing:-.02em}.heading p{margin:0;color:var(--muted);max-width:780px}.stamp{text-align:right;color:var(--muted);font-size:11px;white-space:nowrap}
+.risk-warning{border:1px solid var(--down);background:rgba(255,101,122,.09);border-radius:10px;padding:12px 16px;color:var(--text);margin-bottom:13px}.risk-warning b{color:var(--down)}
+.card{background:linear-gradient(155deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:14px;padding:17px;box-shadow:0 8px 28px rgba(0,0,0,.22);min-width:0;margin-top:13px}.card h2{font-size:11px;letter-spacing:.15em;text-transform:uppercase;color:var(--muted);margin:0 0 13px;font-weight:700}
+/* The one card that matters: impossible to misread at a glance. */
+.status-card{border-left:4px solid var(--flat)}
+.status-card.buy{border-left-color:var(--up);background:linear-gradient(155deg,rgba(54,211,154,.16),var(--panel))}
+.status-card.sell{border-left-color:var(--down);background:linear-gradient(155deg,rgba(255,101,122,.16),var(--panel))}
+.status-card.wait{border-left-color:var(--gold);background:linear-gradient(155deg,rgba(240,180,41,.12),var(--panel))}
+.status-card.stale{border-left-color:var(--down);background:linear-gradient(155deg,rgba(255,101,122,.07),var(--panel))}
+.status-word{font-size:clamp(30px,4.6vw,52px);font-weight:900;letter-spacing:.03em;line-height:1.06}
+.status-card.buy .status-word{color:var(--up)}.status-card.sell .status-word{color:var(--down)}.status-card.wait .status-word{color:var(--gold2)}.status-card.stale .status-word{color:var(--down)}
+.status-sub{margin-top:8px;font-size:16px;font-weight:800;letter-spacing:.02em}
+.status-reason{margin-top:8px;color:var(--muted);font-size:12px;max-width:760px}
+.session-line{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
+.chip{border:1px solid var(--line);border-radius:99px;padding:5px 11px;font-size:11px;font-weight:700;color:var(--text);background:#0b1118}
+.chip .k{color:var(--muted);font-weight:500;margin-right:5px}
+.chip.active{border-color:rgba(240,180,41,.5);color:var(--gold2)}
+.levels{width:100%;border-collapse:collapse}
+.levels th{font-size:9px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);text-align:left;padding:0 10px 8px 0;font-weight:700}
+.levels td{padding:9px 10px 9px 0;border-top:1px solid var(--line);font-size:14px}
+.levels td.lv-name{font-weight:800;letter-spacing:.04em}
+.levels td.lv-name small{display:block;color:var(--muted);font-size:10px;font-weight:500;letter-spacing:0;margin-top:2px}
+.levels td.lv-val{font-size:16px;font-weight:800}
+.levels td.lv-dist{color:var(--muted);font-size:12px}
+.levels td.lv-dist.above{color:var(--blue)}.levels td.lv-dist.below{color:var(--cyan)}
+.zone-line{margin-top:12px;border-left:3px solid var(--gold);background:rgba(240,180,41,.07);border-radius:0 8px 8px 0;padding:9px 11px;font-size:12px;color:#d2c39d}
+.zone-line.inside{border-left-color:var(--down);background:rgba(255,101,122,.1);color:var(--text)}
+.plan-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.plan-box{border:1px solid var(--line);background:#0c1219;border-radius:10px;padding:10px}
+.plan-box label{display:block;color:var(--muted);font-size:9px;letter-spacing:.12em;text-transform:uppercase}
+.plan-box b{display:block;margin-top:4px;font-size:18px}
+.plan-box.entry b{color:var(--text)}.plan-box.stop b{color:var(--down)}.plan-box.target b{color:var(--up)}
+.plan-notes{margin-top:11px;color:var(--muted);font-size:11px;line-height:1.6}
+.plan-notes b{color:var(--text)}
+.lot-line{margin-top:11px;font-size:13px;font-weight:700}
+.lot-line .cap{color:var(--muted);font-weight:500;font-size:11px;display:block;margin-top:2px}
+.empty{min-height:95px;display:flex;flex-direction:column;justify-content:center;color:var(--muted);font-size:13px}.empty b{color:var(--text);font-size:17px;margin-bottom:4px}
+.caution{margin-top:13px;border-left:3px solid var(--gold);background:rgba(240,180,41,.07);border-radius:0 8px 8px 0;padding:9px 11px;font-size:11px;color:#d2c39d}
+.footer{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:10px;margin-top:14px}.error{color:var(--down)}
+@media(max-width:850px){.heading{display:block}.stamp{text-align:left;margin-top:8px}}
+@media(max-width:480px){header{height:56px}.tag{display:none}main{padding-top:15px}.card{padding:13px}.footer{display:block}.footer span{display:block;margin-top:4px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><i>◆</i>GOLD TRADE GUIDE</div>
+  <span class="tag">LIVE MT5 · READ ONLY</span>
+  <div class="status" id="status"><span class="dot"></span><span id="status-text">CONNECTING</span></div>
+</header>
+<nav class="tabs" aria-label="Dashboard views">
+  <a href="/">Guide &amp; checklist</a>
+  <a href="/chart">Live trade chart</a>
+  <a href="/zones">Buy/Sell zone calls</a>
+  <a href="/today">Today</a>
+  <a href="/simple" aria-current="page">Manual Guide</a>
+</nav>
+<main>
+  <div class="heading">
+    <div><h1>Manual guide</h1><p>One clean answer from the live MT5 feed only: the MYT session window, four horizontal levels from completed bars, a closed-M5 sweep trigger, and read-only trade numbers. No OB, FVG, consensus, CHoCH or volume-profile overlays — and nothing here is an order.</p></div>
+    <div class="stamp"><div id="sg-asof">Waiting for live MT5…</div><div id="sg-fresh">—</div></div>
+  </div>
+  <section class="risk-warning" role="status"><b>NO TRADE APPROVAL · ACCOUNT RISK NOT VERIFIED</b> · A sweep guide is not a validated edge or a green light. This read-only dashboard cannot verify your account equity, open exposure, broker contract or actual-fill risk. Verify everything in MT5 yourself; if you are unsure or trying to recover losses, stand aside.</section>
+
+  <section class="card status-card wait" id="sg-status-card" role="status" aria-live="polite">
+    <h2>Current guide</h2>
+    <div class="status-word" id="sg-status">WAIT</div>
+    <div class="status-sub" id="sg-headline">Waiting for live MT5…</div>
+    <div class="status-reason" id="sg-reason">The trigger is evaluated on the latest closed M5 bar only.</div>
+    <div class="session-line" id="sg-session"></div>
+  </section>
+
+  <section class="card">
+    <h2>Key horizontal levels · distance from current price</h2>
+    <table class="levels">
+      <thead><tr><th>Level</th><th>Value</th><th>Distance</th></tr></thead>
+      <tbody id="sg-levels">
+        <tr><td class="lv-name">—</td><td class="lv-val">—</td><td class="lv-dist">—</td></tr>
+      </tbody>
+    </table>
+    <div class="zone-line" id="sg-zone">No-trade middle zone unavailable until a completed session range exists.</div>
+  </section>
+
+  <section class="card" id="sg-plan-card">
+    <h2>Trade numbers · read-only arithmetic</h2>
+    <div id="sg-plan">
+      <div class="empty"><b>No setup</b>Numbers appear only when the trigger fires on the latest closed M5 bar.</div>
+    </div>
+    <div class="lot-line" id="sg-lot"></div>
+    <div class="plan-notes" id="sg-plan-notes"></div>
+    <p class="caution">Entry is the reclaim candle close; the stop is the sweep wick plus a small ATR(14) buffer; TP1 is a fixed 1:2 reward; TP2 is the range midpoint or the opposite key level. The indicative lot is capped broker arithmetic (max 0.01) and never risk approval. Execute by hand in MT5 only if you independently decide to.</p>
+  </section>
+
+  <div class="footer"><span id="sg-build">build —</span><span>Read-only · no auto-order execution · closed M5 bars only</span></div>
+</main>
+<script src="simple_guide.js"></script>
+</body>
+</html>

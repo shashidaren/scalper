@@ -2,8 +2,11 @@
 
   GET  /                 single live entry-timing and risk-guide dashboard
   GET  /zones            buy/sell zone-call lifecycle tab (pay attention -> NOW)
+  GET  /simple           manual-guide tab (session window, key levels,
+                         sweep trigger, read-only trade numbers)
   GET  /api/consensus    live-only technical context, timing, and SL/TP guide
                          (carries the `zone_calls` block the /zones tab reads)
+  GET  /api/simple-guide live-only manual-guide model behind the /simple tab
   GET  /api/mt5/status   bridge connection and quote/bar freshness
   POST /api/mt5/ingest   authenticated closed GOLD M5 bars and bid/ask quote
   GET  /health           liveness and bridge status
@@ -29,7 +32,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import (alerts, consensus, entries, journal, levels, live_guide,
-               live_alerts, london_zone, structure, zone_calls)
+               live_alerts, london_zone, simple_guide, structure, zone_calls)
 from . import engine, risk_estimate
 from .research_capture import ResearchCapture
 
@@ -854,6 +857,52 @@ class Desk:
         view["signals"] = zone_calls.config_from_env().signals
         return view
 
+    def _risk_percent_setting(self) -> float | None:
+        """Explicit equity risk % for indicative lots, else None.
+
+        Same gates as `private_risk_estimate`: the settings must be declared
+        in the environment; nothing is inferred from the simulator balance.
+        """
+        if os.environ.get("GOLD_RISK_BASIS") != "equity":
+            return None
+        try:
+            pct = float(os.environ["GOLD_RISK_PERCENT"])
+        except (KeyError, ValueError, OverflowError):
+            return None
+        return pct if math.isfinite(pct) and 0 < pct <= 5 else None
+
+    def simple_guide(self) -> dict:
+        """Read-only manual-guide model for the /simple tab (live MT5 only)."""
+        with self.lock:
+            live_status = self._live_status_unlocked()
+            if not self.live_bars or not self.live_meta:
+                return {**simple_guide.disabled_status(
+                    "Waiting for authenticated live MT5 GOLD M5 data. "
+                    "Replay data is disabled on this dashboard."),
+                    "feed": {"kind": "live_mt5", "label": "Live MT5",
+                             **live_status},
+                    "build": self.info}
+            bars = list(self.live_bars)
+            meta = dict(self.live_meta)
+            risk_snapshot = (dict(self.live_risk_snapshot)
+                             if self.live_risk_snapshot else None)
+        quote = {"bid": meta["bid"], "ask": meta["ask"],
+                 "point_size": meta["point_size"],
+                 "time_utc": meta["quote_time_utc"]}
+        try:
+            result = simple_guide.evaluate(
+                bars, live_status, quote=quote,
+                risk_snapshot=risk_snapshot,
+                risk_percent=self._risk_percent_setting())
+        except Exception as exc:  # noqa: BLE001 — display block only
+            result = simple_guide.disabled_status(
+                f"Manual-guide model unavailable ({type(exc).__name__}); "
+                "stand aside.")
+        result["feed"] = {"kind": "live_mt5", "label": "Live MT5",
+                          **live_status}
+        result["build"] = self.info
+        return result
+
     def private_risk_estimate(self) -> dict:
         """Compute from one locked snapshot; never expose account values publicly."""
         if os.environ.get("GOLD_RISK_BASIS") != "equity":
@@ -1014,6 +1063,9 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/consensus":
             self._json(self.desk.consensus())
             return
+        if path == "/api/simple-guide":
+            self._json(self.desk.simple_guide())
+            return
         if path == "/api/private-risk-estimate":
             expected = os.environ.get("GOLD_RISK_ACCESS_TOKEN", "")
             bridge_token = os.environ.get("GOLD_MT5_INGEST_TOKEN", "")
@@ -1064,6 +1116,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.path = "/zone_calls.html"
         if path in ("/today", "/today.html"):
             self.path = "/today.html"
+        if path in ("/simple", "/simple.html", "/manual", "/manual-guide"):
+            self.path = "/simple_guide.html"
         if path in ("/api/changelog", "/changelog"):
             self._text(changelog_text(), "text/markdown; charset=utf-8")
             return

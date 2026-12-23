@@ -874,3 +874,72 @@ def test_zone_calls_kill_switch_reaches_the_live_page(tmp_path, monkeypatch):
             assert zone_calls["candidates"] == []
     finally:
         httpd.shutdown()
+
+
+def test_simple_guide_tab_is_served_and_linked_from_all_tabs(tmp_path):
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        code, ctype, body = _get(base + "/simple")
+        assert code == 200 and "text/html" in ctype
+        assert "Manual Guide" in body
+        assert "simple_guide.js" in body
+        assert 'id="sg-status-card"' in body and 'id="sg-levels"' in body
+        # The tab stays clean: none of the other tabs' overlays or scripts.
+        for asset in ("consensus.js", "trade_chart.js", "zone_visuals.js",
+                      "trade_chart_helpers.js", "zone_calls.js"):
+            assert asset not in body
+        assert 'id="chart"' not in body and 'id="zc-chart"' not in body
+        # Every existing tab links to the new one; the new one links back.
+        for page in ("/", "/chart", "/zones", "/today"):
+            code, _, linked = _get(base + page)
+            assert code == 200 and 'href="/simple"' in linked
+        assert 'href="/zones"' in body and 'href="/today"' in body
+        code, _, script = _get(base + "/simple_guide.js")
+        assert code == 200 and "GoldSimpleGuide" in script
+        assert "BUY GUIDE" in script and "SELL GUIDE" in script
+        assert "STALE" in script and "WAIT" in script
+    finally:
+        httpd.shutdown()
+
+
+def test_simple_guide_endpoint_is_live_only_and_read_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOLD_MT5_INGEST_TOKEN", "x" * 40)
+    monkeypatch.setenv("GOLD_LIVE_ALERTS", "0")
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        # With no live snapshot the model fails closed; replay data is not
+        # substituted and the trigger is withheld.
+        result = json.loads(_get(base + "/api/simple-guide")[2])
+        assert result["ready"] is False
+        assert result["feed"]["kind"] == "live_mt5"
+        assert result["trigger"]["status"] == "STALE"
+        assert result["levels"] is None and result["plan"] is None
+        assert "Replay data is disabled" in result["reason"]
+        assert result["session"]["label"] in (
+            "ACTIVE — Asia Morning", "ACTIVE — London–NY Overlap",
+            "OFF-SESSION · WAIT")
+        # A fresh ingest unlocks the model; everything else stays untouched.
+        headers = {"Authorization": "Bearer " + "x" * 40}
+        assert _post(base + "/api/mt5/ingest", _fresh_snapshot(), headers)[0] == 200
+        result = json.loads(_get(base + "/api/simple-guide")[2])
+        assert result["ready"] is True
+        assert result["trigger"]["status"] in ("WAIT", "BUY GUIDE",
+                                               "SELL GUIDE", "STALE")
+        for key in ("pdh", "pdl", "prior_session_high", "prior_session_low",
+                    "middle_zone"):
+            assert key in result["levels"]
+        assert "build" in result and result["feed"]["kind"] == "live_mt5"
+        # No order path exists on this endpoint: read-only means no POST.
+        request = urllib.request.Request(base + "/api/simple-guide",
+                                         data=b"{}",
+                                         headers={"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(request, timeout=5)
+            assert False, "/api/simple-guide must not accept POST"
+        except urllib.error.HTTPError as error:
+            assert error.code == 404
+        # The established endpoints are unaffected by the additive endpoint.
+        consensus_result = json.loads(_get(base + "/api/consensus")[2])
+        assert consensus_result["total_votes"] == 7
+    finally:
+        httpd.shutdown()

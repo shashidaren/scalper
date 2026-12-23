@@ -9,6 +9,27 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-23 · Manual Guide tab: session window, key levels, sweep trigger
+
+- New `/simple` tab ("Manual Guide"), linked from every tab's top nav: one
+  high-contrast card answering window / levels / trigger for hands-on
+  trading. Reads only the live MT5 ingest, `sessions.py` and
+  `risk_estimate.py`; none of the existing tabs are touched beyond the nav
+  link.
+- DST-aware MYT session state via `sessions.guide_window`: Asia Morning
+  08:00–11:00 MYT, London–NY overlap 21:00–01:00 MYT winter / 20:00–00:00
+  MYT summer (08:00–12:00 New York), otherwise OFF-SESSION · WAIT.
+- Four completed-bar levels (PDH/PDL + prior-session high/low) with distance
+  from price, and the no-trade middle zone (middle 50% of the active range).
+- Closed-M5 sweep trigger: BUY GUIDE / SELL GUIDE on a wick-through-reclaim
+  of a key level, WAIT otherwise (including price in the middle zone and
+  both-side sweeps), STALE / WITHHELD whenever `liquidity.fresh_feed` fails.
+- Read-only trade numbers behind `GET /api/simple-guide`: reclaim-close
+  entry, sweep wick ± 0.15 x ATR(14) stop, fixed 1:2 TP1, midpoint/opposite
+  key level TP2, and an indicative lot capped at 0.01 from
+  `risk_estimate.py` (lot string only — no account values on the public
+  GET). No overlays, no Telegram, no order path. See `docs/simple-guide.md`.
+
 ## 2026-12-23 · Signals and the paper-trading bot on, for reference
 
 - The owner asked. The server's launch script now sets `GOLD_SIGNALS=1` and
