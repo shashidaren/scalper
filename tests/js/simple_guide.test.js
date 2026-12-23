@@ -100,6 +100,48 @@ test('zoneText flags when price sits in the no-trade middle zone', () => {
   assert.match(missing.text, /unavailable/);
 });
 
+test('mtfRows lists H4/H1/M15/M5 top-down with vs-guide badges', () => {
+  const rows = api.mtfRows({verdict: 'counter_trend', side: 'buy', timeframes: [
+    {key: 'H4', label: 'H4 · 4h', role: 'regime', direction: 'unknown', status: 'unknown', detail: 'Need 50 buckets (18 available).'},
+    {key: 'H1', label: 'H1 · 1h', role: 'trend', direction: 'neutral', status: 'neutral', detail: 'close vs EMA20 4020.49 / EMA50 4016.78 over 72 closed buckets'},
+    {key: 'M15', label: 'M15 · 15m', role: 'structure', direction: 'bearish', status: 'opposed', detail: 'close vs EMA20 4021.15 / EMA50 4021.56 over 288 closed buckets'},
+    {key: 'M5', label: 'M5 · 5m', role: 'trigger', direction: 'bullish', status: 'trigger', detail: 'latest closed candle is bullish'}
+  ]});
+  assert.deepEqual(rows.map(r => r.key), ['H4', 'H1', 'M15', 'M5']);
+  assert.equal(rows[0].statusText, 'UNKNOWN');
+  assert.equal(rows[1].statusCls, 'neutral');
+  assert.equal(rows[2].statusText, 'OPPOSED');
+  assert.equal(rows[3].statusText, 'TRIGGER');
+  assert.deepEqual(api.mtfRows(null), []);
+  assert.deepEqual(api.mtfRows({}), []);
+});
+
+test('mtfVerdict words the confirmation outcome for each state', () => {
+  const aligned = api.mtfVerdict({verdict: 'aligned', side: 'buy'});
+  assert.equal(aligned.cls, 'ok');
+  assert.match(aligned.text, /ALIGNED.*BUY/);
+  const counter = api.mtfVerdict({verdict: 'counter_trend', side: 'sell'});
+  assert.equal(counter.cls, 'warn');
+  assert.match(counter.text, /COUNTER-TREND FADE.*SELL/);
+  assert.match(counter.text, /M5 reclaim is the only confirmation/);
+  assert.match(api.mtfVerdict({verdict: 'mixed', side: 'buy'}).text, /MIXED/);
+  assert.match(api.mtfVerdict({verdict: 'unknown'}).text, /UNCONFIRMED/);
+  assert.match(api.mtfVerdict({verdict: 'no_trigger'}).text, /WAITING/);
+  assert.equal(api.mtfVerdict({verdict: 'stale'}).cls, 'bad');
+  assert.match(api.mtfVerdict(null).text, /UNAVAILABLE/);
+});
+
+test('planNotes surface the MTF verdict and warnings when present', () => {
+  const notes = api.planNotes({
+    entry: 4011, stop: 4005, tp1: 4023, tp2: 4024.8, swept_level: 'PDL',
+    swept_value: 4009, risk: 5.47, atr: 3.1, stop_buffer: 0.47,
+    bar_time: '2026-07-15T23:55:00', tp2_basis: 'midpoint of the range',
+    mtf_verdict: 'counter_trend', mtf_warnings: ['M15 is bearish — against this BUY guide.']
+  });
+  assert.match(notes, /MTF verdict <b>counter trend<\/b>/);
+  assert.match(notes, /M15 is bearish/);
+});
+
 test('esc neutralises markup before anything reaches the DOM', () => {
   assert.equal(api.esc('<b>4000</b>'), '&lt;b&gt;4000&lt;/b&gt;');
   assert.equal(api.esc(null), '—');

@@ -49,6 +49,16 @@ main{max-width:1200px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
 .lot-line .cap{color:var(--muted);font-weight:500;font-size:11px;display:block;margin-top:2px}
 .empty{min-height:95px;display:flex;flex-direction:column;justify-content:center;color:var(--muted);font-size:13px}.empty b{color:var(--text);font-size:17px;margin-bottom:4px}
 .caution{margin-top:13px;border-left:3px solid var(--gold);background:rgba(240,180,41,.07);border-radius:0 8px 8px 0;padding:9px 11px;font-size:11px;color:#d2c39d}
+.mtf-verdict{font-size:15px;font-weight:800;letter-spacing:.02em;margin-bottom:10px}
+.mtf-verdict.ok{color:var(--up)}.mtf-verdict.warn{color:var(--gold2)}.mtf-verdict.bad{color:var(--down)}.mtf-verdict.flat{color:var(--muted)}
+.badge{border:1px solid var(--line);border-radius:99px;padding:2px 8px;font-size:10px;font-weight:800;letter-spacing:.06em;color:var(--muted);white-space:nowrap}
+.badge.aligned,.badge.trigger{color:var(--up);border-color:rgba(54,211,154,.45)}
+.badge.opposed{color:var(--down);border-color:rgba(255,101,122,.45)}
+.badge.unknown{color:var(--gold2);border-color:rgba(240,180,41,.45)}
+.mtf-dir{font-weight:800;letter-spacing:.04em}
+.mtf-dir.bullish{color:var(--up)}.mtf-dir.bearish{color:var(--down)}.mtf-dir.unknown{color:var(--gold2)}.mtf-dir.neutral{color:var(--muted)}
+.mtf-warnings{margin-top:10px;color:#d2c39d;font-size:12px}
+.mtf-warnings div{margin-top:4px}
 .footer{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:10px;margin-top:14px}.error{color:var(--down)}
 @media(max-width:850px){.heading{display:block}.stamp{text-align:left;margin-top:8px}}
 @media(max-width:480px){header{height:56px}.tag{display:none}main{padding-top:15px}.card{padding:13px}.footer{display:block}.footer span{display:block;margin-top:4px}}
@@ -69,7 +79,7 @@ main{max-width:1200px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
 </nav>
 <main>
   <div class="heading">
-    <div><h1>Manual guide</h1><p>One clean answer from the live MT5 feed only: the MYT session window, four horizontal levels from completed bars, a closed-M5 sweep trigger, and read-only trade numbers. No OB, FVG, consensus, CHoCH or volume-profile overlays — and nothing here is an order.</p></div>
+    <div><h1>Manual guide</h1><p>One clean answer from the live MT5 feed only: the MYT session window, four horizontal levels from completed bars, a closed-M5 sweep trigger checked top-down against closed M15/H1/H4 candles, and read-only trade numbers. No OB, FVG, consensus, CHoCH or volume-profile overlays — and nothing here is an order.</p></div>
     <div class="stamp"><div id="sg-asof">Waiting for live MT5…</div><div id="sg-fresh">—</div></div>
   </div>
   <section class="risk-warning" role="status"><b>NO TRADE APPROVAL · ACCOUNT RISK NOT VERIFIED</b> · A sweep guide is not a validated edge or a green light. This read-only dashboard cannot verify your account equity, open exposure, broker contract or actual-fill risk. Verify everything in MT5 yourself; if you are unsure or trying to recover losses, stand aside.</section>
@@ -91,6 +101,19 @@ main{max-width:1200px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
       </tbody>
     </table>
     <div class="zone-line" id="sg-zone">No-trade middle zone unavailable until a completed session range exists.</div>
+  </section>
+
+  <section class="card">
+    <h2>Multi-timeframe confirmation · closed candles only</h2>
+    <div class="mtf-verdict flat" id="sg-mtf-verdict">Waiting for live MT5…</div>
+    <table class="levels">
+      <thead><tr><th>Timeframe</th><th>Direction</th><th>vs guide</th><th>Detail</th></tr></thead>
+      <tbody id="sg-mtf-rows">
+        <tr><td class="lv-name">—</td><td>—</td><td>—</td><td class="lv-dist">No multi-timeframe data yet.</td></tr>
+      </tbody>
+    </table>
+    <div class="mtf-warnings" id="sg-mtf-warnings"></div>
+    <p class="caution">Top-down: <b>H4</b> regime → <b>H1</b> trend → <b>M15</b> structure → <b>M5</b> trigger. The M5 sweep-reclaim is the trigger; a higher timeframe against the guide side makes it a counter-trend fade (warned, not vetoed — at a swept PDH/PDL extreme, trend opposition is normal). H4 normally shows UNKNOWN here: 50 complete H4 candles need more history than the MT5 bridge sends, so check the H4 candle in MT5 before acting. Forming candles never confirm.</p>
   </section>
 
   <section class="card" id="sg-plan-card">

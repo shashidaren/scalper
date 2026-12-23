@@ -198,6 +198,107 @@ def test_middle_zone_price_overrides_a_reclaimed_sweep():
     assert res["levels"]["middle_zone"]["contains_price"] is True
 
 
+# ------------------------------------------------------------------ MTF check
+
+def _trend_bars(direction=1, days=3):
+    """Monotonic M5 series: every aggregated timeframe trends one way."""
+    bars = []
+    t0 = datetime(2026, 7, 13, 0, 0)
+    for i in range(days * 288):
+        t = t0 + timedelta(minutes=5 * i)
+        base = 4000 + direction * i * 0.05
+        bars.append({"time": t, "open": base, "high": base + 0.3,
+                     "low": base - 0.3, "close": base + direction * 0.1,
+                     "volume": 100.0, "spread": 0.3})
+    return bars
+
+
+def test_mtf_block_lists_h4_h1_m15_m5_top_down_on_closed_buckets():
+    res = _evaluate(_bars())
+    mtf = res["mtf"]
+    assert [r["key"] for r in mtf["timeframes"]] == ["H4", "H1", "M15", "M5"]
+    assert mtf["side"] is None and mtf["verdict"] == "no_trigger"
+    by_key = {r["key"]: r for r in mtf["timeframes"]}
+    # 3 fixture days cannot build the 50 complete H4 buckets the shared
+    # trend read needs — reported unknown, never estimated.
+    assert by_key["H4"]["direction"] == "unknown"
+    assert by_key["H4"]["bars"] < 50
+    assert "50" in by_key["H4"]["detail"]
+    assert by_key["M5"]["role"] == "trigger"
+    assert by_key["H1"]["status"] is None        # no guide side to align to
+
+
+def test_mtf_aligned_when_higher_timeframes_agree_with_the_side():
+    bars = _trend_bars(direction=1)
+    mtf = simple_guide._mtf_confirmation(bars, bars[-1], "buy")
+    assert mtf["verdict"] == "aligned"
+    assert mtf["aligned"] == ["H1", "M15"]
+    assert mtf["opposed"] == []
+    # H4 still warns: the bridge window cannot build 50 H4 buckets.
+    assert any(w.startswith("H4 unknown") for w in mtf["warnings"])
+
+
+def test_mtf_counter_trend_when_every_known_higher_timeframe_opposes():
+    bars = _trend_bars(direction=1)
+    mtf = simple_guide._mtf_confirmation(bars, bars[-1], "sell")
+    assert mtf["verdict"] == "counter_trend"
+    assert mtf["opposed"] == ["H1", "M15"]
+    assert any("only confirmation" in w for w in mtf["warnings"])
+
+
+def test_mtf_unknown_when_no_higher_timeframe_has_enough_history():
+    bars = _bars(days=1)[:120]                   # < 50 H1 buckets, < 50 M15
+    mtf = simple_guide._mtf_confirmation(bars, bars[-1], "buy")
+    assert mtf["verdict"] == "unknown"
+    assert mtf["aligned"] == [] and mtf["opposed"] == []
+
+
+def test_buy_guide_carries_the_mtf_verdict_and_warnings_into_the_reason():
+    bars = _bars()
+    pdl = sessions.extremes(bars)["prior_day"]["low"]
+    bars[-1].update(low=pdl - 3.0, close=pdl + 2.0, high=pdl + 3.0, open=pdl + 1.0)
+    res = _evaluate(bars)
+    assert res["trigger"]["status"] == "BUY GUIDE"
+    # At a swept low the M15 trend is bearish by construction: a
+    # counter-trend fade, warned on the trigger, the plan and the verdict.
+    assert res["mtf"]["verdict"] == "counter_trend"
+    assert res["mtf"]["opposed"] == ["M15"]
+    assert "MTF check" in res["trigger"]["reason"]
+    assert "M15 bearish" in res["trigger"]["reason"]
+    assert "H4 unknown" in res["trigger"]["reason"]
+    assert res["plan"]["mtf_verdict"] == "counter_trend"
+    assert any("M15 is bearish" in w for w in res["plan"]["mtf_warnings"])
+    m5 = {r["key"]: r for r in res["mtf"]["timeframes"]}["M5"]
+    assert m5["status"] == "trigger"
+    assert m5["close_position"] == 0.833
+
+
+def test_sell_guide_is_not_vetoed_by_opposing_higher_timeframes():
+    # The fixture drifts up, so M15/H1 both oppose a PDH fade. That is the
+    # normal extreme-fade shape: the guide warns (counter-trend verdict)
+    # instead of vetoing, unlike the momentum gate in consensus.py.
+    bars = _bars()
+    pdh = sessions.extremes(bars)["prior_day"]["high"]
+    bars[-1].update(high=pdh + 1.0, close=pdh - 0.4, low=pdh - 1.5, open=pdh - 0.2)
+    res = _evaluate(bars)
+    assert res["trigger"]["status"] == "SELL GUIDE"
+    assert res["mtf"]["verdict"] == "counter_trend"
+    assert res["mtf"]["opposed"] == ["H1", "M15"]
+    assert res["plan"] is not None
+
+
+def test_mtf_verdict_is_stale_on_a_dead_feed_and_disabled_when_unbuilt():
+    bars = _bars()
+    pdl = sessions.extremes(bars)["prior_day"]["low"]
+    bars[-1].update(low=pdl - 3.0, close=pdl + 2.0, high=pdl + 3.0, open=pdl + 1.0)
+    res = _evaluate(bars, live={**FRESH, "market_data_stale": True})
+    assert res["mtf"]["verdict"] == "stale" and res["mtf"]["side"] is None
+    assert res["plan"] is None
+    off = simple_guide.disabled_status("Waiting for live MT5 data.")
+    assert off["mtf"]["verdict"] == "disabled"
+    assert all(r["direction"] == "unknown" for r in off["mtf"]["timeframes"])
+
+
 def test_stale_feed_returns_stale_and_withholds_the_numbers():
     bars = _bars()
     pdl = sessions.extremes(bars)["prior_day"]["low"]

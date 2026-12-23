@@ -14,6 +14,15 @@ over to the next session.
 - **Signals and the paper bot are on, for the owner's reference** (their
   request, 2026-12-23, after seeing the results below). `scripts/restart_engine.sh`
   sets them on the server; the code's own defaults stay off.
+- **The Manual Guide (`/simple`, 2026-12-23) gained a multi-timeframe
+  confirmation check the same day:** closed M15/H1/H4 candles read top-down
+  beside the M5 sweep trigger (`aligned` / `mixed` / `counter_trend` /
+  `unknown`; H4 normally `unknown` — the bridge window cannot build the
+  50 complete H4 buckets the shared trend read needs, so the trader
+  checks H4 in MT5). Opposition warns rather than vetoes, because a fade
+  at a swept PDH/PDL extreme fights the EMA trend by construction. This
+  is a display/confirmation aid requested by the owner, **not** a tested
+  filter and not evidence of an edge.
 - **The Manual Guide tab (`/simple`, 2026-12-23) has a research-only sweep
   evaluator, but no proven edge.** Its closed-M5 sweep trigger (wick through
   PDH/PDL or the prior-session high/low with the close back) can now be

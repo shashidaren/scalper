@@ -115,6 +115,14 @@ Never publish or share that token.
   (same `liquidity.fresh_feed` gate as the liquidity proxy) withholds the
   trigger and numbers. No OB, FVG, consensus, CHoCH or volume-profile
   overlays, no Telegram, and no order path. See `docs/simple-guide.md`.
+  A multi-timeframe confirmation card checks the closed M15/H1/H4 candles
+  top-down (H4 regime → H1 trend → M15 structure → M5 trigger) beside any
+  guide: `aligned` / `mixed` / `counter_trend` / `unknown`, using the
+  shared closed-bucket trend read. H4 normally reads `unknown` — 50
+  complete H4 buckets need 2,400 M5 bars, more than the bridge sends — so
+  the tab says to read the H4 candle in MT5. Higher-timeframe opposition
+  warns (a counter-trend fade at a swept extreme is the normal shape)
+  rather than vetoing the M5 reclaim trigger.
 
 These are decision-support heuristics, not financial advice or a promise of
 profit. Always independently verify the quote, contract specifications, risk,

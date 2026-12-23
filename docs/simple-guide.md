@@ -7,9 +7,13 @@ in MT5. It answers three questions and nothing else:
 2. **Where are the four key horizontal levels, and how far is price from each?**
 3. **Did the latest closed M5 bar sweep a key level — and if so, what are the
    read-only trade numbers?**
+4. **Do the closed M15 / H1 / H4 candles agree, or is this a counter-trend
+   fade?** (the multi-timeframe check below)
 
 It reads **only** the live MT5 ingest (the authenticated closed-M5 bridge),
-`gold_bot/sessions.py` and `gold_bot/risk_estimate.py`. It never substitutes
+`gold_bot/sessions.py` and `gold_bot/risk_estimate.py`, plus the shared
+closed-bucket trend read `consensus._timeframe_trend` for the
+multi-timeframe directions (no 7-vote consensus is computed here). It never substitutes
 replay/CSV data, never shows OB / FVG / 7-vote consensus / CHoCH /
 volume-profile overlays, never sends Telegram, and never places, modifies or
 closes orders.
@@ -55,6 +59,51 @@ high/low range.
   bar (ambiguity), or when **price is sitting in the no-trade middle zone**
   (even if a sweep was reclaimed — the zone overrides, and says so).
 
+## Multi-timeframe confirmation (M5 / M15 / H1 / H4)
+
+Yes — check the higher candles before acting on a guide, top-down, on
+**closed** candles only. That is exactly what the confirmation card on the
+tab does from the same live M5 bars; a forming M15/H1/H4 candle never
+counts, and M1 is never a trigger anywhere on this dashboard.
+
+| Timeframe | Role | Read |
+|---|---|---|
+| H4 (240m) | regime / bias | `consensus._timeframe_trend` — normally `unknown` (see below) |
+| H1 (60m) | trend | same shared read |
+| M15 (15m) | structure | same shared read |
+| M5 (5m) | **trigger** | latest closed bar: sweep wick + reclaim close, close position in its range |
+
+The shared read needs **50 complete closed buckets** (close vs EMA20/EMA50;
+incomplete or gapped buckets are dropped). M15 (≥750 M5 bars) and H1 (≥600)
+fit the bridge window (1,200 bars by default). **H4 does not**: 50 H4
+buckets need 2,400 M5 bars, more than the bridge's 1,500-bar cap — so H4
+honestly shows `unknown (N available)` and the tab tells you to read the
+H4 candle on your MT5 chart before acting. The dashboard never invents a
+thinner H4 definition to fill the gap.
+
+When a guide fires, the verdict says how the higher candles line up with
+the guide side:
+
+* `aligned` — every known higher timeframe agrees. Full confirmation.
+* `mixed` — some agree, some oppose, or the rest are neutral.
+* `counter_trend` — **no** higher timeframe agrees yet; the M5 reclaim is
+  the only confirmation so far. The tab shows this in red letters; wait
+  for M15 to turn, or stand aside.
+* `unknown` — not enough closed higher-timeframe history at all.
+
+**Opposition warns; it does not veto.** This differs from the momentum
+gate in `consensus.entry_timing`, deliberately: this guide fades a swept
+PDH/PDL-type extreme, and at such an extreme the EMA trend points the
+other way *by construction* (price at PDL sits below its EMAs). A veto
+would cancel most range fades outright. It matches the zone-calls tab,
+where the H1 bias is a shown confluence check, not a gate on the call.
+So: BUY GUIDE means "M5 swept a low and reclaimed it" — the MTF verdict
+tells you whether that reclaim is with the higher trend or against it,
+and checking the H4 candle in MT5 covers the one timeframe the
+dashboard cannot build. Until M15 turns in your favour, treat a
+`counter_trend` guide as the lowest-conviction kind, whatever the
+numbers below say.
+
 ## Trade numbers (read-only arithmetic)
 
 * **Entry** — close of the reclaim M5 candle.
@@ -86,7 +135,10 @@ trying to recover losses, stand aside.
 ## API
 
 `GET /api/simple-guide` returns the model as JSON: `session`, `trigger`
-(`status` ∈ `WAIT` / `BUY GUIDE` / `SELL GUIDE` / `STALE`), `price`, `levels`
-(with distances and the middle zone), `plan` (numbers + `indicative_lot`),
-and `feed`/`build`. It is GET-only and read-only. The tab auto-refreshes from
-it alongside the dashboard's existing polling cadence.
+(`status` ∈ `WAIT` / `BUY GUIDE` / `SELL GUIDE` / `STALE`, with the MTF
+sentence appended to a fired guide's `reason`), `price`, `levels`
+(with distances and the middle zone), `plan` (numbers + `indicative_lot`
++ `mtf_verdict`/`mtf_warnings`), `mtf` (the H4/H1/M15/M5 rows with
+direction, status vs the guide side, bucket counts and detail, plus the
+verdict), and `feed`/`build`. It is GET-only and read-only. The tab
+auto-refreshes from it alongside the dashboard's existing polling cadence.
