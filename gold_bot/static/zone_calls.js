@@ -2,6 +2,7 @@
   const $ = id => document.getElementById(id);
   const UI = window.GoldUI;
   const ZoneVisuals = window.ZoneVisuals;
+  const ZoneChart = window.GoldZoneChart;
   const Beep = window.GoldLiquidityBeep;
   let prevModel = null;
   let lastCallText = "";
@@ -200,25 +201,43 @@
       <p class="note" style="margin-top:8px">*At the reference entry ${price(lad.entryRef)}, ${lad.contractOz} oz/lot, before swaps/fees; your fill differs. BE buffer $${number(lad.beBuffer, 2)} = max(spread, 5%×ATR, $0.10) around the reference — in MT5 apply BE around <b>your actual fill</b>. On a netting account, do the same ladder as partial closes on the one position.</p>`;
   }
 
-  function renderCandidates(model) {
-    const rows = model.others || [];
-    if (!rows.length) {
-      $("zc-candidates").innerHTML = `<div class="empty">No other buy/sell zone is armed right now. Zones arm themselves from prior-day value, M5 order blocks and unfilled FVGs as price approaches them.</div>`;
+  // The zones on the chart, highest price first, with the price between them.
+  function renderZones(sc, data) {
+    if (!sc.zones.length) {
+      $("zc-candidates").innerHTML = `<div class="empty">${sc.live
+        ? "No buy or sell zone near price right now. New ones appear here by themselves."
+        : "Zones are hidden until MT5 sends a current price."}</div>`;
       return;
     }
-    $("zc-candidates").innerHTML = rows.map(c => {
+    const now = `<div class="zone-row price-row"><b>Price ${price(sc.price)}</b></div>`;
+    let placed = false;
+    const rows = sc.zones.map(c => {
       const chipCls = c.now ? (c.side === "long" ? "now-buy" : "now-sell")
-        : c.state === "WATCHING" || c.state === "IN_ZONE" ? "watch"
-        : c.side === "long" ? "side-buy" : c.side === "short" ? "side-sell" : "";
-      return `<div class="zone-row">
+        : c.spent || c.held || c.old_price ? "" : c.state === "WATCHING" ? "watch"
+        : c.side === "long" ? "side-buy" : "side-sell";
+      const before = !placed && sc.price > c.hi ? (placed = true, now) : "";
+      const trend = ZoneChart.withTrend(c.side, data.facts);
+      return `${before}<div class="zone-row">
         <span class="chip ${chipCls}">${esc(c.stateLabel)}</span>
-        <span><b>${esc(c.sideWord)} zone ${esc(c.rangeText)}</b> · ${esc(c.kind)}</span>
-        <span class="meta">${esc(c.distanceText)} · formed ${esc(timeText(c.formed_at))} UTC · ${esc(String(c.source || "").replace(/_/g, " "))}</span>
+        <span><b class="${c.side === "long" ? "buy" : "sell"}">${esc(c.sideWord)} ${esc(c.rangeText)}</b> · ${esc(c.distanceText)}</span>
+        <span class="meta">${esc(c.kind)} · formed ${esc(ZoneChart.day(c.formed_at))} ${esc(ZoneChart.clock(c.formed_at))}${trend ? ` · ${esc(trend)}` : ""}</span>
       </div>`;
-    }).join("");
+    });
+    $("zc-candidates").innerHTML = rows.join("") + (placed ? "" : now);
   }
 
-  function drawChart(data, model) {
+  function paintCountdown(data) {
+    $("zc-countdown").textContent = ZoneChart.countdown(data.live_status, Date.now() - dataAt);
+  }
+
+  function renderChart(data, model) {
+    const s = data.live_status || {};
+    const live = model.fresh && !shownOld && s.active === true && s.connected === true
+      && s.quote_fresh === true && s.market_data_stale === false;
+    const sc = ZoneChart.scene(data, model, live);
+    $("zc-trend").textContent = live ? ZoneChart.trendText(data.facts) : "";
+    paintCountdown(data);
+    renderZones(sc, data);
     const cv = $("zc-chart"), ctx = cv.getContext("2d"), dpr = window.devicePixelRatio || 1;
     const width = cv.clientWidth, height = cv.clientHeight;
     if (!width || !height) return;
@@ -226,84 +245,7 @@
       cv.width = Math.round(width * dpr); cv.height = Math.round(height * dpr);
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
-    const bars = data?.chart || [];
-    const prim = model.primary;
-    const zones = model.pair.length ? model.pair : prim ? [prim] : [];
-    const word = z => z.side === "long" ? "BUY" : "SELL";
-    $("zc-chart-title").textContent = `GOLD · M5${zones.map(z => ` · ${word(z)} zone ${price(z.lo)}–${price(z.hi)}`).join("")}`;
-    if (!bars.length) {
-      ctx.fillStyle = "#93a1b2"; ctx.font = "13px system-ui";
-      ctx.fillText("Waiting for live MT5 closed bars…", 18, 32);
-      $("zc-chart-note").textContent = "No live candles yet — replay data is never substituted.";
-      return;
-    }
-    const pad = {l: 18, r: 96, t: 16, b: 22}, plotW = width - pad.l - pad.r, plotH = height - pad.t - pad.b;
-    let hi = Math.max(...bars.map(b => b.high)), lo = Math.min(...bars.map(b => b.low));
-    const lines = [];
-    const live = data.live_status || {};
-    const fresh = live.active === true && live.connected === true && live.quote_fresh === true && live.market_data_stale === false;
-    zones.forEach(z => { hi = Math.max(hi, z.hi); lo = Math.min(lo, z.lo); });
-    if (prim) {
-      if (model.plan) {
-        lines.push({p: model.plan.stop, n: "SL", c: "#ff657a"});
-        (model.plan.targets || []).forEach((t, i) => lines.push({p: t, n: `TP${i + 1}`, c: "#36d39a"}));
-        hi = Math.max(hi, ...lines.map(l => l.p)); lo = Math.min(lo, ...lines.map(l => l.p));
-      }
-    }
-    if (fresh && live.bid != null && live.ask != null) lines.push({p: (Number(live.bid) + Number(live.ask)) / 2, n: "MID", c: "#69a8ff"});
-    const padP = (hi - lo) * .08 || 1; hi += padP; lo -= padP;
-    const y = p => pad.t + (hi - p) / (hi - lo) * plotH;
-    const step = plotW / bars.length, candleW = Math.max(2, Math.min(9, step * .62));
-    ctx.font = "10px system-ui"; ctx.textBaseline = "middle";
-    for (let k = 0; k <= 4; k++) {
-      const v = hi - (hi - lo) * k / 4, yy = y(v);
-      ctx.strokeStyle = "rgba(255,255,255,.07)"; ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(width - pad.r, yy); ctx.stroke();
-      ctx.fillStyle = "#93a1b2"; ctx.fillText(v.toFixed(priceDigits()), width - pad.r + 7, yy);
-    }
-    ctx.save(); ctx.beginPath(); ctx.rect(pad.l, pad.t, plotW, plotH); ctx.clip();
-    if (fresh) zones.forEach(z => {
-      const buy = z.side === "long";
-      const top = y(Math.min(z.hi, hi)), bottom = y(Math.max(z.lo, lo));
-      ctx.fillStyle = buy ? "rgba(54,211,154,.13)" : "rgba(255,101,122,.13)";
-      ctx.fillRect(pad.l, top, plotW, Math.max(1, bottom - top));
-      ctx.strokeStyle = buy ? "rgba(54,211,154,.6)" : "rgba(255,101,122,.6)";
-      ctx.setLineDash([3, 4]);
-      for (const edge of [top, bottom]) { ctx.beginPath(); ctx.moveTo(pad.l, edge); ctx.lineTo(pad.l + plotW, edge); ctx.stroke(); }
-      ctx.setLineDash([]);
-      ctx.fillStyle = buy ? "#36d39a" : "#ff657a"; ctx.font = "700 10px system-ui";
-      ctx.fillText(`${buy ? "BUY" : "SELL"} ZONE ${price(z.lo)}–${price(z.hi)}`, pad.l + 6, Math.max(pad.t + 8, top - 8));
-      if (model.plan && model.plan.entry_range) {
-        const er = model.plan.entry_range;
-        const et = y(Math.min(er.hi, hi)), eb = y(Math.max(er.lo, lo));
-        ctx.fillStyle = buy ? "rgba(54,211,154,.28)" : "rgba(255,101,122,.28)";
-        ctx.fillRect(pad.l, et, plotW, Math.max(1, eb - et));
-        ctx.fillStyle = buy ? "#36d39a" : "#ff657a";
-        ctx.fillText(`${buy ? "BUY" : "SELL"} RANGE ${price(er.lo)}–${price(er.hi)}`, pad.l + 6, Math.min(pad.t + plotH - 8, eb + 8));
-      }
-    });
-    bars.forEach((b, i) => {
-      const x = pad.l + i * step + step / 2, up = b.close >= b.open, color = up ? "#36d39a" : "#ff657a";
-      ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y(b.high)); ctx.lineTo(x, y(b.low)); ctx.stroke();
-      ctx.fillStyle = color; const top = y(Math.max(b.open, b.close)), bottom = y(Math.min(b.open, b.close));
-      ctx.fillRect(x - candleW / 2, top, candleW, Math.max(1.5, bottom - top));
-    });
-    ctx.restore();
-    for (const item of lines) {
-      const yy = y(item.p); if (yy < pad.t || yy > pad.t + plotH) continue;
-      ctx.strokeStyle = item.c; ctx.globalAlpha = .7; ctx.setLineDash(item.n === "MID" ? [2, 4] : [5, 4]);
-      ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(width - pad.r, yy); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
-      ctx.fillStyle = item.c; ctx.font = "700 10px system-ui";
-      ctx.fillText(`${item.n} ${item.p.toFixed(priceDigits())}`, width - pad.r + 7, yy);
-    }
-    ctx.fillStyle = "#93a1b2"; ctx.font = "10px system-ui";
-    ctx.fillText(bars[0].time.replace("T", " ").slice(5, 16), pad.l, height - 5);
-    ctx.fillText(bars[bars.length - 1].time.replace("T", " ").slice(5, 16), Math.max(pad.l, width - pad.r - 95), height - 5);
-    $("zc-chart-note").textContent = model.signalsOff
-      ? "Closed M5 candles. Shaded bands are reference zones, shown only on a fresh live feed."
-      : prim && fresh
-      ? `Closed M5 candles · ${model.pair.length ? "green band = buy zone, red band = sell zone" : `${model.side === "long" ? "BUY" : "SELL"} zone band with the frozen plan levels`}. Bands/lines withheld when the feed is stale.`
-      : "Closed M5 candles. Zone band and plan lines appear only on a fresh live feed.";
+    ZoneChart.draw(ctx, sc, width, height, priceDigits());
   }
 
   function renderChoch(data) {
@@ -414,9 +356,8 @@
     renderSteps(model);
     renderPlan(model);
     renderLadder(shown, model);
-    renderCandidates(model);
+    renderChart(data, model);
     renderChoch(data);
-    drawChart(data, model);
     // Beep once on the fresh transition into BUY/SELL NOW — never on the
     // first snapshot after (re)load, never while stale, shared 60s cooldown.
     // Judged on the server's own answer, so ageing out and back is silent.
@@ -433,7 +374,7 @@
     if (!state) return;
     const fresh = ZoneVisuals.zoneFreshness(state, Date.now() - dataAt);
     if (fresh.old !== shownOld) render(state);
-    else paintAge(fresh);
+    else { paintAge(fresh); paintCountdown(state); }
   }
 
   function syncBeepUI() {
@@ -521,7 +462,7 @@
   }
   document.addEventListener("visibilitychange", resume);
   ["pageshow", "focus", "online"].forEach(type => window.addEventListener(type, resume));
-  window.addEventListener("resize", () => { if (state) drawChart(state, ZoneVisuals.zoneCallModel(state)); });
+  window.addEventListener("resize", () => { if (state) render(state); });
   load();
   setInterval(() => load(), 3000);
   setInterval(tick, 1000);

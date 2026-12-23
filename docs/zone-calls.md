@@ -162,8 +162,7 @@ recorded at that time.
   `prefers-reduced-motion`), the 3-step strip, a copyable Callisto-style
   call text block, the frozen plan, live progress in R (distance to TP1
   and SL from the live mid, targets-touched flags, "past SL" warning),
-  confluence checks, other armed zones (live ones only), a zone-on-chart
-  canvas, and the existing shared beep (one confirmation ping on the fresh
+  confluence checks, the running chart (below), and the existing shared beep (one confirmation ping on the fresh
   transition into NOW, 60 s cooldown, never on page load; after a reload the
   first click on the page arms the sound). If the server does not answer
   within 8 s, or returns an error, the page withdraws the banner and plan and
@@ -172,6 +171,22 @@ recorded at that time.
   **WAIT · PRICE IS OLD** when that is over 45 s, or when the page has not
   heard from the server for 10 s (a background tab or locked phone). The page
   asks again as soon as it is visible.
+
+### The running chart
+
+At the top of `/zones` (`zone_chart.js`): 5-minute candles, about 18 hours on a
+wide screen and about 6 on a phone, in Malaysia time. It draws every zone still in
+play, up to six, buy green and sell red. Dashed is waiting, solid has been touched
+or confirmed, grey is closed to new entries. Each label gives the distance from the
+middle of bid and ask. A zone too far to draw is named at the edge with an arrow.
+The list below has the same zones with their type, when they formed and whether
+they go with the 1-hour trend. Stop and targets show only while a call is open.
+
+The last candle is `forming` in `/api/consensus`: the bids MT5 has sent since it
+opened, plus any closed M1 candles inside it. It is for drawing only; zones and
+calls read closed candles. Without M1 candles its high and low can miss a spike
+between two prices. When the price is old the zones are hidden and the candles
+stay.
 
 ### Telegram alert
 

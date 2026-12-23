@@ -9,6 +9,18 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-23 · A running chart of every buy and sell zone
+
+- **Buy/Sell zone calls** now opens with a large live 5-minute chart. It draws
+  every zone in play (the old one drew two at most) with its prices, distance and
+  state, and lists them below with the 1-hour trend. A countdown shows when the
+  candle closes.
+- The current candle now moves with each MT5 price instead of appearing after it
+  closes. `/api/consensus` has it as `forming`; nothing but the chart reads it.
+- A zone that price touched and then left now says **TOUCHED**, not IN ZONE.
+- The old small chart and the "Other armed zones" card are gone; the new chart and
+  its list replace them. No signal, alert or paper-bot changes.
+
 ## 2026-12-23 · Compare another trader's zones with the app's
 
 - New **Compare zones** tab (`/compare`): enter the time, side, low and high of a

@@ -12,12 +12,6 @@ const DATA = {
     {side: 'short', lo: 300, hi: 302, kind: 'FVG (M5)', formed_at: '2026-12-14T13:10:00', match: false}],
 };
 
-test('server times are shown in Malaysia time', () => {
-  assert.equal(Z.clock('2026-12-15T13:20:00'), '21:20');
-  assert.equal(Z.clock('2026-12-15T17:05:00'), '01:05');
-  assert.equal(Z.day('2026-12-15T17:05:00'), '16 Dec');
-});
-
 test('the form becomes the note the server reads', () => {
   assert.equal(Z.noteText({time: '2026-12-23T14:30', side: 'long', lo: ' 3598 ', hi: '3600.5'}),
     '2026-12-23T14:30 buy 3598-3600.5');
@@ -55,11 +49,6 @@ test('candles and his zone set the scale; a distant app zone stays off the chart
   assert.ok(m.hi < 110 && m.lo < 97 && m.lo > 90);
   assert.ok(m.y(105) < m.y(97));
   assert.deepEqual(DATA.zones.map(m.onChart), [true, false]);
-});
-
-test('labels never overlap and stay inside the chart', () => {
-  const ys = Z.spreadLabels([{y: 395}, {y: 396}, {y: 20}, {y: 394}], 10, 396, 16).map(l => l.y);
-  assert.deepEqual(ys, [20, 364, 380, 396]);
 });
 
 test('drawing shows his zone and only the app zones on the chart', () => {

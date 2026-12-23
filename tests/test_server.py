@@ -1052,3 +1052,36 @@ def test_compare_zones_tab_is_served_and_draws_from_the_live_candles(tmp_path, m
         assert "switched off" in ask("2025-01-02 23:00 buy 4009-4010")[1]["error"]
     finally:
         httpd.shutdown()
+
+
+def test_forming_candle_follows_the_bid_and_never_joins_the_closed_bars(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    start = datetime(2026, 12, 23, 9, 0)
+    at = lambda **k: start + timedelta(**k)
+    closed = at(minutes=-5)
+    bar = server.forming_bar(None, closed, [], at(seconds=10), 100.0)
+    bar = server.forming_bar(bar, closed, [], at(seconds=20), 103.0)
+    bar = server.forming_bar(bar, closed, [], at(seconds=30), 101.0)
+    assert bar == {"time": start, "open": 100.0, "high": 103.0, "low": 100.0, "close": 101.0}
+    # Closed M1 candles fill in what the server did not see.
+    m1 = [{"time": at(minutes=k), "open": 99.0 + k, "high": 104.0, "low": 98.0 + k}
+          for k in (-1, 0, 1)]
+    bar = server.forming_bar(bar, closed, m1, at(minutes=2), 102.0)
+    assert (bar["open"], bar["high"], bar["low"], bar["close"]) == (99.0, 104.0, 98.0, 102.0)
+    # The next candle starts clean; a quote inside a closed bar draws nothing.
+    assert server.forming_bar(bar, start, [], at(minutes=5), 90.0)["high"] == 90.0
+    assert server.forming_bar(bar, start, [], at(minutes=4), 90.0) is None
+
+    monkeypatch.setenv("GOLD_LIVE_ALERTS", "0")
+    desk = server.Desk(str(tmp_path / "x.csv"), 200.0, 1.0)
+    try:
+        assert desk.consensus()["forming"] is None
+        payload = _fresh_snapshot(80)
+        desk.ingest_live_mt5(payload)
+        out = desk.consensus()
+        assert out["forming"]["close"] == payload["bid"]
+        assert out["forming"]["time"] > out["chart"][-1]["time"] == out["chart_wide"][-1]["time"]
+        desk.live_meta["quote_time_utc"] = "2020-01-01T00:00:00"
+        assert desk.consensus()["forming"] is None
+    finally:
+        desk.close()
