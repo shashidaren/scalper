@@ -40,9 +40,10 @@ jobs:
           node --check gold_bot/static/trade_chart.js
           node --check gold_bot/static/liquidity_beep.js
           node --check gold_bot/static/simple_guide.js
+          node --check gold_bot/static/range.js
 
       - name: JavaScript unit tests
-        run: node --test tests/js/zone_visuals.test.js tests/js/trade_chart.test.js tests/js/today_paper.test.js tests/js/liquidity_beep.test.js tests/js/simple_guide.test.js tests/js/zone_compare.test.js tests/js/zone_chart.test.js
+        run: node --test tests/js/zone_visuals.test.js tests/js/trade_chart.test.js tests/js/today_paper.test.js tests/js/liquidity_beep.test.js tests/js/simple_guide.test.js tests/js/zone_compare.test.js tests/js/zone_chart.test.js tests/js/range.test.js
 
       - name: Shell syntax checks
         run: bash -n scripts/*.sh

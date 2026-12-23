@@ -5,9 +5,11 @@
   GET  /simple           manual-guide tab (session window, key levels,
                          sweep trigger, read-only trade numbers)
   GET  /compare          another trader's zone drawn beside the app's
+  GET  /range            the last hour's sideways range against the spread
   GET  /api/consensus    live-only technical context, timing, and SL/TP guide
                          (carries the `zone_calls` block the /zones tab reads)
   GET  /api/simple-guide live-only manual-guide model behind the /simple tab
+  GET  /api/scalp-range  that range, or the visitor's own (lo, hi); not stored
   GET  /api/zone-compare one such zone, from the candles in memory; not stored
   GET  /api/mt5/status   bridge connection and quote/bar freshness
   POST /api/mt5/ingest   authenticated closed GOLD M5 bars and bid/ask quote
@@ -34,7 +36,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import (alerts, consensus, entries, journal, levels, live_guide,
-               live_alerts, london_zone, simple_guide, structure, zone_calls,
+               live_alerts, london_zone, scalp_range, simple_guide, structure, zone_calls,
                zone_compare)
 from . import engine, risk_estimate
 from .research_capture import ResearchCapture
@@ -919,6 +921,14 @@ class Desk:
             bars = self.live_bars          # replaced, never changed, by ingest
         return self.zone_comparer.view(note, bars)
 
+    def scalp_range(self, own: tuple[float, float] | None = None) -> dict:
+        """The Scalp range tab: display only, read from closed M1 candles."""
+        with self.lock:
+            status = self._live_status_unlocked()
+            m1 = self.live_m1_bars         # replaced, never changed, by ingest
+            m1_status = self._m1_status_unlocked(status)
+        return scalp_range.read(m1, status, m1_status, own)
+
     def simple_guide(self) -> dict:
         """Read-only manual-guide model for the /simple tab (live MT5 only)."""
         with self.lock:
@@ -1160,6 +1170,16 @@ class Handler(SimpleHTTPRequestHandler):
             except ValueError as exc:
                 self._json({"error": str(exc)}, 400)
             return
+        if path == "/api/scalp-range":
+            query = parse_qs(urlparse(self.path).query)
+            try:
+                own = scalp_range.parse_range(*((query.get(k) or [""])[0]
+                                                for k in ("lo", "hi")))
+            except ValueError as exc:
+                self._json({"error": str(exc)}, 400)
+                return
+            self._json(self.desk.scalp_range(own))
+            return
         if path in ("/", "/index.html", "/consensus", "/guide", "/guide.html"):
             # The old standalone guide page is replay-backed and its API was
             # retired. Keep legacy bookmarks on the current live-only guide
@@ -1175,6 +1195,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.path = "/simple_guide.html"
         if path in ("/compare", "/compare.html"):
             self.path = "/zone_compare.html"
+        if path in ("/range", "/scalp"):
+            self.path = "/range.html"
         if path in ("/api/changelog", "/changelog"):
             self._text(changelog_text(), "text/markdown; charset=utf-8")
             return

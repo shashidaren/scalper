@@ -84,6 +84,9 @@ Never publish or share that token.
   no Telegram message tells you to buy or sell. `GOLD_SIGNALS=1` turns signals on
   (`scripts/restart_engine.sh` does, at the owner's request). See
   `docs/research-notes.md`. What follows describes them switched on.
+- A separate **Scalp range** tab at `/range`: the last hour's sideways range on M1
+  candles against the live spread, or a range you type. It says when to skip. It is
+  not a signal: trading the edges lost money in testing.
 - A separate **Buy/Sell zone calls** tab at `/zones`: the two-step
   premium-channel lifecycle over the same live snapshot — PAY ATTENTION
   (a buy/sell zone range is armed) → IN ZONE (price tapped it on a closed

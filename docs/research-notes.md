@@ -45,6 +45,7 @@ over to the next session.
 | Earlier H1 strategy (`CHANGELOG.md`, 2026-12-08) | 120 trades | -0.079 R, 95% CI -0.29 to +0.13. Parked. |
 | BOS / CHoCH structure read (`README.md`) | 66 trades | +0.06 R, 95% CI -0.24 to +0.37. Fail. |
 | ICT-style break, retest, confirmation, H1/H4 trend, killzone (2026-12-23) | 9 years of broker M5 bars, 735 to 1,373 trades | -0.16 to -0.20 R, same as random. **No edge.** |
+| Bottom and top of a one-hour M1 range, 15-minute holds (2026-12-23) | 9 years of broker M1 bars, 14,921 to 16,876 trades | -0.15 to -0.18 R; without costs about zero. **No edge.** |
 
 The 4-of-7 vote and the London zone are covered in the nine-year test below,
 and a year of the zone calls after it.
@@ -440,3 +441,68 @@ Known issues, left as they are so that what is shown matches what was tested:
 - The consensus tab was not checked for the two-zone display.
 - The London card almost never produces a plan: its target is the nearest swing
   high, usually too close for its own 1.2R gate (22 plans in nine years).
+
+## Short range scalps on M1 (2026-12-23)
+
+The owner asked for a tab that picks a range for very short scalps, and whether
+one can "just enter based on the price". Holds of 5-15 minutes, bottom and top of
+the range only, no breakouts.
+
+### Rules, written down before the results
+
+Written and committed before any result was seen. Data: the nine-year test's
+Exness file, as M1 bid bars. Costs, fills and halves as there. Code:
+`gold_bot/range_eval.py`. Buys are described; sells mirror them.
+
+- **Range:** high and low of the 60 closed M1 candles before the decision candle
+  (at most 5 minutes missing). Price must have gone end to end at least twice
+  (bottom-top-bottom or top-bottom-top; an end is the outer 20%).
+- **Wide enough:** spread plus $0.10 slippage is at most 20% of the distance from
+  the middle of the entry area to the target.
+- **`price`:** the candle closes inside the bottom 20%. Nothing else is asked.
+- **`confirm`:** the candle reached the bottom 20%, closed up, in the top 40% of
+  its own height, and no higher than 35% of the range.
+- Buy at the next open. Stop 20% of the range below it, target the middle, out
+  after 15 minutes.
+
+**The 60-minute range is the test**, once for `price` and once for `confirm`. The
+30-minute range is run beside it to see if a shorter one differs.
+
+Two controls: random entries as in `rule_eval`, and `flip`, the opposite trade at
+the same moment with the same distances, so with the same costs. A pass needs the
+nine-year test's bar and more than 3 standard errors above `flip` too, and then
+bars recorded after 2026-12-22. A run without costs is for diagnosis only.
+
+### Results
+
+Every version failed. 3,276,127 M1 bars, April 2017 to August 2026.
+
+| Range, entry | Trades | Win | R | Random | t | Flip | t |
+|---|---|---|---|---|---|---|---|
+| **60 min, price** | 16,876 | 41.7% | **-0.182** | -0.198 | +2.4 | -0.159 | -1.9 |
+| **60 min, confirm** | 14,921 | 47.1% | **-0.148** | -0.162 | +2.3 | -0.121 | -2.5 |
+| 30 min, price | 13,071 | 41.8% | -0.175 | -0.231 | +6.0 | -0.161 | -0.9 |
+| 30 min, confirm | 10,402 | 51.3% | -0.138 | -0.181 | +5.5 | -0.133 | -0.4 |
+| Positive control (peeks) | 74,332 | 34.3% | -0.659 | -0.689 | +8.6 | -0.721 | +13.0 |
+
+- **Entering on price alone does not work, and waiting for a turning candle does
+  not rescue it.** Doing the opposite trade lost no more.
+- Without costs: -0.021, -0.019, +0.000 and +0.000 R, a coin flip.
+- The +6.0 for the 30-minute range is a cost effect, not an edge: the rule asks
+  for a wide range, random entries do not, so theirs pay more spread per R.
+  Without costs that gap is zero (t +0.1), and `flip` shows none.
+- Looked at afterwards, 2025-2026 only: 60 min price -0.212 R (random -0.169,
+  t -4.0; flip -0.107). Fading did worse than usual while gold trended. The
+  opposite trade lost too, so that is not a rule either.
+
+### The tab (`/range`)
+
+Built as agreed with the owner, as a filter: it finds the range, or takes theirs,
+and says NO CLEAR RANGE, TOO NARROW, BROKEN, middle or edge. **It sends no signal,
+alert, journal entry or paper trade, and says on the page that the edges were
+tested and lost.** Do not turn it into BUY/SELL NOW. The range rules are shared
+with the test (`scalp_range.py`), so changing them makes the result above stale.
+
+Run it again: write the nine-year file as one CSV a year (M1, `spread` as in "Run
+it again" above, no resampling), then `python3 -m gold_bot.range_eval --csv
+m1_*.csv` (under a minute; `--no-costs` for the diagnosis).

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GOLD · Scalp range</title>
+<style>
+:root{--bg:#0b0e12;--panel:#11171f;--panel2:#151d27;--line:#253140;--gold:#f0b429;--gold2:#ffd76a;--up:#36d39a;--down:#ff657a;--blue:#69a8ff;--cyan:#53cce0;--text:#e8edf4;--muted:#93a1b2;--flat:#718096}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(900px 460px at 85% -10%,rgba(240,180,41,.08),transparent 62%),var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+header{min-height:62px;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 clamp(14px,3vw,34px);gap:14px;background:rgba(12,16,22,.92);position:sticky;top:0;z-index:5;backdrop-filter:blur(12px);flex-wrap:wrap}.brand{font-weight:800;letter-spacing:.1em}.brand i{color:var(--gold);font-style:normal;margin-right:8px}.tag{border:1px solid var(--line);border-radius:99px;padding:4px 9px;font-size:10px;letter-spacing:.12em;color:var(--muted)}
+.tabs{display:flex;gap:6px;padding:10px clamp(14px,2.5vw,30px) 0;max-width:1200px;margin:auto;flex-wrap:wrap}.tabs a{text-decoration:none;color:var(--muted);border:1px solid var(--line);border-bottom:none;border-radius:10px 10px 0 0;padding:8px 14px;font-size:12px;font-weight:700;letter-spacing:.06em;background:rgba(17,23,31,.6)}.tabs a[aria-current="page"]{color:var(--gold2);border-color:var(--gold);background:var(--panel2)}.tabs a:hover{color:var(--text)}
+main{max-width:1200px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
+.heading{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin-bottom:16px}.heading h1{font-size:clamp(25px,3vw,36px);line-height:1.1;margin:0 0 7px;letter-spacing:-.02em}.heading p{margin:0;color:var(--muted);max-width:780px}.stamp{text-align:right;color:var(--muted);font-size:11px;white-space:nowrap}
+.card{background:linear-gradient(155deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:14px;padding:17px;box-shadow:0 8px 28px rgba(0,0,0,.22);min-width:0;margin-top:13px}.card h2{font-size:11px;letter-spacing:.15em;text-transform:uppercase;color:var(--muted);margin:0 0 13px;font-weight:700}
+.state{font-size:clamp(22px,4vw,32px);font-weight:800;line-height:1.15;margin:0 0 6px;color:var(--muted)}.state.skip{color:var(--down)}.state.edge{color:var(--gold2)}
+.sub{color:var(--muted);margin:0}.sub+.sub{margin-top:4px}
+canvas{display:block;width:100%;height:clamp(300px,48vh,480px);margin-top:14px}
+.warn{border-color:rgba(240,180,41,.55)}.warn p{margin:0}
+.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px 40px}
+.plans h3{margin:0 0 8px;font-size:15px}.plans .long h3{color:var(--up)}.plans .short h3{color:var(--down)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0}dt{color:var(--muted)}dd{margin:0;text-align:right;font-weight:700}
+form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.field{display:flex;flex-direction:column;gap:5px;color:var(--muted);font-size:11px;font-weight:700;flex:1 1 120px}
+.field input{width:100%;min-height:44px;background:#0c1219;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:9px 11px;font:inherit;font-size:16px;font-weight:600}
+button{font:inherit;font-weight:800;cursor:pointer;min-height:44px;padding:9px 18px;border-radius:9px;border:0;background:var(--gold);color:#1b1402}button.plain{background:#0c1219;color:var(--text);border:1px solid var(--line)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.error{color:var(--down);font-weight:700;margin:12px 0 0}.error:empty{display:none}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><i>◆</i>GOLD TRADE GUIDE</div>
+  <span class="tag">READ ONLY</span>
+</header>
+<nav class="tabs" aria-label="Dashboard views">
+  <a href="/">Guide &amp; checklist</a>
+  <a href="/chart">Live trade chart</a>
+  <a href="/zones">Buy/Sell zone calls</a>
+  <a href="/today">Today</a>
+  <a href="/simple">Manual Guide</a>
+  <a href="/compare">Compare zones</a>
+  <a href="/range" aria-current="page">Scalp range</a>
+</nav>
+<main>
+  <div class="heading"><div>
+    <h1>Scalp range</h1>
+    <p>The sideways range of the last hour on 1-minute candles, and whether it is wide enough to pay the spread.</p>
+  </div></div>
+
+  <section class="card warn">
+    <p><b>Not an entry signal.</b> Entering because price is at the edge was tested on nine years of prices: 16,876 trades lost about 18 cents for every $1 risked, no better than random entries. Use this page to skip bad ranges.</p>
+  </section>
+
+  <section class="card">
+    <p class="state" id="sr-state" aria-live="polite">Loading</p>
+    <p class="sub" id="sr-detail"></p>
+    <p class="sub" id="sr-quote"></p>
+    <canvas id="sr-chart" role="img" aria-label="One-minute candles with the range"></canvas>
+  </section>
+
+  <section class="card" id="sr-plans-card" hidden>
+    <h2>Levels for reference</h2>
+    <div class="plans" id="sr-plans"></div>
+    <p class="sub" style="margin-top:12px" id="sr-plans-note"></p>
+  </section>
+
+  <section class="card">
+    <h2>Use your own range</h2>
+    <form id="sr-form">
+      <label class="field">Range low<input id="sr-lo" inputmode="decimal" autocomplete="off" required></label>
+      <label class="field">Range high<input id="sr-hi" inputmode="decimal" autocomplete="off" required></label>
+      <button>Use this range</button>
+      <button type="button" class="plain" id="sr-auto" hidden>Back to automatic</button>
+    </form>
+    <p class="error" id="sr-error" role="alert"></p>
+  </section>
+</main>
+<script src="zone_chart.js?v=20261223-running"></script>
+<script src="range.js?v=20261223-range"></script>
+</body>
+</html>

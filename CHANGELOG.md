@@ -9,6 +9,18 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-23 · Scalp range tab, and the test behind it
+
+- New **Scalp range** tab (`/range`): finds the sideways range of the last hour on
+  1-minute candles, compares its width with the live spread, and says when to skip
+  (no clear range, too narrow, broken). It shows reference levels for both sides
+  after costs. You can type your own range instead; it is not saved.
+- **It is not a signal.** Entering at the edges on price alone was tested first
+  (`python3 -m gold_bot.range_eval`): 16,876 trades over nine years lost 0.18 R
+  each, no better than random. Waiting for a turning candle lost 0.15 R. Rules and
+  results are in `docs/research-notes.md`.
+- No signal, alert, journal or paper-bot changes.
+
 ## 2026-12-23 · A running chart of every buy and sell zone
 
 - **Buy/Sell zone calls** now opens with a large live 5-minute chart. It draws
