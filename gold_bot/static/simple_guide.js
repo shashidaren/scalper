@@ -99,7 +99,59 @@
       + ' · stop buffer ' + esc(plan.stop_buffer) + ' · closed bar ' + esc(plan.bar_time));
     notes.push('TP2 basis: <b>' + esc(plan.tp2_basis) + '</b>'
       + (plan.tp2_note ? ' — ' + esc(plan.tp2_note) : ''));
+    if (plan.mtf_verdict) {
+      var warns = (plan.mtf_warnings || []).join(' ');
+      notes.push('MTF verdict <b>' + esc(String(plan.mtf_verdict).replace(/_/g, ' '))
+        + '</b>' + (warns ? ' — ' + esc(warns) : ''));
+    }
     return notes.join('<br>');
+  }
+
+  // Multi-timeframe confirmation (M5/M15/H1/H4, closed candles only).
+  // Pure view-model helpers, exported for tests like the rest of this file.
+  var MTF_VERDICT_CLS = {
+    aligned: 'ok', mixed: 'warn', counter_trend: 'warn', unknown: 'warn',
+    no_trigger: 'flat', stale: 'bad', disabled: 'bad'
+  };
+
+  function mtfVerdict(mtf) {
+    var verdict = (mtf || {}).verdict || 'disabled';
+    var sideWord = (mtf || {}).side === 'buy' ? 'BUY'
+      : (mtf || {}).side === 'sell' ? 'SELL' : '';
+    var text;
+    if (verdict === 'aligned') {
+      text = 'ALIGNED · every known higher timeframe agrees with ' + sideWord;
+    } else if (verdict === 'counter_trend') {
+      text = 'COUNTER-TREND FADE · no higher timeframe agrees with ' + sideWord
+        + ' yet — the M5 reclaim is the only confirmation';
+    } else if (verdict === 'mixed') {
+      text = 'MIXED · higher timeframes disagree on ' + sideWord + ' — lower conviction';
+    } else if (verdict === 'unknown') {
+      text = 'UNCONFIRMED · not enough closed M15/H1/H4 history — check those candles in MT5';
+    } else if (verdict === 'no_trigger') {
+      text = 'WAITING · directions shown for context; confirmation needs the M5 sweep trigger';
+    } else if (verdict === 'stale') {
+      text = 'STALE · confirmation withheld with the dead feed';
+    } else {
+      text = 'UNAVAILABLE · no closed-bar history yet';
+    }
+    return {verdict: verdict, text: text, cls: MTF_VERDICT_CLS[verdict] || 'flat'};
+  }
+
+  function mtfRows(mtf) {
+    var rows = (mtf && mtf.timeframes) || [];
+    return rows.map(function (r) {
+      var status = r.status == null ? '' : String(r.status);
+      return {
+        key: r.key || '',
+        label: r.label || r.key || '',
+        role: r.role || '',
+        direction: r.direction || 'unknown',
+        statusText: status ? status.replace(/_/g, ' ').toUpperCase() : '—',
+        statusCls: status,
+        detail: r.detail || ''
+      };
+    });
   }
 
   function lotText(lot) {
@@ -155,6 +207,33 @@
     var zoneEl = $('sg-zone');
     zoneEl.textContent = zone.text;
     zoneEl.className = 'zone-line' + (zone.inside ? ' inside' : '');
+
+    var mtf = model.mtf || {};
+    var verdict = mtfVerdict(mtf);
+    var verdictEl = $('sg-mtf-verdict');
+    if (verdictEl) {
+      verdictEl.textContent = verdict.text;
+      verdictEl.className = 'mtf-verdict ' + verdict.cls;
+    }
+    var mtfBody = $('sg-mtf-rows');
+    if (mtfBody) {
+      var rows = mtfRows(mtf);
+      mtfBody.innerHTML = rows.length ? rows.map(function (r) {
+        return '<tr><td class="lv-name">' + esc(r.label)
+          + (r.role ? '<small>' + esc(r.role) + '</small>' : '') + '</td>'
+          + '<td class="mtf-dir ' + esc(r.direction) + '">' + esc(r.direction.toUpperCase()) + '</td>'
+          + '<td><span class="badge ' + esc(r.statusCls) + '">' + esc(r.statusText) + '</span></td>'
+          + '<td class="lv-dist">' + esc(r.detail) + '</td></tr>';
+      }).join('') : '<tr><td class="lv-name">—</td><td>—</td><td>—</td>'
+        + '<td class="lv-dist">No multi-timeframe data.</td></tr>';
+    }
+    var warnsEl = $('sg-mtf-warnings');
+    if (warnsEl) {
+      var warns = mtf.warnings || [];
+      warnsEl.innerHTML = warns.length
+        ? warns.map(function (w) { return '<div>⚠ ' + esc(w) + '</div>'; }).join('')
+        : '';
+    }
 
     var plan = model.plan;
     if (plan) {
@@ -244,7 +323,8 @@
     esc: esc, statusMeta: statusMeta, priceText: priceText,
     distanceText: distanceText, levelRows: levelRows,
     sessionLine: sessionLine, planRows: planRows, planNotes: planNotes,
-    lotText: lotText, zoneText: zoneText
+    lotText: lotText, zoneText: zoneText, mtfRows: mtfRows,
+    mtfVerdict: mtfVerdict
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.GoldSimpleGuide = api;

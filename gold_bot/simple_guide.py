@@ -5,11 +5,12 @@ What this is, and what it deliberately is not
 A single, plain answer to "what would a hands-on trader do right now?":
 the MYT session window (`sessions.guide_window`), four horizontal levels
 pulled from completed windows on the live MT5 bars via `sessions.extremes`,
-a closed-M5 sweep trigger, and the trade numbers that follow from it. It
-reads **only** the live MT5 ingest bars/quote and `sessions.py`; the lot
-line is capped broker arithmetic from `risk_estimate.py`. It adds no order
-path, no Telegram, no votes, and none of the OB / FVG / consensus / CHoCH /
-volume-profile overlays used elsewhere on the dashboard.
+a closed-M5 sweep trigger, a multi-timeframe confirmation check, and the
+trade numbers that follow from it. It reads **only** the live MT5 ingest
+bars/quote and `sessions.py`; the lot line is capped broker arithmetic from
+`risk_estimate.py`. It adds no order path, no Telegram, no votes, and none
+of the OB / FVG / consensus / CHoCH / volume-profile overlays used
+elsewhere on the dashboard.
 
 Decisions written down so they can be argued with
 -------------------------------------------------
@@ -17,6 +18,22 @@ Decisions written down so they can be argued with
   key low (PDL or PRIOR_SESSION_LOW) and closed back above it. SELL is the
   mirror. Anything else is WAIT. A bar that wicked both sides on the same
   close is ambiguity, not a setup.
+* **Higher timeframes confirm context; they do not veto the fade.** The
+  guide checks the last *closed* M15, H1 and H4 buckets with the shared
+  `consensus._timeframe_trend` read (close vs EMA20/EMA50, complete
+  buckets only — a forming higher-timeframe candle never counts) and
+  reports a verdict (`aligned` / `mixed` / `counter_trend` / `unknown`)
+  beside any BUY/SELL GUIDE. Opposition is *expected* at a swept extreme
+  (price at PDL is below its EMAs by construction), so — unlike the
+  momentum entry-timing gate in `consensus.py`, and like the H1 confluence
+  check on the zone-calls tab — it warns instead of vetoing: the M5
+  reclaim remains the confirmation, and a counter-trend verdict says the
+  reclaim is the *only* confirmation so far. Roles top-down: H4 regime,
+  H1 trend, M15 structure, M5 trigger. M1 is never checked here.
+  H4 will normally read `unknown`: 50 complete H4 buckets need 2,400 M5
+  bars, more than the bridge sends (1,200 default, 1,500 cap), so the
+  guide says so and the trader checks the H4 candle in MT5 by hand
+  instead of the dashboard inventing one.
 * **The no-trade middle zone overrides.** The middle 50% of the active
   PRIOR_SESSION_HIGH/LOW range is chop: if price is sitting in it, the guide
   says WAIT even when a sweep was reclaimed, and says so explicitly.
@@ -41,7 +58,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from . import entries, liquidity, risk_estimate, sessions
+from . import consensus, entries, liquidity, risk_estimate, sessions
 
 STOP_ATR_BUFFER = 0.15   # ATR(14) multiples added beyond the sweep wick tip
 TP1_R = 2.0              # fixed 1:2 risk-to-reward on the reclaim close
@@ -63,6 +80,22 @@ PLAN_DISCLAIMER = (
     "Read-only planning numbers from closed M5 bars — not an order, not "
     "trade approval, not risk verification. Execute by hand in MT5 only if "
     "you independently decide to.")
+
+# Multi-timeframe confirmation, top-down. (key, minutes, label, role)
+# Directions come from consensus._timeframe_trend, the shared closed-bucket
+# read; H4 needs 50 complete buckets the bridge window cannot build, so it
+# normally reports "unknown" rather than a thinner invented definition.
+MTF_TIMEFRAMES = (
+    ("H4", 240, "H4 · 4h", "regime"),
+    ("H1", 60, "H1 · 1h", "trend"),
+    ("M15", 15, "M15 · 15m", "structure"),
+)
+MTF_RULE = (
+    "Check top-down on closed candles only: H4 regime, H1 trend, M15 "
+    "structure, M5 trigger. The M5 sweep-reclaim is the trigger; a higher "
+    "timeframe against the guide side makes it a counter-trend fade "
+    "(warned, not vetoed) — at a swept PDH/PDL extreme that opposition is "
+    "normal, so wait for the M15 turn or stand aside if unsure.")
 
 
 def _price_digits(point_size: float) -> int:
@@ -87,6 +120,7 @@ def disabled_status(reason: str, *, now: datetime | None = None) -> dict:
         "price": None,
         "levels": None,
         "plan": None,
+        "mtf": _mtf_empty("disabled"),
     }
 
 
@@ -129,6 +163,135 @@ def _sweep(bar: dict, by_name: dict, key: str) -> bool:
     if key in SWEEP_LOW_KEYS:
         return bar["low"] < value < bar["close"]
     return bar["high"] > value > bar["close"]
+
+
+def _mtf_status(direction: str, side: str | None) -> str | None:
+    """Higher timeframe vs the guide side: aligned/opposed/neutral/unknown.
+
+    With no guide side there is nothing to align against, so the status is
+    None and the raw direction is shown on its own.
+    """
+    if side is None:
+        return None
+    if direction == "unknown":
+        return "unknown"
+    want = "bullish" if side == "buy" else "bearish"
+    if direction == want:
+        return "aligned"
+    if direction == "neutral":
+        return "neutral"
+    return "opposed"
+
+
+def _mtf_empty(verdict: str) -> dict:
+    """Fail-closed MTF block: every timeframe unknown, nothing confirmed."""
+    rows = [{"key": key, "label": label, "minutes": minutes, "role": role,
+             "direction": "unknown", "bars": 0, "ema20": None, "ema50": None,
+             "status": None, "detail": "No closed bars available."}
+            for key, minutes, label, role in MTF_TIMEFRAMES]
+    rows.append({"key": "M5", "label": "M5 · 5m", "minutes": 5,
+                 "role": "trigger", "direction": "unknown", "bars": 0,
+                 "ema20": None, "ema50": None, "status": None,
+                 "detail": "No closed bars available.", "close_position": None})
+    return {"rule": MTF_RULE, "side": None, "verdict": verdict,
+            "aligned": [], "opposed": [], "warnings": [], "timeframes": rows}
+
+
+def _mtf_confirmation(bars: list[dict], bar: dict, side: str | None, *,
+                      stale: bool = False) -> dict:
+    """Closed-candle M5/M15/H1/H4 check behind any BUY/SELL GUIDE.
+
+    Higher-timeframe directions reuse `consensus._timeframe_trend` exactly
+    (complete closed buckets only, 50-bucket minimum, forming buckets
+    excluded), so H4 normally reads ``unknown`` on the bridge window —
+    reported as such, never estimated. ``side`` is the trigger side when
+    (and only when) a guide actually fires; otherwise the raw directions
+    are shown with verdict ``no_trigger`` (or ``stale`` on a dead feed).
+    Opposition warns but does not veto: at a swept PDH/PDL extreme the
+    EMA trend points the other way by construction, so a veto would
+    cancel the fade this guide exists to describe.
+    """
+    rows: list[dict] = []
+    aligned: list[str] = []
+    opposed: list[str] = []
+    warnings: list[str] = []
+    side_word = "BUY" if side == "buy" else "SELL" if side == "sell" else ""
+    for key, minutes, label, role in MTF_TIMEFRAMES:
+        trend = consensus._timeframe_trend(bars, minutes)
+        direction = trend.get("direction") or "unknown"
+        n = trend.get("bars", 0)
+        if direction == "unknown":
+            detail = (trend.get("reason") or
+                      "Need 50 complete closed buckets")
+            detail += f" ({n} available)."
+            if key == "H4":
+                detail += (" The bridge window cannot build 50 H4 buckets "
+                           "— read the H4 candle in MT5 before acting.")
+        else:
+            detail = (f"close vs EMA20 {trend.get('ema20')} / "
+                      f"EMA50 {trend.get('ema50')} over {n} closed buckets")
+        status = _mtf_status(direction, side)
+        rows.append({"key": key, "label": label, "minutes": minutes,
+                     "role": role, "direction": direction, "bars": n,
+                     "ema20": trend.get("ema20"), "ema50": trend.get("ema50"),
+                     "status": status, "detail": detail})
+        if side is None:
+            continue
+        if status == "aligned":
+            aligned.append(key)
+        elif status == "opposed":
+            opposed.append(key)
+            warnings.append(
+                f"{key} is {direction} — against this {side_word} guide "
+                "(counter-trend fade at a key level; warned, not vetoed).")
+        elif status == "unknown":
+            warnings.append(
+                f"{key} unknown — check the {key} candle in MT5 before acting.")
+
+    span = float(bar["high"]) - float(bar["low"])
+    close_pos = (round((float(bar["close"]) - float(bar["low"])) / span, 3)
+                 if span > 0 else None)
+    candle_dir = ("bullish" if bar["close"] > bar["open"] else
+                  "bearish" if bar["close"] < bar["open"] else "neutral")
+    m5_detail = f"latest closed candle is {candle_dir}"
+    if close_pos is not None:
+        m5_detail += f", close at {close_pos:.0%} of its range"
+    if side is not None:
+        m5_detail += " — sweep reclaimed (the trigger)"
+    rows.append({"key": "M5", "label": "M5 · 5m", "minutes": 5,
+                 "role": "trigger", "direction": candle_dir,
+                 "bars": len(bars), "ema20": None, "ema50": None,
+                 "status": "trigger" if side is not None else None,
+                 "detail": m5_detail, "close_position": close_pos})
+
+    if stale:
+        verdict = "stale"
+    elif side is None:
+        verdict = "no_trigger"
+    elif not any(r["direction"] != "unknown" for r in rows[:3]):
+        verdict = "unknown"
+        warnings.append("Insufficient higher-timeframe history to confirm "
+                        "— check the M15/H1/H4 candles in MT5 before acting.")
+    elif opposed and not aligned:
+        verdict = "counter_trend"
+        warnings.append("No higher timeframe agrees yet — the M5 reclaim "
+                        "is the only confirmation so far; wait for M15 to "
+                        "turn or stand aside.")
+    elif aligned and not opposed:
+        verdict = "aligned"
+    else:
+        verdict = "mixed"
+    return {"rule": MTF_RULE, "side": side, "verdict": verdict,
+            "aligned": aligned, "opposed": opposed, "warnings": warnings,
+            "timeframes": rows}
+
+
+def _mtf_summary(mtf: dict) -> str:
+    """One-line MTF sentence appended to a fired guide's reason."""
+    parts = [f"{r['key']} {r['direction']}" for r in mtf["timeframes"]
+             if r["key"] != "M5"]
+    return ("MTF check (top-down, closed candles): " + " · ".join(parts)
+            + f" — verdict {mtf['verdict'].replace('_', ' ')}.")
 
 
 def _indicative_lot(risk_snapshot: dict | None, side: str,
@@ -295,6 +458,9 @@ def evaluate(bars: list[dict], live_status: dict, *, quote: dict | None = None,
 
     trigger: dict
     plan = None
+    # MTF directions are shown even while waiting; the verdict only speaks
+    # of confirmation when a guide actually fires (side set below).
+    mtf = _mtf_confirmation(bars, bar, None, stale=not fresh)
     if not fresh:
         trigger = {"status": "STALE", "headline": "STALE / WITHHELD",
                    "reason": "Live MT5 feed is stale or disconnected — "
@@ -340,13 +506,18 @@ def evaluate(bars: list[dict], live_status: dict, *, quote: dict | None = None,
                 f"closed back above it." if side == "buy" else
                 f"Latest closed M5 bar wicked above {LEVEL_DEFS[key][0]} and "
                 f"closed back below it.")
+            mtf = _mtf_confirmation(bars, bar, side)
+            trigger["reason"] += " " + _mtf_summary(mtf)
             try:
                 plan = _plan(side, key, bar, bars, digits, by_name,
                              risk_snapshot, risk_percent)
+                plan["mtf_verdict"] = mtf["verdict"]
+                plan["mtf_warnings"] = mtf["warnings"]
             except ValueError as exc:
                 trigger["status"] = "WAIT"
                 trigger["headline"] = "WAIT"
                 trigger["side"] = None
+                mtf = _mtf_confirmation(bars, bar, None)
                 trigger["reason"] = (f"{LEVEL_DEFS[key][0]} sweep reclaimed, but "
                                      f"the trade numbers cannot be computed: {exc}.")
 
@@ -359,4 +530,5 @@ def evaluate(bars: list[dict], live_status: dict, *, quote: dict | None = None,
         "price": price,
         "levels": levels,
         "plan": plan,
+        "mtf": mtf,
     }

@@ -9,6 +9,26 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-23 · Manual Guide: M5/M15/H1/H4 confirmation check
+
+- The `/simple` tab now checks the closed higher candles top-down beside
+  any BUY/SELL GUIDE — H4 regime, H1 trend, M15 structure, M5 trigger —
+  using the shared `consensus._timeframe_trend` closed-bucket read
+  (complete buckets only; a forming candle never confirms). New `mtf`
+  block in `/api/simple-guide` plus a confirmation card on the tab,
+  with an `aligned` / `mixed` / `counter_trend` / `unknown` verdict
+  carried into the trigger reason and the plan numbers.
+- Opposition warns instead of vetoing: a sweep fade at PDH/PDL normally
+  fights the EMA trend by construction, so — like the H1 confluence
+  check on the zone-calls tab, unlike the momentum gate in
+  `consensus.entry_timing` — the M5 reclaim stays the trigger and a
+  `counter_trend` verdict says it is the only confirmation so far.
+- H4 normally reads `unknown`: 50 complete H4 buckets need 2,400 M5
+  bars, beyond the bridge's 1,500-bar cap. The tab says so and sends
+  the trader to the H4 candle in MT5 rather than estimating one.
+- No edge is claimed for the sweep rule or this check; see
+  `docs/simple-guide.md` and `docs/research-notes.md`.
+
 ## 2026-12-23 · Research-only London–NY sweep evaluator
 
 - Added `rule_eval.sweep`, a research-only replay of the existing `/simple`
