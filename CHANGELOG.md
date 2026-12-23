@@ -9,6 +9,17 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-23 · Docs: changing EA inputs over VNC
+
+- The longer bridge window (PR #233) is live: the owner updated the EA and
+  confirmed 4,000 bars, connected, and 72 H4 buckets on `/simple`. Recorded in
+  `docs/research-notes.md`.
+- `docs/mt5-live-bridge.md` said to leave the token as it is, but its row can be
+  empty when the EA inputs open, and **OK** then stops the feed. It now says to
+  check the row first, how to copy the token into MT5's clipboard with `xclip`,
+  and never to kill `explorer.exe /desktop` or `terminal64.exe`.
+- Documentation only. No code changes.
+
 ## 2026-12-23 · Longer bridge window so the H4 check can work
 
 - H4 on the Manual Guide tab was stuck at `unknown (21 available)`. The bridge

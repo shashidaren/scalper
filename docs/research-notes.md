@@ -277,6 +277,15 @@ the trend read needs 50 complete H4 buckets, so H4 could never show. The EA now
 sends 4,000 by default and the server takes up to 5,000. The H4 definition (50
 buckets, EMA20/50) did not change. This is display context, not a tested filter.
 
+- **Live and confirmed by the owner on 2026-12-23.** PR #233 is merged and the
+  EA in MT5 was updated with `InpBarsToSend` = 4000. Status showed 4,000 bars
+  and `connected: true`, and `/simple` showed 72 H4 buckets, in line with the
+  table below. No step is left over.
+- **MT5 runs under Wine on the same server as the dashboard**, and the owner
+  reaches it through VNC, so the size of each push does not matter. Before
+  giving the owner an MT5 step, read "Changing EA inputs over VNC" in
+  `docs/mt5-live-bridge.md`: the token row can open empty, and
+  `explorer.exe /desktop` and `terminal64.exe` must never be killed.
 - **Count complete buckets, not bars / 48.** The 20:00 UTC H4 bucket always
   spans the daily break, so a market day gives 5, not 6. Fewest complete buckets
   in any window over a simulated year of gold hours, holidays included:
