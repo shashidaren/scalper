@@ -7,7 +7,8 @@ over to the next session.
 
 ## Where things stand (2026-12-22)
 
-- **Nothing in this repository has shown an edge.** That includes nine years of
+- **Nothing in this repository has shown an edge that holds up.** One lead is on
+  record, buying a new five-day high (last section); it is fragile. The rest includes nine years of
   broker 5-minute bars, the 4-of-7 vote, the London zone, a year of the zone
   BUY/SELL NOW calls, and break-retest-confirm with higher timeframes (results
   below).
@@ -50,6 +51,8 @@ over to the next session.
 | ICT-style break, retest, confirmation, H1/H4 trend, killzone (2026-12-23) | 9 years of broker M5 bars, 735 to 1,373 trades | -0.16 to -0.20 R, same as random. **No edge.** |
 | Bottom and top of a one-hour M1 range, 15-minute holds (2026-12-23) | 9 years of broker M1 bars, 14,921 to 16,876 trades | -0.15 to -0.18 R; without costs about zero. **No edge.** |
 | `/simple` sweep guide, both windows (2026-12-23) | 9 years of broker M5 bars, 4,509 and 1,828 trades | -0.21 and -0.34 R, same as random. **No edge.** |
+| The calls in a rising market, BUY and SELL apart (2026-12-23) | 1-2 years of broker M5 bars, 4,202 calls | Lost either way. **No edge.** |
+| Buy a new five-day high, held up to 48 hours (2026-12-23) | 9 years of broker M5 bars, 248 trades | +0.26 R, t +3.3, **but +0.03 to +0.15 R if acted on 10 to 45 minutes later. A lead only.** |
 
 The 4-of-7 vote and the London zone are covered in the nine-year test below,
 and a year of the zone calls after it.
@@ -609,3 +612,51 @@ later bar; a "day" is 276 M5 bars.
 Ten cells, so one that looks good is expected by luck. A pass needs the nine-year
 test's bar: above zero after costs, more than 3 standard errors above random, both
 halves above zero and above random.
+
+### Results
+
+**No: the calls lost either way.** R per trade after costs (trades):
+
+| Calls | All | New high | Strong bounce | Neither |
+|---|---|---|---|---|
+| Vote BUY | -0.090 (1,890) | -0.074 (852) | -0.034 (673) | -0.111 (720) |
+| Vote SELL | -0.100 (1,838) | -0.110 (272) | +0.017 (52) | -0.101 (1,516) |
+| Zone BUY | -0.126 (206) | -0.120 (60) | -0.147 (58) | -0.172 (113) |
+| Zone SELL | -0.128 (268) | -0.050 (104) | -0.204 (51) | -0.193 (142) |
+
+None passed; the largest t was +1.9. Buys and sells do equally badly over time, so
+the live split (buys 0 of 6, sells 9 of 14) reflects a market that fell for those
+days, not a better side.
+
+| Plain buy, nine years | Trades | Win | R | Random | t | Halves, R |
+|---|---|---|---|---|---|---|
+| Strong bounce | 588 | 39.8% | +0.083 | -0.015 | +1.7 | +0.122, +0.050 |
+| **New high** | 248 | 47.2% | **+0.258** | -0.028 | **+3.3** | +0.173, +0.349 |
+
+### "Buy a new five-day high" passed the bar. Treat it as a lead, not an edge
+
+The first rule here to pass. Attacked afterwards, so none of this is predeclared:
+
+- **It depends on acting at once.** The same trigger acted on later: 5 minutes
+  +0.197, 10 minutes +0.107, 30 minutes +0.033, 60 minutes +0.101, at the hour's
+  close +0.117 R (each +-0.17). Holding for up to two days should not hang on ten
+  minutes, so a good part of the +0.258 is probably luck.
+- For it: every look-back from 2 to 20 days was positive (+0.06 to +0.36), as was
+  every stop and target tried, and a second simulator gave +0.255.
+- Against it: gold more than tripled in this file. The mirror (sell a new five-day
+  low) made +0.144 +-0.190, no pass. 2026 lost 0.33 R (19 trades). About 30 other
+  rules have been tried here.
+- Unseen data, `data/GOLD_1H.csv` from 18 August to 8 December 2026, acted on at the
+  hour's close: 6 trades, -0.03 R. Far too few to say anything.
+- It fires about 27 times a year. If the true figure is near +0.1 R, no realistic
+  wait would prove it.
+
+**Do not turn this into a signal.** The rule is frozen as written above; count only
+bars after 2026-12-22. Do not tune it: the look-backs above are already spent.
+
+### First live check (2026-12-23)
+
+`journal_check` on the server: 22 calls over 3 days, -0.08 R against -0.14 R for
+random, t +0.6. Vote +0.11 R (17), zone NOW -0.62 R (4), prior-day zone -1.02 R (1).
+Too early to judge; about 225 are needed. The journal's own scoring gave +0.01 R
+(20 calls) and -0.52 R for the zone calls, kinder in both cases, as expected.

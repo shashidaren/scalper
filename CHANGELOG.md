@@ -21,6 +21,10 @@ corrected, when there was one).
   +0.15 R a call; real fills lost 0.13 R. Today's Net R, `journal_report` and the
   Telegram journal messages are affected. Use `journal_check` instead. Not fixed
   yet.
+- **BUY calls are no better when gold is rising**, nor SELL calls worse: both lost
+  in new-high and strong-bounce markets. Simply buying a new five-day high passed
+  the test, but most of the gain goes if you act 10 minutes later, so it is noted as
+  a lead and not built.
 - Documentation only. Details are in `docs/research-notes.md`.
 
 ## 2026-12-23 · Scalp range tab, and the test behind it
