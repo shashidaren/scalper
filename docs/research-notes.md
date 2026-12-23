@@ -314,6 +314,53 @@ buckets, EMA20/50) did not change. This is display context, not a tested filter.
   `/api/simple-guide` 11 to 31 ms, `/api/consensus` about the same (13 to
   17 ms; 28 ms had it read everything). The payload grows from about 180 to 550 KB.
 
+## Break, retest and confirm, with higher timeframes (2026-12-23)
+
+The owner shared another trader's chart and asked whether its method can run
+live: mark the zone, wait for the retest, check several timeframes, then flash
+BUY or SELL NOW. The chart shows the free TradingView script "ICT Killzones &
+Pivots [TFO]" (New York session times), a fair value gap, a buy zone on the
+last broken high, and the Asian high as a target. That is the ICT / "smart money"
+method. What follows is our reading of it as rules; the trader's own were not
+seen.
+
+### Rules, written down before the results
+
+Written and committed before any result was seen. Data, costs, fills and halves
+as in the nine-year test above. Buys are described; sells mirror them.
+
+- **Break:** a closed candle with a body of at least 0.25 ATR closes above the
+  last confirmed swing high (3 candles each side), the first close to do so.
+- **Zones from that break:** the broken high, from the swing candle's body top
+  to its high (at least 0.5 ATR tall, widened downward); and the fair value gap
+  the break leaves, completed on the break candle or the one after.
+- **Charts:** zones on M5 (72 M5 bars to be reached, trades held 48 at most) and
+  on M15 (216 and 144). Taps and confirmations are always M5 closes. A close
+  through the far edge ends the zone.
+- **Stop:** 0.15 ATR beyond the zone, or beyond the low since the tap if that is
+  lower. The risk must be 0.5 to 3.5 ATR. ATR is that of the zone's chart.
+  Target twice the risk.
+
+Each step adds one condition to the one before:
+
+| Step | Buys when |
+|---|---|
+| 1 touch | An M5 bar reaches the zone |
+| 2 confirm | Within 12 bars after the tap, an M5 bar goes below the zone's middle and closes back above it, up, in the top 40% of its range (the app's confirmation) |
+| 3 trend | and the last closed H1 and H4 candles both read bullish (close > EMA20 > EMA50) |
+| 4 killzone | and it is 02:00-05:00 or 08:00-12:00 in New York |
+| 5 liquidity | step 4, but the target is the nearest untraded Asian, London or previous-day high at least one risk away, as on the chart |
+
+**Step 4 is the test**, on M5 and on M15. The others show what each condition
+adds. H1 and H4 candles count even if a bar is missing, so that the H4 candle
+with the daily break is usable; the app shows `unknown` there.
+
+Two controls: random entries as in `rule_eval`, and **fake zones**, one at a
+random time in the same month and hour for each real one, same side, distance
+and height in ATR, put through the same steps (three draws). A pass needs all of
+the nine-year test's bar, and more than 3 standard errors above the fake zones
+too. A pass still needs bars recorded after 2026-12-22.
+
 ## Signals and paper trading
 
 `GOLD_SIGNALS=0` or `GOLD_PAPER=0` in the server's `.env`, then restart, turns
