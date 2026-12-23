@@ -45,6 +45,7 @@ over to the next session.
 | Earlier H1 strategy (`CHANGELOG.md`, 2026-12-08) | 120 trades | -0.079 R, 95% CI -0.29 to +0.13. Parked. |
 | BOS / CHoCH structure read (`README.md`) | 66 trades | +0.06 R, 95% CI -0.24 to +0.37. Fail. |
 | ICT-style break, retest, confirmation, H1/H4 trend, killzone (2026-12-23) | 9 years of broker M5 bars, 735 to 1,373 trades | -0.16 to -0.20 R, same as random. **No edge.** |
+| Bottom and top of a one-hour M1 range, 15-minute holds (2026-12-23) | 9 years of broker M1 bars, 14,921 to 16,876 trades | -0.15 to -0.18 R; without costs about zero. **No edge.** |
 
 The 4-of-7 vote and the London zone are covered in the nine-year test below,
 and a year of the zone calls after it.
@@ -471,3 +472,37 @@ Two controls: random entries as in `rule_eval`, and `flip`, the opposite trade a
 the same moment with the same distances, so with the same costs. A pass needs the
 nine-year test's bar and more than 3 standard errors above `flip` too, and then
 bars recorded after 2026-12-22. A run without costs is for diagnosis only.
+
+### Results
+
+Every version failed. 3,276,127 M1 bars, April 2017 to August 2026.
+
+| Range, entry | Trades | Win | R | Random | t | Flip | t |
+|---|---|---|---|---|---|---|---|
+| **60 min, price** | 16,876 | 41.7% | **-0.182** | -0.198 | +2.4 | -0.159 | -1.9 |
+| **60 min, confirm** | 14,921 | 47.1% | **-0.148** | -0.162 | +2.3 | -0.121 | -2.5 |
+| 30 min, price | 13,071 | 41.8% | -0.175 | -0.231 | +6.0 | -0.161 | -0.9 |
+| 30 min, confirm | 10,402 | 51.3% | -0.138 | -0.181 | +5.5 | -0.133 | -0.4 |
+| Positive control (peeks) | 74,332 | 34.3% | -0.659 | -0.689 | +8.6 | -0.721 | +13.0 |
+
+- **Entering on price alone does not work, and waiting for a turning candle does
+  not rescue it.** Doing the opposite trade lost no more.
+- Without costs: -0.021, -0.019, +0.000 and +0.000 R, a coin flip.
+- The +6.0 for the 30-minute range is a cost effect, not an edge: the rule asks
+  for a wide range, random entries do not, so theirs pay more spread per R.
+  Without costs that gap is zero (t +0.1), and `flip` shows none.
+- Looked at afterwards, 2025-2026 only: 60 min price -0.212 R (random -0.169,
+  t -4.0; flip -0.107). Fading did worse than usual while gold trended. The
+  opposite trade lost too, so that is not a rule either.
+
+### The tab (`/range`)
+
+Built as agreed with the owner, as a filter: it finds the range, or takes theirs,
+and says NO CLEAR RANGE, TOO NARROW, BROKEN, middle or edge. **It sends no signal,
+alert, journal entry or paper trade, and says on the page that the edges were
+tested and lost.** Do not turn it into BUY/SELL NOW. The range rules are shared
+with the test (`scalp_range.py`), so changing them makes the result above stale.
+
+Run it again: write the nine-year file as one CSV a year (M1, `spread` as in "Run
+it again" above, no resampling), then `python3 -m gold_bot.range_eval --csv
+m1_*.csv` (under a minute; `--no-costs` for the diagnosis).
