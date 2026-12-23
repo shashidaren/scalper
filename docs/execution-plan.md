@@ -57,6 +57,7 @@ Run once Gold resumes active ticks and closed M5 bars after rollover:
 
 ## P2 — Data Collection & Evaluation (Weeks to Months)
 
+- [ ] **Resume London–NY sweep research (2026-12-23):** PR #230 added the research-only `rule_eval.sweep`. The first server replay was underpowered and failed: 15 sweep trades, +0.010R, t +0.6; `peek` was not seen (35 trades, t +0.1; second half had one trade). On return, obtain a larger verified MT5 M5 export with observed spread, predeclare a holdout before reviewing results, and run `python3 -m gold_bot.rule_eval --csv VERIFIED_M5.csv --rules sweep,peek --split HOLDOUT_DATE`. Require a valid positive control and a passing sweep before any paper forward-test; do not place live orders.
 - [ ] **Run `python3 -m gold_bot.journal_report`** after enough live unseen `CONSENSUS_READY` / `TRIGGER` signals accumulate (review TP1 rate, expectancy, and total R by side, source, and strength before tuning thresholds).
 - [ ] **Review prospective capture coverage:** let `data/research_capture/` run steadily (target ≥ 120 days for the evaluator's 60-day train / 60-day holdout split), then export with:
   ```bash
