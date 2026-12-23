@@ -76,11 +76,12 @@ high/low range.
 ## What this is not
 
 Not a signal service, not an edge claim, not trade approval and not risk
-verification. The sweep trigger has **not** been tested against random
-entries (see `docs/research-notes.md` — nothing in this repository has shown
-an edge). The numbers are planning arithmetic on closed bars; actual fills,
-spread and slippage are yours to verify. If you are unsure or trying to
-recover losses, stand aside.
+verification. A research-only replay is available through
+`python3 -m gold_bot.rule_eval --csv FILE --rules sweep`; the initial bundled
+sample did not pass and is not evidence of an edge (see
+`docs/research-notes.md`). The numbers are planning arithmetic on closed bars;
+actual fills, spread and slippage are yours to verify. If you are unsure or
+trying to recover losses, stand aside.
 
 ## API
 

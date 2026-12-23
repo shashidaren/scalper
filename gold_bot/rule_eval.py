@@ -2,6 +2,7 @@
 
     python3 -m gold_bot.rule_eval --csv m5.csv                     # all but the vote
     python3 -m gold_bot.rule_eval --csv m5.csv --rules vote --from 2024-09-01 --split 2025-09-01
+    python3 -m gold_bot.rule_eval --csv m5.csv --rules sweep,peek  # research sweep
 
 `m5.csv` holds M5 bid bars with their spread, as MT5 exports them (`--spread`
 overrides it with one value in dollars). A buy enters at the ask and
@@ -24,7 +25,7 @@ from functools import cached_property
 from multiprocessing import Pool
 from typing import Callable
 
-from . import consensus, engine, london_zone
+from . import consensus, engine, entries, london_zone, simple_guide, sessions
 from .engine import (AUTO_COOLDOWN, GAP_COOLDOWN, GAP_MINUTES, MKT_SLIP,
                      STOP_SLIP, weekend_blocked)
 
@@ -32,6 +33,8 @@ CONTROLS = 20              # random entries per trade
 LIVE_BARS = 1200           # M5 history the MT5 bridge sends
 PASS_T = 3.0               # standard errors above the control, clustered by day
 GAP = timedelta(minutes=GAP_MINUTES)
+SWEEP_LOOKBACK = 2000      # bounded M5 history for completed session levels
+SWEEP_HOLD_BARS = 12       # one hour maximum for the research sweep rule
 
 
 @dataclass(frozen=True)
@@ -284,6 +287,47 @@ def london12(m: Market) -> list[Signal]:
     return out
 
 
+def sweep(m: Market) -> list[Signal]:
+    """Research replay of the /simple sweep in the London–NY window.
+
+    The decision bar and the next entry bar must both be in the overlap. The
+    guide's completed-session levels and middle-zone filter are reused, but
+    the replay uses a bounded lookback and never reads a future bar to make a
+    decision. `Market.resolve` subsequently fills at the next bar's open with
+    spread and slippage, rather than assuming the guide's close is a fill.
+    This is a research rule only; it does not alter the live guide or signals.
+    """
+    bars = m.bars
+    fresh = {"active": True, "connected": True, "quote_fresh": True,
+             "market_data_stale": False}
+    out: list[Signal] = []
+    for i, bar in enumerate(bars):
+        if i < entries.ATR_N + 1 or i in m.reopen or not m.fillable(i):
+            continue
+        if sessions.guide_window(bar["time"])["kind"] != "lny_overlap":
+            continue
+        if sessions.guide_window(bars[i + 1]["time"])["kind"] != "lny_overlap":
+            continue
+        window = bars[max(0, i - SWEEP_LOOKBACK):i + 1]
+        close = float(bar["close"])
+        spread = float(bar.get("spread") or 0.0)
+        # A symmetric quote makes the replay's middle-zone midpoint equal to
+        # the closed-bar price, while retaining the bar's spread for scoring.
+        quote = {"bid": close - spread / 2, "ask": close + spread / 2,
+                 "point_size": 0.01}
+        result = simple_guide.evaluate(window, fresh, quote=quote, now=bar["time"])
+        trigger = result.get("trigger") or {}
+        if trigger.get("status") not in {"BUY GUIDE", "SELL GUIDE"}:
+            continue
+        plan = result.get("plan")
+        atr = entries._atr(window[-(entries.ATR_N + 1):])
+        if not plan or atr is None:
+            continue
+        out.append(Signal(i, trigger["side"] == "buy", float(plan["stop"]),
+                          float(plan["tp1"]), SWEEP_HOLD_BARS, float(atr)))
+    return out
+
+
 def asia(m: Market) -> list[Signal]:
     """First close outside the 00:00-07:00 UTC range, taken until 12:00."""
     days: dict = defaultdict(list)
@@ -374,7 +418,8 @@ def peek(m: Market, accuracy: float = 0.55, every: int = 37) -> list[Signal]:
     return out
 
 
-RULES = {"vote": vote, "london": london, "london12": london12, "asia": asia, "h1break": h1break,
+RULES = {"vote": vote, "london": london, "london12": london12,
+         "sweep": sweep, "asia": asia, "h1break": h1break,
          "stretch": stretch, "candle": candle, "drift": drift, "peek": peek}
 HOURLY = {"h1break", "drift"}          # sized by the hourly ATR
 
