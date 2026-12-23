@@ -583,3 +583,29 @@ with the test (`scalp_range.py`), so changing them makes the result above stale.
 Run it again: write the nine-year file as one CSV a year (M1, `spread` as in "Run
 it again" above, no resampling), then `python3 -m gold_bot.range_eval --csv
 m1_*.csv` (under a minute; `--no-costs` for the diagnosis).
+
+## Do the calls work better with a rising market? (2026-12-23)
+
+The first live `journal_check` had buys losing 6 of 6 and sells reaching TP1 in 9
+of 14, and the owner saw gold as very bullish that evening. The question: once gold
+has turned up, trust the BUY calls and skip the SELLs?
+
+### Rules, written down before the results
+
+Written and committed before any result was seen. Data, costs, fills and random
+control as in the nine-year test. Read at the close of the decision bar, with no
+later bar; a "day" is 276 M5 bars.
+
+- **New high:** the highest high of the last day is above that of the five days
+  before it.
+- **Strong bounce:** the close is at least 1% above the last day's low, and in the
+  top 20% of the last day's range.
+- Calls: the 4-of-7 vote (September 2024 to August 2026) and the zone calls
+  (September 2025 to August 2026), BUY and SELL apart, inside each state and
+  outside both. Trades are the ones already scored above, only sorted.
+- Also, on nine years: simply **buy** the first M5 close in each state after a day
+  without it. Stop 1.5 x H1 ATR, target 3 x, 48 hours at most, as B2.
+
+Ten cells, so one that looks good is expected by luck. A pass needs the nine-year
+test's bar: above zero after costs, more than 3 standard errors above random, both
+halves above zero and above random.
