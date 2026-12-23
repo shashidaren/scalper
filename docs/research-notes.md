@@ -14,11 +14,12 @@ over to the next session.
 - **Signals and the paper bot are on, for the owner's reference** (their
   request, 2026-12-23, after seeing the results below). `scripts/restart_engine.sh`
   sets them on the server; the code's own defaults stay off.
-- **The Manual Guide tab (`/simple`, 2026-12-23) is untested as a signal.**
-  Its closed-M5 sweep trigger (wick through PDH/PDL or the prior-session
-  high/low with the close back) was built as a display aid on the owner's
-  request. It has not been compared to random entries; treat it like every
-  other rule here until `rule_eval` runs on it.
+- **The Manual Guide tab (`/simple`, 2026-12-23) has a research-only sweep
+  evaluator, but no proven edge.** Its closed-M5 sweep trigger (wick through
+  PDH/PDL or the prior-session high/low with the close back) can now be
+  replayed with `rule_eval --rules sweep`; the initial bundled sample failed
+  and is not evidence of an edge. Treat it like every other rule here until
+  a verified, sufficiently large sample passes the bar below.
 - The server keeps recording prices, and the journal records every call.
 
 ## What was tested
@@ -229,6 +230,28 @@ timezone, side, entry, stop, TP1/2/3. After 30 or more, score them against the
 recorded bid bars and against random entry times with the same stop and target
 distances. If they are not clearly better, stop trading them. **Keep the
 messages out of this repository: it is public.**
+
+## London–NY sweep research evaluator (2026-12-23)
+
+`rule_eval.sweep` is a research-only replay of the existing `/simple` closed-M5
+sweep rule in the London–NY overlap. It reuses the completed-session levels,
+ambiguity and middle-zone filters; requires the decision and entry bars to be
+in the overlap; fills at the next bar's open with spread and slippage; uses
+SL beyond the wick plus 0.15 ATR, TP1 at 2R, and a 12-bar maximum hold. It does
+not change live signals or place orders.
+
+Run it with the positive control on a canonical M5 file:
+
+```bash
+python3 -m gold_bot.rule_eval --csv m5.csv --rules sweep,peek
+```
+
+The bundled `data/GOLD_M5.csv` is short, unverified Yahoo-futures data with
+zero spread, not broker evidence. Its screening result was 18 trades, 44.4%
+wins, +0.178 R versus -0.044 R random, t +0.7: **fail**. The positive control
+also did not pass on that short sample (76 trades, t +0.9), so the sample is
+underpowered and cannot validate the test. A verified MT5 M5 export with
+spread and enough history is still required before drawing any conclusion.
 
 ## Signals and paper trading
 

@@ -9,6 +9,20 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-23 · Research-only London–NY sweep evaluator
+
+- Added `rule_eval.sweep`, a research-only replay of the existing `/simple`
+  closed-M5 sweep rule in the London–NY overlap. It reuses completed-session
+  levels and the middle-zone/ambiguity filters, fills at the next bar's open
+  with spread and slippage, and compares results with random entries.
+- Uses SL beyond the sweep wick plus 0.15 ATR, TP1 at 2R, and a 12-bar maximum
+  hold. Decision and entry bars must both be in the overlap. No live signal,
+  Telegram, dashboard, or order-execution behavior is changed.
+- Added focused replay tests and documentation. The initial bundled sample
+  failed the screen and is not evidence of an edge; verified MT5 M5 data with
+  observed spread and sufficient history is still required.
+- Ignore local tick-derived M5 exports as well as external raw signal records.
+
 ## 2026-12-23 · Manual Guide tab: session window, key levels, sweep trigger
 
 - New `/simple` tab ("Manual Guide"), linked from every tab's top nav: one
