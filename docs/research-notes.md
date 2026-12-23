@@ -286,6 +286,23 @@ edge. Continue only with a larger verified MT5 M5 export with observed spread,
 a holdout chosen before reviewing results, and both a valid positive control
 and a passing sweep before any paper forward-test.
 
+### On nine years of bars: rules, written down before the results (2026-12-23)
+
+Written and committed before any result was seen. Data, costs, fills, random
+control and halves (split 1 January 2022) as in the nine-year test above.
+
+- **London-NY** is the test: `rule_eval.sweep` exactly as it stands, not changed.
+- **Asia Morning** (08:00-11:00 MYT, the tab's other window) is run beside it:
+  the same code with only the window swapped. It has never been tested.
+- A pass needs the nine-year test's bar: mean R above zero after costs, more than
+  3 standard errors above random, and both halves above zero and above random.
+  It then still needs bars recorded after 2026-12-22.
+
+Also checked on the year of zone calls (September 2025 to August 2026): how the
+journal's own scoring, which fills at the zone's middle with no slippage, compares
+with `journal_check`, which fills at the next bar's open. This is a check of the
+scoreboard, not a new rule.
+
 ## Longer bridge window for the H4 check (2026-12-23)
 
 The owner asked for H4 to work on `/simple`. The bridge sent 1,200 M5 bars, and
