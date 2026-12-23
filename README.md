@@ -44,7 +44,10 @@ source for this dashboard. Automatic legacy simulator runs are off by default.
 The MT5 Expert Advisor source is [`mt5/GoldReadOnlyBridge.mq5`](mt5/GoldReadOnlyBridge.mq5).
 It sends completed GOLD M5 bars and a current quote to the dashboard over an
 authenticated local HTTP endpoint. It is read-only; it contains no order
-execution path.
+execution path. It sends 4,000 M5 bars by default (`InpBarsToSend`, 5,000 at
+most). An EA installed before 2026-12-23 must be recompiled and set to 4000 by
+hand for the Manual Guide's H4 check to work; merging does not update it. Steps:
+[Update an older EA](docs/mt5-live-bridge.md#update-an-older-ea-for-the-h4-check).
 
 See [`docs/mt5-live-bridge.md`](docs/mt5-live-bridge.md) for the data contract,
 security notes, and steps to install the EA. This repository does not configure
@@ -118,9 +121,9 @@ Never publish or share that token.
   A multi-timeframe confirmation card checks the closed M15/H1/H4 candles
   top-down (H4 regime → H1 trend → M15 structure → M5 trigger) beside any
   guide: `aligned` / `mixed` / `counter_trend` / `unknown`, using the
-  shared closed-bucket trend read. H4 normally reads `unknown` — 50
-  complete H4 buckets need 2,400 M5 bars, more than the bridge sends — so
-  the tab says to read the H4 candle in MT5. Higher-timeframe opposition
+  shared closed-bucket trend read. H4 needs the bridge to send about
+  4,000 M5 bars (`InpBarsToSend`), and reads `unknown` from 08:00 to 12:00
+  MYT every day, when the tab says to read the H4 candle in MT5. Higher-timeframe opposition
   warns (a counter-trend fade at a swept extreme is the normal shape)
   rather than vetoing the M5 reclaim trigger.
 
@@ -245,7 +248,8 @@ RETEST_ZONE`), and `consensus.py`/`live_alerts.py`/`server.py` wire it in:
   `developing` and is never a level.
 * `gold_bot/poi.py` — M15/H1 points of interest (unmitigated FVGs, order-block
   candidates, session and prior-day extremes) with mitigation, priority and
-  distance. H4 is deliberately absent: 1,200 M5 bars cannot build it.
+  distance. H4 is deliberately absent: the 1,200 M5 bars
+  signals read cannot build it.
 * `gold_bot/choch.py` — the four-check state machine, a pure `evaluate()` plus a
   stateful `ChochObserver` (one armed POI per direction, one shot per level,
   reset on restart).
@@ -272,7 +276,7 @@ character changed, never an instruction.
 ### Does the CHoCH reversal actually work? Not established
 
 `gold_bot/choch_eval.py` is the evidence screen: it replays the live loop bar by
-bar (same 1,500-bar window, same gap reset, same state machine — no bespoke
+bar (1,500-bar window, live signals read 1,200; same gap reset, same state machine — no bespoke
 research detector), takes every retest the machine printed, fills at the next
 bar's open with half the observed spread plus adverse slippage, resolves
 stop-first, keeps one position at a time, and reports expectancy with its CI, a

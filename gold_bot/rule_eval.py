@@ -30,7 +30,7 @@ from .engine import (AUTO_COOLDOWN, GAP_COOLDOWN, GAP_MINUTES, MKT_SLIP,
                      STOP_SLIP, weekend_blocked)
 
 CONTROLS = 20              # random entries per trade
-LIVE_BARS = 1200           # M5 history the MT5 bridge sends
+LIVE_BARS = consensus.SIGNAL_BARS   # M5 history the live signals read
 PASS_T = 3.0               # standard errors above the control, clustered by day
 GAP = timedelta(minutes=GAP_MINUTES)
 SWEEP_LOOKBACK = 2000      # bounded M5 history for completed session levels

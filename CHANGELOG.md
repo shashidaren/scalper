@@ -9,6 +9,23 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-23 · Longer bridge window so the H4 check can work
+
+- H4 on the Manual Guide tab was stuck at `unknown (21 available)`. The bridge
+  sent 1,200 M5 bars, and 50 complete H4 buckets need about 3,000: a market day
+  gives 5 complete buckets, not 6, because one always spans the daily break.
+- The server accepts up to 5,000 M5 bars (was 1,500). The EA sends 4,000 by
+  default (was 1,200), which holds about 72 complete H4 buckets.
+- **The EA must be updated by hand**, after the server runs this version:
+  recompile it, then set `InpBarsToSend` to 4000. Steps are in
+  `docs/mt5-live-bridge.md`. Until then H4 stays `unknown`, and nothing else
+  changes.
+- H4 still reads `unknown` from 08:00 to 12:00 MYT every day, because the bucket
+  before it spans the break. The row now says so.
+- No signal changes: consensus, zone calls, CHoCH, alerts and the journal still
+  read the last 1,200 bars (`consensus.SIGNAL_BARS`). M15 and H1 on the Manual
+  Guide do too. The H4 definition is unchanged, and no edge is claimed.
+
 ## 2026-12-23 · Manual Guide: M5/M15/H1/H4 confirmation check
 
 - The `/simple` tab now checks the closed higher candles top-down beside

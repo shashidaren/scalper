@@ -943,3 +943,72 @@ def test_simple_guide_endpoint_is_live_only_and_read_only(tmp_path, monkeypatch)
         assert consensus_result["total_votes"] == 7
     finally:
         httpd.shutdown()
+
+
+def test_ingest_accepts_the_h4_window_and_rejects_more(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOLD_MT5_INGEST_TOKEN", "x" * 40)
+    monkeypatch.setenv("GOLD_LIVE_ALERTS", "0")
+    headers = {"Authorization": "Bearer " + "x" * 40}
+    httpd, base = _serve(tmp_path, autorun=False)
+    try:
+        assert server.MAX_LIVE_BARS == 5000
+        for count in (59, 5001):
+            code, result = _post(base + "/api/mt5/ingest",
+                                 _fresh_snapshot(count), headers)
+            assert code == 400
+            assert result["error"] == "Send between 60 and 5000 closed M5 bars"
+        for count in (60, 1501, 5000):
+            code, result = _post(base + "/api/mt5/ingest",
+                                 _fresh_snapshot(count), headers)
+            assert code == 200 and result["bars"] == count
+        status = json.loads(_get(base + "/api/mt5/status")[2])
+        assert status["bars"] == 5000
+        guide = json.loads(_get(base + "/api/simple-guide")[2])
+        h4 = guide["mtf"]["timeframes"][0]
+        assert h4["key"] == "H4" and h4["bars"] >= 50
+        assert h4["direction"] != "unknown"
+    finally:
+        httpd.shutdown()
+
+
+def test_bridge_ea_and_server_agree_on_the_bar_cap():
+    import re
+    source = (engine.ROOT / "mt5" / "GoldReadOnlyBridge.mq5").read_text()
+    default = int(re.search(r"InpBarsToSend = (\d+);", source).group(1))
+    caps = re.findall(r"InpBarsToSend > (\d+)|MathMin\(InpBarsToSend, (\d+)\)", source)
+    assert default == 4000
+    assert {int(a or b) for a, b in caps} == {server.MAX_LIVE_BARS}
+
+
+def test_longer_window_does_not_change_the_signals(tmp_path, monkeypatch):
+    """Only the /simple H4 check may see bars older than SIGNAL_BARS."""
+    import random
+    from gold_bot import consensus
+    monkeypatch.setenv("GOLD_LIVE_ALERTS", "0")
+    monkeypatch.setenv("GOLD_SIGNALS", "1")
+    payload = _fresh_snapshot(4000)
+    rng, price = random.Random(7), 4000.0
+    for row in payload["bars"]:
+        start, price = price, price + rng.gauss(0, 1.5)
+        row.update(open=start, close=price,
+                   high=max(start, price) + abs(rng.gauss(0, 1)),
+                   low=min(start, price) - abs(rng.gauss(0, 1)))
+    payload.update(bid=price - .1, ask=price + .1)
+    reads, submitted = [], []
+    for name, count in (("long", 4000), ("short", 1200)):
+        (tmp_path / name).mkdir()
+        desk = server.Desk(str(tmp_path / name / "x.csv"), 200.0, 1.0)
+        try:
+            monkeypatch.setattr(desk.live_alerts, "submit",
+                                lambda bars, status: submitted.append(bars))
+            desk.ingest_live_mt5({**payload, "bars": payload["bars"][-count:]})
+            assert len(desk.live_bars) == count
+            result = desk.consensus()
+            reads.append({k: v for k, v in result.items()
+                          if k not in ("feed", "live_status", "build")})
+        finally:
+            desk.close()
+    assert consensus.SIGNAL_BARS == 1200 == len(submitted[0])
+    assert submitted[0] == submitted[1]
+    assert reads[0]["ready"] and reads[0]["total"] == 1200
+    assert reads[0] == reads[1]

@@ -5,7 +5,7 @@
 input string InpSymbol = "GOLD";
 input string InpEndpoint = "http://127.0.0.1:8080/api/mt5/ingest";
 input string InpBearerToken = "";          // Set privately in EA inputs; never commit it.
-input int    InpBarsToSend = 1200;            // Closed bars only; capped by the server at 1500.
+input int    InpBarsToSend = 4000;            // Closed bars only; capped by the server at 5000. H4 needs about 4000.
 input bool   InpShareRiskSnapshot = false;  // Explicit opt-in: account amounts and broker sizing specs.
 input int    InpM1BarsToSend = 180;           // Optional closed M1 chart candles; 0 disables.
 input int    InpPollSeconds = 10;
@@ -62,9 +62,9 @@ int OnInit()
       Print("GoldReadOnlyBridge: timeout must be between 1000 and 30000 ms.");
       return INIT_PARAMETERS_INCORRECT;
    }
-   if(InpBarsToSend < 100 || InpBarsToSend > 1500)
+   if(InpBarsToSend < 100 || InpBarsToSend > 5000)
    {
-      Print("GoldReadOnlyBridge: InpBarsToSend must be between 100 and 1500 bars.");
+      Print("GoldReadOnlyBridge: InpBarsToSend must be between 100 and 5000 bars.");
       return INIT_PARAMETERS_INCORRECT;
    }
    string lower_endpoint = InpEndpoint;
@@ -96,7 +96,7 @@ void OnTimer()
 
 void PublishClosedBars()
 {
-   int count = MathMax(60, MathMin(InpBarsToSend, 1500));
+   int count = MathMax(60, MathMin(InpBarsToSend, 5000));
    MqlRates rates[];
    ArraySetAsSeries(rates, false);
 

@@ -174,6 +174,10 @@ priority that today's stateless read deliberately does not have.
 
 ## 2. Data availability — the hard constraint nobody notices
 
+> Update 2026-12-23: the bridge now sends 4,000 bars by default (cap 5,000),
+> for the Manual Guide's H4 check only. CHoCH still reads the last 1,200
+> (`consensus.SIGNAL_BARS`), so the numbers below still hold for it.
+
 The bridge sends **M5 only** (plus optional M1) and the server enforces it:
 
 * `mt5/GoldReadOnlyBridge.mq5:104` `CopyRates(InpSymbol, PERIOD_M5, 1, count, …)`,

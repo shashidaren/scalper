@@ -30,10 +30,13 @@ Decisions written down so they can be argued with
   reclaim remains the confirmation, and a counter-trend verdict says the
   reclaim is the *only* confirmation so far. Roles top-down: H4 regime,
   H1 trend, M15 structure, M5 trigger. M1 is never checked here.
-  H4 will normally read `unknown`: 50 complete H4 buckets need 2,400 M5
-  bars, more than the bridge sends (1,200 default, 1,500 cap), so the
-  guide says so and the trader checks the H4 candle in MT5 by hand
-  instead of the dashboard inventing one.
+  H4 reads the whole bridge window (4,000 bars by default, 5,000 cap,
+  about 72 complete buckets); M15 and H1 read the last
+  `consensus.SIGNAL_BARS`, so they match the other tabs. H4 still reads
+  `unknown` when the bridge sends too little history, and every day from
+  00:00 to 04:00 UTC: the 20:00 UTC bucket spans the daily market break and
+  is never complete. The guide says so and the trader checks the H4 candle
+  in MT5 by hand instead of the dashboard inventing one.
 * **The no-trade middle zone overrides.** The middle 50% of the active
   PRIOR_SESSION_HIGH/LOW range is chop: if price is sitting in it, the guide
   says WAIT even when a sweep was reclaimed, and says so explicitly.
@@ -83,8 +86,8 @@ PLAN_DISCLAIMER = (
 
 # Multi-timeframe confirmation, top-down. (key, minutes, label, role)
 # Directions come from consensus._timeframe_trend, the shared closed-bucket
-# read; H4 needs 50 complete buckets the bridge window cannot build, so it
-# normally reports "unknown" rather than a thinner invented definition.
+# read; H4 reports "unknown" without 50 complete buckets, or when the last one
+# is incomplete, rather than using a thinner invented definition.
 MTF_TIMEFRAMES = (
     ("H4", 240, "H4 · 4h", "regime"),
     ("H1", 60, "H1 · 1h", "trend"),
@@ -96,6 +99,13 @@ MTF_RULE = (
     "timeframe against the guide side makes it a counter-trend fade "
     "(warned, not vetoed) — at a swept PDH/PDL extreme that opposition is "
     "normal, so wait for the M15 turn or stand aside if unsure.")
+H4_SHORT_HISTORY = (
+    " Set InpBarsToSend to 4000 in the MT5 bridge for more history, and read "
+    "the H4 candle in MT5 before acting.")
+H4_AFTER_BREAK = (
+    " Normal from the week's open and from 08:00 to 12:00 MYT (00:00–04:00 "
+    "UTC): the H4 bucket before it spans the market break and is never "
+    "complete. Read the H4 candle in MT5 before acting.")
 
 
 def _price_digits(point_size: float) -> int:
@@ -203,10 +213,10 @@ def _mtf_confirmation(bars: list[dict], bar: dict, side: str | None, *,
 
     Higher-timeframe directions reuse `consensus._timeframe_trend` exactly
     (complete closed buckets only, 50-bucket minimum, forming buckets
-    excluded), so H4 normally reads ``unknown`` on the bridge window —
-    reported as such, never estimated. ``side`` is the trigger side when
-    (and only when) a guide actually fires; otherwise the raw directions
-    are shown with verdict ``no_trigger`` (or ``stale`` on a dead feed).
+    excluded); an H4 that cannot be built is reported ``unknown``, never
+    estimated. Only H4 reads past `consensus.SIGNAL_BARS`. ``side`` is the
+    trigger side when (and only when) a guide actually fires; otherwise the
+    raw directions are shown with verdict ``no_trigger`` (or ``stale`` on a dead feed).
     Opposition warns but does not veto: at a swept PDH/PDL extreme the
     EMA trend points the other way by construction, so a veto would
     cancel the fade this guide exists to describe.
@@ -217,7 +227,8 @@ def _mtf_confirmation(bars: list[dict], bar: dict, side: str | None, *,
     warnings: list[str] = []
     side_word = "BUY" if side == "buy" else "SELL" if side == "sell" else ""
     for key, minutes, label, role in MTF_TIMEFRAMES:
-        trend = consensus._timeframe_trend(bars, minutes)
+        window = bars if key == "H4" else bars[-consensus.SIGNAL_BARS:]
+        trend = consensus._timeframe_trend(window, minutes)
         direction = trend.get("direction") or "unknown"
         n = trend.get("bars", 0)
         if direction == "unknown":
@@ -225,8 +236,7 @@ def _mtf_confirmation(bars: list[dict], bar: dict, side: str | None, *,
                       "Need 50 complete closed buckets")
             detail += f" ({n} available)."
             if key == "H4":
-                detail += (" The bridge window cannot build 50 H4 buckets "
-                           "— read the H4 candle in MT5 before acting.")
+                detail += H4_SHORT_HISTORY if n < 50 else H4_AFTER_BREAK
         else:
             detail = (f"close vs EMA20 {trend.get('ema20')} / "
                       f"EMA50 {trend.get('ema50')} over {n} closed buckets")

@@ -15,7 +15,7 @@ How it stays honest:
   anything is printed. Nothing here tunes a parameter on the holdout.
 * **The machine is the machine.** Every bar is passed to
   ``choch.evaluate()`` exactly as ``live_alerts`` does, on a rolling window of
-  the same size the live server holds (1,500 M5 bars) and with the same
+  1,500 M5 bars (live signals read 1,200, `consensus.SIGNAL_BARS`) and with the same
   reset-on-gap rule. No bespoke "research" detector.
 * **Closed bars only.** Bar *i* decides; the fill is bar *i+1*'s open, never
   the bar that produced the signal.
@@ -65,7 +65,7 @@ MIN_HOLDOUT_DAYS = 20
 MIN_CLOSED_TRADES = 30
 MIN_HALF_TRADES = 15
 MAX_HOLD_BARS = 48          # 4 hours on M5; a reversal that has not worked by then is dead
-HISTORY_BARS = 1500         # the live server's own cap, so the replay matches the card
+HISTORY_BARS = 1500         # live signals read consensus.SIGNAL_BARS (1,200)
 
 
 @dataclass(frozen=True)
@@ -648,8 +648,8 @@ def main() -> None:
                     help="describe what the detector printed on the whole range; "
                          "never a verdict, always exits 1")
     ap.add_argument("--window", type=int, default=HISTORY_BARS,
-                    help=f"bars the detector may see (default {HISTORY_BARS}, the live "
-                         "server's own cap; smaller is faster and less faithful)")
+                    help=f"bars the detector may see (default {HISTORY_BARS}; live "
+                         "signals read 1,200)")
     ap.add_argument("--market-slip", type=float, default=DEFAULT_MARKET_SLIP,
                     help="adverse price slippage per market fill, in USD (default: 0.05)")
     ap.add_argument("--stop-slip", type=float, default=DEFAULT_STOP_SLIP,

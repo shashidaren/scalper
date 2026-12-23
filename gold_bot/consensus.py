@@ -11,6 +11,11 @@ from . import entries, levels, structure
 
 VOTE_COUNT = 7
 MIN_BARS = 60
+# Closed M5 bars every live signal reads (consensus, zones, CHoCH, alerts,
+# journal). The bridge sends more so /simple can build H4; the extra bars stay
+# out of the signals, whose targets and H1 zones would otherwise change
+# (docs/research-notes.md, 2026-12-23).
+SIGNAL_BARS = 1200
 
 
 def _ema(values: list[float], period: int) -> float:
