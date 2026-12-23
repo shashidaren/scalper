@@ -11,11 +11,15 @@ corrected, when there was one).
 
 ## 2026-12-23 · Compare another trader's zones with the app's
 
+- New **Compare zones** tab (`/compare`): enter the time, side, low and high of a
+  zone another trader posted, and the chart draws it over the zones `/zones` had at
+  that moment. A list counts the overlaps beside how many luck alone would give.
+  The list stays in the browser; the server saves none of it.
 - Added `python3 -m gold_bot.zone_compare "2026-12-23 14:30 buy 3598-3600.5"`,
-  run on the server. `/zones` only shows the present; this rebuilds what it had at
-  that time from the recorded prices, marks an overlap, and says how many
-  overlaps luck alone would give. Nothing is saved or sent.
-- The owner compares by hand, so no messages are read or stored.
+  run on the server, for times older than the candles in memory. It makes the same
+  comparison from the recorded prices. Nothing is saved or sent.
+- The owner compares by hand, so no messages are read or stored. No
+  signal or alert changes.
 
 ## 2026-12-23 · Research: break, retest and confirm with higher timeframes
 

@@ -237,7 +237,8 @@ large edge shows.
 
 The owner decided against forwarding or copying the messages to a bot. **Do not
 build a reader or a log for them.** The owner notes the zones by hand and
-compares them with ours:
+compares them with ours on the **Compare zones** tab (`/compare`), which draws
+both on a chart and keeps the list in the browser only, or for older times with:
 
 ```bash
 python3 -m gold_bot.zone_compare "2026-12-23 14:30 buy 3598-3600.5"

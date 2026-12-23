@@ -4,9 +4,11 @@
   GET  /zones            buy/sell zone-call lifecycle tab (pay attention -> NOW)
   GET  /simple           manual-guide tab (session window, key levels,
                          sweep trigger, read-only trade numbers)
+  GET  /compare          another trader's zone drawn beside the app's
   GET  /api/consensus    live-only technical context, timing, and SL/TP guide
                          (carries the `zone_calls` block the /zones tab reads)
   GET  /api/simple-guide live-only manual-guide model behind the /simple tab
+  GET  /api/zone-compare one such zone, from the candles in memory; not stored
   GET  /api/mt5/status   bridge connection and quote/bar freshness
   POST /api/mt5/ingest   authenticated closed GOLD M5 bars and bid/ask quote
   GET  /health           liveness and bridge status
@@ -32,7 +34,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import (alerts, consensus, entries, journal, levels, live_guide,
-               live_alerts, london_zone, simple_guide, structure, zone_calls)
+               live_alerts, london_zone, simple_guide, structure, zone_calls,
+               zone_compare)
 from . import engine, risk_estimate
 from .research_capture import ResearchCapture
 
@@ -146,6 +149,7 @@ class Desk:
         self._last_reject_save = 0.0
         self.alerter = alerts.Alerter()
         self.live_alerts = live_alerts.LiveAlerts(balance, risk_pct)
+        self.zone_comparer = zone_compare.Comparer()
         self.build(balance, risk_pct)
         if autorun:
             self.control({"action": "backtest"})
@@ -875,6 +879,15 @@ class Desk:
             return None
         return pct if math.isfinite(pct) and 0 < pct <= 5 else None
 
+    def compare_zone(self, note: str) -> dict:
+        """Another trader's zone beside the app's, for the /compare tab. The
+        note is answered and forgotten. ValueError says why it cannot be."""
+        if not self.live_alerts.zone_call_config.enabled:
+            raise ValueError(zone_calls.SWITCHED_OFF)
+        with self.lock:
+            bars = self.live_bars          # replaced, never changed, by ingest
+        return self.zone_comparer.view(note, bars)
+
     def simple_guide(self) -> dict:
         """Read-only manual-guide model for the /simple tab (live MT5 only)."""
         with self.lock:
@@ -1109,6 +1122,13 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/mt5/status":
             self._json(self.desk.live_status())
             return
+        if path == "/api/zone-compare":
+            note = (parse_qs(urlparse(self.path).query).get("note") or [""])[0]
+            try:
+                self._json(self.desk.compare_zone(note))
+            except ValueError as exc:
+                self._json({"error": str(exc)}, 400)
+            return
         if path in ("/", "/index.html", "/consensus", "/guide", "/guide.html"):
             # The old standalone guide page is replay-backed and its API was
             # retired. Keep legacy bookmarks on the current live-only guide
@@ -1122,6 +1142,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.path = "/today.html"
         if path in ("/simple", "/simple.html", "/manual", "/manual-guide"):
             self.path = "/simple_guide.html"
+        if path in ("/compare", "/compare.html"):
+            self.path = "/zone_compare.html"
         if path in ("/api/changelog", "/changelog"):
             self._text(changelog_text(), "text/markdown; charset=utf-8")
             return

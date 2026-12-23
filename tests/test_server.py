@@ -1012,3 +1012,43 @@ def test_longer_window_does_not_change_the_signals(tmp_path, monkeypatch):
     assert submitted[0] == submitted[1]
     assert reads[0]["ready"] and reads[0]["total"] == 1200
     assert reads[0] == reads[1]
+
+
+def test_compare_zones_tab_is_served_and_draws_from_the_live_candles(tmp_path, monkeypatch):
+    from urllib.parse import quote
+    monkeypatch.setenv("GOLD_MT5_INGEST_TOKEN", "x" * 32)
+    monkeypatch.setattr(server.zone_compare, "PAGE_RANDOM_TIMES", 2)
+    httpd, base = _serve(tmp_path, autorun=False)
+
+    def ask(note):
+        try:
+            code, _, body = _get(base + "/api/zone-compare?note=" + quote(note))
+        except urllib.error.HTTPError as exc:
+            code, body = exc.code, exc.read().decode()
+        return code, json.loads(body)
+
+    try:
+        code, ctype, body = _get(base + "/compare")
+        assert code == 200 and "text/html" in ctype
+        assert "zone_compare.js" in body and 'id="cz-chart"' in body
+        for page in ("/", "/chart", "/zones", "/today", "/simple"):
+            assert 'href="/compare"' in _get(base + page)[2]
+            assert f'href="{page}"' in body
+        assert "localStorage" in _get(base + "/zone_compare.js")[2]
+
+        # No replay data stands in for a missing feed.
+        code, out = ask("2025-01-02 23:00 buy 4009-4010")
+        assert code == 400 and "Waiting for live MT5 candles" in out["error"]
+        assert _post(base + "/api/mt5/ingest", _live_mt5_payload(n=80),
+                     {"Authorization": "Bearer " + "x" * 32})[0] == 200
+        code, out = ask("2025-01-02 23:00 buy 4009-4010")   # 15:00 UTC
+        assert code == 200 and out["short_history"] is True
+        assert out["bars"][out["posted_index"]]["time"] == "2025-01-02T14:55:00"
+        assert out["note"]["side"] == "long" and out["price"] == 4013.0
+        assert ask("")[0] == ask("2025-01-02 23:00 buy x")[0] == 400
+
+        monkeypatch.setattr(server.Handler.desk.live_alerts, "zone_call_config",
+                            server.zone_calls.ZoneCallConfig(enabled=False))
+        assert "switched off" in ask("2025-01-02 23:00 buy 4009-4010")[1]["error"]
+    finally:
+        httpd.shutdown()
