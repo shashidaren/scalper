@@ -8,8 +8,9 @@ over to the next session.
 ## Where things stand (2026-12-22)
 
 - **Nothing in this repository has shown an edge.** That includes nine years of
-  broker 5-minute bars, the 4-of-7 vote, the London zone and a year of the zone
-  BUY/SELL NOW calls (results below).
+  broker 5-minute bars, the 4-of-7 vote, the London zone, a year of the zone
+  BUY/SELL NOW calls, and break-retest-confirm with higher timeframes (results
+  below).
 - **Costs decide short trades** (below).
 - **Signals and the paper bot are on, for the owner's reference** (their
   request, 2026-12-23, after seeing the results below). `scripts/restart_engine.sh`
@@ -43,6 +44,7 @@ over to the next session.
 | Would-be calls, broker prices only (live code replayed) | 17-22 Dec capture | 8 scored (4 zone NOW, 4 vote): 3 ended in profit, -0.30 R; random entries -0.16 R. Far too few to judge. |
 | Earlier H1 strategy (`CHANGELOG.md`, 2026-12-08) | 120 trades | -0.079 R, 95% CI -0.29 to +0.13. Parked. |
 | BOS / CHoCH structure read (`README.md`) | 66 trades | +0.06 R, 95% CI -0.24 to +0.37. Fail. |
+| ICT-style break, retest, confirmation, H1/H4 trend, killzone (2026-12-23) | 9 years of broker M5 bars, 735 to 1,373 trades | -0.16 to -0.20 R, same as random. **No edge.** |
 
 The 4-of-7 vote and the London zone are covered in the nine-year test below,
 and a year of the zone calls after it.
@@ -229,15 +231,26 @@ large edge shows.
    (Symbols > Bars > Export Bars), convert it with `mt5_research_import` and add
    `--csv FILE --replay`. Leave December 2026 out, the zone rules were set on
    it.
-4. If the other trader's messages were saved, score them.
+4. If the owner has notes of the other trader's zones, compare them (below).
 
-### Proposed, not yet agreed: score the other trader's calls
+### The other trader's calls: compared by hand (2026-12-23)
 
-Save each message when it arrives, so a deleted one cannot disappear: time and
-timezone, side, entry, stop, TP1/2/3. After 30 or more, score them against the
-recorded bid bars and against random entry times with the same stop and target
-distances. If they are not clearly better, stop trading them. **Keep the
-messages out of this repository: it is public.**
+The owner decided against forwarding or copying the messages to a bot. **Do not
+build a reader or a log for them.** The owner notes the zones by hand and
+compares them with ours on the **Compare zones** tab (`/compare`), which draws
+both on a chart and keeps the list in the browser only, or for older times with:
+
+```bash
+python3 -m gold_bot.zone_compare "2026-12-23 14:30 buy 3598-3600.5"
+```
+
+It rebuilds the zones `/zones` had at that Malaysia time from the server's
+recorded prices, and says how many matches luck alone would give. Agreement is
+not evidence that either works. For that, the notes also need the time of his
+NOW, the stop and the first target: with 30 or more, score them against the
+recorded bid bars and random entries with the same distances. If they are not
+clearly better, stop trading them. **Keep the notes out of this repository: it
+is public.**
 
 ## London–NY sweep research evaluator (2026-12-23)
 
@@ -277,6 +290,15 @@ the trend read needs 50 complete H4 buckets, so H4 could never show. The EA now
 sends 4,000 by default and the server takes up to 5,000. The H4 definition (50
 buckets, EMA20/50) did not change. This is display context, not a tested filter.
 
+- **Live and confirmed by the owner on 2026-12-23.** PR #233 is merged and the
+  EA in MT5 was updated with `InpBarsToSend` = 4000. Status showed 4,000 bars
+  and `connected: true`, and `/simple` showed 72 H4 buckets, in line with the
+  table below. No step is left over.
+- **MT5 runs under Wine on the same server as the dashboard**, and the owner
+  reaches it through VNC, so the size of each push does not matter. Before
+  giving the owner an MT5 step, read "Changing EA inputs over VNC" in
+  `docs/mt5-live-bridge.md`: the token row can open empty, and
+  `explorer.exe /desktop` and `terminal64.exe` must never be killed.
 - **Count complete buckets, not bars / 48.** The 20:00 UTC H4 bucket always
   spans the daily break, so a market day gives 5, not 6. Fewest complete buckets
   in any window over a simulated year of gold hours, holidays included:
@@ -304,6 +326,98 @@ buckets, EMA20/50) did not change. This is display context, not a tested filter.
 - Cost per call on a sandbox machine, 1,200 to 4,000 bars: ingest 9 to 40 ms,
   `/api/simple-guide` 11 to 31 ms, `/api/consensus` about the same (13 to
   17 ms; 28 ms had it read everything). The payload grows from about 180 to 550 KB.
+
+## Break, retest and confirm, with higher timeframes (2026-12-23)
+
+The owner shared another trader's chart and asked whether its method can run
+live: mark the zone, wait for the retest, check several timeframes, then flash
+BUY or SELL NOW. The chart shows the free TradingView script "ICT Killzones &
+Pivots [TFO]" (New York session times), a fair value gap, a buy zone on the
+last broken high, and the Asian high as a target. That is the ICT / "smart money"
+method. What follows is our reading of it as rules; the trader's own were not
+seen.
+
+### Rules, written down before the results
+
+Written and committed before any result was seen. Data, costs, fills and halves
+as in the nine-year test above. Buys are described; sells mirror them.
+
+- **Break:** a closed candle with a body of at least 0.25 ATR closes above the
+  last confirmed swing high (3 candles each side), the first close to do so.
+- **Zones from that break:** the broken high, from the swing candle's body top
+  to its high (at least 0.5 ATR tall, widened downward); and the fair value gap
+  the break leaves, completed on the break candle or the one after.
+- **Charts:** zones on M5 (72 M5 bars to be reached, trades held 48 at most) and
+  on M15 (216 and 144). Taps and confirmations are always M5 closes. A close
+  through the far edge ends the zone.
+- **Stop:** 0.15 ATR beyond the zone, or beyond the low since the tap if that is
+  lower. The risk must be 0.5 to 3.5 ATR. ATR is that of the zone's chart.
+  Target twice the risk.
+
+Each step adds one condition to the one before:
+
+| Step | Buys when |
+|---|---|
+| 1 touch | An M5 bar reaches the zone |
+| 2 confirm | Within 12 bars after the tap, an M5 bar goes below the zone's middle and closes back above it, up, in the top 40% of its range (the app's confirmation) |
+| 3 trend | and the last closed H1 and H4 candles both read bullish (close > EMA20 > EMA50) |
+| 4 killzone | and it is 02:00-05:00 or 08:00-12:00 in New York |
+| 5 liquidity | step 4, but the target is the nearest untraded Asian, London or previous-day high at least one risk away, as on the chart |
+
+**Step 4 is the test**, on M5 and on M15. The others show what each condition
+adds. H1 and H4 candles count even if a bar is missing, so that the H4 candle
+with the daily break is usable; the app shows `unknown` there.
+
+Two controls: random entries as in `rule_eval`, and **fake zones**, one at a
+random time in the same month and hour for each real one, same side, distance
+and height in ATR, put through the same steps (three draws). A pass needs all of
+the nine-year test's bar, and more than 3 standard errors above the fake zones
+too. A pass still needs bars recorded after 2026-12-22.
+
+### Results
+
+Every step failed, on both charts. 656,385 bars, April 2017 to August 2026.
+
+| Chart, step | Trades | Win | R | Random | t | Fake zones, R | Real - fake, t |
+|---|---|---|---|---|---|---|---|
+| M5, 1 touch | 25,871 | 28.8% | -0.364 | -0.346 | -2.4 | -0.340 | -2.5 |
+| M5, 2 confirm | 13,667 | 29.6% | -0.306 | -0.291 | -1.4 | -0.293 | -0.1 |
+| M5, 3 trend | 3,889 | 31.1% | -0.272 | -0.249 | -1.2 | -0.266 | -0.5 |
+| **M5, 4 killzone** | 1,373 | 32.5% | **-0.201** | -0.191 | -0.3 | -0.236 | +0.9 |
+| M5, 5 liquidity | 668 | 24.9% | -0.263 | -0.158 | -1.7 | -0.232 | -0.7 |
+| M15, 1 touch | 10,116 | 32.0% | -0.199 | -0.222 | +1.8 | -0.213 | +0.9 |
+| M15, 2 confirm | 5,544 | 30.9% | -0.226 | -0.230 | +0.2 | -0.214 | -0.1 |
+| M15, 3 trend | 1,795 | 33.5% | -0.161 | -0.181 | +0.7 | -0.210 | +1.2 |
+| **M15, 4 killzone** | 735 | 32.8% | **-0.158** | -0.146 | -0.3 | -0.219 | +1.0 |
+| M15, 5 liquidity | 377 | 25.5% | -0.199 | -0.168 | -0.3 | -0.217 | +0.6 |
+
+- **Extra conditions lose less, but so do random entries at the same times.**
+  They pick hours and stops where costs weigh less, not better entries.
+- A target of twice the risk needs 33.3% wins to break even before costs. Step 4
+  won 32.5% and 32.8%.
+- The real zones did no better than the fake ones.
+- Step 4 would show an edge of about 0.1 R (M5) or 0.12 R (M15), not a smaller
+  one. The positive control scored t +5.5 on the same bars.
+
+Looked at afterwards, not part of the rules:
+
+- Without any costs, step 4 made +0.013 R (M5) and +0.024 R (M15); random
+  entries made +0.047 and +0.058.
+- **M15 step 3 was positive lately:** +0.148 R since July 2025 (212 trades,
+  random -0.072, t +2.3), by year +0.05 in 2025 and +0.14 in 2026. It lost in
+  every year from 2017 to 2024. With ten versions tried, one stretch like that is
+  expected by luck, and it was picked after seeing it. It counts only if this
+  exact rule repeats on bars after 18 August 2026. If the gap is real, showing it
+  takes about 360 trades, at 16 a month: about two years.
+
+Checked: the breaks match `structure._breaks` (2,768 of 2,768 on 40,000 bars);
+the H1/H4 read matches the app's in 295 of 311 samples (it uses more history,
+and counts candles with a missing bar).
+
+This tests our reading of the method, not the trader's own judgement. Only
+their calls, noted before the result is known, can test that (see "Next time").
+
+Run it again: `python3 -m gold_bot.retest_eval --csv m5.csv --split 2022-01-01`.
 
 ## Signals and paper trading
 

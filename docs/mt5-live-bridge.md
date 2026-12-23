@@ -106,10 +106,11 @@ VPN and HTTPS rather than exposing plain HTTP to the Internet.
 5. `InpPollSeconds` sets how old the dashboard's price can be. The default is
    10 (the minimum). An EA already on a chart keeps its saved inputs, so on an
    existing install change it in MT5: press F7 on the chart, open **Inputs**,
-   set `InpPollSeconds` to 10, **OK**. No recompile is needed. Each push sends
-   the whole bar window (about 550 KB at 4,000 bars), so 10 s is roughly
-   5 GB a day if the terminal reaches the server over a network. On the same
-   machine this does not matter.
+   set `InpPollSeconds` to 10, check that the token row is filled (see
+   "Changing EA inputs over VNC" below), **OK**. No recompile is needed. Each
+   push sends the whole bar window (about 550 KB at 4,000 bars), so 10 s is
+   roughly 5 GB a day if the terminal reaches the server over a network. On the
+   same machine this does not matter.
 6. Check the dashboard's live-bridge status. The latest closed bar advances
    after each completed five-minute candle. Independently check the reported
    UTC offset and point size against the broker's symbol specification.
@@ -128,7 +129,9 @@ dashboard only. The EA has to be updated by hand, in this order:
    and press **F7** to compile. It should report 0 errors.
 3. On the GOLD M5 chart press **F7**, open **Inputs**, set **`InpBarsToSend`
    to `4000`**, then **OK**. This is needed even after compiling: an EA on a
-   chart keeps its saved 1200. Leave the token and other inputs as they are.
+   chart keeps its saved 1200. Leave the other inputs as they are, but check
+   that the token row is filled before **OK** (see "Changing EA inputs over
+   VNC" below).
 4. The **Experts** log should say `published 4000 closed GOLD M5 bars`, and
    `/api/mt5/status` should show `"bars": 4000`. If the number is lower, scroll
    the M5 chart back so MT5 downloads more history.
@@ -145,6 +148,38 @@ from `TimeTradeServer() - TimeGMT()` and applies it to recent snapshots;
 broker DST changes or an incorrect host clock can still affect conversion.
 After a seasonal offset change, verify the reported offset and latest bar time
 against MT5.
+
+### Changing EA inputs over VNC (MT5 under Wine)
+
+- **The `InpBearerToken` row can be empty when the inputs open. Do not click
+  OK until it is filled.** With an empty token the EA logs `set a long bearer
+  token in the EA inputs` and sends nothing, so the dashboard goes stale.
+  **Cancel** changes nothing.
+- **Never kill `explorer.exe /desktop` or `terminal64.exe`.** The first is the
+  Wine desktop that MT5 is drawn in, the second is MT5 itself. Killing either
+  one stops the feed.
+
+To fill the token, copy it into MT5's clipboard on the server. Run these in a
+shell there, as the user MT5 runs under. They never print the token:
+
+```sh
+export DISPLAY=:99 XAUTHORITY="$(pgrep -ax Xvfb | grep -oPm1 ':99 .*-auth \K\S+')"
+( . /etc/gold-scalper/mt5-bridge.env; printf %s "$GOLD_MT5_INGEST_TOKEN" | xclip -selection clipboard && echo "copied ${#GOLD_MT5_INGEST_TOKEN} characters" )
+```
+
+It should say 64 characters for a token made with `openssl rand -hex 32`, and
+never less than 32. In the VNC window, double-click the value of
+`InpBearerToken`, press **Ctrl+V**, check the row is filled, then **OK**. The
+**Experts** log should say `published ...`; `HTTP 401` means the token is wrong.
+
+Then overwrite the clipboard, in the same shell:
+
+```sh
+echo cleared | xclip -selection clipboard
+```
+
+A VNC viewer that shares its clipboard also puts the token on your own
+computer's clipboard. Check that it is gone from there too.
 
 ## Optional private indicative sizing
 

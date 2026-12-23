@@ -115,6 +115,26 @@ live price inside the entry range. Account-risk verification is **always**
 false — the bridge cannot verify equity, exposure or contract rules — so a
 NOW headline means "zone confirmed, price in range", never "approved".
 
+## Compare with another trader's zones
+
+Open **Compare zones** (`/compare`). Enter when he posted it (Malaysia time), buy
+or sell, and the low and high. The chart draws his zone in yellow over the zones
+this page had at that moment. Faded candles came after his message. It reaches as
+far back as the candles the EA sends: about two weeks with 4,000 bars.
+
+Below it, your list counts the overlaps and how many luck alone would give. The
+list stays in that browser; the server saves nothing. Add every zone he posts,
+not only the good ones. An overlap means the two agree, not that the zone works.
+
+For older times, run this on the server with one quoted note per zone:
+
+```bash
+python3 -m gold_bot.zone_compare "2026-12-23 14:30 buy 3598-3600.5"
+```
+
+It prints the same comparison from the recorded prices, if they were being
+recorded at that time.
+
 ## Which timeframes, and why
 
 - **H1/M15 — bias.** Complete, gap-free aggregated buckets (the same

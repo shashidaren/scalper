@@ -9,6 +9,40 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-23 · Compare another trader's zones with the app's
+
+- New **Compare zones** tab (`/compare`): enter the time, side, low and high of a
+  zone another trader posted, and the chart draws it over the zones `/zones` had at
+  that moment. A list counts the overlaps beside how many luck alone would give.
+  The list stays in the browser; the server saves none of it.
+- Added `python3 -m gold_bot.zone_compare "2026-12-23 14:30 buy 3598-3600.5"`,
+  run on the server, for times older than the candles in memory. It makes the same
+  comparison from the recorded prices. Nothing is saved or sent.
+- The owner compares by hand, so no messages are read or stored. No
+  signal or alert changes.
+
+## 2026-12-23 · Research: break, retest and confirm with higher timeframes
+
+- Added `python3 -m gold_bot.retest_eval`, a research-only test of the ICT-style
+  method the owner asked about: a broken level or fair value gap, the retest, an
+  M5 confirmation, H1/H4 trend, London/New York hours. Entries are compared with
+  random ones and with fake zones put through the same steps.
+- **It failed.** Over nine years the full rule lost 0.16 to 0.20 R a trade, the
+  same as random entries, and real zones did no better than fake ones. Rules and
+  results are in `docs/research-notes.md`.
+- No signal, page or alert changes.
+
+## 2026-12-23 · Docs: changing EA inputs over VNC
+
+- The longer bridge window (PR #233) is live: the owner updated the EA and
+  confirmed 4,000 bars, connected, and 72 H4 buckets on `/simple`. Recorded in
+  `docs/research-notes.md`.
+- `docs/mt5-live-bridge.md` said to leave the token as it is, but its row can be
+  empty when the EA inputs open, and **OK** then stops the feed. It now says to
+  check the row first, how to copy the token into MT5's clipboard with `xclip`,
+  and never to kill `explorer.exe /desktop` or `terminal64.exe`.
+- Documentation only. No code changes.
+
 ## 2026-12-23 · Longer bridge window so the H4 check can work
 
 - H4 on the Manual Guide tab was stuck at `unknown (21 available)`. The bridge
