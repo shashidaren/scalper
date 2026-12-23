@@ -119,7 +119,8 @@ NOW headline means "zone confirmed, price in range", never "approved".
 
 - **H1/M15 — bias.** Complete, gap-free aggregated buckets (the same
   `consensus._timeframe_trend` read the guide uses; H1 needs 50 buckets).
-  H4 is not used: the 1,500-bar M5 window cannot build a stable H4 read.
+  H4 is not used: the calls read the last 1,200 M5 bars, too few for a stable
+  H4 read. (The Manual Guide tab reads a longer window for its H4 check.)
 - **Prior day + M5 — location.** Where value was accepted/traded before.
 - **M5 closed bar — trigger.** The only trigger timeframe. The forming
   candle and intrabar ticks never confirm (that wait is the point).

@@ -5,7 +5,7 @@ Fair Value Gap, an active order-block candidate, a completed session extreme, or
 the prior trading day's high/low. The bridge posts closed M5 bars only, so
 M15/H1 series are built with `consensus.aggregate_closed` — the same rule that
 refuses incomplete buckets for the 15m/1H trend context. H4 is **not** offered:
-1,200 M5 bars make roughly 26 H4 bars, which is not a structure read (see
+the 1,200 M5 bars signals read make 20 or so H4 bars, which is not a structure read (see
 `docs/choch-reversal-plan.md`).
 
 Honesty notes

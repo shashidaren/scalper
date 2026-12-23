@@ -1,7 +1,7 @@
 """Local, read-only capture of live MT5 quotes and closed M5 bars.
 
 The existing MT5 bridge polls this server periodically with a current bid/ask
-quote and up to 1,500 closed M5 bars. This recorder persists only those market
+quote and up to 5,000 closed M5 bars. This recorder persists only those market
 fields to gitignored JSONL files. It never records account details, tokens, or
 trading actions. A later export combines each M5 bar with the median of fresh
 sampled spreads observed during that five-minute bucket; this is a sampled

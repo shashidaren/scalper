@@ -234,7 +234,7 @@ def test_mtf_aligned_when_higher_timeframes_agree_with_the_side():
     assert mtf["verdict"] == "aligned"
     assert mtf["aligned"] == ["H1", "M15"]
     assert mtf["opposed"] == []
-    # H4 still warns: the bridge window cannot build 50 H4 buckets.
+    # H4 still warns: 3 days of bars cannot build 50 H4 buckets.
     assert any(w.startswith("H4 unknown") for w in mtf["warnings"])
 
 
@@ -244,6 +244,93 @@ def test_mtf_counter_trend_when_every_known_higher_timeframe_opposes():
     assert mtf["verdict"] == "counter_trend"
     assert mtf["opposed"] == ["H1", "M15"]
     assert any("only confirmation" in w for w in mtf["warnings"])
+
+
+def _rows(mtf):
+    return {r["key"]: r for r in mtf["timeframes"]}
+
+
+def test_h4_populates_and_drives_the_verdict_on_a_long_window():
+    bars = _trend_bars(direction=1, days=12)     # 72 complete H4 buckets
+    buy = simple_guide._mtf_confirmation(bars, bars[-1], "buy")
+    h4 = _rows(buy)["H4"]
+    assert h4["direction"] == "bullish" and h4["bars"] == 72
+    assert h4["status"] == "aligned" and h4["ema50"] is not None
+    assert buy["verdict"] == "aligned"
+    assert buy["aligned"] == ["H4", "H1", "M15"] and buy["warnings"] == []
+    sell = simple_guide._mtf_confirmation(bars, bars[-1], "sell")
+    assert sell["verdict"] == "counter_trend"
+    assert sell["opposed"] == ["H4", "H1", "M15"]
+
+
+def test_h4_alone_can_change_the_verdict():
+    # Nine days up, two flat, then a one-day pullback: M15 and H1 turn down
+    # while H4 is still up.
+    bars = _trend_bars(direction=1, days=12)
+    peak = bars[-865]["close"]
+    for i, b in enumerate(bars[-864:]):
+        base = peak - max(0, i - 576) * 0.014
+        b.update(open=base, high=base + 0.3, low=base - 0.3, close=base - 0.1)
+    recent = simple_guide._mtf_confirmation(bars[-1200:], bars[-1], "buy")
+    assert _rows(recent)["H4"]["direction"] == "unknown"
+    assert recent["verdict"] == "counter_trend"
+    full = simple_guide._mtf_confirmation(bars, bars[-1], "buy")
+    assert _rows(full)["H4"]["direction"] == "bullish"
+    assert full["aligned"] == ["H4"] and full["opposed"] == ["H1", "M15"]
+    assert full["verdict"] == "mixed"
+    # Only H4 reads the longer history: M15 and H1 match the other tabs.
+    for key in ("H1", "M15"):
+        assert _rows(full)[key] == _rows(recent)[key]
+
+
+def test_sell_guide_carries_a_known_h4_into_the_plan():
+    bars = _trend_bars(direction=1, days=12)[:-60]     # ends 19:00 UTC
+    pdh = sessions.extremes(bars)["prior_day"]["high"]
+    bars[-1].update(high=pdh + 1.0, close=pdh - 0.4, low=pdh - 1.5, open=pdh - 0.2)
+    res = _evaluate(bars)
+    assert res["trigger"]["status"] == "SELL GUIDE"
+    assert "H4 bullish" in res["trigger"]["reason"]
+    assert "H4" in res["mtf"]["opposed"]
+    assert res["plan"]["mtf_verdict"] == res["mtf"]["verdict"] == "counter_trend"
+
+
+def _market_bars(count, end):
+    """The last `count` M5 bars before `end` on gold's winter hours: closed
+    22:00-23:00 UTC daily and from Friday 22:00 to Sunday 23:00."""
+    out, t = [], end
+    while len(out) < count:
+        t -= timedelta(minutes=5)
+        day, hour = t.weekday(), t.hour
+        if hour == 22 or day == 5 or (day == 4 and hour > 22) \
+                or (day == 6 and hour < 23):
+            continue
+        out.append(t)
+    return [{"time": t, "open": 4000 + i * .05, "high": 4000.3 + i * .05,
+             "low": 3999.7 + i * .05, "close": 4000.1 + i * .05,
+             "volume": 100.0, "spread": 0.3} for i, t in enumerate(reversed(out))]
+
+
+def test_default_bridge_window_fills_h4_on_real_market_hours():
+    # Five complete H4 buckets a day, not six: the 20:00 UTC one spans the
+    # daily break. The old 1,200-bar default gave the 21/50 seen live.
+    end = datetime(2026, 1, 29, 14, 0)
+    new = _rows(simple_guide._mtf_confirmation(
+        (b := _market_bars(4000, end)), b[-1], "buy"))["H4"]
+    assert new["direction"] == "bullish" and new["bars"] >= 70
+    old = _rows(simple_guide._mtf_confirmation(b[-1200:], b[-1], "buy"))["H4"]
+    assert old["direction"] == "unknown" and old["bars"] == 21
+    assert "InpBarsToSend to 4000" in old["detail"]
+
+
+def test_h4_is_unknown_after_the_daily_break_and_says_why():
+    b = _market_bars(4000, datetime(2026, 1, 29, 2, 0))      # 10:00 MYT
+    h4 = _rows(simple_guide._mtf_confirmation(b, b[-1], "buy"))["H4"]
+    assert h4["direction"] == "unknown" and h4["bars"] >= 70
+    assert "08:00 to 12:00 MYT" in h4["detail"]
+    assert "InpBarsToSend" not in h4["detail"]
+    b = _market_bars(4000, datetime(2026, 1, 29, 4, 0))      # 12:00 MYT
+    h4 = _rows(simple_guide._mtf_confirmation(b, b[-1], "buy"))["H4"]
+    assert h4["direction"] == "bullish"
 
 
 def test_mtf_unknown_when_no_higher_timeframe_has_enough_history():

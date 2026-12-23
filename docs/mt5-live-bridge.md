@@ -11,15 +11,20 @@ heuristics, not guarantees.
 1. `mt5/GoldReadOnlyBridge.mq5` reads closed candles from shift 1 (never the
    forming shift-0 candle), plus the current bid/ask and quote timestamp.
 2. The EA sends its symbol, timeframe, symbol point size, server UTC offset,
-   quote, and up to 1,500 closed bars to `POST /api/mt5/ingest`.
+   quote, and up to 5,000 closed bars (4,000 by default) to `POST /api/mt5/ingest`.
 3. The server requires a bearer token and the configured symbol (default
-   `GOLD`), timeframe `M5`, 60–1,500 bars, valid OHLC/volume/spread, unique
+   `GOLD`), timeframe `M5`, 60–5,000 bars, valid OHLC/volume/spread, unique
    timestamps, completed five-minute candles, and a valid quote. Broker-server
    bar times are normalized to UTC and the snapshot is atomically replaced.
 4. `/api/mt5/status` reports bridge configuration, quote/bar freshness, last
    closed-bar time, point size, UTC offset, and spread. `/api/consensus` uses
    live MT5 data only. It does not fall back to CSV or replay data when the
    bridge is absent or stale; the dashboard withholds guidance accordingly.
+
+Only the H4 check on the Manual Guide tab (`/simple`) reads the whole window.
+Consensus, zone calls, CHoCH, alerts and the journal read the last 1,200 bars
+(`consensus.SIGNAL_BARS`), however many are sent, so a longer window does not
+change a signal or slow one down.
 
 The chart has a 5 min / 1 min toggle. The optional `m1_bars` snapshot is
 validated separately and contains only closed M1 candles. Missing, malformed,
@@ -102,11 +107,37 @@ VPN and HTTPS rather than exposing plain HTTP to the Internet.
    10 (the minimum). An EA already on a chart keeps its saved inputs, so on an
    existing install change it in MT5: press F7 on the chart, open **Inputs**,
    set `InpPollSeconds` to 10, **OK**. No recompile is needed. Each push sends
-   the whole bar window (about 180 KB), so 10 s is roughly 1.5 GB a day if the
-   terminal reaches the server over a network.
+   the whole bar window (about 550 KB at 4,000 bars), so 10 s is roughly
+   5 GB a day if the terminal reaches the server over a network. On the same
+   machine this does not matter.
 6. Check the dashboard's live-bridge status. The latest closed bar advances
    after each completed five-minute candle. Independently check the reported
    UTC offset and point size against the broker's symbol specification.
+
+### Update an older EA for the H4 check
+
+EAs installed before 2026-12-23 send 1,200 bars and refuse more than 1,500, so
+H4 on the Manual Guide tab stays `UNKNOWN`. Merging to `main` updates the
+dashboard only. The EA has to be updated by hand, in this order:
+
+1. **Wait until the server runs the new version** (autosync, up to 15 minutes
+   after the merge). An older server rejects a longer window with HTTP 400 and
+   the dashboard goes stale.
+2. In MT5 press **F4** (MetaEditor), open `Experts/GoldReadOnlyBridge.mq5`,
+   replace its contents with `mt5/GoldReadOnlyBridge.mq5` from this repository,
+   and press **F7** to compile. It should report 0 errors.
+3. On the GOLD M5 chart press **F7**, open **Inputs**, set **`InpBarsToSend`
+   to `4000`**, then **OK**. This is needed even after compiling: an EA on a
+   chart keeps its saved 1200. Leave the token and other inputs as they are.
+4. The **Experts** log should say `published 4000 closed GOLD M5 bars`, and
+   `/api/mt5/status` should show `"bars": 4000`. If the number is lower, scroll
+   the M5 chart back so MT5 downloads more history.
+
+To go back, set `InpBarsToSend` to 1200. Nothing else depends on it.
+
+The whole window is converted with one UTC offset. For about three weeks after
+a broker daylight-saving change, older H4 buckets are therefore shifted by an
+hour. They still count as complete, but EMA values can differ slightly from MT5.
 
 This repository does not change the terminal, broker connection, login,
 service configuration, or deployment host. The EA derives the current offset

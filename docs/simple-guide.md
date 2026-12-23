@@ -68,18 +68,30 @@ counts, and M1 is never a trigger anywhere on this dashboard.
 
 | Timeframe | Role | Read |
 |---|---|---|
-| H4 (240m) | regime / bias | `consensus._timeframe_trend` — normally `unknown` (see below) |
+| H4 (240m) | regime / bias | `consensus._timeframe_trend`, needs `InpBarsToSend` = 4000 (see below) |
 | H1 (60m) | trend | same shared read |
 | M15 (15m) | structure | same shared read |
 | M5 (5m) | **trigger** | latest closed bar: sweep wick + reclaim close, close position in its range |
 
 The shared read needs **50 complete closed buckets** (close vs EMA20/EMA50;
-incomplete or gapped buckets are dropped). M15 (≥750 M5 bars) and H1 (≥600)
-fit the bridge window (1,200 bars by default). **H4 does not**: 50 H4
-buckets need 2,400 M5 bars, more than the bridge's 1,500-bar cap — so H4
-honestly shows `unknown (N available)` and the tab tells you to read the
-H4 candle on your MT5 chart before acting. The dashboard never invents a
-thinner H4 definition to fill the gap.
+incomplete or gapped buckets are dropped). M15 and H1 read the last 1,200
+M5 bars, the same as the other tabs. H4 reads everything the bridge sends:
+4,000 bars by default (5,000 at most), about 72 complete H4 buckets. The
+market gives only 5 complete H4 buckets a day, not 6, because the 20:00 UTC
+one always spans the daily break.
+
+H4 shows `unknown`, and the tab tells you to read the H4 candle on your MT5
+chart, in two cases:
+
+* **Too few bars sent** (`N available`, under 50). An older EA sends 1,200
+  bars, about 21 buckets, and waiting never helps. Update it once, see
+  [Update an older EA](mt5-live-bridge.md#update-an-older-ea-for-the-h4-check).
+* **08:00 to 12:00 MYT every day** (00:00–04:00 UTC), and from the week's
+  open until Monday 12:00 MYT. The read needs the most recent H4 bucket to
+  be complete, and that one spans the break. **This covers the whole Asia
+  Morning window**, so there H4 always has to be checked in MT5.
+
+The dashboard never invents a thinner H4 definition to fill the gap.
 
 When a guide fires, the verdict says how the higher candles line up with
 the guide side:
@@ -99,8 +111,7 @@ would cancel most range fades outright. It matches the zone-calls tab,
 where the H1 bias is a shown confluence check, not a gate on the call.
 So: BUY GUIDE means "M5 swept a low and reclaimed it" — the MTF verdict
 tells you whether that reclaim is with the higher trend or against it,
-and checking the H4 candle in MT5 covers the one timeframe the
-dashboard cannot build. Until M15 turns in your favour, treat a
+and when H4 is `unknown`, the H4 candle in MT5 fills that gap. Until M15 turns in your favour, treat a
 `counter_trend` guide as the lowest-conviction kind, whatever the
 numbers below say.
 

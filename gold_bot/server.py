@@ -46,6 +46,9 @@ MAX_PRICE = 1_000_000.0
 MAX_VOLUME = 1e12
 MAX_SPREAD_POINTS = 100_000.0
 REJECT_SAVE_INTERVAL = 30.0
+# Most closed M5 bars accepted per snapshot; same number in the EA. 4,000 (the
+# EA default) hold 71+ complete H4 buckets, 5,000 hold 89+; 50 are needed.
+MAX_LIVE_BARS = 5000
 
 
 def _as_float(value: object) -> float:
@@ -610,8 +613,8 @@ class Desk:
         if not math.isfinite(bid) or not math.isfinite(ask) or bid <= 0 or ask < bid or ask > MAX_PRICE:
             raise ValueError("MT5 bid/ask quote is invalid")
         rows = body.get("bars")
-        if not isinstance(rows, list) or not consensus.MIN_BARS <= len(rows) <= 1500:
-            raise ValueError(f"Send between {consensus.MIN_BARS} and 1500 closed M5 bars")
+        if not isinstance(rows, list) or not consensus.MIN_BARS <= len(rows) <= MAX_LIVE_BARS:
+            raise ValueError(f"Send between {consensus.MIN_BARS} and {MAX_LIVE_BARS} closed M5 bars")
 
         now = datetime.now(timezone.utc)
         by_time: dict[datetime, dict] = {}
@@ -686,7 +689,8 @@ class Desk:
                 received_at=datetime.fromisoformat(received).replace(tzinfo=timezone.utc),
                 quote_time=quote_time.replace(tzinfo=timezone.utc),
                 bid=bid, ask=ask, bars=normalized)
-            self.live_alerts.submit(normalized, self._live_status_unlocked())
+            self.live_alerts.submit(normalized[-consensus.SIGNAL_BARS:],
+                                    self._live_status_unlocked())
             if hasattr(self, "ingest_state"):
                 self._record_ingest_unlocked("accepted", meta=meta,
                                              bar_count=len(normalized))
@@ -724,7 +728,7 @@ class Desk:
                             self.live_alerts.zone_call_config,
                             "Waiting for authenticated live MT5 GOLD M5 data."),
                         "build": self.info}
-            bars = list(self.live_bars)
+            bars = self.live_bars[-consensus.SIGNAL_BARS:]
             m1_bars = list(self.live_m1_bars)
             meta = dict(self.live_meta)
             account_risk = self._account_risk_unlocked(live_status)
@@ -882,7 +886,7 @@ class Desk:
                     "feed": {"kind": "live_mt5", "label": "Live MT5",
                              **live_status},
                     "build": self.info}
-            bars = list(self.live_bars)
+            bars = list(self.live_bars)      # the full window: H4 needs it
             meta = dict(self.live_meta)
             risk_snapshot = (dict(self.live_risk_snapshot)
                              if self.live_risk_snapshot else None)
@@ -918,7 +922,7 @@ class Desk:
             availability = self._account_risk_unlocked(status)
             if not availability.get("available"):
                 return {"ok": False, "reason": availability["reason"]}
-            bars = list(self.live_bars)
+            bars = self.live_bars[-consensus.SIGNAL_BARS:]
             meta = dict(self.live_meta)
             risk_snapshot = dict(self.live_risk_snapshot)
         quote = {"bid": meta["bid"], "ask": meta["ask"],

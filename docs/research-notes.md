@@ -17,9 +17,8 @@ over to the next session.
 - **The Manual Guide (`/simple`, 2026-12-23) gained a multi-timeframe
   confirmation check the same day:** closed M15/H1/H4 candles read top-down
   beside the M5 sweep trigger (`aligned` / `mixed` / `counter_trend` /
-  `unknown`; H4 normally `unknown` — the bridge window cannot build the
-  50 complete H4 buckets the shared trend read needs, so the trader
-  checks H4 in MT5). Opposition warns rather than vetoes, because a fade
+  `unknown`; H4 was always `unknown` until the longer bridge window below).
+  Opposition warns rather than vetoes, because a fade
   at a swept PDH/PDL extreme fights the EMA trend by construction. This
   is a display/confirmation aid requested by the owner, **not** a tested
   filter and not evidence of an edge.
@@ -270,6 +269,41 @@ control had 35 trades, t +0.1, and only 1 trade in its second half, so it was
 edge. Continue only with a larger verified MT5 M5 export with observed spread,
 a holdout chosen before reviewing results, and both a valid positive control
 and a passing sweep before any paper forward-test.
+
+## Longer bridge window for the H4 check (2026-12-23)
+
+The owner asked for H4 to work on `/simple`. The bridge sent 1,200 M5 bars, and
+the trend read needs 50 complete H4 buckets, so H4 could never show. The EA now
+sends 4,000 by default and the server takes up to 5,000. The H4 definition (50
+buckets, EMA20/50) did not change. This is display context, not a tested filter.
+
+- **Count complete buckets, not bars / 48.** The 20:00 UTC H4 bucket always
+  spans the daily break, so a market day gives 5, not 6. Fewest complete buckets
+  in any window over a simulated year of gold hours, holidays included:
+
+  | M5 bars | None missing | 0.2% missing | 0.5% missing |
+  |---|---|---|---|
+  | 1,200 | 20 | 13 | 9 |
+  | 2,400 | 42 | 33 | 26 |
+  | 3,000 | 53 | 40 | 32 |
+  | 4,000 | 71 | 57 | 46 |
+  | 5,000 | 89 | 75 | 61 |
+
+  The live server showed 21 from 1,200 bars, the "none missing" median.
+- **H4 is still `unknown` from 00:00 to 04:00 UTC (08:00-12:00 MYT) every day**,
+  and from the week's open to Monday 04:00 UTC, about 18% of bars: the read
+  needs the latest bucket to be complete, and that is the one with the break.
+  It covers the whole Asia Morning window. Fixing it means changing the shared
+  definition, which was out of scope: ask the owner first.
+- **Signals still read 1,200 bars** (`consensus.SIGNAL_BARS`), as before and as
+  in the zone-call and 4-of-7 tests above. More history changes them: on
+  `data/GOLD_M5.csv`, reading up to 2,925 bars instead of 1,200 changed a
+  zone-call plan in 17 of 126 snapshots and the CHoCH zones in 92 of 126. On
+  `data/GOLD_1H.csv`, 333 H1 buckets instead of 100 changed the H1 direction in
+  1.6% of hours. Only the `/simple` H4 row reads the full window.
+- Cost per call on a sandbox machine, 1,200 to 4,000 bars: ingest 9 to 40 ms,
+  `/api/simple-guide` 11 to 31 ms, `/api/consensus` about the same (13 to
+  17 ms; 28 ms had it read everything). The payload grows from about 180 to 550 KB.
 
 ## Signals and paper trading
 
