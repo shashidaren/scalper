@@ -26,9 +26,12 @@ over to the next session.
 - **The Manual Guide tab (`/simple`, 2026-12-23) has a research-only sweep
   evaluator, but no proven edge.** Its closed-M5 sweep trigger (wick through
   PDH/PDL or the prior-session high/low with the close back) can now be
-  replayed with `rule_eval --rules sweep`; the initial bundled sample failed
-  and is not evidence of an edge. Treat it like every other rule here until
-  a verified, sufficiently large sample passes the bar below.
+  replayed with `rule_eval --rules sweep`. **It failed on nine years of bars, in
+  both of the tab's windows** (below).
+- **The journal makes zone calls look about 0.28 R better than they are**, enough
+  to turn a loss into a profit. The Today page's Net R, `journal_report` and the
+  Telegram journal messages all use it. Judge the calls with `journal_check`
+  ("The journal's scoreboard is too kind", below).
 - The server keeps recording prices, and the journal records every call.
 
 ## What was tested
@@ -46,6 +49,7 @@ over to the next session.
 | BOS / CHoCH structure read (`README.md`) | 66 trades | +0.06 R, 95% CI -0.24 to +0.37. Fail. |
 | ICT-style break, retest, confirmation, H1/H4 trend, killzone (2026-12-23) | 9 years of broker M5 bars, 735 to 1,373 trades | -0.16 to -0.20 R, same as random. **No edge.** |
 | Bottom and top of a one-hour M1 range, 15-minute holds (2026-12-23) | 9 years of broker M1 bars, 14,921 to 16,876 trades | -0.15 to -0.18 R; without costs about zero. **No edge.** |
+| `/simple` sweep guide, both windows (2026-12-23) | 9 years of broker M5 bars, 4,509 and 1,828 trades | -0.21 and -0.34 R, same as random. **No edge.** |
 
 The 4-of-7 vote and the London zone are covered in the nine-year test below,
 and a year of the zone calls after it.
@@ -302,6 +306,62 @@ Also checked on the year of zone calls (September 2025 to August 2026): how the
 journal's own scoring, which fills at the zone's middle with no slippage, compares
 with `journal_check`, which fills at the next bar's open. This is a check of the
 scoreboard, not a new rule.
+
+### Results
+
+Both windows failed. 656,385 bars, April 2017 to August 2026.
+
+| Window | Trades | Win | R | Random | t | Halves, R (random) |
+|---|---|---|---|---|---|---|
+| **London-NY** | 4,509 | 33.8% | **-0.211** | -0.222 | +0.6 | -0.224 (-0.268), -0.197 (-0.176) |
+| Asia Morning | 1,828 | 31.6% | -0.341 | -0.371 | +1.2 | -0.402 (-0.459), -0.288 (-0.294) |
+
+A target of twice the risk needs 33.3% wins to break even before costs. The M15,
+H1 and H4 check beside the guide was not tested as a filter.
+
+Run it again: `rule_eval --csv m5.csv --rules sweep --split 2022-01-01` (about an
+hour on one core). Asia Morning needs the `lny_overlap` test in `rule_eval.sweep`
+swapped for `asia_morning`.
+
+## The journal's scoreboard is too kind (2026-12-23)
+
+The journal books a zone call at the **middle of the zone**
+(`zone_calls` plan `entry`). NOW lights only after price has already turned, so by
+then the price is worse: by $1.05 on average at the alert, in 88% of calls, and by
+$1.40 after spread and slippage. The same 470 calls (September 2025 to August
+2026, the year test above), scored four ways:
+
+| Filled at | Ended in profit | R per call | $ per oz, total |
+|---|---|---|---|
+| Zone middle, **as the journal does** | 52.1% | **+0.152** | +549 |
+| Mid price at the alert, no spread | 51.7% | -0.055 | +55 |
+| Real ask or bid at the alert | 51.5% | -0.115 | -89 |
+| Next bar's open, spread and slippage (`journal_check`) | 51.3% | **-0.13** | -133 |
+
+- **The win rate barely moves, so it hides the problem.** Wins get smaller and
+  losses bigger: the median TP1 is 1.12 stops away from the zone's middle, 0.68
+  from a real fill.
+- The journal showed a profit in 10 of 12 months. Real fills made one in 2.
+- Its +0.152 R has a 95% range of +0.05 to +0.26, so more calls would only make
+  the wrong answer look surer.
+- **A limit order at the zone's middle does not rescue it.** Looked at afterwards:
+  426 of 470 filled within the hour and lost 0.12 to 0.17 R each. The 44 that never
+  came back are the winners the journal counts, at +1.27 R each.
+- Checked with a second simulator that shares no scoring code: same figures.
+- Prior-day zone alerts (`ZONE_TRIGGER`) are also booked at the zone's price, so
+  the same fault is likely; not measured. The 4-of-7 vote is booked at the live ask
+  or bid, so it only misses slippage. The paper bot uses live quotes and is not
+  affected.
+
+Not fixed: the journal still books this way. Fixing it changes the live server and
+the meaning of old records, so the owner decides.
+
+## Published results run again (2026-12-23)
+
+From a fresh download of the nine-year file. Every verdict repeated: all rows of
+the nine-year table, the 4-of-7 vote (3,728 trades, -0.095 R, t +1.7), the year of
+zone calls (474, -0.13 R, t +1.3) and the range scalps. R was within 0.002 of the
+published figure everywhere. `retest_eval` and `level_eval` were not run again.
 
 ## Longer bridge window for the H4 check (2026-12-23)
 

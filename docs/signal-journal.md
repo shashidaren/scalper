@@ -18,6 +18,11 @@ A timestamp comparison bug before the 2026-12-21 fix could leave signals open or
 
 ## Review results
 
+**Zone calls look better here than they are.** The journal books them at the
+middle of the zone, a price usually gone by the time NOW lights. Over a year it
+showed +0.15 R a call where real fills lost 0.13 R. Use `journal_check` (below) to
+judge them; see `docs/research-notes.md`.
+
 `python -m gold_bot.journal_check`, on the server, compares the recorded calls
 with random entries on the captured MT5 prices and spread, and says whether
 there are enough calls to judge.

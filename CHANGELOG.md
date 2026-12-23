@@ -9,6 +9,20 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-23 · Accuracy review: results run again, and a scoreboard that is too kind
+
+- Ran the published tests again from a fresh download. Every verdict repeated:
+  nothing beats random entries.
+- **The Manual Guide's sweep trigger failed** on nine years of bars: 4,509 trades
+  in the London-NY window lost 0.21 R each and 1,828 in Asia Morning lost 0.34 R,
+  the same as random.
+- **The journal makes zone calls look better than they are.** It books them at the
+  middle of the zone, a price already gone when NOW lights. Over a year it shows
+  +0.15 R a call; real fills lost 0.13 R. Today's Net R, `journal_report` and the
+  Telegram journal messages are affected. Use `journal_check` instead. Not fixed
+  yet.
+- Documentation only. Details are in `docs/research-notes.md`.
+
 ## 2026-12-23 · Scalp range tab, and the test behind it
 
 - New **Scalp range** tab (`/range`): finds the sideways range of the last hour on
