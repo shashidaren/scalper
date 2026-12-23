@@ -253,6 +253,15 @@ also did not pass on that short sample (76 trades, t +0.9), so the sample is
 underpowered and cannot validate the test. A verified MT5 M5 export with
 spread and enough history is still required before drawing any conclusion.
 
+The later server replay on `data/GOLD_M5_TICKS.csv` (1,467 bars, 2026-12-06
+to 2026-12-17, median spread $0.55) also failed: 15 sweep trades, +0.010 R,
+t +0.6; the second half had only 4 trades and lost 1.017 R. The positive
+control had 35 trades, t +0.1, and only 1 trade in its second half, so it was
+`NOT SEEN`. This is an underpowered/inconclusive sample, not evidence of an
+edge. Continue only with a larger verified MT5 M5 export with observed spread,
+a holdout chosen before reviewing results, and both a valid positive control
+and a passing sweep before any paper forward-test.
+
 ## Signals and paper trading
 
 `GOLD_SIGNALS=0` or `GOLD_PAPER=0` in the server's `.env`, then restart, turns
