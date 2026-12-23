@@ -115,6 +115,18 @@ live price inside the entry range. Account-risk verification is **always**
 false — the bridge cannot verify equity, exposure or contract rules — so a
 NOW headline means "zone confirmed, price in range", never "approved".
 
+## Compare with another trader's zones
+
+On the server, one quoted note per zone (Malaysia time):
+
+```bash
+python3 -m gold_bot.zone_compare "2026-12-23 14:30 buy 3598-3600.5"
+```
+
+It lists the zones this page had at that moment, marks an overlap, and says how
+many overlaps luck alone would give. It needs prices recorded at that time.
+Nothing is saved or sent.
+
 ## Which timeframes, and why
 
 - **H1/M15 — bias.** Complete, gap-free aggregated buckets (the same

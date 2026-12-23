@@ -231,15 +231,25 @@ large edge shows.
    (Symbols > Bars > Export Bars), convert it with `mt5_research_import` and add
    `--csv FILE --replay`. Leave December 2026 out, the zone rules were set on
    it.
-4. If the other trader's messages were saved, score them.
+4. If the owner has notes of the other trader's zones, compare them (below).
 
-### Proposed, not yet agreed: score the other trader's calls
+### The other trader's calls: compared by hand (2026-12-23)
 
-Save each message when it arrives, so a deleted one cannot disappear: time and
-timezone, side, entry, stop, TP1/2/3. After 30 or more, score them against the
-recorded bid bars and against random entry times with the same stop and target
-distances. If they are not clearly better, stop trading them. **Keep the
-messages out of this repository: it is public.**
+The owner decided against forwarding or copying the messages to a bot. **Do not
+build a reader or a log for them.** The owner notes the zones by hand and
+compares them with ours:
+
+```bash
+python3 -m gold_bot.zone_compare "2026-12-23 14:30 buy 3598-3600.5"
+```
+
+It rebuilds the zones `/zones` had at that Malaysia time from the server's
+recorded prices, and says how many matches luck alone would give. Agreement is
+not evidence that either works. For that, the notes also need the time of his
+NOW, the stop and the first target: with 30 or more, score them against the
+recorded bid bars and random entries with the same distances. If they are not
+clearly better, stop trading them. **Keep the notes out of this repository: it
+is public.**
 
 ## London–NY sweep research evaluator (2026-12-23)
 
@@ -404,7 +414,7 @@ the H1/H4 read matches the app's in 295 of 311 samples (it uses more history,
 and counts candles with a missing bar).
 
 This tests our reading of the method, not the trader's own judgement. Only
-their calls, saved as they arrive, can test that (see "Next time").
+their calls, noted before the result is known, can test that (see "Next time").
 
 Run it again: `python3 -m gold_bot.retest_eval --csv m5.csv --split 2022-01-01`.
 

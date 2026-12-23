@@ -9,6 +9,14 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-23 · Compare another trader's zones with the app's
+
+- Added `python3 -m gold_bot.zone_compare "2026-12-23 14:30 buy 3598-3600.5"`,
+  run on the server. `/zones` only shows the present; this rebuilds what it had at
+  that time from the recorded prices, marks an overlap, and says how many
+  overlaps luck alone would give. Nothing is saved or sent.
+- The owner compares by hand, so no messages are read or stored.
+
 ## 2026-12-23 · Research: break, retest and confirm with higher timeframes
 
 - Added `python3 -m gold_bot.retest_eval`, a research-only test of the ICT-style
