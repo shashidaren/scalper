@@ -101,6 +101,20 @@ Never publish or share that token.
   server also sends one Telegram message the first time a call shows NOW, so
   it reaches a locked phone (`GOLD_ZONE_CALL_ALERTS=0` turns it off). See
   `docs/zone-calls.md`; disable the tab with `GOLD_ZONE_CALLS=0`.
+- A separate **Manual Guide** tab at `/simple`: one clean, high-contrast card
+  for hands-on trading — the DST-aware MYT session window (Asia Morning
+  08:00–11:00 MYT; London–NY overlap 21:00–01:00 MYT winter / 20:00–00:00 MYT
+  summer; OFF-SESSION · WAIT otherwise), the four key horizontal levels
+  (PDH/PDL and the completed PRIOR_SESSION high/low, with distance from the
+  current price), the no-trade middle zone (middle 50% of the active range),
+  and a closed-M5 sweep trigger (BUY GUIDE / SELL GUIDE / WAIT / STALE) with
+  read-only trade numbers: reclaim close entry, sweep wick + small ATR(14)
+  buffer stop, fixed 1:2 TP1, midpoint-or-opposite-level TP2, and an
+  indicative lot capped at 0.01 from `risk_estimate.py`. It reads only the
+  live MT5 ingest, `sessions.py` and `risk_estimate.py`; a stale feed
+  (same `liquidity.fresh_feed` gate as the liquidity proxy) withholds the
+  trigger and numbers. No OB, FVG, consensus, CHoCH or volume-profile
+  overlays, no Telegram, and no order path. See `docs/simple-guide.md`.
 
 These are decision-support heuristics, not financial advice or a promise of
 profit. Always independently verify the quote, contract specifications, risk,

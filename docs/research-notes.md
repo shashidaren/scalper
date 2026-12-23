@@ -14,6 +14,11 @@ over to the next session.
 - **Signals and the paper bot are on, for the owner's reference** (their
   request, 2026-12-23, after seeing the results below). `scripts/restart_engine.sh`
   sets them on the server; the code's own defaults stay off.
+- **The Manual Guide tab (`/simple`, 2026-12-23) is untested as a signal.**
+  Its closed-M5 sweep trigger (wick through PDH/PDL or the prior-session
+  high/low with the close back) was built as a display aid on the owner's
+  request. It has not been compared to random entries; treat it like every
+  other rule here until `rule_eval` runs on it.
 - The server keeps recording prices, and the journal records every call.
 
 ## What was tested
