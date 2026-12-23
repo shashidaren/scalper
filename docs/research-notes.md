@@ -231,7 +231,9 @@ large edge shows.
    (Symbols > Bars > Export Bars), convert it with `mt5_research_import` and add
    `--csv FILE --replay`. Leave December 2026 out, the zone rules were set on
    it.
-4. If the owner has notes of the other trader's zones, compare them (below).
+4. If the owner has notes of the other trader's zones, compare them (below). They
+   put this off for later studies on 2026-12-23 and asked for the running chart on
+   `/zones` instead. It shows the zones; it is not evidence that they work.
 
 ### The other trader's calls: compared by hand (2026-12-23)
 

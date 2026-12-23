@@ -100,6 +100,27 @@ def changelog_text() -> str:
         return "# Changelog\n\n(no CHANGELOG.md in this checkout)\n"
 
 
+def forming_bar(previous: dict | None, last_closed: datetime, m1: list[dict],
+                when: datetime, bid: float) -> dict | None:
+    """The M5 candle still open at `when`: closed M1 candles plus the bids seen.
+
+    MT5 candles are bid candles and the bridge sends closed ones only. This one
+    is for drawing; no zone, signal or journal entry reads it.
+    """
+    start = when.replace(minute=when.minute // 5 * 5, second=0, microsecond=0)
+    if start <= last_closed:
+        return None
+    bar = (dict(previous) if previous and previous["time"] == start else
+           {"time": start, "open": bid, "high": bid, "low": bid})
+    inside = [b for b in m1 if b["time"] >= start]
+    if inside and inside[0]["time"] == start:
+        bar["open"] = inside[0]["open"]
+    bar["high"] = max([bar["high"], bid] + [b["high"] for b in inside])
+    bar["low"] = min([bar["low"], bid] + [b["low"] for b in inside])
+    bar["close"] = bid
+    return bar
+
+
 class Desk:
     """Shared bot state behind one lock."""
 
@@ -116,6 +137,7 @@ class Desk:
         self.feed = {"kind": "csv", "label": Path(csv_path).name,
                      "symbol": None, "timezone": None, "rows": len(self.bars)}
         self.live_bars: list[dict] = []
+        self.live_forming: dict | None = None
         self.live_m1_bars: list[dict] = []
         self.live_m1_error: str | None = None
         self.live_m1_watermark: datetime | None = None
@@ -680,6 +702,9 @@ class Desk:
             if m1:
                 self.live_m1_watermark = m1[-1]["time"]
             self.live_m1_bars, self.live_m1_error = m1, m1_error
+            self.live_forming = forming_bar(
+                self.live_forming, normalized[-1]["time"], m1,
+                quote_time.replace(tzinfo=None), bid)
             meta = {"symbol": symbol, "timeframe": timeframe,
                     "point_size": point_size,
                     "utc_offset_minutes": offset,
@@ -714,7 +739,8 @@ class Desk:
                         "live_status": live_status, "timing": {
                             "status": "NO TRADE", "side": None,
                             "reason": "Live MT5 feed is not connected."},
-                        "idx": None, "total": 0, "chart": [], "chart_m1": [],
+                        "idx": None, "total": 0, "forming": None,
+                        "chart": [], "chart_m1": [],
                         "chart_wide": [], "chart_flow": [], "chart_m1_flow": [],
                         # Read-only CHoCH lifecycle state: advances only on new
                         # closed bars in the alert worker, never in this request.
@@ -734,6 +760,7 @@ class Desk:
                         "build": self.info}
             bars = self.live_bars[-consensus.SIGNAL_BARS:]
             m1_bars = list(self.live_m1_bars)
+            forming = self.live_forming
             meta = dict(self.live_meta)
             account_risk = self._account_risk_unlocked(live_status)
             m1_status = self._m1_status_unlocked(live_status)
@@ -833,6 +860,10 @@ class Desk:
         result["chart_wide"] = [{"time": b["time"].isoformat(), "open": b["open"],
                                   "high": b["high"], "low": b["low"],
                                   "close": b["close"]} for b in bars[-240:]]
+        # The candle still open, for the /zones chart. Closed bars only above.
+        result["forming"] = ({**forming, "time": forming["time"].isoformat()}
+                             if forming and live_status["connected"]
+                             and live_status["quote_fresh"] else None)
         # Additive tick-volume and bar-spread series (already sent by the
         # MT5 bridge) kept separate so existing chart OHLC shapes stay intact.
         result["chart_flow"] = [{"time": b["time"].isoformat(), "volume": b["volume"],

@@ -18,13 +18,10 @@
       c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   }
 
-  // UTC time from the server, shown as Malaysia time (UTC+8 all year).
-  function myt(iso) {
-    return new Date(Date.parse(`${iso.slice(0, 19)}Z`) + 8 * 3600e3).toISOString();
-  }
-  const clock = iso => myt(iso).slice(11, 16);
-  const day = iso => new Date(`${myt(iso).slice(0, 10)}T00:00Z`)
-    .toLocaleDateString('en-GB', {day: 'numeric', month: 'short', timeZone: 'UTC'});
+  const {clock, day, spreadLabels} = typeof module !== 'undefined' && module.exports
+    ? require('./zone_chart.js') : window.GoldZoneChart;
+  // For the time box: a UTC time as Malaysia time, "2026-12-23T14:30".
+  const mytInput = iso => new Date(Date.parse(`${iso.slice(0, 19)}Z`) + 8 * 3600e3).toISOString().slice(0, 16);
 
   function noteText(form) {
     return `${form.time} ${form.side === 'short' ? 'sell' : 'buy'} ` +
@@ -79,18 +76,6 @@
       y: p => pad.t + (hi - p) / (hi - lo) * plotH,
       onChart: z => z.lo < hi && z.hi > lo,
     };
-  }
-
-  // Keep the labels at least `gap` apart, in price order, inside the chart.
-  function spreadLabels(labels, top, bottom, gap) {
-    const out = [...labels].sort((a, b) => a.y - b.y);
-    out.forEach((l, i) => {
-      l.y = Math.max(l.y, i ? out[i - 1].y + gap : top);
-    });
-    for (let i = out.length - 1; i >= 0; i--) {
-      out[i].y = Math.min(out[i].y, i === out.length - 1 ? bottom : out[i + 1].y - gap);
-    }
-    return out;
   }
 
   function draw(ctx, data, width, height) {
@@ -171,7 +156,7 @@
     ctx.fillText(tag, at, pad.t);
   }
 
-  const api = {esc, clock, day, noteText, problem, luckText, totals, remember, layout, spreadLabels, draw};
+  const api = {esc, noteText, problem, luckText, totals, remember, layout, draw};
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ------------------------------------------------------------------ page
@@ -269,13 +254,13 @@
   }
 
   function fill(note) {
-    $('cz-time').value = myt(note.time).slice(0, 16);
+    $('cz-time').value = mytInput(note.time);
     $('cz-lo').value = note.lo;
     $('cz-hi').value = note.hi;
     setSide(note.side);
   }
 
-  $('cz-time').value = myt(new Date().toISOString()).slice(0, 16);
+  $('cz-time').value = mytInput(new Date().toISOString());
   $('cz-buy').addEventListener('click', () => setSide('long'));
   $('cz-sell').addEventListener('click', () => setSide('short'));
   $('cz-form').addEventListener('submit', event => {

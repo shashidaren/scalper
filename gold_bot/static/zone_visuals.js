@@ -537,7 +537,7 @@
     const digits = _priceDigits(data?.live_status?.point_size ?? z?.digits);
     const fmt = v => _fmtPrice(v, digits);
     const steps = ZONE_CALL_STEPS.map(step => ({...step, done: false, current: false}));
-    const base = {steps, primary: null, candidates: [], others: [], side: null, tone: 'NEUTRAL',
+    const base = {steps, primary: null, candidates: [], live: [], side: null, tone: 'NEUTRAL',
       state: 'off', now: false, missed: false, spent: null, held: false, fresh: false,
       oldPrice: false, pair: [], signalsOff: false,
       headline: '⏳ WAIT · ZONE CALLS UNAVAILABLE',
@@ -593,9 +593,11 @@
         pastSL: Number.isFinite(stop) && sign * (mid - stop) <= 0,
       };
     }
-    const candidates = (Array.isArray(z.candidates) ? z.candidates : []).map(c => {
+    const describe = c => {
       const cSide = c.side === 'long' ? 'BUY' : c.side === 'short' ? 'SELL' : '—';
-      return {...c, sideWord: cSide,
+      const inside = c.position === 'inside_zone';
+      const away = inside || mid === null ? 0 : Math.max(0, Number(c.lo) - mid, mid - Number(c.hi));
+      return {...c, sideWord: cSide, inside, away,
         rangeText: `${fmt(c.lo)}–${fmt(c.hi)}`,
         stateLabel: c.now ? `${cSide} NOW`
           : c.old_price ? 'OLD PRICE'
@@ -603,15 +605,17 @@
           : c.spent === 'opposed' ? 'STAND ASIDE'
           : c.spent === 'missed' ? 'MISSED'
           : c.held ? 'STAND ASIDE'
+          : c.state === 'IN_ZONE' && !inside ? 'TOUCHED'
           : String(c.state || '').replace(/_/g, ' '),
-        distanceText: c.position === 'inside_zone' ? 'inside the zone'
-          : c.distance_atr != null ? `${Number(c.distance_atr).toFixed(2)} × ATR away` : '—'};
-    });
-    // "Other armed zones": live ones only, never a zone already in the banner.
-    const shown = new Set([prim, ...pair].map(c => c?.id).filter(Boolean));
-    const others = candidates.filter(c =>
-      ['WATCHING', 'IN_ZONE', 'CONFIRMED'].includes(c.state) && !shown.has(c.id));
-    return {...base, state, side, tone, primary: prim, plan, others, pair,
+        distanceText: inside ? 'price inside'
+          : `$${away.toFixed(2)} away${c.distance_atr != null ? ` (${Number(c.distance_atr).toFixed(2)} × ATR)` : ''}`};
+    };
+    const candidates = (Array.isArray(z.candidates) ? z.candidates : []).map(describe);
+    // Every zone still in play, highest price first: the chart and its list.
+    const listed = new Set(candidates.map(c => c.id));
+    const live = [...candidates, ...pair.filter(c => !listed.has(c.id)).map(describe)]
+      .filter(c => order.includes(c.state)).sort((a, b) => b.hi - a.hi);
+    return {...base, state, side, tone, primary: prim, plan, live, pair,
       signalsOff: z.signals === false,
       now: !!(prim && prim.now === true),
       missed: !!(prim && prim.missed === true),

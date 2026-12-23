@@ -533,7 +533,7 @@ test('zoneCallModel: watching state lights step 1 only and formats the range', (
   assert.match(m.callText, /Wait for the SELL NOW text/);
   assert.equal(m.candidates[0].rangeText, '104.00–106.00');
   assert.equal(m.candidates[0].stateLabel, 'WATCHING');
-  assert.match(m.candidates[0].distanceText, /1\.33 × ATR/);
+  assert.equal(m.candidates[0].distanceText, '$2.00 away (1.33 × ATR)');
   assert.equal(m.progress, null); // no plan before confirmation
 });
 
@@ -545,7 +545,8 @@ test('zoneCallModel: a waiting buy and sell zone show together and take no side'
   const m = zoneCallModel(d);
   assert.equal(m.tone, 'NEUTRAL');
   assert.deepEqual(m.pair.map(c => c.id), ['s1', 'b1']);
-  assert.equal(m.others.length, 0);
+  assert.deepEqual(m.live.map(c => c.id), ['s1', 'b1']);
+  assert.equal(m.live[1].stateLabel, 'TOUCHED'); // price has left it again
   Object.assign(d.zone_calls, {primary:buy, state:'IN_ZONE'});
   const swapped = zoneCallModel(d);
   assert.deepEqual(swapped.steps.map(s => s.current), m.steps.map(s => s.current));
@@ -749,7 +750,7 @@ function zoneNowPayload() {
   return d;
 }
 
-test('zoneCallModel: other armed zones are live ones only, without the headline zone', () => {
+test('zoneCallModel: every zone in play is listed once, highest price first', () => {
   const d = zoneNowPayload();
   const row = (id, extra) => ({...d.zone_calls.primary, id, now:false, ...extra});
   d.zone_calls.candidates = [d.zone_calls.primary,
@@ -757,10 +758,13 @@ test('zoneCallModel: other armed zones are live ones only, without the headline 
     row('c', {spent:'tp1'}), row('d', {spent:'missed', missed:true}), row('e', {held:true}),
     row('f', {state:'INVALIDATED'}), row('g', {state:'EXPIRED'}),
     row('h', {state:'GAP_RESET'}), row('i', {state:'REJECTED_PLAN'})];
+  d.zone_calls.pair = [row('a', {state:'WATCHING'}), row('p', {state:'WATCHING', side:'short', lo:110, hi:112, position:'below_zone', distance_atr:null})];
   const m = zoneCallModel(d);
-  assert.deepEqual(m.others.map(c => c.id), ['a','b','c','d','e']);
-  assert.deepEqual(m.others.map(c => c.stateLabel),
-    ['WATCHING','IN ZONE','TP1 TRADED','MISSED','STAND ASIDE']);
+  assert.deepEqual(m.live.map(c => c.id), ['p','ob|long','a','b','c','d','e']);
+  assert.deepEqual(m.live.map(c => c.stateLabel),
+    ['WATCHING','BUY NOW','WATCHING','IN ZONE','TP1 TRADED','MISSED','STAND ASIDE']);
+  assert.equal(m.live[0].distanceText, '$10.00 away');
+  assert.equal(m.live[1].distanceText, 'price inside');
 });
 
 test('a call that is closed to new entries never says to enter', () => {
@@ -807,7 +811,7 @@ function zonePage(storage = {}) {
   };
   scope.window = scope;
   vm.createContext(scope);
-  for (const file of ['ui_helpers.js', 'zone_visuals.js', 'liquidity_beep.js', 'zone_calls.js']) {
+  for (const file of ['ui_helpers.js', 'zone_visuals.js', 'zone_chart.js', 'liquidity_beep.js', 'zone_calls.js']) {
     if (file === 'zone_calls.js') {
       const create = scope.GoldLiquidityBeep.createPlayer;
       scope.GoldLiquidityBeep = {...scope.GoldLiquidityBeep,
@@ -874,7 +878,7 @@ test('zone calls page explains a closed call and lists no dead zones', async () 
   await page.settle();
   assert.match(page.$('zc-banner').className, /missed/);
   assert.match(page.$('zc-click-note').innerHTML, /Do not click in MT5\..*TP1 has already traded/);
-  assert.match(page.$('zc-candidates').innerHTML, /No other buy\/sell zone is armed/);
+  assert.deepEqual(page.$('zc-candidates').innerHTML.match(/TP1 TRADED|EXPIRED/g), ['TP1 TRADED']);
 });
 
 // ---- a NOW the page has held too long ----
@@ -943,6 +947,7 @@ test('zone calls page never shows NOW on a price MT5 sent long ago', async () =>
   await page.tick();
   assert.match(page.$('zc-headline').textContent, /PRICE IS OLD/);
   assert.equal(page.$('zc-age').textContent, 'Price from MT5: 70 s ago · too old to act on');
+  assert.match(page.$('zc-candidates').innerHTML, /Zones are hidden/);
 });
 
 test('zone calls page ignores a hidden-tab event and still beeps on a new NOW', async () => {

@@ -70,12 +70,16 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
 .zone-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding:10px 0;font-size:13px}
 .zone-row:first-child{border-top:none;padding-top:0}
 .zone-row .meta{color:var(--muted);font-size:11px}
+.zone-row .buy{color:var(--up)}.zone-row .sell{color:var(--down)}.zone-row .chip{min-width:86px;text-align:center}
+.price-row{color:var(--blue);padding:6px 0}
 .chip{display:inline-block;font-weight:800;font-size:10px;letter-spacing:.06em;padding:3px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
 .chip.now-buy{color:var(--up);border-color:rgba(54,211,154,.55);background:rgba(54,211,154,.12)}
 .chip.now-sell{color:var(--down);border-color:rgba(255,101,122,.55);background:rgba(255,101,122,.12)}
 .chip.watch{color:var(--gold2);border-color:rgba(240,180,41,.5)}
 .chip.side-buy{color:var(--up)}.chip.side-sell{color:var(--down)}
-#zc-chart{width:100%;height:340px;display:block}
+.running{margin:0 0 13px}
+.chart-head{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline;margin-bottom:10px;color:var(--muted);font-size:13px}.chart-head h2{margin:0}.chart-head b{margin-left:auto;color:var(--gold2)}
+#zc-chart{width:100%;height:clamp(400px,58vh,640px);display:block;margin-bottom:12px}
 .note{color:var(--muted);font-size:12px}
 .note b{color:var(--text)}
 .tf-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;margin:0;padding:0;list-style:none}
@@ -97,7 +101,7 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
 .ladder-warn b{color:var(--down)}
 .footer{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:10px;margin-top:16px}
 @media(max-width:900px){.grid{grid-template-columns:1fr}.heading{display:block}.stamp{text-align:left;margin-top:8px}}
-@media(max-width:520px){.levelgrid{grid-template-columns:repeat(2,1fr)}.level.wide{grid-column:1/-1}#zc-chart{height:260px}}
+@media(max-width:520px){.levelgrid{grid-template-columns:repeat(2,1fr)}.level.wide{grid-column:1/-1}.chart-head b{margin-left:0}}
 .badge{display:inline-block;font-size:10px;letter-spacing:.06em;padding:3px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap;vertical-align:middle;font-weight:700}
 .badge.NEUTRAL{color:var(--muted)}
 .badge.BUY{background:rgba(54,211,154,.12);color:var(--up);border-color:var(--up)}
@@ -124,6 +128,7 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}
 .signals-off-only{display:none}
 body.signals-off .signals-off-only{display:block}
 body.signals-off .needs-signals{display:none!important}
+body.signals-off .grid{grid-template-columns:1fr}
 </style>
 </head>
 <body class="signals-off">
@@ -145,6 +150,13 @@ body.signals-off .needs-signals{display:none!important}
     <div><h1>Buy / sell zone calls</h1><p class="signals-off-only">Zones are drawn for reference only. Signals are off: tested on past data, price turned at zones like these no more often than at random levels.</p><p class="needs-signals">Two steps, like a premium-channel call: first <b style="color:var(--gold2)">pay attention</b> to a buy/sell zone range, then wait for the confirmation candle — only then does it light up <b>BUY NOW</b> / <b>SELL NOW</b>, with the tightened range, stop and targets. Running entries and chasing are exactly what the wait is for.</p></div>
     <div class="stamp"><div id="zc-last-bar">Waiting for live MT5…</div><div id="zc-freshness">—</div></div>
   </div>
+  <section class="card running" aria-label="Running chart">
+    <div class="chart-head"><h2>GOLD · 5-minute chart</h2><span id="zc-trend"></span><b id="zc-countdown"></b></div>
+    <canvas id="zc-chart" role="img" aria-label="Live 5-minute gold candles with every buy and sell zone; the zones are listed below"></canvas>
+    <div id="zc-candidates"><div class="empty">Waiting for live prices from MT5.</div></div>
+    <p class="note">The last candle is still forming and moves with each MT5 price. A zone is confirmed only when a candle closes. In testing, zones like these did no better than random prices. Times are Malaysia time.</p>
+  </section>
+
   <div class="risk-warning needs-signals" role="status"><b>NO TRADE APPROVAL · ACCOUNT RISK NOT VERIFIED</b> · A lit-up BUY/SELL NOW means one thing only: a rejection candle closed inside a zone and live price is still in the entry range. This read-only dashboard cannot verify your account equity, open exposure, broker contract or actual-fill loss, and no signal guarantees an outcome. If you are unsure or trying to recover losses, stand aside; never increase size to win losses back.</div>
 
   <section class="banner off" id="zc-banner" aria-live="polite">
@@ -165,11 +177,6 @@ body.signals-off .needs-signals{display:none!important}
   </section>
 
   <div class="grid">
-    <section class="card" style="margin-top:13px" aria-label="Zone chart">
-      <h2 id="zc-chart-title">GOLD · M5 · zone on chart</h2>
-      <canvas id="zc-chart" aria-label="Live GOLD M5 chart with the primary buy/sell zone shaded"></canvas>
-      <p class="note" id="zc-chart-note">Closed M5 candles. Shaded band = watch zone; brighter band = entry range after confirmation; dashed lines = SL / TPs from the frozen plan.</p>
-    </section>
     <section class="card" style="margin-top:13px" aria-label="Call plan">
       <h2><span class="needs-signals">Call plan · frozen at the confirmation close</span><span class="signals-off-only">Reference zones</span></h2>
       <div id="zc-plan"><div class="empty">Waiting for a zone to arm.</div></div>
@@ -181,7 +188,9 @@ body.signals-off .needs-signals{display:none!important}
         <label for="zc-ladder-risk">Max risk $ (optional)<input id="zc-ladder-risk" type="number" min="0" step="1" placeholder="your budget"></label>
       </div>
       <div class="needs-signals" id="zc-ladder"><div class="empty">The ladder arms at confirmation, from the frozen plan.</div></div>
-      <h2 class="needs-signals" style="margin-top:16px">What are we waiting for?</h2>
+    </section>
+    <section class="card needs-signals" aria-label="Waiting for">
+      <h2>What are we waiting for?</h2>
       <ul class="checks needs-signals" id="zc-missing"><li>Waiting for the live feed.</li></ul>
       <h2 class="needs-signals" style="margin-top:16px">Confluence checks</h2>
       <ul class="checks needs-signals" id="zc-checks"><li>Waiting for the live feed.</li></ul>
@@ -201,11 +210,6 @@ body.signals-off .needs-signals{display:none!important}
     <p class="struct-hint" id="zc-choch-hint">State machine on closed M5 bars only. Read-only: no order is placed, and a confirmed CHoCH is a hypothesis, not a reversal signal you must act on.</p>
   </section>
 
-  <section class="card" aria-label="Other armed zones">
-    <h2>Other armed zones</h2>
-    <div id="zc-candidates"><div class="empty">Waiting for live MT5 history.</div></div>
-  </section>
-
   <section class="card needs-signals" aria-label="Which timeframes">
     <h2>Which timeframes do what?</h2>
     <ul class="tf-list">
@@ -220,8 +224,9 @@ body.signals-off .needs-signals{display:none!important}
   <div class="footer"><span>Read-only feed · no trade execution · zone calls are not orders or trade approval</span><span id="zc-build">Build —</span></div>
 </main>
 <script src="ui_helpers.js?v=20261217-beep"></script>
-<script src="zone_visuals.js?v=20261223-signals-off"></script>
+<script src="zone_visuals.js?v=20261223-running"></script>
+<script src="zone_chart.js?v=20261223-running"></script>
 <script src="liquidity_beep.js?v=20261220-beep-v2"></script>
-<script src="zone_calls.js?v=20261223-signals-off"></script>
+<script src="zone_calls.js?v=20261223-running"></script>
 </body>
 </html>
