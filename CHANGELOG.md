@@ -9,6 +9,17 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-23 · Research: break, retest and confirm with higher timeframes
+
+- Added `python3 -m gold_bot.retest_eval`, a research-only test of the ICT-style
+  method the owner asked about: a broken level or fair value gap, the retest, an
+  M5 confirmation, H1/H4 trend, London/New York hours. Entries are compared with
+  random ones and with fake zones put through the same steps.
+- **It failed.** Over nine years the full rule lost 0.16 to 0.20 R a trade, the
+  same as random entries, and real zones did no better than fake ones. Rules and
+  results are in `docs/research-notes.md`.
+- No signal, page or alert changes.
+
 ## 2026-12-23 · Docs: changing EA inputs over VNC
 
 - The longer bridge window (PR #233) is live: the owner updated the EA and

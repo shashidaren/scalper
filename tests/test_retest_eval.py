@@ -51,8 +51,7 @@ def test_a_retest_buys_only_after_the_rejection_closes():
         assert (touch.i, confirm.i) == (27, 28)
         risk = abs(m.bars[28]["close"] - confirm.stop)
         assert abs(abs(confirm.target - m.bars[28]["close"]) - 2 * risk) < 1e-9
-        beyond = 99.0 + 0.0 if flip else 101.0
-        assert confirm.stop > beyond if flip else confirm.stop < beyond
+        assert confirm.stop > 99.0 if flip else confirm.stop < 101.0
         assert not out["3 trend"]                            # no H1/H4 history
 
 

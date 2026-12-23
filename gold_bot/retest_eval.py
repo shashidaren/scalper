@@ -1,6 +1,6 @@
 """Does break -> retest -> confirm, with higher timeframes, beat random entries?
 
-    python3 -m gold_bot.retest_eval --csv m5.csv        (about 10 minutes)
+    python3 -m gold_bot.retest_eval --csv m5.csv     (nine years: a minute)
 
 Research only: nothing here is shown, sent or traded. The rules, the pass bar
 and the results are in docs/research-notes.md (2026-12-23). `m5.csv` is as for
@@ -21,8 +21,7 @@ from multiprocessing import Pool
 from zoneinfo import ZoneInfo
 
 from . import engine, structure
-from .rule_eval import PASS_T, Market, Signal, _atr, _share, score
-from . import rule_eval
+from .rule_eval import PASS_T, Market, Signal, _atr, score
 
 STEPS = ("1 touch", "2 confirm", "3 trend", "4 killzone", "5 liquidity")
 CHARTS = {5: (72, 48), 15: (216, 144)}   # minutes: (M5 bars to tap, to hold)
@@ -252,18 +251,17 @@ def _against(real: dict, fake: dict) -> float:
     return (a - b) / math.sqrt(va + vb) if va + vb else 0.0
 
 
-_CONTEXT: Context | None = None
+_SHARED: tuple | None = None         # (market, context), for the workers
 
 
 def _start(m: Market, ctx: Context) -> None:
-    global _CONTEXT
-    _share(m)
-    _CONTEXT = ctx
+    global _SHARED
+    _SHARED = m, ctx
 
 
 def _run(job: tuple) -> list[tuple]:
     minutes, split = job
-    m, ctx = rule_eval._SHARED, _CONTEXT
+    m, ctx = _SHARED
     zones = find_zones(m, minutes)
     real = signals(m, ctx, zones, minutes)
     fakes = [signals(m, ctx, fake_zones(m, zones, minutes, seed), minutes)

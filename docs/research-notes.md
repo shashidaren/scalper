@@ -8,8 +8,9 @@ over to the next session.
 ## Where things stand (2026-12-22)
 
 - **Nothing in this repository has shown an edge.** That includes nine years of
-  broker 5-minute bars, the 4-of-7 vote, the London zone and a year of the zone
-  BUY/SELL NOW calls (results below).
+  broker 5-minute bars, the 4-of-7 vote, the London zone, a year of the zone
+  BUY/SELL NOW calls, and break-retest-confirm with higher timeframes (results
+  below).
 - **Costs decide short trades** (below).
 - **Signals and the paper bot are on, for the owner's reference** (their
   request, 2026-12-23, after seeing the results below). `scripts/restart_engine.sh`
@@ -43,6 +44,7 @@ over to the next session.
 | Would-be calls, broker prices only (live code replayed) | 17-22 Dec capture | 8 scored (4 zone NOW, 4 vote): 3 ended in profit, -0.30 R; random entries -0.16 R. Far too few to judge. |
 | Earlier H1 strategy (`CHANGELOG.md`, 2026-12-08) | 120 trades | -0.079 R, 95% CI -0.29 to +0.13. Parked. |
 | BOS / CHoCH structure read (`README.md`) | 66 trades | +0.06 R, 95% CI -0.24 to +0.37. Fail. |
+| ICT-style break, retest, confirmation, H1/H4 trend, killzone (2026-12-23) | 9 years of broker M5 bars, 735 to 1,373 trades | -0.16 to -0.20 R, same as random. **No edge.** |
 
 The 4-of-7 vote and the London zone are covered in the nine-year test below,
 and a year of the zone calls after it.
@@ -360,6 +362,51 @@ random time in the same month and hour for each real one, same side, distance
 and height in ATR, put through the same steps (three draws). A pass needs all of
 the nine-year test's bar, and more than 3 standard errors above the fake zones
 too. A pass still needs bars recorded after 2026-12-22.
+
+### Results
+
+Every step failed, on both charts. 656,385 bars, April 2017 to August 2026.
+
+| Chart, step | Trades | Win | R | Random | t | Fake zones, R | Real - fake, t |
+|---|---|---|---|---|---|---|---|
+| M5, 1 touch | 25,871 | 28.8% | -0.364 | -0.346 | -2.4 | -0.340 | -2.5 |
+| M5, 2 confirm | 13,667 | 29.6% | -0.306 | -0.291 | -1.4 | -0.293 | -0.1 |
+| M5, 3 trend | 3,889 | 31.1% | -0.272 | -0.249 | -1.2 | -0.266 | -0.5 |
+| **M5, 4 killzone** | 1,373 | 32.5% | **-0.201** | -0.191 | -0.3 | -0.236 | +0.9 |
+| M5, 5 liquidity | 668 | 24.9% | -0.263 | -0.158 | -1.7 | -0.232 | -0.7 |
+| M15, 1 touch | 10,116 | 32.0% | -0.199 | -0.222 | +1.8 | -0.213 | +0.9 |
+| M15, 2 confirm | 5,544 | 30.9% | -0.226 | -0.230 | +0.2 | -0.214 | -0.1 |
+| M15, 3 trend | 1,795 | 33.5% | -0.161 | -0.181 | +0.7 | -0.210 | +1.2 |
+| **M15, 4 killzone** | 735 | 32.8% | **-0.158** | -0.146 | -0.3 | -0.219 | +1.0 |
+| M15, 5 liquidity | 377 | 25.5% | -0.199 | -0.168 | -0.3 | -0.217 | +0.6 |
+
+- **Extra conditions lose less, but so do random entries at the same times.**
+  They pick hours and stops where costs weigh less, not better entries.
+- A target of twice the risk needs 33.3% wins to break even before costs. Step 4
+  won 32.5% and 32.8%.
+- The real zones did no better than the fake ones.
+- Step 4 would show an edge of about 0.1 R (M5) or 0.12 R (M15), not a smaller
+  one. The positive control scored t +5.5 on the same bars.
+
+Looked at afterwards, not part of the rules:
+
+- Without any costs, step 4 made +0.013 R (M5) and +0.024 R (M15); random
+  entries made +0.047 and +0.058.
+- **M15 step 3 was positive lately:** +0.148 R since July 2025 (212 trades,
+  random -0.072, t +2.3), by year +0.05 in 2025 and +0.14 in 2026. It lost in
+  every year from 2017 to 2024. With ten versions tried, one stretch like that is
+  expected by luck, and it was picked after seeing it. It counts only if this
+  exact rule repeats on bars after 18 August 2026. If the gap is real, showing it
+  takes about 360 trades, at 16 a month: about two years.
+
+Checked: the breaks match `structure._breaks` (2,768 of 2,768 on 40,000 bars);
+the H1/H4 read matches the app's in 295 of 311 samples (it uses more history,
+and counts candles with a missing bar).
+
+This tests our reading of the method, not the trader's own judgement. Only
+their calls, saved as they arrive, can test that (see "Next time").
+
+Run it again: `python3 -m gold_bot.retest_eval --csv m5.csv --split 2022-01-01`.
 
 ## Signals and paper trading
 
