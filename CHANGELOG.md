@@ -9,7 +9,7 @@ corrected, when there was one).
 
 ---
 
-## 2026-12-24 · Render the five-day-high frozen lead on the dashboard
+## 2026-12-24 · PR #239 — Render the five-day-high frozen lead on the dashboard
 
 - **Frontend half of the `new_high` block.** The `/api/consensus` block added
   for the five-day-high lead (previous entry) now renders on the consensus
