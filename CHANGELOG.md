@@ -9,6 +9,40 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-24 · PR #242 — The cost drag by calendar month, and why a quiet market looks empty
+
+- **Docs only. No rule tested, no seasonal filter proposed, no code touched.**
+  Context for the cost finding in #241, prompted by the owner noticing that the
+  market looks quiet nearing Christmas and that there is "not much info other
+  than a graph showing the price".
+- **December is the quietest month and carries the worst cost-to-move ratio of
+  any month.** Median M1 ATR14 is $0.383, 12.4% below the annual median, and
+  cost/ATR is 0.93 against 0.63 in April. The spread in dollars barely moves
+  across the year, about $0.35 throughout; what changes is how far price has to
+  move to pay for it. That is the same quantity that closed the M1 programme, at
+  its worst in the month the owner was looking at.
+- **The pre-Christmas week is a weaker and less reliable effect than the month.**
+  The five trading days up to Christmas Eve were quieter than their own December
+  median in six of nine years, but more volatile in 2018 (+11.1%) and 2020
+  (+11.7%).
+- **The calendar is a 10% effect; the volatility level is a 10x one.** At the
+  same point in the calendar, pre-Christmas cost/ATR was 2.04 in 2017 and 2.06 in
+  2019 against 0.66 in 2024 and 0.48 in 2025, and December 2025's ATR is ten
+  times December 2017's. The Christmas lull nudges the cost problem rather than
+  explaining it.
+- **Why a quiet chart looks empty.** The E1 and E2 patterns fire at almost
+  exactly the same rate in every month (E1 362 to 379 per 10,000 eligible bars,
+  E2 573 to 613; December 370 and 588 against annual averages of 369 and 588).
+  What thins out is the share surviving the cost guard: 5.3% of E1 and 3.6% of E2
+  in December against 16.7% and 13.7% in March. About one E1 pattern in nineteen
+  survives in December against one in six in March, so there is three times less
+  to look at, produced entirely by the guard rejecting small-risk setups rather
+  than by the market offering fewer setups.
+- Caveats recorded in the note: the data ends 2026-08-18, so this covers
+  Decembers 2017 to 2025 and not the one now in progress; and nothing here
+  measures whether the kept trades do better or worse in any month, so none of
+  these numbers should be read as support for a seasonal filter.
+
 ## 2026-12-24 · PR #241 — Cost-aware M1 control: the M1 programme closes on cost grounds
 
 - **Research only. Nothing is adopted.** No live wiring, no alerts, no journal,
