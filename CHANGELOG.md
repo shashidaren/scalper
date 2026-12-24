@@ -9,6 +9,32 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-24 · PR #245 — Tracked-position persistence and dashboard data-quality warnings
+
+- **Optional tracked-position persistence (`GOLD_PERSIST_POSITION`)**: an open
+  `LONG`/`SHORT` is written to a gitignored `data/position_state.json` after
+  each poll and restored on the next poll or restart. The restored position is
+  marked `tracked`, replayed forward from its entry bar, and exempt from the
+  `GOLD_MAX_POSITION_AGE_BARS` display guard. With persistence off (the
+  default), behavior is unchanged: an old untracked replayed setup is still
+  ignored with the `older ... ignored` status note. *Why:* the 48-bar rule
+  cleared any old position, so an active tracked trade did not survive a
+  restart.
+- **`STALE FEED` warning**: `last_tick_age_sec` is computed from
+  `symbol_info_tick().time` and compared with `GOLD_STALE_FEED_SECONDS`
+  (default 60s). *Why:* on a holiday or weekend session the quote can stop
+  updating while the dashboard keeps presenting it as live.
+- **Spread clarity**: the live line now prints `spread 51 pts / $0.51` plus the
+  symbol `point` and `digits` from `symbol_info()`. *Why:* "51 pts" alone was
+  ambiguous without knowing the broker's point size.
+- **M1/M5 conflict warning**: one line when the micro trend opposes the D1 bias
+  (for example `M1/M5 UP vs D1 SHORT ONLY — watch for squeeze near upper band`).
+- **Tests:** `pytest -q` 61 passed; new `tests/test_position_store.py` plus
+  cases for the tracked-guard bypass, stale feed, spread display and the
+  micro-trend warning. A repo-wide grep still finds no order-placement calls.
+
+---
+
 ## 2026-12-24 · PR #243 — Fresh start: read-only MT5 GOLD trade guide
 
 - **Replaces the previous app.** The old web app, its tabs, indicators, tests
