@@ -892,3 +892,75 @@ Either way nothing here is adopted: no live wiring, no alerts, no journal.
 **Not tested here:** any new entry event; any change to E1, E2 or the original
 `peek`; any change to the cost model; any forward live result. The event pass
 bar is unchanged by this section.
+
+### Results (2026-12-24, rules unchanged)
+
+Run: `python3 -m gold_bot.fast_m1 --csv m1_2017.csv ... m1_2026.csv
+--control-grid` (and the same with `--no-costs`, diagnosis only). Split
+1 January 2022. Eight cells, all reported, none dropped. The `h=12, b=1` cell
+reproduces the published `peek` exactly (n 74,364, R -0.659, t +9.0, flip
+t +12.8), which is the check that the grid shares the original control's
+arithmetic.
+
+With costs:
+
+| cell | n | Win | R | Random | t | Flip | t vs flip | Halves | Strict | M5 reading |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 12/1 | 74,364 | 34.3% | -0.659 | -0.690 | +9.0 | -0.720 | +12.8 | -0.816 / -0.523 | no | seen |
+| 12/4 | 87,104 | 39.3% | -0.171 | -0.219 | +23.4 | -0.266 | +26.1 | -0.217 / -0.125 | no | seen |
+| 60/1 | 74,218 | 33.4% | -0.680 | -0.689 | +2.5 | -0.697 | +3.5 | -0.833 / -0.548 | no | no |
+| 60/4 | 64,060 | 47.4% | -0.161 | -0.222 | +17.7 | -0.275 | +17.9 | -0.210 / -0.109 | no | seen |
+| 240/1 | 74,126 | 33.1% | -0.689 | -0.689 | -0.1 | -0.698 | +1.8 | -0.835 / -0.563 | no | no |
+| 240/4 | 50,985 | 47.4% | -0.181 | -0.220 | +9.3 | -0.242 | +7.8 | -0.233 / -0.124 | no | seen |
+| 960/1 | 74,077 | 33.1% | -0.691 | -0.689 | -0.3 | -0.699 | +1.7 | -0.844 / -0.558 | no | no |
+| 960/4 | 47,567 | 46.8% | -0.191 | -0.218 | +6.0 | -0.223 | +3.9 | -0.244 / -0.133 | no | seen |
+
+Without costs (diagnosis only):
+
+| cell | n | Win | R | Random | t | Flip | t vs flip | Halves | Strict |
+|---|---|---|---|---|---|---|---|---|---|
+| 12/1 | 87,305 | 52.0% | +0.037 | -0.008 | +13.3 | -0.054 | +14.0 | +0.035 / +0.039 | SEEN |
+| 12/4 | 87,313 | 55.2% | +0.051 | -0.000 | +25.0 | -0.054 | +25.9 | +0.054 / +0.049 | SEEN |
+| 60/1 | 87,265 | 50.4% | +0.006 | -0.008 | +4.1 | -0.024 | +4.5 | +0.004 / +0.008 | SEEN |
+| 60/4 | 63,976 | 53.6% | +0.060 | +0.001 | +15.8 | -0.063 | +16.9 | +0.057 / +0.063 | SEEN |
+| 240/1 | 87,213 | 50.1% | +0.000 | -0.009 | +2.7 | -0.018 | +2.7 | -0.004 / +0.005 | no |
+| 240/4 | 50,849 | 51.7% | +0.031 | -0.002 | +7.4 | -0.035 | +7.5 | +0.021 / +0.041 | SEEN |
+| 960/1 | 87,018 | 50.0% | -0.001 | -0.009 | +2.1 | -0.016 | +2.2 | -0.009 / +0.006 | no |
+| 960/4 | 47,400 | 50.9% | +0.018 | -0.003 | +4.5 | -0.021 | +4.2 | +0.010 / +0.027 | SEEN |
+
+Counts differ slightly between the two runs because with zero costs fewer
+trades are dropped for a target that sits inside the spread.
+
+**No cell is "seen" with costs, in either half, at any horizon or stake
+tested.** Without costs six of the eight are seen, and the control's edge is
+stable across the whole sample: at `60/4` it is between +0.049R and +0.078R in
+every one of the ten years, and at `12/4` between +0.045R and +0.058R. The
+harness sees a known 10% edge cleanly, in every year, with t up to +26.
+
+**The gap is the cost, and it is not close.** Comparing the two runs cell by
+cell, the round trip costs about 0.21R at a 4-ATR stake and about 0.69R at a
+1-ATR stake. The control's gross edge is at most +0.06R. So the cost is between
+3.5 and 12 times the entire edge, and raising the stake from 1 to 4 ATR buys
+about 0.48R of drag while lengthening the hold from 12 to 960 bars buys nothing
+at all (the best cell is `60/4`; `960/4` is worse). Linear in accuracy, a
+control would need to be right about 68% of the time rather than 55% before an
+M1 rule at this stake could break even. That extrapolation is an estimate, not
+a result.
+
+**Verdict, as written before the run: the M1 programme closes on cost
+grounds.** No new M1 event (CHoCH retest, VWAP/POC reclaim, any E1 or E2
+variant) is worth pre-registering against the existing nine-year bar, because
+a control with a real, stable, statistically overwhelming edge cannot pay for
+the round trip at any horizon or stake tested. Nothing is adopted: no live
+wiring, no alerts, no journal.
+
+Two things this does *not* say, recorded so they are not read into it later.
+First, the harness is not broken: the fills are sound and the control is seen
+without costs in every year. Second, the closure is a property of the
+**nine-year bar**, not of M1 bars as such. The per-year diagnostic (not a pass
+criterion) shows the drag falling with volatility: at `12/4` the control is
+-0.036R in 2026 against +0.045R without costs, so in the recent regime the
+drag is about 0.08R and the control is within 0.04R of break-even, while in
+2017 to 2019 the drag is 0.34R and the control is 0.3R short. Re-scoping the
+bar to the regime where the costs are payable is the owner's decision, not
+this one, and it has not been done here.
