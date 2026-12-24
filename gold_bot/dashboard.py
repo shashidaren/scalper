@@ -53,6 +53,10 @@ class Snapshot:
     # the current UTC trading day. Display only: the Pre-London / Asian range
     # card reads them; no signal uses them. None when unavailable.
     london_bars: pd.DataFrame | None = None
+    # Closed M1 bars (start_pos=1) for the current UTC day, fetched only
+    # when the Asian Shadow Audit is enabled. Audit-only forward MFE/MAE
+    # input; no signal reads it. None when unavailable or disabled.
+    shadow_bars: pd.DataFrame | None = None
 
 
 def next_h1_close(now_utc: datetime) -> datetime:
@@ -105,6 +109,18 @@ def build_snapshot(feed: MT5Feed, cfg: Settings, now_utc: datetime | None = None
                                            _london_bar_count(cfg, now))
         except Exception:  # noqa: BLE001 — the range card must never kill the feed read
             london_bars = None
+    # Asian Shadow Audit: closed M1 bars for the current UTC day (audit
+    # only). Any failure degrades to None; the audit card then shows no
+    # forward data instead of breaking the snapshot.
+    shadow_bars: pd.DataFrame | None = None
+    if cfg.asia_shadow_enabled:
+        try:
+            day_start = now.astimezone(timezone.utc).replace(
+                hour=0, minute=0, second=0, microsecond=0)
+            elapsed_minutes = int((now - day_start).total_seconds() // 60)
+            shadow_bars = feed.closed_bars("M1", elapsed_minutes + 10)
+        except Exception:  # noqa: BLE001 — the shadow feed must never kill the read
+            shadow_bars = None
     return Snapshot(
         now_utc=now,
         symbol=cfg.symbol,
@@ -120,6 +136,7 @@ def build_snapshot(feed: MT5Feed, cfg: Settings, now_utc: datetime | None = None
         last_tick_age_sec=last_tick_age_sec,
         h1_live=h1_live,
         london_bars=london_bars,
+        shadow_bars=shadow_bars,
     )
 
 

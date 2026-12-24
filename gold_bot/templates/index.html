@@ -193,6 +193,19 @@
     text-align:right;color:var(--text);overflow:hidden;text-overflow:ellipsis}
   .london-refs .lc{text-align:right}
 
+  /* ---------- Asian Shadow Audit (read-only logging) ---------- */
+  .shadow-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+    font-family:var(--mono);font-size:11.5px;color:var(--muted);padding:5px 0;
+    border-top:1px solid var(--line)}
+  .shadow-row:first-child{border-top:none}
+  .shadow-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+  .shadow-form select,.shadow-form input{background:var(--bg);color:var(--text);
+    border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12.5px;
+    font-family:var(--mono)}
+  .shadow-form input{width:130px}
+  .shadow-form label{font-size:10px;font-weight:700;letter-spacing:.12em;
+    text-transform:uppercase;color:var(--dim)}
+
   footer{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--dim);padding:2px 4px 0}
   footer .status{font-family:var(--mono);color:var(--muted)}
   footer .note{color:var(--amber)}
@@ -326,6 +339,33 @@
     <div class="london-window" id="london-window">—</div>
     <div class="metrics" id="london-metrics" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div>
     <div class="london-refs" id="london-refs"></div>
+  </section>
+
+  <!-- 3c. ASIAN SHADOW AUDIT (read-only audit log; records no orders) -->
+  <section class="card" id="shadow-card">
+    <div class="card-head">
+      <h2>Asian Shadow Audit <span class="mono" style="color:var(--dim);font-weight:500;letter-spacing:0;text-transform:none">(read-only shadow log)</span></h2>
+      <div class="pills-row" style="margin:0">
+        <span class="pill pill-lg tone-slate" id="shadow-status" title="">—</span>
+        <span class="pill tone-blue" id="shadow-side" hidden>—</span>
+      </div>
+    </div>
+    <div class="london-window" id="shadow-window">—</div>
+    <div class="metrics" id="shadow-metrics" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div>
+    <div id="shadow-history" style="margin-top:10px"></div>
+    <form class="shadow-form" id="shadow-form">
+      <label for="shadow-side-input">Observed call</label>
+      <select id="shadow-side-input" name="side">
+        <option value="BUY">BUY</option>
+        <option value="SELL">SELL</option>
+      </select>
+      <label for="shadow-entry-input">Entry ref (optional)</label>
+      <input id="shadow-entry-input" name="entry_ref" type="number" step="0.01" min="0"
+             inputmode="decimal" placeholder="live mid">
+      <button type="submit" class="btn" id="shadow-log-btn">Log observed call</button>
+      <span class="mono" id="shadow-form-note" style="font-size:11px;color:var(--dim)">audit only — places no order</span>
+    </form>
+    <div class="meta" id="shadow-note"></div>
   </section>
 
   <!-- 4. THREE-COLUMN GRID -->
@@ -739,6 +779,163 @@
       '<div class="lk">D1</div>' +
       '<div class="lc">' + alignPill(buy) + '</div>' +
       '<div class="lc">' + alignPill(sell) + '</div>');
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  ASIAN SHADOW AUDIT — read-only audit card. Renders s.asia_shadow;
+   *  its alarms are muted toasts only (sound:false, never ACTION), kept
+   *  fully separate from the London execution chimes. The only write is
+   *  POST /api/asia-shadow, which appends one audit row — no orders.
+   * ------------------------------------------------------------------ */
+  var SHADOW_STATUS_TONE = {
+    SUCCESS: 'green', FAILED: 'red', SCRATCH_FLIP: 'amber',
+    TRACKING: 'blue', NO_CALL: 'slate', DISABLED: 'slate'
+  };
+
+  function renderShadow(s) {
+    var sh = s && s.asia_shadow;
+    if (!sh) return;
+    var active = sh.active || null;
+
+    var status = $('shadow-status');
+    if (status) {
+      var label = sh.status === 'TRACKING' ? 'TRACKING'
+        : sh.status === 'NO_CALL' ? 'NO CALL LOGGED'
+        : sh.status === 'DISABLED' ? 'DISABLED'
+        : (active ? active.outcome_tag : '—');
+      status.textContent = label || '—';
+      toneEl(status, SHADOW_STATUS_TONE[sh.status] || 'slate');
+      status.title = sh.note || '';
+      var sidePill = $('shadow-side');
+      if (sidePill) {
+        sidePill.hidden = !active;
+        if (active) {
+          sidePill.textContent = active.side + ' shadow';
+          toneEl(sidePill, active.side === 'BUY' ? 'green' : 'red');
+        }
+      }
+    }
+
+    var windowText = 'audit to ' + (sh.lock_utc || '—') + ' UTC / ' +
+      (sh.lock_myt || '—') + ' MYT · ' + (sh.date_utc || '—');
+    if (active) {
+      windowText += ' · call ' + (active.logged_utc || '—') + ' UTC / ' +
+        (active.logged_myt || '—');
+    }
+    setText('shadow-window', windowText);
+
+    setHTML('shadow-metrics', [
+      { k: 'Entry ref', v: active ? fmtPx(active.entry_ref) : '—' },
+      { k: 'MFE pre-lock', v: active ? fmtPx(active.mfe_pre_lock) : '—' },
+      { k: 'MAE pre-lock', v: active ? fmtPx(active.mae_pre_lock) : '—' },
+      { k: 'Range size', v: active ? fmtPx(active.range_size) : '—' }
+    ].map(function (m) {
+      return '<div class="metric"><div class="k">' + esc(m.k) + '</div>' +
+             '<div class="v">' + esc(m.v) + '</div></div>';
+    }).join(''));
+
+    var history = sh.history || [];
+    if (history.length) {
+      setHTML('shadow-history', history.map(function (row) {
+        return '<div class="shadow-row">' +
+          '<span class="pill tone-' + esc(row.outcome_tone || 'slate') + '">' +
+            esc(row.outcome_tag || 'PENDING') + '</span>' +
+          '<span>' + esc(row.side || '—') + '</span>' +
+          '<span>@ ' + esc(fmtPx(row.entry_ref)) + '</span>' +
+          '<span>MFE ' + esc(fmtPx(row.mfe_pre_lock)) + '</span>' +
+          '<span>MAE ' + esc(fmtPx(row.mae_pre_lock)) + '</span>' +
+          '<span>' + esc(row.logged_myt || '') + '</span>' +
+        '</div>';
+      }).join(''));
+    } else {
+      setHTML('shadow-history',
+        '<div class="shadow-row">No shadow calls logged for this UTC day.</div>');
+    }
+    setText('shadow-note', sh.note || '');
+  }
+
+  function handleShadowAlerts(s) {
+    // Muted by design: toast only, never a chime. Runs after handleAlerts
+    // has primed the shared seen-store on first visit.
+    var sh = s && s.asia_shadow;
+    var items = (sh && sh.alerts) || [];
+    if (!items.length) return;
+    var store = loadStore();
+    var firstVisit = !store.primed;
+    var fresh = [];
+    items.forEach(function (item) {
+      if (!item || !item.event_key) return;
+      if (store.seen[item.event_key] === undefined) {
+        store.seen[item.event_key] = Date.now();
+        if (!firstVisit) fresh.push(item);
+      }
+    });
+    fresh.forEach(function (item) { showToast(item, null); });
+    if (fresh.length || firstVisit) saveStore();
+  }
+
+  function pollShadow() {
+    return fetch('/api/asia-shadow', { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (response) {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json();
+      })
+      .then(function (block) {
+        renderShadow({ asia_shadow: block });
+      })
+      .catch(function () { /* next /api/state poll refreshes the card */ });
+  }
+
+  function initShadowForm() {
+    var form = $('shadow-form');
+    if (!form) return;
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var sideEl = $('shadow-side-input');
+      var entryEl = $('shadow-entry-input');
+      var btn = $('shadow-log-btn');
+      var note = $('shadow-form-note');
+      var entryRaw = entryEl ? String(entryEl.value || '').trim() : '';
+      var payload = { side: sideEl ? sideEl.value : 'BUY' };
+      if (entryRaw) {
+        var entryVal = Number(entryRaw);
+        if (!Number.isFinite(entryVal) || entryVal <= 0) {
+          setText('shadow-form-note', 'entry ref must be a positive number');
+          return;
+        }
+        payload.entry_ref = entryVal;
+      }
+      if (btn) btn.disabled = true;
+      setText('shadow-form-note', 'logging observed call…');
+      fetch('/api/asia-shadow', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(payload)
+      })
+        .then(function (response) {
+          return response.json().then(function (data) {
+            return { status: response.status, data: data };
+          });
+        })
+        .then(function (result) {
+          var data = result.data || {};
+          if (result.status >= 200 && result.status < 300 && data.ok) {
+            setText('shadow-form-note', data.created
+              ? 'logged ✓ — audit only, no order placed'
+              : 'already logged for this second (deduped) — no order placed');
+            if (data.asia_shadow) renderShadow({ asia_shadow: data.asia_shadow });
+            pollShadow();
+          } else {
+            setText('shadow-form-note', 'not logged: ' + (data.error || ('HTTP ' + result.status)));
+          }
+        })
+        .catch(function (err) {
+          setText(note && note.id ? 'shadow-form-note' : 'shadow-form-note',
+            'not logged: ' + err.message);
+        })
+        .then(function () { if (btn) btn.disabled = false; });
+    });
   }
 
   /* ------------------------------------------------------------------ *
@@ -1509,6 +1706,8 @@
     renderPlan(s);
     renderMicro(s);
     renderLondon(s);
+    renderShadow(s);
+    handleShadowAlerts(s);
     renderFooter(s);
     syncClock(s);
   }
@@ -1556,6 +1755,7 @@
 
   window.addEventListener('load', function () {
     initAlarms();
+    initShadowForm();
     initChart();
     tickClock();
     setInterval(tickClock, 1000);

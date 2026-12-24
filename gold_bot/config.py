@@ -97,6 +97,15 @@ class Settings:
     london_tp_multiples: tuple[float, ...] = (1.0, 1.5, 2.0)  # GOLD_LONDON_TP_MULTIPLES: TP1..TP3
     london_runner_hold_enabled: bool = True  # GOLD_LONDON_RUNNER_HOLD_ENABLED: hold/runner cues
 
+    # --- Asian Shadow Audit (read-only shadow logging, never orders) -------
+    # Records an observed mid-Asia call (e.g. 13:30 MYT) and audits its
+    # forward MFE/MAE to the shadow lock. Display/audit only: this module
+    # cannot place, modify or close an order and never feeds the signal.
+    asia_shadow_enabled: bool = False       # GOLD_ASIA_SHADOW_ENABLED (1/0)
+    asia_shadow_lock_utc: str = "07:00"     # GOLD_ASIA_SHADOW_LOCK_UTC (15:00 MYT)
+    asia_shadow_tp1_r: float = 1.0          # GOLD_ASIA_SHADOW_TP1_R: TP1 in range-size units
+    asia_shadow_db_path: str = "data/asia_shadow.db"  # GOLD_ASIA_SHADOW_DB_PATH (SQLite WAL)
+
     # --- Tracked-position persistence (optional) ---------------------------
     persist_position: bool = False      # GOLD_PERSIST_POSITION (1/0)
     position_state_path: str = "data/position_state.json"  # GOLD_POSITION_STATE_PATH
@@ -188,6 +197,17 @@ class Settings:
             raise ConfigError(
                 "GOLD_LONDON_TP_MULTIPLES must list exactly three positive values, "
                 "e.g. 1.0,1.5,2.0")
+        try:
+            parse_hhmm(self.asia_shadow_lock_utc)
+        except ValueError as exc:
+            raise ConfigError(
+                "GOLD_ASIA_SHADOW_LOCK_UTC must be HH:MM (24-hour UTC clock): "
+                f"{exc}") from None
+        if self.asia_shadow_tp1_r <= 0:
+            raise ConfigError("GOLD_ASIA_SHADOW_TP1_R must be positive")
+        if self.asia_shadow_enabled and not self.asia_shadow_db_path.strip():
+            raise ConfigError(
+                "GOLD_ASIA_SHADOW_DB_PATH must not be empty when GOLD_ASIA_SHADOW_ENABLED is on")
         if self.persist_position and not self.position_state_path.strip():
             raise ConfigError("GOLD_POSITION_STATE_PATH must not be empty when GOLD_PERSIST_POSITION is on")
         if not 1 <= self.web_port <= 65535:
@@ -227,6 +247,10 @@ _FIELDS: tuple[tuple[str, str, Callable[[str], Any]], ...] = (
     ("london_sl_buffer_price", "GOLD_LONDON_SL_BUFFER_PRICE", float),
     ("london_tp_multiples", "GOLD_LONDON_TP_MULTIPLES", _parse_floats),
     ("london_runner_hold_enabled", "GOLD_LONDON_RUNNER_HOLD_ENABLED", _parse_bool),
+    ("asia_shadow_enabled", "GOLD_ASIA_SHADOW_ENABLED", _parse_bool),
+    ("asia_shadow_lock_utc", "GOLD_ASIA_SHADOW_LOCK_UTC", str.strip),
+    ("asia_shadow_tp1_r", "GOLD_ASIA_SHADOW_TP1_R", float),
+    ("asia_shadow_db_path", "GOLD_ASIA_SHADOW_DB_PATH", str.strip),
     ("sma_len", "GOLD_SMA_LEN", int),
     ("baseline_len", "GOLD_BASELINE_LEN", int),
     ("atr_len", "GOLD_ATR_LEN", int),
