@@ -9,6 +9,34 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-24 · PR #249 — Wine check selects the real Python, not a venv launcher
+
+- **`scripts/check_wine_mt5.sh` validates every `python.exe` candidate in the
+  whole Wine prefix instead of taking the first `find` hit.** On the server
+  the first hit was the venv launcher template shipped inside every real
+  install (`…\Python311\Lib\venv\scripts\nt\python.exe`), which dies with
+  "No pyvenv.cfg file" when run directly. *Why:* the previous whole-prefix
+  search assumed the first `python.exe` found would be the interpreter; the
+  template (and bare venv `Scripts\python.exe` stubs with no `pyvenv.cfg`)
+  are filesystem-order accidents, not interpreters. Candidates under
+  `Lib\venv`, `*/scripts/nt/`, WindowsApps, or any other venv-shaped path,
+  and `Scripts\` launchers whose venv root lacks `pyvenv.cfg`, are now
+  skipped and never handed to wine. A real install root (interpreter beside
+  `Lib\`/`DLLs\`) wins first, then any other non-venv `python.exe`, then a
+  validated venv (`Scripts\python.exe` with `pyvenv.cfg`); ties break by
+  sorted path, so the choice is deterministic. The `WINEPREFIX` default
+  (`$HOME/.wine`), the no-python error, and the read-only MetaTrader5 check
+  are unchanged; nothing places, modifies, or closes an order.
+- **Regression coverage without Wine** (`tests/test_check_wine_mt5.py`):
+  temporary fake Wine-prefix files plus a fake `wine` executable that
+  records the interpreter it was handed and emulates the
+  "No pyvenv.cfg file" death. Covers the reported server layout, deeply
+  nested installs, install markers beating a bare earlier-sorting copy,
+  venv-only prefixes failing without calling wine, a valid venv fallback,
+  the preserved default prefix and error, and the read-only payload.
+  `pytest -q` → 113 passed. Real Wine/MT5 verification still belongs on
+  the server (`WINEPREFIX=/root/.mt5 bash scripts/check_wine_mt5.sh`).
+
 ## 2026-12-24 · PR #247 — Dark-mode read-only HTML dashboard for the guide
 
 - **The `--web` view is now a dashboard, not a `<pre>` block.** One page

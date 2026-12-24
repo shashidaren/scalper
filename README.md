@@ -110,7 +110,10 @@ Terminal view on the same server: `wine python -m gold_bot` (with the same
 Check the server is ready (read-only, places no orders). On the known server:
 `WINEPREFIX=/root/.mt5 bash scripts/check_wine_mt5.sh`; for another prefix, set
 `WINEPREFIX` to that prefix instead. The check searches the entire Wine prefix
-for Windows `python.exe`.
+for Windows `python.exe`, skipping venv launcher stubs (for example the
+`Lib\venv\scripts\nt\python.exe` template shipped in every install, which
+fails with "No pyvenv.cfg file" when run directly) so it selects a real
+Python install instead.
 
 The sandbox used to write this code cannot run Wine, so the Wine/systemd steps
 still need to be run on the server.
