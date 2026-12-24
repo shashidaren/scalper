@@ -39,8 +39,10 @@ class Settings:
     mt5_path: str | None = None         # MT5_PATH (optional terminal64.exe path)
     server_utc_offset_hours: int = 0    # MT5_SERVER_UTC_OFFSET_HOURS: broker clock minus UTC
 
-    # --- Refresh and history sizes -----------------------------------------
+    # --- Refresh, web view and history sizes -------------------------------
     poll_seconds: float = 5.0           # GOLD_POLL_SECONDS
+    web_host: str = "127.0.0.1"         # GOLD_WEB_HOST (use 0.0.0.0 only behind a firewall)
+    web_port: int = 8080                # GOLD_WEB_PORT
     d1_bars: int = 300                  # bars requested for D1 (>= sma_len + warm-up)
     h1_bars: int = 600                  # bars requested for H1
     m5_bars: int = 200                  # bars requested for M5 micro context
@@ -97,6 +99,8 @@ class Settings:
             raise ConfigError("GOLD_TRIM_FRACTION must be between 0 and 1")
         if self.poll_seconds <= 0:
             raise ConfigError("GOLD_POLL_SECONDS must be positive")
+        if not 1 <= self.web_port <= 65535:
+            raise ConfigError("GOLD_WEB_PORT must be between 1 and 65535")
 
 
 # (field, env name, parser). Parsers run on the raw string.
@@ -108,6 +112,8 @@ _FIELDS: tuple[tuple[str, str, Callable[[str], Any]], ...] = (
     ("mt5_path", "MT5_PATH", str.strip),
     ("server_utc_offset_hours", "MT5_SERVER_UTC_OFFSET_HOURS", int),
     ("poll_seconds", "GOLD_POLL_SECONDS", float),
+    ("web_host", "GOLD_WEB_HOST", str.strip),
+    ("web_port", "GOLD_WEB_PORT", int),
     ("d1_bars", "GOLD_D1_BARS", int),
     ("h1_bars", "GOLD_H1_BARS", int),
     ("m5_bars", "GOLD_M5_BARS", int),

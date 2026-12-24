@@ -28,6 +28,27 @@ python3 -m gold_bot --once   # print one screen and exit
 Missing settings or MT5 problems show a clear message on screen. The app
 never substitutes replay or CSV data.
 
+## Run on the Linux server (MT5 under Wine)
+
+The `MetaTrader5` package talks to the terminal through the same Wine prefix, so
+run a **Windows** Python inside that prefix. The guide then reads MT5 directly.
+No EA bridge or HTTP ingest is needed. Steps (run as the user that owns MT5):
+
+1. Install Windows Python 3.11 into the MT5 Wine prefix, for example:
+   `wine python-3.11.9-amd64.exe /quiet InstallAllUsers=1 PrependPath=1`
+2. `wine python -m pip install MetaTrader5 pandas numpy`
+3. Start MT5 under Wine, log in, and add the gold symbol to Market Watch.
+4. In the repo folder, create `.env` (see `.env.example`). Keep
+   `GOLD_WEB_HOST=127.0.0.1`.
+5. Run: `wine python -m gold_bot --web --port 8080`
+6. View it from your own computer through an SSH tunnel:
+   `ssh -L 8080:127.0.0.1:8080 <user>@<server>`, then open http://127.0.0.1:8080/
+
+Terminal view on the same server: `wine python -m gold_bot`.
+
+The sandbox used to write this code cannot run Wine, so step 1 to 6 are untested
+until they are run on the server.
+
 ## Tests
 
 ```bash

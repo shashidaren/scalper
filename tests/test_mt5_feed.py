@@ -116,3 +116,53 @@ def test_dashboard_renders_live_snapshot_in_myt():
     assert "spread 4 pts" in text  # (2650.14 - 2650.10) / 0.01
     assert "next H1 close in" in text
     assert "NO SETUP" in text or "WARMING UP" in text
+
+
+def test_web_page_and_health_serve_latest_snapshot():
+    import threading
+    import urllib.request
+
+    from gold_bot.dashboard import Monitor
+    from gold_bot.web import make_handler
+    from http.server import ThreadingHTTPServer
+
+    cfg = settings()
+    calls: list = []
+    monitor = Monitor(cfg, feed=MT5Feed(cfg, module=fake_module(calls)))
+    monitor.poll_once()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(monitor, cfg))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        page = urllib.request.urlopen(base + "/", timeout=5).read().decode()
+        assert "GOLD TRADE GUIDE" in page and 'http-equiv="refresh"' in page
+        health = urllib.request.urlopen(base + "/health", timeout=5).read().decode()
+        assert '"mt5_connected": true' in health
+    finally:
+        server.shutdown()
+        server.server_close()
+        monitor.close()
+
+
+def test_web_page_shows_error_when_mt5_missing():
+    from gold_bot.dashboard import Monitor
+    from gold_bot.web import make_handler
+    from http.server import ThreadingHTTPServer
+    import threading, urllib.request
+
+    cfg = settings()
+    monitor = Monitor(cfg, feed=None)
+    monitor._feed = None
+    # Force the import path to fail: no fake module is supplied and MetaTrader5 is absent here.
+    snap = monitor.poll_once()
+    assert snap.error is not None
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(monitor, cfg))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        page = urllib.request.urlopen(f"http://127.0.0.1:{server.server_address[1]}/", timeout=5).read().decode()
+        assert "NOT CONNECTED" in page
+    finally:
+        server.shutdown()
+        server.server_close()

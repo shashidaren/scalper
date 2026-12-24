@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -170,29 +171,59 @@ def render(snapshot: Snapshot, cfg: Settings) -> str:
     return "\n".join(lines)
 
 
+class Monitor:
+    """Owns the MT5 connection and keeps the latest snapshot.
+
+    All MT5 calls happen in whichever thread calls :meth:`poll_once`. The web
+    view runs :meth:`poll_once` in one background thread and only reads
+    :attr:`latest` from request threads.
+    """
+
+    def __init__(self, cfg: Settings, feed: MT5Feed | None = None) -> None:
+        self.cfg = cfg
+        self._feed = feed
+        self._lock = threading.Lock()
+        self._latest: Snapshot | None = None
+
+    def poll_once(self) -> Snapshot:
+        """Read MT5 once, store and return the snapshot. Never raises MT5Error."""
+        try:
+            if self._feed is None:
+                self._feed = MT5Feed(self.cfg)
+            if not self._feed.connected:
+                self._feed.connect()
+            snapshot = build_snapshot(self._feed, self.cfg)
+        except MT5Error as exc:
+            if self._feed is not None:
+                self._feed.shutdown()
+            snapshot = error_snapshot(self.cfg, str(exc))
+        with self._lock:
+            self._latest = snapshot
+        return snapshot
+
+    @property
+    def latest(self) -> Snapshot | None:
+        with self._lock:
+            return self._latest
+
+    def close(self) -> None:
+        if self._feed is not None:
+            self._feed.shutdown()
+
+
 def run(cfg: Settings, once: bool = False, out: TextIO | None = None,
         feed: MT5Feed | None = None) -> int:
-    """Refresh the screen every ``cfg.poll_seconds`` until interrupted.
+    """Terminal mode: refresh the screen every ``cfg.poll_seconds`` until interrupted.
 
-    MT5 problems (missing package, no terminal, missing symbol) show on the
-    screen and are retried on the next refresh. ``once`` prints one screen and
-    returns. Returns 0 on a clean exit.
+    MT5 problems show on the screen and are retried on the next refresh. ``once``
+    prints one screen and returns. Returns 0 on a clean exit.
     """
     stream = out or sys.stdout
     is_tty = bool(getattr(stream, "isatty", lambda: False)())
-    active = feed
+    monitor = Monitor(cfg, feed)
     try:
         while True:
-            try:
-                if active is None:
-                    active = MT5Feed(cfg)
-                if not active.connected:
-                    active.connect()
-                snapshot = build_snapshot(active, cfg)
-            except MT5Error as exc:
-                if active is not None:
-                    active.shutdown()
-                snapshot = error_snapshot(cfg, str(exc))
+            snapshot = monitor.poll_once()
             text = render(snapshot, cfg)
             if is_tty and not once:
                 stream.write("\033[2J\033[H")
@@ -204,7 +235,6 @@ def run(cfg: Settings, once: bool = False, out: TextIO | None = None,
     except KeyboardInterrupt:
         return 0
     finally:
-        if active is not None:
-            active.shutdown()
+        monitor.close()
         if is_tty and os.environ.get("TERM"):
             stream.write("\n")
