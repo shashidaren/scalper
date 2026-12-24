@@ -1,0 +1,4 @@
+# Runtime. The MetaTrader5 package is needed only on the machine that runs MT5
+# (Windows). Install it there: pip install MetaTrader5
+pandas>=2.0
+numpy>=1.24

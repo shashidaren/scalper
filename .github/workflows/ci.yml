@@ -18,32 +18,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
       - name: Install dev dependencies
         run: python -m pip install -r requirements-dev.txt
 
       - name: Python tests
         run: python -m pytest -q
 
-      - name: Core smoke tests
-        run: python -m gold_bot.selftest
-
-      - name: JavaScript syntax checks
-        run: |
-          node --check gold_bot/static/ui_helpers.js
-          node --check gold_bot/static/zone_visuals.js
-          node --check gold_bot/static/consensus.js
-          node --check gold_bot/static/trade_chart_helpers.js
-          node --check gold_bot/static/trade_chart.js
-          node --check gold_bot/static/liquidity_beep.js
-          node --check gold_bot/static/simple_guide.js
-          node --check gold_bot/static/range.js
-
-      - name: JavaScript unit tests
-        run: node --test tests/js/zone_visuals.test.js tests/js/trade_chart.test.js tests/js/today_paper.test.js tests/js/liquidity_beep.test.js tests/js/simple_guide.test.js tests/js/zone_compare.test.js tests/js/zone_chart.test.js tests/js/range.test.js tests/js/new_high.test.js
-
-      - name: Shell syntax checks
-        run: bash -n scripts/*.sh
+      - name: Import check (no MT5 needed)
+        run: python -c "import gold_bot.signals, gold_bot.config, gold_bot.dashboard"

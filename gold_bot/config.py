@@ -1,0 +1,179 @@
+"""Settings for the GOLD read-only trade guide.
+
+Every indicator parameter lives in :class:`Settings` so it can be tuned or
+backtested later. Values come from defaults below, overridden by environment
+variables, overridden by a ``.env`` file in the working directory (the real
+environment always wins). Secrets (MT5 password) are read only from the
+environment or ``.env`` and are never printed.
+
+Required: ``GOLD_MT5_SYMBOL`` (the broker's symbol name for gold, for example
+``XAUUSD`` or ``GOLD``). Without it the app stops with a clear message.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+class ConfigError(ValueError):
+    """Raised when a required setting is missing or a value is invalid."""
+
+
+def _parse_floats(text: str) -> tuple[float, ...]:
+    return tuple(float(part) for part in text.split(",") if part.strip())
+
+
+@dataclass(frozen=True)
+class Settings:
+    """All tunable values. Field names map to ``GOLD_<FIELD>`` env vars where noted."""
+
+    # --- MT5 connection (no defaults for symbol or credentials) -------------
+    symbol: str = ""                    # GOLD_MT5_SYMBOL (required)
+    mt5_login: int | None = None        # MT5_LOGIN (optional; terminal may already be logged in)
+    mt5_password: str | None = None     # MT5_PASSWORD (optional, secret)
+    mt5_server: str | None = None       # MT5_SERVER (optional)
+    mt5_path: str | None = None         # MT5_PATH (optional terminal64.exe path)
+    server_utc_offset_hours: int = 0    # MT5_SERVER_UTC_OFFSET_HOURS: broker clock minus UTC
+
+    # --- Refresh and history sizes -----------------------------------------
+    poll_seconds: float = 5.0           # GOLD_POLL_SECONDS
+    d1_bars: int = 300                  # bars requested for D1 (>= sma_len + warm-up)
+    h1_bars: int = 600                  # bars requested for H1
+    m5_bars: int = 200                  # bars requested for M5 micro context
+    m1_bars: int = 200                  # bars requested for M1 micro context
+
+    # --- D1 macro bias gate ------------------------------------------------
+    sma_len: int = 200                  # GOLD_SMA_LEN
+
+    # --- H1 adaptive baseline, volatility band and 3-check filter ----------
+    baseline_len: int = 20              # GOLD_BASELINE_LEN (EMA; see signals.py)
+    atr_len: int = 14                   # GOLD_ATR_LEN
+    band_mult: float = 1.5              # GOLD_BAND_MULT
+    slope_lookback: int = 5             # GOLD_SLOPE_LOOKBACK
+    min_slope_atr: float = 0.10         # GOLD_MIN_SLOPE_ATR (check b)
+    min_dist_atr: float = 0.50          # GOLD_MIN_DIST_ATR (check c)
+
+    # --- Split-entry ladder (manual guidance only) --------------------------
+    e2_pull_atr: float = 0.5            # GOLD_E2_PULL_ATR (E2, 25%)
+    e3_pull_atr: float = 1.0            # GOLD_E3_PULL_ATR (E3, 25%)
+    stop_atr_mult: float = 2.0          # GOLD_STOP_ATR_MULT (invalidation from E1)
+
+    # --- Staged take-profit and HOLD % ------------------------------------
+    tp_atr_mults: tuple[float, ...] = (1.5, 3.0, 4.5)  # GOLD_TP_ATR_MULTS
+    trim_fraction: float = 0.25         # GOLD_TRIM_FRACTION (each TP trims 25% of remaining)
+
+    # --- Overheat reversion (armed after TP3) -------------------------------
+    rsi_len: int = 14                   # GOLD_RSI_LEN
+    rsi_overbought: float = 70.0        # GOLD_RSI_OVERBOUGHT
+    rsi_oversold: float = 30.0          # GOLD_RSI_OVERSOLD
+    bb_len: int = 20                    # GOLD_BB_LEN
+    bb_mult: float = 2.0                # GOLD_BB_MULT
+
+    # --- M1 / M5 micro context ---------------------------------------------
+    micro_ema_len: int = 20             # GOLD_MICRO_EMA_LEN
+    micro_atr_len: int = 14             # GOLD_MICRO_ATR_LEN
+
+    def validate(self) -> None:
+        """Raise :class:`ConfigError` on values that cannot work."""
+        if not self.symbol.strip():
+            raise ConfigError(
+                "GOLD_MT5_SYMBOL is not set. Add it to .env or the environment, "
+                "for example GOLD_MT5_SYMBOL=XAUUSD (use your broker's name)."
+            )
+        for name in ("sma_len", "baseline_len", "atr_len", "slope_lookback", "rsi_len",
+                     "bb_len", "micro_ema_len", "micro_atr_len", "d1_bars", "h1_bars",
+                     "m5_bars", "m1_bars"):
+            if getattr(self, name) < 1:
+                raise ConfigError(f"{name} must be at least 1")
+        if self.d1_bars <= self.sma_len:
+            raise ConfigError("d1_bars must be greater than sma_len")
+        if len(self.tp_atr_mults) != 3:
+            raise ConfigError("GOLD_TP_ATR_MULTS must list exactly three values, e.g. 1.5,3.0,4.5")
+        if not 0 < self.trim_fraction < 1:
+            raise ConfigError("GOLD_TRIM_FRACTION must be between 0 and 1")
+        if self.poll_seconds <= 0:
+            raise ConfigError("GOLD_POLL_SECONDS must be positive")
+
+
+# (field, env name, parser). Parsers run on the raw string.
+_FIELDS: tuple[tuple[str, str, Callable[[str], Any]], ...] = (
+    ("symbol", "GOLD_MT5_SYMBOL", str.strip),
+    ("mt5_login", "MT5_LOGIN", int),
+    ("mt5_password", "MT5_PASSWORD", str),
+    ("mt5_server", "MT5_SERVER", str.strip),
+    ("mt5_path", "MT5_PATH", str.strip),
+    ("server_utc_offset_hours", "MT5_SERVER_UTC_OFFSET_HOURS", int),
+    ("poll_seconds", "GOLD_POLL_SECONDS", float),
+    ("d1_bars", "GOLD_D1_BARS", int),
+    ("h1_bars", "GOLD_H1_BARS", int),
+    ("m5_bars", "GOLD_M5_BARS", int),
+    ("m1_bars", "GOLD_M1_BARS", int),
+    ("sma_len", "GOLD_SMA_LEN", int),
+    ("baseline_len", "GOLD_BASELINE_LEN", int),
+    ("atr_len", "GOLD_ATR_LEN", int),
+    ("band_mult", "GOLD_BAND_MULT", float),
+    ("slope_lookback", "GOLD_SLOPE_LOOKBACK", int),
+    ("min_slope_atr", "GOLD_MIN_SLOPE_ATR", float),
+    ("min_dist_atr", "GOLD_MIN_DIST_ATR", float),
+    ("e2_pull_atr", "GOLD_E2_PULL_ATR", float),
+    ("e3_pull_atr", "GOLD_E3_PULL_ATR", float),
+    ("stop_atr_mult", "GOLD_STOP_ATR_MULT", float),
+    ("tp_atr_mults", "GOLD_TP_ATR_MULTS", _parse_floats),
+    ("trim_fraction", "GOLD_TRIM_FRACTION", float),
+    ("rsi_len", "GOLD_RSI_LEN", int),
+    ("rsi_overbought", "GOLD_RSI_OVERBOUGHT", float),
+    ("rsi_oversold", "GOLD_RSI_OVERSOLD", float),
+    ("bb_len", "GOLD_BB_LEN", int),
+    ("bb_mult", "GOLD_BB_MULT", float),
+    ("micro_ema_len", "GOLD_MICRO_EMA_LEN", int),
+    ("micro_atr_len", "GOLD_MICRO_ATR_LEN", int),
+)
+
+
+def read_dotenv(path: Path) -> dict[str, str]:
+    """Parse simple ``KEY=VALUE`` lines. Comments (#) and blank lines are skipped."""
+    values: dict[str, str] = {}
+    if not path.is_file():
+        return values
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+            value = value[1:-1]
+        values[key.strip()] = value
+    return values
+
+
+def load_settings(
+    env: Mapping[str, str] | None = None,
+    dotenv_path: Path | None = None,
+) -> Settings:
+    """Build validated :class:`Settings` from ``.env`` plus the environment.
+
+    ``env`` defaults to ``os.environ``; ``dotenv_path`` defaults to ``./.env``.
+    Passing both makes the function pure, which the tests rely on.
+    """
+    if dotenv_path is None:
+        dotenv_path = Path.cwd() / ".env"
+    merged: dict[str, str] = read_dotenv(dotenv_path)
+    merged.update(dict(os.environ if env is None else env))
+
+    kwargs: dict[str, Any] = {}
+    for field_name, env_name, parse in _FIELDS:
+        raw = merged.get(env_name)
+        if raw is None or raw.strip() == "":
+            continue
+        try:
+            kwargs[field_name] = parse(raw)
+        except ValueError as exc:
+            raise ConfigError(f"{env_name} has an invalid value: {raw!r} ({exc})") from None
+    settings = Settings(**kwargs)
+    settings.validate()
+    return settings
