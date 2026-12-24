@@ -508,9 +508,11 @@ Run it again: `python3 -m gold_bot.retest_eval --csv m5.csv --split 2022-01-01`.
 
 ## Signals and paper trading
 
-`GOLD_SIGNALS=0` or `GOLD_PAPER=0` in the server's `.env`, then restart, turns
-one off. The paper bot uses dummy money and places no orders; real orders were
-not asked for and are not built.
+`GOLD_SIGNALS=0`, `GOLD_PAPER=0` or `GOLD_NEW_HIGH=0` in the server's `.env`, then
+restart, turns one off. The paper bot uses dummy money and places no orders; real
+orders were not asked for and are not built. The new five-day-high signal
+(`GOLD_NEW_HIGH=1`) is a frozen reference lead — see "The five-day-high lead,
+implemented live" below.
 
 Known issues, left as they are so that what is shown matches what was tested:
 
@@ -658,6 +660,15 @@ The first rule here to pass. Attacked afterwards, so none of this is predeclared
 **Do not turn this into a signal.** The rule is frozen as written above; count only
 bars after 2026-12-22. Do not tune it: the look-backs above are already spent.
 
+2026-12-24 — the owner asked, in person, for the five-day-high rule to be implemented
+live, for reference. It is now `gold_bot/new_high.py` (source `NEW_HIGH`), off by
+default (`GOLD_NEW_HIGH`, enabled in scripts/restart_engine.sh), journaled and
+paper-eligible like the other reference signals. It is **not** presented as working
+and it is never a proven edge: this is a reference implementation of a frozen rule,
+not a claim that it works. Do not tune it: the look-backs above are already spent;
+count only bars after 2026-12-22; the 5-day-high implementation must keep the exact
+state, guard, entry and stop/target geometry frozen above.
+
 ### First live check (2026-12-23)
 
 `journal_check` on the server: 22 calls over 3 days, -0.08 R against -0.14 R for
@@ -665,3 +676,63 @@ random, t +0.6. Vote +0.11 R (17), zone NOW -0.62 R (4), prior-day zone -1.02 R 
 Too early to judge; about 225 are needed. The journal's own scoring gave +0.01 R
 (20 calls) and -0.52 R for the zone calls, kinder in both cases, as expected. That
 was before the fix, so later reports will not match these totals.
+
+## The five-day-high lead, implemented live (2026-12-24)
+
+The owner asked for the new five-day-high rule (above) to be implemented live, for
+reference. What was built, and exactly what it does not claim:
+
+- `gold_bot/new_high.py`: the frozen rule, pure and fail-closed. State = highest
+  high of the last day (276 M5 bars) above the highest high of the five days
+  before it. Trigger = the first M5 close in the state, after a full day (276
+  bars) with no state. H1 ATR = the 14-period hourly ATR of the latest closed hour
+  (rule_eval's exact convention). Guards: gap, weekend-flat, warmup (a full day
+  of history before the trigger bar), and no second trigger in the same state.
+- Entry at the next bar's open — booked in the journal at the live ask, the same
+  way every other reference signal is. Stop = entry - 1.5 x H1 ATR; target =
+  entry + 3 x H1 ATR; max hold 48 hours (576 M5 bars), a per-signal override of
+  the journal's default 12-bar cap (2026-12-24, journal.py).
+- The journal records source `NEW_HIGH` once per state trigger (one-shot per
+  process, like the zone-call branch) and the paper bot opens one dummy-money
+  position on it, first-eligible like the other reference calls.
+- Dashboard: a `new_high` block on `/api/consensus` (state / ready / trigger /
+  reasons), fail-closed with no live feed; no tab, no order path. Unlike the
+  other blocks it evaluates over the full bridge history (it needs ~1,900 bars
+  — last day + five prior days + the no-state gap), passed separately from the
+  1,200-bar slice every other path reads. The journal worker sees the same
+  full window.
+- Env: `GOLD_NEW_HIGH=1` enables it (scripts/restart_engine.sh enables it at the
+  owner's request, 2026-12-24). `GOLD_NEW_HIGH=0` turns it off.
+- Tests: `tests/test_new_high.py` (22 tests: state, guards, geometry, live
+  plumbing through the real LiveAlerts, journal hold override, paper acceptance).
+  Full suite: 779 passed.
+
+Its standing is unchanged: a lead, not an edge. It is journaled and papered for
+review only — never presented as working, never a trade approval. Count only
+bars after 2026-12-22; 2026 records so far are not evidence. Do not tune it.
+
+### Re-score on post-2026-12-22 bars (2026-12-24)
+
+The owner asked for this re-score to be run. **It cannot run from this
+workspace**: there are no bars recorded after 2026-12-22 anywhere here —
+`data/GOLD_1H.csv` ends 2026-12-08, `data/GOLD_M5.csv` ends 2026-12-16, there
+is no `data/research_capture/` directory and no `data/journal.jsonl`. Those
+bars live only on the owner's server.
+
+So nothing is re-scored today, and nothing here may be presented as a result:
+a re-score from the spent historical window would be exactly the look-back
+the rule says not to spend. Verified today, cleanly:
+
+- `python3 -m gold_bot.journal_report` — 0 opened / 0 closed / 0 open; empty,
+  by design (the journal starts recording from now on).
+- `python3 -m gold_bot.journal_check` — "No captured prices yet (0 recorded
+  calls)."
+- `gold_bot/journal_check.py` now names `NEW_HIGH` in its report ("new
+  five-day high"), so the frozen rule's records (whenever the server records
+  them) print like any other — no other change to scoring.
+
+What will count (as the notes above demand): journal records with bars
+after 2026-12-22, e.g. once `data/journal.jsonl` on the server holds NEW_HIGH
+records, `journal_report` / `journal_check` on those records; nothing else.
+Expected one trigger per five-day-high state region (~27/year); the 0-record
+state today is the expected state, not a failure.

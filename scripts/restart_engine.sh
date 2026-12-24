@@ -10,6 +10,8 @@
 #   GOLD_BOT_AUTORUN  1 = run legacy CSV simulator at startup (default 0)
 #   GOLD_SIGNALS      BUY/SELL NOW and Telegram buy/sell messages (default 1 here)
 #   GOLD_PAPER        paper-trading bot, dummy money, no orders (default 1 here)
+#   GOLD_NEW_HIGH     new-five-day-high buy, frozen lead — NOT a proven edge
+#                     (default 1 here; it is journaled + paper-eligible only)
 #   RESTART_ON_SYNC   checked by autosync.sh, not here (default 1)
 #
 # Notes: the live guide is read-only. The legacy CSV simulator is disabled by
@@ -34,8 +36,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # The owner asked for buy/sell signals and the paper-trading bot, for reference
 # (2026-12-23). Neither has beaten random entries: docs/research-notes.md.
-# GOLD_SIGNALS=0 or GOLD_PAPER=0 in .env or the env file above turns one off.
-for name in GOLD_SIGNALS GOLD_PAPER; do
+# The new five-day-high buy (GOLD_NEW_HIGH) is also a frozen lead, not a proven
+# edge (2026-12-24) — same standing, same reference-only treatment.
+# GOLD_SIGNALS=0, GOLD_PAPER=0 or GOLD_NEW_HIGH=0 in .env or the env file above
+# turns one off.
+for name in GOLD_SIGNALS GOLD_PAPER GOLD_NEW_HIGH; do
   if [ -z "${!name:-}" ] && ! grep -qs "^[[:space:]]*$name[[:space:]]*=" "$ROOT/.env"; then
     export "$name=1"
   fi

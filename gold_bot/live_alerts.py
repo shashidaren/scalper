@@ -6,8 +6,8 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from . import (alerts, choch, choch_alerts, consensus, consensus_alerts,
-               liquidity_alerts, live_guide, notify, paper, structure,
-               zone_call_alerts, zone_calls)
+               liquidity_alerts, live_guide, notify, new_high, paper,
+               structure, zone_call_alerts, zone_calls)
 from .journal import Journal, journal_enabled_from_env
 
 
@@ -120,6 +120,11 @@ class LiveAlerts:
         # two, so the tab and the journal agree on which calls are enterable.
         self.zone_call_config = zone_calls.config_from_env()
         self.zone_call_memory = zone_calls.CallMemory()
+        # New five-day-high buy (frozen rule, docs/research-notes.md: a lead,
+        # not an edge): one journal entry per state trigger, per process —
+        # restart resets it, like the other observers. Inert unless GOLD_NEW_HIGH=1.
+        self.new_high_config = new_high.config_from_env()
+        self._new_high_seen: set[str] = set()
         # Telegram push when a /zones call turns BUY/SELL NOW, so it reaches a
         # locked phone. On with live alerts; GOLD_ZONE_CALL_ALERTS=0 stops it.
         self.zone_call_alerts = zone_call_alerts.ZoneCallAlerts(
@@ -182,6 +187,12 @@ class LiveAlerts:
                     "open": sum(1 for e in self.journal.open_trades.values()
                                 if e.get("source") == "ZONE_CALL"),
                 },
+                "new_high_journal": {
+                    "recorded_candidates": len(
+                        getattr(self, "_new_high_seen", set())),
+                    "open": sum(1 for e in self.journal.open_trades.values()
+                                if e.get("source") == "NEW_HIGH"),
+                },
                 "zone_call_alerts": self.zone_call_alerts.status(),
                 "paper": self.paper.status(),
                 "last_processed": self.last_processed, "warning": self.error,
@@ -211,8 +222,13 @@ class LiveAlerts:
         if self._worker_thread.is_alive():
             self._worker_thread.join(timeout=timeout)
 
-    def submit(self, bars, status):
+    def submit(self, bars, status, full_bars=None):
         """Called in snapshot order under the Desk lock. First snapshot is baseline."""
+        # The frozen new-high rule needs ~6 days of history (~1,900 bars);
+        # the 1,200-bar slice sent by the Desk is for the other paths. Keep the
+        # full snapshot separately so the new-high eval sees it.
+        if full_bars:
+            self._full_bars = list(full_bars)
         # Every snapshot, on its own thread: NOW depends on the live quote.
         self.zone_call_alerts.submit(bars, status.copy())
         last = bars[-1]
@@ -373,6 +389,13 @@ class LiveAlerts:
                         self._paper_call("open_signal", {**call, "event": "ZONE_CALL",
                                                          "t1": call["tp1"]},
                                          "ZONE_CALL", status)
+                    # New five-day-high buy (frozen lead, docs/research-notes.md):
+                    # journal the first trigger of a state, once, per process.
+                    nh_call = self._journal_new_high(bars, status, g)
+                    if nh_call and paper_fresh:
+                        self._paper_call("open_signal", {**nh_call, "event": "NEW_HIGH",
+                                                         "t1": nh_call["tp1"]},
+                                         "NEW_HIGH", status)
                     # CHoCH reversal lifecycle: independent of the 4-of-7 vote,
                     # read-only, off unless GOLD_CHOCH_ALERTS=1.
                     self.choch_alerter.observe(bars, len(bars) - 1)
@@ -400,6 +423,65 @@ class LiveAlerts:
                     self._publish_status()
             finally:
                 self.jobs.task_done()
+
+    def _journal_new_high(self, bars: list[dict], status: dict,
+                          guide: dict) -> dict | None:
+        """Journal the first NEW HIGH trigger of each five-day-high state.
+
+        Same convention as `_journal_zone_call`: one entry per state trigger,
+        per process lifetime; the seen-set is keyed by the trigger bar's time
+        so a restart never replays a signal already taken. The state itself
+        (the rule, not the call) is computed by `new_high.evaluate`; only a
+        ready trigger is recorded. Gated by GOLD_NEW_HIGH=1 (via config) and
+        by GOLD_JOURNAL inside the journal helper; never raises — journaling
+        must not break alert processing. The signal is a lead, not a proven
+        edge; see docs/research-notes.md.
+        """
+        if not self.new_high_config.enabled:
+            return None
+        if not getattr(self.journal, "enabled", False):
+            return None
+        try:
+            if not bars or not zone_call_alerts.feed_fresh(status):
+                return None
+            full = getattr(self, "_full_bars", None) or bars
+            if full is not bars and len(full) < len(bars):
+                full = bars            # never shrink the fresh-bar slice
+            idx = len(full) - 1
+            wp = new_high.evaluate(full, idx, self.new_high_config)
+            if not wp.get("ready") or not wp.get("trigger"):
+                return None
+            key = wp.get("time")
+            if not key or key in self._new_high_seen:
+                return None
+            # Mark before the write attempt, like the zone calls, so a
+            # malformed plan can never retry-spam the journal every bar.
+            self._new_high_seen.add(key)
+            try:
+                fill = float(status["ask"])
+            except (TypeError, ValueError, KeyError):
+                return None
+            atr = float(wp.get("atr_1h") or 0.0)
+            if not atr or atr <= 0:
+                return None
+            close = float(wp["close"])
+            rec = {
+                "event": "NEW_HIGH",
+                "time": key,
+                "side": "long",
+                "entry": close,
+                "stop": fill - self.new_high_config.stop_atr * atr,
+                "t1": fill + self.new_high_config.target_atr * atr,
+                "price": close,
+                "kind": "new_high",
+                "strength": "new 5-day high",
+                "max_hold_bars": self.new_high_config.max_hold_bars,
+            }
+            return self.journal.open_from_record(
+                _with_fill(rec, status), "NEW_HIGH",
+                self._signal_context(guide, status))
+        except Exception:
+            return None
 
     def _journal_zone_call(self, bars: list[dict], status: dict,
                            guide: dict) -> dict | None:
@@ -509,6 +591,11 @@ class LiveAlerts:
                     "recorded_candidates": len(self._zone_journal_seen),
                     "open": sum(1 for e in self.journal.open_trades.values()
                                 if e.get("source") == "ZONE_CALL"),
+                },
+                "new_high_journal": {
+                    "recorded_candidates": len(self._new_high_seen),
+                    "open": sum(1 for e in self.journal.open_trades.values()
+                                if e.get("source") == "NEW_HIGH"),
                 },
                 # Live too: it is sent from its own thread.
                 "zone_call_alerts": self.zone_call_alerts.status(),

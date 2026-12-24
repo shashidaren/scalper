@@ -84,6 +84,17 @@ Never publish or share that token.
   no Telegram message tells you to buy or sell. `GOLD_SIGNALS=1` turns signals on
   (`scripts/restart_engine.sh` does, at the owner's request). See
   `docs/research-notes.md`. What follows describes them switched on.
+- **New five-day high** — a separate reference signal (frozen rule, see
+  `docs/research-notes.md` and `gold_bot/new_high.py`): the buy the rule backtested
+  on nine years of bars (+0.26 R, t +3.3) but which degrades to +0.03–0.15 R if
+  acted on 10–45 minutes late. It is journaled (source `NEW_HIGH`) and
+  paper-eligible exactly like the other reference signals, and is **off** unless
+  `GOLD_NEW_HIGH=1` — `scripts/restart_engine.sh` enables it at the owner's
+  request (2026-12-24). It is a lead, not a proven edge; it is not presented as
+  a working strategy, and it is not trade approval. A fresh trigger is the
+  first M5 close of the state, after a full day without it; the entry is the
+  next bar's open (booked at the live ask), stop = entry − 1.5 × H1 ATR,
+  target = entry + 3 × H1 ATR, max hold 48 h.
 - A separate **Scalp range** tab at `/range`: the last hour's sideways range on M1
   candles against the live spread, or a range you type. It says when to skip. It is
   not a signal: trading the edges lost money in testing.
@@ -568,7 +579,8 @@ live quote, the closed-bar spread/volume baseline and swing sweeps — not a
 signal, not trade approval, and no order is placed.
 
 The optional **hypothetical signal journal** logs BUY/SELL `CONSENSUS_READY`,
-zone `TRIGGER`, and buy/sell zone-call `ZONE_CALL` NOW calls (not real MT5 positions) to local `data/journal.jsonl` and
+zone `TRIGGER`, buy/sell zone-call `ZONE_CALL` NOW calls, and the `NEW_HIGH`
+new-five-day-high reference call (not real MT5 positions) to local `data/journal.jsonl` and
 sends one Telegram message at entry and one at outcome. Enable it separately
 with `GOLD_JOURNAL=1`; Telegram journal messages use the configured Telegram
 credentials and do not require the live alert opt-in. WAIT/STALK/INVALID/CANCEL

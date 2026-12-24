@@ -981,7 +981,8 @@ def test_bridge_ea_and_server_agree_on_the_bar_cap():
 
 
 def test_longer_window_does_not_change_the_signals(tmp_path, monkeypatch):
-    """Only the /simple H4 check may see bars older than SIGNAL_BARS."""
+    """Only research-only paths (/simple H4, the new-high lead) may see bars
+    older than SIGNAL_BARS."""
     import random
     from gold_bot import consensus
     monkeypatch.setenv("GOLD_LIVE_ALERTS", "0")
@@ -994,22 +995,29 @@ def test_longer_window_does_not_change_the_signals(tmp_path, monkeypatch):
                    high=max(start, price) + abs(rng.gauss(0, 1)),
                    low=min(start, price) - abs(rng.gauss(0, 1)))
     payload.update(bid=price - .1, ask=price + .1)
-    reads, submitted = [], []
+    reads, submitted, full_bars = [], [], []
     for name, count in (("long", 4000), ("short", 1200)):
         (tmp_path / name).mkdir()
         desk = server.Desk(str(tmp_path / name / "x.csv"), 200.0, 1.0)
         try:
             monkeypatch.setattr(desk.live_alerts, "submit",
-                                lambda bars, status: submitted.append(bars))
+                                lambda bars, status, full=None: (
+                                    submitted.append(bars),
+                                    full_bars.append(full)))
             desk.ingest_live_mt5({**payload, "bars": payload["bars"][-count:]})
             assert len(desk.live_bars) == count
             result = desk.consensus()
             reads.append({k: v for k, v in result.items()
-                          if k not in ("feed", "live_status", "build")})
+                          if k not in ("feed", "live_status", "build", "new_high")})
         finally:
             desk.close()
+    # the 1,200-bar slice, unchanged, is what every established path reads
     assert consensus.SIGNAL_BARS == 1200 == len(submitted[0])
     assert submitted[0] == submitted[1]
+    # and the research-only new-high lead sees the FULL snapshot, exactly
+    # because the frozen rule needs ~6 days of history
+    assert full_bars[0] is not None and len(full_bars[0]) == 4000
+    assert full_bars[1] is not None and len(full_bars[1]) == 1200
     assert reads[0]["ready"] and reads[0]["total"] == 1200
     assert reads[0] == reads[1]
 

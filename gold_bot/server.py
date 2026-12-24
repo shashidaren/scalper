@@ -36,7 +36,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import (alerts, consensus, entries, journal, levels, live_guide,
-               live_alerts, london_zone, scalp_range, simple_guide, structure, zone_calls,
+               live_alerts, london_zone, new_high, scalp_range, simple_guide,
+               structure, zone_calls,
                zone_compare)
 from . import engine, risk_estimate
 from .research_capture import ResearchCapture
@@ -721,7 +722,7 @@ class Desk:
                 quote_time=quote_time.replace(tzinfo=timezone.utc),
                 bid=bid, ask=ask, bars=normalized)
             self.live_alerts.submit(normalized[-consensus.SIGNAL_BARS:],
-                                    self._live_status_unlocked())
+                                    self._live_status_unlocked(), normalized)
             if hasattr(self, "ingest_state"):
                 self._record_ingest_unlocked("accepted", meta=meta,
                                              bar_count=len(normalized))
@@ -758,6 +759,11 @@ class Desk:
                         # MT5 bars, exactly like the London-zone block.
                         "zone_calls": zone_calls.disabled_status(
                             self.live_alerts.zone_call_config,
+                            "Waiting for authenticated live MT5 GOLD M5 data."),
+                        # New five-day-high buy (frozen lead, not an edge):
+                        # fail-closed with no live MT5 bars.
+                        "new_high": new_high.disabled_status(
+                            self.live_alerts.new_high_config,
                             "Waiting for authenticated live MT5 GOLD M5 data."),
                         "build": self.info}
             bars = self.live_bars[-consensus.SIGNAL_BARS:]
@@ -821,6 +827,32 @@ class Desk:
                 or london_zone.config_from_env(),
                 f"London-zone research block unavailable "
                 f"({type(exc).__name__}); existing dashboard unaffected.")
+        # New five-day-high buy (frozen lead, not an edge): closed-bar read
+        # over the same snapshot; withheld fail-closed when the feed is stale.
+        # It is NOT part of the 7-vote majority, the entry-timing gate, the
+        # zone-call lifecycle or any order path, and an error here must never
+        # break the established dashboard — hence the fail-closed fallback.
+        try:
+            nh_feed_fresh = bool(
+                live_status.get("active") and live_status.get("connected")
+                and live_status.get("quote_fresh")
+                and not live_status.get("market_data_stale"))
+            # The frozen rule needs the last day plus five prior days of
+            # history (~1,900 bars), so it is evaluated over the full bridge
+            # window, not the 1,200-bar slice every other block uses.
+            nh_bars = self.live_bars
+            result["new_high"] = (new_high.evaluate(
+                                    nh_bars, len(nh_bars) - 1,
+                                    self.live_alerts.new_high_config)
+                                  if nh_feed_fresh and len(nh_bars) > 1
+                                  else new_high.disabled_status(
+                                      self.live_alerts.new_high_config,
+                                      "Feed not fresh; new-high block withheld."))
+        except Exception as exc:  # noqa: BLE001 — research block only
+            result["new_high"] = new_high.disabled_status(
+                self.live_alerts.new_high_config,
+                f"New-high block unavailable ({type(exc).__name__}); "
+                "existing dashboard unaffected.")
         result["zone_guide"] = live_guide.compute(bars, live_status,
                                                   bal0, risk_pct)
         # Buy/sell zone calls for the /zones tab: the two-step lifecycle
