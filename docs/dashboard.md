@@ -6,9 +6,12 @@ refreshes without losing zoom, what is verified and what is not, and what to do
 next. The terminal view (`python3 -m gold_bot`) is unchanged and shares the same
 snapshot.
 
-**Status:** shipped 2026-12-24 in PR #247. `pytest -q` → 104 passed.
-Not verified in this environment: a real browser, the TradingView CDN script,
-and a real MT5 terminal (details in [Verification](#verification)).
+**Status:** the dashboard shipped 2026-12-24 in PR #247; the Wine-discovery,
+server-setup and local-chart follow-ups were applied on 2026-12-24.
+`pytest -q` → 105 passed. Not verified in this environment: a real browser and
+a real MT5 terminal (details in [Verification](#verification)). The vendored
+chart is checked over HTTP, but its browser rendering still needs a server-side
+smoke test.
 
 ---
 
@@ -20,7 +23,7 @@ order — in the terminal view or the browser view.
 | Layer | Guarantee |
 |---|---|
 | `gold_bot/mt5_feed.py` | Only `initialize`, `symbol_select`, `symbol_info`, `symbol_info_tick`, `copy_rates_from_pos`, `shutdown` |
-| `gold_bot/web.py` | `GET` only: `/`, `/index.html`, `/api/state`, `/health`, `/favicon.ico`. No `do_POST`/`do_PUT`/`do_DELETE` |
+| `gold_bot/web.py` | `GET` only: `/`, `/index.html`, the fixed `/static/lightweight-charts.standalone.production.js` asset, `/api/state`, `/health`, `/favicon.ico`. No `do_POST`/`do_PUT`/`do_DELETE` |
 | Payload | Prices, levels, labels and counters — no credentials (`MT5_PASSWORD` is never rendered); asserted by `test_state_never_exposes_credentials` |
 | Tests | `test_web_layer_contains_no_order_functions` greps `gold_bot/**/*.py` and `templates/*.html` for `order_send`, `order_check`, `order_modify`, `positions_close`, `trade_request` |
 
@@ -33,25 +36,74 @@ are exactly as before this PR.
 
 ## 2. Run it
 
+### Local or development use
+
 ```bash
-pip install -r requirements.txt          # pandas, numpy (no new dependencies)
+pip install -r requirements.txt          # pandas, numpy (no new Python dependencies)
 python3 -m gold_bot --web                # http://127.0.0.1:8080/
 python3 -m gold_bot --web --port 8090    # override
 python3 -m gold_bot                      # terminal view, same data
 ```
 
-On the MT5 Wine host (see `README.md`): `wine python -m gold_bot --web --port 8080`,
-then `ssh -L 8080:127.0.0.1:8080 <user>@<server>` and open
-`http://127.0.0.1:8080/`. Keep `GOLD_WEB_HOST=127.0.0.1` unless a firewall or an
-authenticated reverse proxy protects the port.
+The default bind is loopback. If you use SSH instead of the server's LAN address,
+forward the port and open the corresponding loopback URL:
+`ssh -L 8080:127.0.0.1:8080 <user>@<server>`.
 
-After `git pull`: restart the `--web` process (the JSON builder lives in Python).
-The HTML template is re-read when its mtime changes, so a page refresh picks up
-template-only edits without a restart.
+### Actual MT5 server: Wine + systemd
 
-Dependencies: **none added**. The server is the standard library
-(`ThreadingHTTPServer`), the styling is inline CSS, and the only external asset is
-one pinned CDN `<script>` for the chart (with a local fallback).
+This guide's server is configured as follows; these are the values to use on that
+host rather than the generic localhost example above:
+
+| Item | Server configuration |
+|---|---|
+| Wine prefix | `WINEPREFIX=/root/.mt5` |
+| Startup wrapper | `start-guide.sh` |
+| systemd unit | `gold-guide.service` |
+| `.env` web bind | `GOLD_WEB_HOST=192.168.0.148` and `GOLD_WEB_PORT=8081` |
+| Dashboard URL | `http://192.168.0.148:8081/` |
+
+The service starts the guide through `start-guide.sh` under Wine. Use the
+existing wrapper and unit rather than starting a duplicate server process. The
+unit's `WorkingDirectory` and `ExecStart` are authoritative; inspect them with
+`sudo systemctl cat gold-guide.service` if you need to confirm the checkout or
+wrapper path. The `.env` file belongs to that working directory and is git-ignored.
+Its web settings are:
+
+```dotenv
+GOLD_WEB_HOST=192.168.0.148
+GOLD_WEB_PORT=8081
+```
+
+On the MT5 server, with MT5 open and logged in in the same Wine session, run the
+read-only interpreter check and inspect/manage the service:
+
+```bash
+# Search the whole prefix for the Windows Python used by the guide.
+WINEPREFIX=/root/.mt5 bash scripts/check_wine_mt5.sh
+
+sudo systemctl status gold-guide.service
+sudo journalctl -u gold-guide.service -n 100 --no-pager
+sudo systemctl restart gold-guide.service   # after Python changes or a git pull
+```
+
+To debug the existing wrapper in the foreground, run `bash start-guide.sh` from
+the directory containing that server-side wrapper. Do not commit `.env`, MT5
+credentials, or a copy of the Wine prefix. The supplied address is a LAN bind,
+not `0.0.0.0`; the dashboard has no authentication, so keep it on a trusted LAN
+or VPN (or use an authenticated reverse proxy/SSH tunnel) and do not expose it to
+the internet.
+
+The HTML template is re-read when its mtime changes. Python changes and the JSON
+builder require a service restart; the vendored static asset is read from disk
+for each request.
+
+Dependencies: the Python runtime dependencies are unchanged. The server uses the
+standard library (`ThreadingHTTPServer`) and inline CSS. Lightweight Charts
+**4.2.3** is vendored at `gold_bot/static/lightweight-charts.standalone.production.js`
+and served same-origin at `/static/lightweight-charts.standalone.production.js`;
+its Apache-2.0 license is beside the file. There is **no CDN script or other
+external browser asset**. The canvas renderer remains only as a fallback if the
+local library cannot initialize.
 
 ---
 
@@ -87,7 +139,9 @@ throwaway HTML/CSS/JS with no build step.
 | `gold_bot/web_state.py` | `build_state()` — the whole `/api/state` document, plus colour/tone choices for prices and markers |
 | `gold_bot/timing.py` | `session_info()`, `is_market_open()`, `entry_window()` (READY/WAIT/AVOID) |
 | `gold_bot/news_windows.py` | `NewsSchedule` (JSON file or env list), severity, mtime cache |
-| `gold_bot/templates/index.html` | Header, hero, chart, three cards, footer; inline CSS; Lightweight Charts + canvas fallback |
+| `gold_bot/templates/index.html` | Header, hero, chart, three cards, footer; inline CSS; vendored Lightweight Charts + canvas fallback |
+| `gold_bot/static/lightweight-charts.standalone.production.js` | Local Lightweight Charts 4.2.3 browser asset; no network fetch |
+| `gold_bot/static/lightweight-charts.LICENSE` | Apache-2.0 license for the vendored chart library |
 | `gold_bot/config.py` | Every new knob (spread limit, entry window, chart bars, news windows) |
 | `gold_bot/signals.py` | Unchanged rules; `Event.side`, `Guide.events`, `Guide.frame` added for display only |
 | `gold_bot/dashboard.py` | `Snapshot.h1_live` (forming H1 bar, chart only) |
@@ -231,8 +285,9 @@ Chart rules:
    removed only when the plan changes), markers only when their JSON changes.
 3. **A bar closed / the window slid** → save `timeScale().getVisibleLogicalRange()`,
    `setData(...)`, restore the range. The user's pan and zoom stay put.
-4. **CDN missing** → `CH.mode = 'canvas'`; a small canvas renderer draws candles,
-   band, price lines and markers (no zoom to lose) and redraws on resize.
+4. **Local chart cannot initialize** → `CH.mode = 'canvas'`; a small canvas renderer
+   draws candles, band, price lines and markers (no zoom to lose) and redraws on
+   resize. The page never falls back to a CDN.
 
 The MYT clock and the countdown tick locally every second from `generated.epoch`
 and `clock.seconds_to_close`, so the display is smooth without extra requests.
@@ -264,14 +319,15 @@ are unchanged and documented in `.env.example`; two new validations were added
 
 | Check | Status |
 |---|---|
-| `pytest -q` | **104 passed** (61 before this PR) |
+| `pytest -q` | **105 passed** (104 before these follow-ups) |
 | `/api/state` schema, tones, FLAT/active plan, markers, overlays | unit tests, synthetic OHLC |
 | Entry window, sessions, market hours, news severity/parsing/cache | unit tests |
 | HTTP routes, headers, 404/204, dead-feed and warm-up payloads | unit tests against a real `ThreadingHTTPServer` |
 | Read-only greps (package + template), no credentials, no `meta refresh` | unit tests |
+| Vendored chart file, same-origin route, and CDN-free CSP | verified by the dashboard HTTP/template tests |
 | Real server boot without MT5 (`python -m gold_bot --web`) | verified: page 200, `/api/state` `ok:false`, banner renders |
 | Page behaviour in a DOM (jsdom + synthetic `/api/state`) | verified out-of-band: every section fills, canvas fallback draws, no JS errors; **not** in CI |
-| Lightweight Charts path in a real browser | **not verified** (no browser in the build sandbox) |
+| Lightweight Charts path in a real browser | **not verified** (no browser in the build sandbox); re-check after deploying the local asset |
 | Real MT5 under Wine | **not verified here** (needs the server) |
 
 ### How the out-of-band DOM check was done (re-run when touching the JS)
@@ -299,7 +355,7 @@ It asserted: price/spread/hero/action/band/HOLD/plan rows/micro/footer all fille
 | Dot `STALE`, window `AVOID (market closed)` | Weekend/holiday session | Expected — the guide refuses to act on a frozen quote |
 | `AVOID (high spread 51 pts)` | Spread above the limit | Raise `GOLD_MAX_SPREAD_POINTS` only if that spread is normal for your account |
 | Chart empty, note "Waiting for closed H1 bars" | Warm-up: not enough history for the indicators, or MT5 returned no bars | Pull more history in MT5; the note names `start_pos=1` |
-| Candles but no band/plan lines | FLAT guide (by design) or the CDN script failed (canvas fallback) | Check the console; the fallback draws the same lines |
+| Candles but no band/plan lines | FLAT guide (by design), or the local chart library failed to initialize (canvas fallback) | Check that `/static/lightweight-charts.standalone.production.js` returns 200 and inspect the console |
 | `NEWS LOCK` never appears | File missing, wrong path, or timestamps in the past | Footer shows the source/count, or `News windows ignored — <reason>` |
 | Bar times look shifted | `MT5_SERVER_UTC_OFFSET_HOURS` wrong | Fix it in `.env`; MYT display is always UTC+8 |
 | Port already in use | Another instance | `--port 8090` |
@@ -311,13 +367,11 @@ It asserted: price/spread/hero/action/band/HOLD/plan rows/micro/footer all fille
 Ordered by value; each item says where to start. Nothing here changes the signal
 rules, and nothing here may add an order path.
 
-1. **Verify the chart in a real browser and vendor Lightweight Charts.**
-   The script is pinned to `lightweight-charts@4.2.3` on unpkg but was never run
-   in a browser here (`templates/index.html`, `initChart`/`renderChart`). Download
-   the standalone file into `gold_bot/static/` and serve it from `/`, keeping the
-   CDN as a fallback: removes the only external dependency and fixes offline/LAN
-   installs. Also confirm markers, price-line `applyOptions` and the range
-   save/restore behave as intended.
+1. **Verify the vendored chart in a real browser.** Lightweight Charts 4.2.3 is
+   now vendored locally and served same-origin; there is no CDN fallback. The
+   remaining browser check is to confirm markers, price-line `applyOptions` and
+   the range save/restore behavior in `templates/index.html`
+   (`initChart`/`renderChart`) on the LAN deployment.
 2. **Commit the DOM smoke test.** The jsdom harness proved the page works but
    lives in `/tmp`. Move it to `scripts/domcheck.mjs` plus a tiny synthetic
    snapshot fixture, and add an optional CI job (`npm i jsdom`) — or a Playwright
@@ -367,11 +421,15 @@ rules, and nothing here may add an order path.
 ## 11. Resuming next session
 
 ```bash
-git pull                                   # picks up the dashboard
-python3 -m pytest -q                       # expect 104 passed
-GOLD_MT5_SYMBOL=XAUUSD python3 -m gold_bot --web --port 8080
-curl -s localhost:8080/api/state | head -c 400
-curl -s localhost:8080/health
+# Local tests (no MT5 or Wine required):
+python3 -m pytest -q                       # expect 105 passed
+
+# On the MT5 server, after pulling Python/template changes:
+WINEPREFIX=/root/.mt5 bash scripts/check_wine_mt5.sh
+sudo systemctl restart gold-guide.service
+curl -s http://192.168.0.148:8081/api/state | head -c 400
+curl -s http://192.168.0.148:8081/health
+curl -s http://192.168.0.148:8081/static/lightweight-charts.standalone.production.js | head -c 80
 ```
 
 Read this file first, then `git log -1 --stat`. The pieces to know by heart:
