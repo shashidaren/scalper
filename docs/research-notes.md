@@ -789,3 +789,28 @@ costs. A run without costs is for diagnosis only.
 **Not tested here:** CHoCH retest, VWAP/POC reclaim, and any forward live result.
 These need their own rules before any run. The 2022 split is in-sample history, not
 a holdout; a forward result on live bars is still required before use.
+
+### Results (2026-12-24, rules unchanged)
+
+Run: `python3 -m gold_bot.fast_m1 --csv m1_2017.csv ... m1_2026.csv` (yearly CSVs
+from the same Exness file, not committed). Split 1 January 2022.
+
+| Event | n | Mean R after costs | Random | Win | t vs random | Flip R | 2017-21 / 2022-26 | Pass |
+|---|---|---|---|---|---|---|---|---|
+| E1 sweep and reclaim | 9,721 | -0.205 | -0.287 | 37.5% | 7.6 | -0.184 (t -1.1) | -0.191 / -0.210 | no |
+| E2 structure break | 9,931 | -0.231 | -0.286 | 35.5% | 4.8 | -0.154 (t -4.0) | -0.261 / -0.217 | no |
+
+Without costs (diagnosis only): E1 -0.013R against random +0.000R (t -1.3); E2
+-0.057R against random +0.015R (t -6.9). Neither event has an edge before costs.
+
+Positive control `peek` failed under costs (n 74,364, -0.659R), so this run does
+not meet the rule that `peek` must pass. Without costs `peek` is +0.036R (52% win,
+2019 only), so the fill logic is not what fails. The cost drag is what makes the
+control fail: median round-trip cost was about 1.1 ATR in 2019 (ATR $0.22) and
+about 0.3 ATR in 2026 (ATR $2.29).
+
+**Verdict: no pass.** Both reactive events lose money after costs and have no edge
+before costs. E1 beats random by about 0.08R, and that gap is not enough to be
+profitable. The fast M1 mode is not adopted: it is not wired into the live server,
+the alerts, or the journal. Any new variant (different stop or target, a CHoCH or
+VWAP trigger, a session filter) needs its own rules written here before it is run.
