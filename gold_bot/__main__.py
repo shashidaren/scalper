@@ -1,30 +1,46 @@
-"""python -m gold_bot [--host 0.0.0.0] [--port 8080] [--csv data/GOLD_M5.csv] [--autorun]"""
+"""Entry point: ``python3 -m gold_bot`` starts the read-only GOLD guide.
+
+Modes:
+  (default)    live terminal screen
+  --once       print one terminal screen and exit
+  --web        serve the guide page on GOLD_WEB_HOST:GOLD_WEB_PORT
+
+Options: ``--host``/``--port`` override the web bind address, ``--env FILE``
+reads settings from FILE instead of ./.env.
+
+Exit codes: 0 normal, 2 configuration error.
+"""
+
+from __future__ import annotations
+
 import argparse
+import sys
+from pathlib import Path
 
-from . import engine
-from .server import serve
+from .config import ConfigError, load_settings
+from .dashboard import run
+from .web import serve
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(
-        prog="python -m gold_bot",
-        description="Gold live trade-guide dashboard; MT5 feed is read-only.")
-    ap.add_argument("--host", default="0.0.0.0")
-    ap.add_argument("--port", type=int, default=8080)
-    ap.add_argument("--csv", default=str(engine.DEFAULT_CSV))
-    ap.add_argument("--balance", type=float, default=engine.DEFAULT_BALANCE,
-                    help="starting dummy balance for the legacy simulator (USD)")
-    ap.add_argument("--risk", type=float, default=engine.DEFAULT_RISK,
-                    help="risk per trade in %% of balance")
-    autorun = ap.add_mutually_exclusive_group()
-    autorun.add_argument("--autorun", dest="autorun", action="store_true",
-                         help="run the legacy CSV simulator at startup (not used by live dashboard)")
-    autorun.add_argument("--no-autorun", dest="autorun", action="store_false",
-                         help="disable the legacy CSV simulator (default)")
-    ap.set_defaults(autorun=False)
-    a = ap.parse_args()
-    serve(a.host, a.port, a.csv, a.balance, a.risk, autorun=a.autorun)
+def main(argv: list[str] | None = None) -> int:
+    """Parse arguments, load settings, and start the chosen mode."""
+    parser = argparse.ArgumentParser(prog="python3 -m gold_bot",
+                                     description="Read-only live MT5 GOLD trade guide.")
+    parser.add_argument("--web", action="store_true", help="serve the browser page")
+    parser.add_argument("--once", action="store_true", help="print one terminal screen and exit")
+    parser.add_argument("--host", default=None, help="web bind address (overrides GOLD_WEB_HOST)")
+    parser.add_argument("--port", type=int, default=None, help="web port (overrides GOLD_WEB_PORT)")
+    parser.add_argument("--env", type=Path, default=None, help="path to a .env file")
+    args = parser.parse_args(argv)
+    try:
+        settings = load_settings(dotenv_path=args.env)
+    except ConfigError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return 2
+    if args.web:
+        return serve(settings, host=args.host, port=args.port)
+    return run(settings, once=args.once)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

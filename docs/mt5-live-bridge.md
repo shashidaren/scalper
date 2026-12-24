@@ -1,3 +1,7 @@
+> **Note (2026-12-24):** The new dashboard reads MT5 directly through the
+> MetaTrader5 Python package (see README). The HTTP bridge below belongs to the
+> previous version. The EA files in `mt5/` are kept for reference.
+
 # Read-only MT5 live bridge
 
 The bridge supplies the live GOLD trade-guide dashboard with current quotes

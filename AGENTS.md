@@ -1,24 +1,13 @@
 # For AI assistants working in this repository
 
-**Read `docs/research-notes.md` first.** You do not remember earlier sessions;
-that file is the memory. Add results, mistakes and decisions to it, with dates.
-
-- The owner turned buy/sell signals and the paper-trading bot **on, for
-  reference** (2026-12-23, in `scripts/restart_engine.sh`). Nothing tested so
-  far beats random. Leave them as set unless the owner asks, do not present
-  them as working, and do not add a new signal unless it passes the bar in the
-  notes and the owner asks.
-- Before building or fixing anything about a signal, test whether the idea
-  beats random (`python3 -m gold_bot.level_eval` for levels,
-  `python3 -m gold_bot.rule_eval` for entry rules).
-- The repository is **public**: never commit server addresses, credentials,
-  account or trade details, or other people's signal messages.
-- The app is read-only. It never places orders.
-- **Merging to `main` deploys to the live server.** Autosync runs there from
-  cron every 15 minutes: it pulls, restarts the engine when code changes, and
-  pushes edits to tracked files back. No manual pull is needed. Status:
-  `cd ~/scalper-app && bash scripts/install_autosync.sh --status`
-- The owner runs any server command themselves: give one to copy and paste.
-- Checks: `python -m pytest -q`, `python -m gold_bot.selftest`, and the
-  `node --test` line in `.github/workflows/ci.yml`.
-- Log every PR in `CHANGELOG.md`.
+- The app is **read-only**. It never places, modifies, or closes orders. Do not
+  import or call any order-sending function of the MetaTrader5 package.
+- Signals use **closed bars only** (`start_pos=1`). Live bars (`start_pos=0`) are
+  for the micro context display only.
+- No broker symbol or credentials in code. Read them from `.env` or the
+  environment (`GOLD_MT5_SYMBOL` is required). Never commit `.env`.
+- Keep timestamps timezone-aware UTC internally; display Malaysia time (MYT).
+- Every indicator parameter belongs in `gold_bot/config.py`.
+- Keep `gold_bot/signals.py` free of MT5 imports so it can be tested and backtested.
+- Checks: `python -m pytest -q`.
+- Log every merged PR in `CHANGELOG.md`.

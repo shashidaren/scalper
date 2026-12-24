@@ -1,0 +1,240 @@
+"""Terminal dashboard: one read-only screen, refreshed on an interval.
+
+Everything shown is derived from live MT5 data and closed bars. Nothing here
+places, modifies, or closes an order. Times are stored in UTC and shown in
+Malaysia time (MYT, UTC+8).
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import TextIO
+
+from .config import Settings
+from .mt5_feed import MT5Error, MT5Feed, Tick
+from .signals import Guide, MicroContext, evaluate, micro_context
+
+MYT = timezone(timedelta(hours=8))
+DISCLAIMER = "Read-only guide. No orders are placed. Not financial advice."
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """Everything one screen needs. ``error`` set means MT5 data was unavailable."""
+
+    now_utc: datetime
+    symbol: str
+    tick: Tick | None
+    spread_points: float | None
+    guide: Guide | None
+    m1: MicroContext | None
+    m5: MicroContext | None
+    next_h1_close_utc: datetime
+    error: str | None = None
+
+
+def next_h1_close(now_utc: datetime) -> datetime:
+    """The next top-of-hour in UTC after ``now_utc``."""
+    floored = now_utc.replace(minute=0, second=0, microsecond=0)
+    return floored + timedelta(hours=1)
+
+
+def build_snapshot(feed: MT5Feed, cfg: Settings, now_utc: datetime | None = None) -> Snapshot:
+    """Read MT5 once and compute the guide. Raises :class:`MT5Error` on feed failure."""
+    now = now_utc or datetime.now(timezone.utc)
+    tick = feed.tick()
+    point = feed.point()
+    spread = (tick.ask - tick.bid) / point if point else None
+    d1 = feed.closed_bars("D1", cfg.d1_bars)
+    h1 = feed.closed_bars("H1", cfg.h1_bars)
+    guide = evaluate(d1, h1, cfg)
+    m1 = micro_context(feed.live_bars("M1", cfg.m1_bars), "M1", cfg)
+    m5 = micro_context(feed.live_bars("M5", cfg.m5_bars), "M5", cfg)
+    return Snapshot(
+        now_utc=now,
+        symbol=cfg.symbol,
+        tick=tick,
+        spread_points=spread,
+        guide=guide,
+        m1=m1,
+        m5=m5,
+        next_h1_close_utc=next_h1_close(now),
+    )
+
+
+def error_snapshot(cfg: Settings, message: str, now_utc: datetime | None = None) -> Snapshot:
+    """Snapshot shown when MT5 is not reachable. No stale or replay data is substituted."""
+    now = now_utc or datetime.now(timezone.utc)
+    return Snapshot(now_utc=now, symbol=cfg.symbol, tick=None, spread_points=None,
+                    guide=None, m1=None, m5=None,
+                    next_h1_close_utc=next_h1_close(now), error=message)
+
+
+def _fmt_price(value: float | None) -> str:
+    return "—" if value is None else f"{value:,.2f}"
+
+
+def _fmt_myt(value: datetime | None) -> str:
+    return "—" if value is None else value.astimezone(MYT).strftime("%Y-%m-%d %H:%M MYT")
+
+
+def _countdown(target: datetime, now: datetime) -> str:
+    seconds = max(0, int((target - now).total_seconds()))
+    minutes, sec = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours:d}h {minutes:02d}m {sec:02d}s" if hours else f"{minutes:d}m {sec:02d}s"
+
+
+def _micro_line(ctx: MicroContext | None) -> str:
+    if ctx is None:
+        return "—"
+    ema_text = "—" if ctx.ema is None else f"{ctx.ema:,.2f}"
+    atr_text = "—" if ctx.atr is None else f"{ctx.atr:,.2f}"
+    return f"close {_fmt_price(ctx.close)}  EMA {ema_text}  trend {ctx.trend}  ATR {atr_text}"
+
+
+def render(snapshot: Snapshot, cfg: Settings) -> str:
+    """Build the full screen as text. Pure function, so it can be tested."""
+    lines: list[str] = []
+    add = lines.append
+    add(f"GOLD TRADE GUIDE — {snapshot.symbol} — {DISCLAIMER}")
+    add("=" * 78)
+
+    now_text = _fmt_myt(snapshot.now_utc)
+    if snapshot.error is not None:
+        add(f"Time {now_text}")
+        add(f"MT5: NOT CONNECTED — {snapshot.error}")
+        add("Waiting for live MT5 data. No replay or CSV data is substituted.")
+        return "\n".join(lines)
+
+    tick = snapshot.tick
+    assert tick is not None  # guaranteed when there is no error
+    spread = "—" if snapshot.spread_points is None else f"{snapshot.spread_points:.0f} pts"
+    add(f"Live {_fmt_price(tick.mid)}   bid {_fmt_price(tick.bid)} / ask {_fmt_price(tick.ask)}"
+        f"   spread {spread}")
+    add(f"Time {now_text}   next H1 close in "
+        f"{_countdown(snapshot.next_h1_close_utc, snapshot.now_utc)} "
+        f"({_fmt_myt(snapshot.next_h1_close_utc)})")
+    add("")
+
+    guide = snapshot.guide
+    assert guide is not None
+    add("MACRO & SIGNAL")
+    if guide.d1_close is not None and guide.d1_sma is not None:
+        add(f"  D1 bias    {guide.bias}   (D1 close {_fmt_price(guide.d1_close)} vs "
+            f"SMA{cfg.sma_len} {_fmt_price(guide.d1_sma)})")
+    else:
+        add(f"  D1 bias    {guide.bias}")
+    add(f"  H1 signal  {guide.signal}")
+    hold = f"{guide.position.hold_pct:.0f}%" if guide.position.is_open else "—"
+    add(f"  HOLD %     {hold}   position {guide.position.side}"
+        + (f" @ {_fmt_price(guide.position.entry)}" if guide.position.is_open else ""))
+    if guide.bar_time is not None:
+        add(f"  H1 bar     {_fmt_myt(guide.bar_time)}   close {_fmt_price(guide.close)}"
+            f"   baseline {_fmt_price(guide.baseline)}   ATR {_fmt_price(guide.atr)}"
+            f"   RSI {'—' if guide.rsi is None else f'{guide.rsi:.0f}'}")
+        add(f"  Band       {_fmt_price(guide.lower)} – {_fmt_price(guide.upper)}"
+            f"   (baseline ± {cfg.band_mult} x ATR{cfg.atr_len})")
+    add(f"  Status     {guide.status}")
+    add("")
+
+    add("PLAN LEVELS (guidance only, not order instructions)")
+    plan = guide.plan
+    if plan is None:
+        add("  E1 / E2 / E3   —   no open plan")
+        add("  Invalidation   —")
+        add("  TP1 / TP2 / TP3   —")
+    else:
+        add(f"  E1 50%  {_fmt_price(plan.e1)}   E2 25%  {_fmt_price(plan.e2)}"
+            f"   E3 25%  {_fmt_price(plan.e3)}")
+        add(f"  Invalidation / stop  {_fmt_price(plan.stop)}   ({cfg.stop_atr_mult} x ATR from E1)")
+        tps = guide.position.tp_stage
+        marks = [("hit" if i < tps else "open") for i in range(len(plan.tps))]
+        add("  " + "   ".join(f"TP{i + 1} {_fmt_price(v)} [{marks[i]}]"
+                             for i, v in enumerate(plan.tps)))
+    exit_text = "—"
+    if guide.last_exit is not None:
+        exit_text = f"{guide.last_exit.detail} ({_fmt_myt(guide.last_exit.time)})"
+    add(f"  Exit reason  {exit_text}")
+    add("")
+
+    add("MICRO CONTEXT (live, display only)")
+    add(f"  M1  {_micro_line(snapshot.m1)}")
+    add(f"  M5  {_micro_line(snapshot.m5)}")
+    add("")
+    add("Spread and micro are for timing only; they do not change the H1 signal.")
+    return "\n".join(lines)
+
+
+class Monitor:
+    """Owns the MT5 connection and keeps the latest snapshot.
+
+    All MT5 calls happen in whichever thread calls :meth:`poll_once`. The web
+    view runs :meth:`poll_once` in one background thread and only reads
+    :attr:`latest` from request threads.
+    """
+
+    def __init__(self, cfg: Settings, feed: MT5Feed | None = None) -> None:
+        self.cfg = cfg
+        self._feed = feed
+        self._lock = threading.Lock()
+        self._latest: Snapshot | None = None
+
+    def poll_once(self) -> Snapshot:
+        """Read MT5 once, store and return the snapshot. Never raises MT5Error."""
+        try:
+            if self._feed is None:
+                self._feed = MT5Feed(self.cfg)
+            if not self._feed.connected:
+                self._feed.connect()
+            snapshot = build_snapshot(self._feed, self.cfg)
+        except MT5Error as exc:
+            if self._feed is not None:
+                self._feed.shutdown()
+            snapshot = error_snapshot(self.cfg, str(exc))
+        with self._lock:
+            self._latest = snapshot
+        return snapshot
+
+    @property
+    def latest(self) -> Snapshot | None:
+        with self._lock:
+            return self._latest
+
+    def close(self) -> None:
+        if self._feed is not None:
+            self._feed.shutdown()
+
+
+def run(cfg: Settings, once: bool = False, out: TextIO | None = None,
+        feed: MT5Feed | None = None) -> int:
+    """Terminal mode: refresh the screen every ``cfg.poll_seconds`` until interrupted.
+
+    MT5 problems show on the screen and are retried on the next refresh. ``once``
+    prints one screen and returns. Returns 0 on a clean exit.
+    """
+    stream = out or sys.stdout
+    is_tty = bool(getattr(stream, "isatty", lambda: False)())
+    monitor = Monitor(cfg, feed)
+    try:
+        while True:
+            snapshot = monitor.poll_once()
+            text = render(snapshot, cfg)
+            if is_tty and not once:
+                stream.write("\033[2J\033[H")
+            stream.write(text + "\n")
+            stream.flush()
+            if once:
+                return 0
+            time.sleep(cfg.poll_seconds)
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        monitor.close()
+        if is_tty and os.environ.get("TERM"):
+            stream.write("\n")

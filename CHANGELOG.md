@@ -9,6 +9,22 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-24 · PR pending — Fresh start: read-only MT5 GOLD trade guide
+
+- **Replaces the previous app.** The old web app, its tabs, indicators, tests
+  and scripts were removed. The MT5 EA source in `mt5/` and the data CSVs are kept.
+- **New package** `gold_bot/`: `config.py` (every indicator parameter, from
+  `.env` or env), `mt5_feed.py` (read-only MT5 access, closed bars via
+  `start_pos=1`), `signals.py` (pure logic: D1 SMA gate, EMA baseline with ATR
+  band, 3-check breakout, split-entry ladder, TP1–TP3 HOLD % state machine,
+  break-even exit), `dashboard.py` (terminal screen in MYT), `__main__.py`.
+- **Why:** the owner asked for a smaller, tunable read-only guide. The old
+  version had too many parts.
+- **Tests:** `tests/test_signals.py` (synthetic OHLC) and `tests/test_mt5_feed.py`
+  (fake MT5 module). The package references no order-sending functions.
+
+---
+
 ## 2026-12-24 · PR #242 — The cost drag by calendar month, and why a quiet market looks empty
 
 - **Docs only. No rule tested, no seasonal filter proposed, no code touched.**
