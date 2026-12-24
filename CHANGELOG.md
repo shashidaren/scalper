@@ -61,6 +61,12 @@ corrected, when there was one).
 - **Tests:** `pytest -q` 104 passed (was 61); new `tests/test_web_dashboard.py`
   covers the payload, entry window, sessions, news parsing/severity, HTTP routes
   and the read-only greps.
+- **Docs:** new `docs/dashboard.md` is the reference for the web view — data
+  flow, the full `/api/state` contract, the colour/precedence rules, the chart
+  refresh mechanics, how it was verified (and what was not: no real browser, no
+  MT5 in the build sandbox), a troubleshooting table, and a ten-item follow-up
+  list (vendor the chart script, DST-aware sessions, `/changelog` route,
+  non-local bind guard, calendar feed, accessibility, phone polish).
 
 ---
 

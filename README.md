@@ -44,6 +44,10 @@ entry window to `AVOID`; an amber warning starts `GOLD_NEWS_AMBER_BEFORE_MINUTES
 (default 60) before it. A malformed list is reported in the footer and never
 stops the guide.
 
+Full reference — architecture, the `/api/state` contract, the colour rules, the
+chart refresh mechanics, troubleshooting and the follow-up backlog:
+**`docs/dashboard.md`**.
+
 Read-only guarantees for the browser view: `gold_bot/web.py` exposes only `GET`
 routes (`/`, `/api/state`, `/health`, `/favicon.ico`), imports no order function,
 and the tests grep the package and the template for `order_send`, `order_check`,
@@ -69,8 +73,8 @@ python3 -m gold_bot          # live screen, refreshes every GOLD_POLL_SECONDS
 python3 -m gold_bot --once   # print one screen and exit
 ```
 
-Missing settings or MT5 problems show a clear message on screen. The app
-never substitutes replay or CSV data.
+Missing settings or MT5 problems show a clear message on screen (and a red
+banner on the dashboard). The app never substitutes replay or CSV data.
 
 ## Run on the Linux server (MT5 under Wine)
 
@@ -95,6 +99,14 @@ Check the server is ready (read-only, places no orders):
 
 The sandbox used to write this code cannot run Wine, so these steps are untested
 until they are run on the server.
+
+## Docs
+
+| Doc | Contents |
+|---|---|
+| `docs/dashboard.md` | Browser dashboard reference, `/api/state` contract, follow-ups |
+| `docs/mt5-live-bridge.md` | Previous HTTP bridge / EA notes (reference only) |
+| `docs/mt5-tick-export.md` | Historical tick and M5 export scripts |
 
 ## Tests
 
