@@ -17,9 +17,10 @@ python3 -m gold_bot --web        # http://127.0.0.1:8080/ (GOLD_WEB_HOST/PORT)
 
 One HTML page (`gold_bot/templates/index.html`, inline CSS) polls `/api/state`
 every 2-5 seconds and repaints in place: no meta refresh, no page reload, so the
-chart keeps its zoom and scroll. The only external asset is the TradingView
-Lightweight Charts CDN script, and if that cannot be loaded the page falls back
-to a built-in canvas chart, so the guide still works offline.
+chart keeps its zoom and scroll. TradingView Lightweight Charts 4.2.3 is vendored
+at `gold_bot/static/lightweight-charts.standalone.production.js` and served from
+the same origin; there is no CDN dependency. If the local library cannot
+initialize, the page uses its built-in canvas chart.
 
 What the page shows:
 
@@ -49,7 +50,8 @@ chart refresh mechanics, troubleshooting and the follow-up backlog:
 **`docs/dashboard.md`**.
 
 Read-only guarantees for the browser view: `gold_bot/web.py` exposes only `GET`
-routes (`/`, `/api/state`, `/health`, `/favicon.ico`), imports no order function,
+routes (`/`, the fixed `/static/lightweight-charts.standalone.production.js`
+asset, `/api/state`, `/health`, `/favicon.ico`), imports no order function,
 and the tests grep the package and the template for `order_send`, `order_check`,
 `order_modify`, `positions_close` and `trade_request`. Spread, session, news and
 tick-age values are timing labels only: they never change the H1 signal, the D1
@@ -86,19 +88,32 @@ No EA bridge or HTTP ingest is needed. Steps (run as the user that owns MT5):
    `wine python-3.11.9-amd64.exe /quiet InstallAllUsers=1 PrependPath=1`
 2. `wine python -m pip install MetaTrader5 pandas numpy`
 3. Start MT5 under Wine, log in, and add the gold symbol to Market Watch.
-4. In the repo folder, create `.env` (see `.env.example`). Keep
-   `GOLD_WEB_HOST=127.0.0.1`.
-5. Run: `wine python -m gold_bot --web --port 8080`
-6. View it from your own computer through an SSH tunnel:
-   `ssh -L 8080:127.0.0.1:8080 <user>@<server>`, then open http://127.0.0.1:8080/
+4. In the repo folder, create `.env` (see `.env.example`). The default local
+   setup keeps `GOLD_WEB_HOST=127.0.0.1` and `GOLD_WEB_PORT=8080`.
+5. For a manual local run: `wine python -m gold_bot --web`.
+6. View it through an SSH tunnel:
+   `ssh -L 8080:127.0.0.1:8080 <user>@<server>`, then open
+   http://127.0.0.1:8080/.
 
-Terminal view on the same server: `wine python -m gold_bot`.
+**Known MT5 server:** the guide is started by the existing `start-guide.sh`
+wrapper under the `gold-guide.service` systemd unit, with
+`WINEPREFIX=/root/.mt5`. Its `.env` binds `GOLD_WEB_HOST=192.168.0.148` and
+`GOLD_WEB_PORT=8081`, so the dashboard is
+http://192.168.0.148:8081/. Inspect or restart the service with
+`sudo systemctl status gold-guide.service` and
+`sudo systemctl restart gold-guide.service`; see `docs/dashboard.md` §2 for the
+full commands and the LAN security note. Never commit that server's `.env`.
 
-Check the server is ready (read-only, places no orders):
-`WINEPREFIX=/path/to/mt5/prefix bash scripts/check_wine_mt5.sh`
+Terminal view on the same server: `wine python -m gold_bot` (with the same
+`WINEPREFIX`).
 
-The sandbox used to write this code cannot run Wine, so these steps are untested
-until they are run on the server.
+Check the server is ready (read-only, places no orders). On the known server:
+`WINEPREFIX=/root/.mt5 bash scripts/check_wine_mt5.sh`; for another prefix, set
+`WINEPREFIX` to that prefix instead. The check searches the entire Wine prefix
+for Windows `python.exe`.
+
+The sandbox used to write this code cannot run Wine, so the Wine/systemd steps
+still need to be run on the server.
 
 ## Docs
 
@@ -129,7 +144,8 @@ traffic light, session and news labels, the HTTP routes and the read-only greps.
 | `gold_bot/timing.py` | Session, market-hours and entry-window labels (display only) |
 | `gold_bot/news_windows.py` | Local high-impact news windows (JSON file or env list) |
 | `gold_bot/web_state.py` | Builds the `/api/state` JSON payload from one snapshot |
-| `gold_bot/web.py` | Read-only HTTP server: page, `/api/state`, `/health` |
-| `gold_bot/templates/index.html` | The dashboard page (inline CSS, one CDN script, canvas fallback) |
+| `gold_bot/web.py` | Read-only HTTP server: page, fixed static asset, `/api/state`, `/health` |
+| `gold_bot/templates/index.html` | The dashboard page (inline CSS, vendored chart script, canvas fallback) |
+| `gold_bot/static/lightweight-charts.standalone.production.js` | Local Lightweight Charts 4.2.3 asset (Apache-2.0 license beside it) |
 | `gold_bot/__main__.py` | Entry point for `python3 -m gold_bot` |
 | `mt5/` | MT5 source files kept from the earlier version |

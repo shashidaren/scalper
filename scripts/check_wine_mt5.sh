@@ -13,7 +13,10 @@ if ! command -v wine >/dev/null 2>&1; then
   echo "FAIL: wine is not on PATH"; exit 1
 fi
 
-PY="$(find "$PREFIX/drive_c" -maxdepth 3 -iname python.exe 2>/dev/null | head -1)"
+# Windows Python is often installed below the user/Application Data directory,
+# deeper than the old three-level search. Search the whole prefix so the check
+# finds the interpreter used by the MT5 Wine installation.
+PY="$(find "$PREFIX/drive_c" -iname python.exe 2>/dev/null | head -1)"
 if [ -z "$PY" ]; then
   echo "FAIL: no Windows python.exe in the prefix."
   echo "      Install Python 3.11 (Windows amd64) with wine, then re-run this check."

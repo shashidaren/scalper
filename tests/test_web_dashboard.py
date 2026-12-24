@@ -25,7 +25,14 @@ from gold_bot.dashboard import Snapshot, error_snapshot, next_h1_close
 from gold_bot.mt5_feed import Tick
 from gold_bot.news_windows import NewsEvent, NewsSchedule
 from gold_bot.signals import LONG, Event, evaluate, micro_context
-from gold_bot.web import TEMPLATE_PATH, make_handler, read_template
+from gold_bot.web import (
+    CHART_ASSET,
+    CHART_ROUTE,
+    CONTENT_SECURITY_POLICY,
+    TEMPLATE_PATH,
+    make_handler,
+    read_template,
+)
 from gold_bot.web_state import build_state
 
 UTC = timezone.utc
@@ -583,9 +590,17 @@ def test_page_and_api_state_are_served(cfg, active_snapshot):
         assert "GOLD TRADE GUIDE" in page
         assert "Read-only" in page
         assert 'id="chart"' in page
+        assert CHART_ROUTE in page
         assert "lightweight-charts" in page
+        assert "unpkg.com" not in page
+        assert "cdn.jsdelivr.net" not in page
         assert "/api/state" in page
         assert "http-equiv=" not in page          # no full-page refresh, no flicker
+
+        status, content_type, chart = get(server, CHART_ROUTE)
+        assert status == 200 and "javascript" in content_type
+        assert "window.LightweightCharts" in chart
+        assert 'version:function(){return"4.2.3"}' in chart
 
         status, content_type, body = get(server, "/api/state")
         assert status == 200 and "application/json" in content_type
@@ -643,13 +658,23 @@ def test_api_state_waits_for_the_first_read(cfg):
 # ---------------------------------------------------------------------------
 # read-only guarantees
 # ---------------------------------------------------------------------------
-def test_template_is_one_static_file_with_no_build_step():
+def test_template_uses_the_vendored_chart_with_no_build_step():
     page = read_template()
-    assert page.count("<script src=") == 1          # one chart CDN tag
-    assert "unpkg.com/lightweight-charts" in page
+    assert page.count("<script src=") == 1          # one local chart tag
+    assert f'src="{CHART_ROUTE}"' in page
+    assert "unpkg.com" not in page
+    assert "cdn.jsdelivr.net" not in page
     assert "require(" not in page
     assert "node_modules" not in page
     assert TEMPLATE_PATH.is_file()
+    assert CHART_ASSET.is_file()
+    assert CHART_ASSET.read_bytes().startswith(b"/*!")
+
+
+def test_content_security_policy_has_no_cdn_dependencies():
+    assert "https://unpkg.com" not in CONTENT_SECURITY_POLICY
+    assert "https://cdn.jsdelivr.net" not in CONTENT_SECURITY_POLICY
+    assert "script-src 'self'" in CONTENT_SECURITY_POLICY
 
 
 def test_web_layer_contains_no_order_functions():

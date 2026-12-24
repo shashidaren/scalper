@@ -8,6 +8,7 @@ the latest immutable snapshot, so MT5 is never called from two threads at once.
 Routes
 ------
 ``/``             the dashboard (``templates/index.html``, no server-side templating)
+``/static/...``   the vendored, same-origin Lightweight Charts browser asset
 ``/api/state``    the JSON payload the page polls every 2-5 seconds
 ``/health``       small JSON status for scripts and uptime checks
 ``/favicon.ico``  204, so browsers stop asking
@@ -34,10 +35,19 @@ from .news_windows import load_from_settings
 from .web_state import build_state
 
 TEMPLATE_PATH = Path(__file__).with_name("templates") / "index.html"
+STATIC_DIR = Path(__file__).with_name("static")
+CHART_ASSET = STATIC_DIR / "lightweight-charts.standalone.production.js"
+CHART_ROUTE = "/static/lightweight-charts.standalone.production.js"
+
+# Keep the asset allow-list explicit: this is a read-only server and must not
+# turn an arbitrary URL path into a file read below the package directory.
+STATIC_ROUTES = {
+    CHART_ROUTE: (CHART_ASSET, "application/javascript; charset=utf-8"),
+}
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline' https://unpkg.com https://cdn.jsdelivr.net; "
+    "script-src 'self' 'unsafe-inline'; "
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; "
     "connect-src 'self'; "
@@ -73,6 +83,14 @@ def make_handler(monitor: Monitor, cfg: Settings) -> type[BaseHTTPRequestHandler
             if path in ("/", "/index.html"):
                 self._send(200, "text/html; charset=utf-8", read_template(),
                            extra={"Content-Security-Policy": CONTENT_SECURITY_POLICY})
+            elif path in STATIC_ROUTES:
+                asset, content_type = STATIC_ROUTES[path]
+                try:
+                    body = asset.read_bytes()
+                except OSError:
+                    self._send(404, "text/plain; charset=utf-8", "static asset not found")
+                else:
+                    self._send(200, content_type, body)
             elif path == "/api/state":
                 self._send(200, "application/json; charset=utf-8",
                            json.dumps(self._state(), allow_nan=False))
