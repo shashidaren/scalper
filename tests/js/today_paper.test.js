@@ -78,3 +78,15 @@ test('renders unknown journal close reasons, escapes text, and shows dash for nu
   assert.doesNotMatch(e['rows'].innerHTML, /<script>/);
   assert.match(e['rows'].innerHTML, /<td>⚪ Unknown<\/td>/);
 });
+
+test('an older zone signal shows as not counted', async () => {
+  const row = {time: '2026-12-23T03:00:00', side: 'long', source: 'ZONE_CALL', entry: 3600,
+    stop: 3595, tp1: 3606, status: 'tp1', bars_held: 2};
+  const e = await render({enabled: false, trades: []}, true, {
+    date: '2026-12-23', journal_enabled: true, journal_exists: true,
+    summary: {opened: 2, closed: 2, still_open: 0, net_r: 0.67},
+    trades: [{...row, r: null, old_booking: true}, {...row, r: 0.67, old_booking: false}],
+  });
+  assert.equal(e['rows'].innerHTML.match(/not counted/g).length, 1);
+  assert.match(e['rows'].innerHTML, /\+0\.67R/);
+});

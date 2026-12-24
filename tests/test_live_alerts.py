@@ -103,6 +103,37 @@ def test_first_fresh_snapshot_recovers_persisted_journal_outcome(monkeypatch, tm
         monitor.stop()
 
 
+def test_prior_day_zone_alert_is_journaled_at_the_live_ask(monkeypatch, tmp_path):
+    from gold_bot.journal import Journal
+
+    monkeypatch.setenv('GOLD_LIVE_ALERTS', '0')
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    t = (now - timedelta(minutes=10)).replace(tzinfo=None)
+    bars = [{'time': t + timedelta(minutes=5 * n), 'open': 100, 'high': 101, 'low': 99,
+             'close': 100.5, 'volume': 10, 'spread': .2} for n in range(2)]
+    status = {'active': True, 'connected': True, 'market_data_stale': False,
+              'quote_fresh': True, 'bid': 100.5, 'ask': 100.7, 'spread': .2,
+              'quote_time_utc': now.replace(tzinfo=None).isoformat()}
+    zone = {'event': 'TRIGGER', 'time': bars[1]['time'].isoformat(), 'side': 'long',
+            'price': 100.5, 'entry': 99.5, 'stop': 98.0, 't1': 103.0, 'risk': 1.5}
+    monitor = live_alerts.LiveAlerts(200, 1)
+    try:
+        monitor.journal = Journal(enabled=True, send_telegram=False,
+                                  path=tmp_path / 'journal.jsonl')
+        monkeypatch.setattr(live_alerts.live_guide, 'compute', lambda *a: {'ok': True})
+        monkeypatch.setattr(monitor.alerter, 'observe',
+                            lambda *a, **k: [{'event': 'STALK', 'side': None}, zone])
+        monitor.submit(bars[:1], status)
+        monitor.submit(bars, status)
+        monitor.jobs.join()
+        booked = [r for r in monitor.journal.opened if r['source'] == 'ZONE_TRIGGER']
+        assert [(r['entry'], r['plan_entry'], r['risk']) for r in booked] == [
+            (100.7, 99.5, 2.7)]
+        assert 'fill' not in zone          # the dashboard's own feed is untouched
+    finally:
+        monitor.stop()
+
+
 def test_opt_in_is_read_after_dotenv(monkeypatch, tmp_path):
     """GOLD_LIVE_ALERTS=1 in .env must work like the service environment."""
     env = tmp_path / '.env'
@@ -235,6 +266,8 @@ def test_zone_call_journaled_once_per_candidate(monkeypatch, tmp_path):
         assert opened and opened['source'] == 'ZONE_CALL'
         assert opened['side'] == 'short' and opened['tp1'] == 4000.0
         assert opened['votes_for'] == 5 and opened['strength'] == 'zone NOW'
+        # A sell is booked at the live bid; the zone's middle is only noted.
+        assert opened['entry'] == 4004.9 and opened['plan_entry'] == 4005.0
         assert '2/3 zone checks' in opened['confluence']
         # Same candidate lit again next bar: still exactly one entry.
         assert monitor._journal_zone_call(bars, status, {'ok': False}) is None

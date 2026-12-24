@@ -9,6 +9,36 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-23 · The journal books zone signals at a price you could get
+
+- **Net R, `journal_report` and the Telegram journal messages now enter zone
+  signals at the live ask (buy) or bid (sell).** They used the middle of the zone,
+  a price usually gone when NOW lights. On a year of calls the old way showed
+  +0.15 R each and the new way -0.12 R; `journal_check`, which adds slippage, says
+  -0.13 R.
+- Zone signals recorded before this are left out of the totals, and the report says
+  how many. They stay in the file, and `journal_check` still scores them.
+- A zone signal whose stop or first target is already behind the live price is no
+  longer recorded, since it could not be taken.
+- The signals, their Telegram messages and the paper bot do not change.
+
+## 2026-12-23 · Accuracy review: results run again, and a scoreboard that is too kind
+
+- Ran the published tests again from a fresh download. Every verdict repeated:
+  nothing beats random entries.
+- **The Manual Guide's sweep trigger failed** on nine years of bars: 4,509 trades
+  in the London-NY window lost 0.21 R each and 1,828 in Asia Morning lost 0.34 R,
+  the same as random.
+- **The journal made zone calls look better than they are.** It booked them at the
+  middle of the zone, a price already gone when NOW lights. Over a year it shows
+  +0.15 R a call; real fills lost 0.13 R. Today's Net R, `journal_report` and the
+  Telegram journal messages were affected. Fixed in the entry above.
+- **BUY calls are no better when gold is rising**, nor SELL calls worse: both lost
+  in new-high and strong-bounce markets. Simply buying a new five-day high passed
+  the test, but most of the gain goes if you act 10 minutes later, so it is noted as
+  a lead and not built.
+- Documentation only. Details are in `docs/research-notes.md`.
+
 ## 2026-12-23 · Scalp range tab, and the test behind it
 
 - New **Scalp range** tab (`/range`): finds the sideways range of the last hour on

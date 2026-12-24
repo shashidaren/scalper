@@ -76,7 +76,7 @@ tr:last-child td{border-bottom:none}
     </div>
     <p class="note" id="journal-note" hidden></p>
   </section>
-  <p class="note">Hypothetical journal only: signals recorded by the bot's own rules and closed on closed bars. Your manual/screen trades are not recorded here. Descriptive reading aid — not proof of an edge and not a trade instruction.</p>
+  <p class="note">Hypothetical journal only: signals recorded by the bot's own rules and closed on closed bars. Your manual/screen trades are not recorded here. Zone signals are entered at the live ask or bid when they fire; slippage is not included. "Not counted" marks older ones entered at the zone's middle, a price usually gone by then. Descriptive reading aid — not proof of an edge and not a trade instruction.</p>
   <div class="footer"><span>GOLD live trade guide · read-only</span><span id="asof"></span></div>
 </main>
 <script>
@@ -146,7 +146,7 @@ tr:last-child td{border-bottom:none}
         + "<td>" + esc(t.source || "—") + "</td>"
         + "<td>" + money(t.entry) + "</td><td>" + money(t.stop) + "</td><td>" + money(t.tp1) + "</td>"
         + "<td>" + fmtOutcome(t) + "</td>"
-        + "<td class=\"" + rCls + "\">" + fmtR(t.r) + "</td>"
+        + "<td class=\"" + rCls + "\">" + (t.old_booking ? "not counted" : fmtR(t.r)) + "</td>"
         + "<td>" + (t.bars_held == null ? "—" : t.bars_held) + "</td></tr>";
     }).join("");
     document.getElementById("rows").innerHTML = rows;

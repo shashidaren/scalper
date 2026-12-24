@@ -7,10 +7,11 @@ over to the next session.
 
 ## Where things stand (2026-12-22)
 
-- **Nothing in this repository has shown an edge.** That includes nine years of
-  broker 5-minute bars, the 4-of-7 vote, the London zone, a year of the zone
-  BUY/SELL NOW calls, and break-retest-confirm with higher timeframes (results
-  below).
+- **Nothing in this repository has shown an edge that holds up.** That includes
+  nine years of broker 5-minute bars, the 4-of-7 vote, the London zone, a year of
+  the zone BUY/SELL NOW calls, and break-retest-confirm with higher timeframes
+  (results below). One fragile lead is on record: buying a new five-day high (last
+  section).
 - **Costs decide short trades** (below).
 - **Signals and the paper bot are on, for the owner's reference** (their
   request, 2026-12-23, after seeing the results below). `scripts/restart_engine.sh`
@@ -26,9 +27,12 @@ over to the next session.
 - **The Manual Guide tab (`/simple`, 2026-12-23) has a research-only sweep
   evaluator, but no proven edge.** Its closed-M5 sweep trigger (wick through
   PDH/PDL or the prior-session high/low with the close back) can now be
-  replayed with `rule_eval --rules sweep`; the initial bundled sample failed
-  and is not evidence of an edge. Treat it like every other rule here until
-  a verified, sufficiently large sample passes the bar below.
+  replayed with `rule_eval --rules sweep`. **It failed on nine years of bars, in
+  both of the tab's windows** (below).
+- **The journal used to make zone calls look about 0.28 R better than they are**,
+  enough to turn a loss into a profit. Fixed on 2026-12-23: zone signals are now
+  booked at the live ask or bid, and older ones are left out of the totals ("The
+  journal's scoreboard was too kind", below).
 - The server keeps recording prices, and the journal records every call.
 
 ## What was tested
@@ -46,6 +50,9 @@ over to the next session.
 | BOS / CHoCH structure read (`README.md`) | 66 trades | +0.06 R, 95% CI -0.24 to +0.37. Fail. |
 | ICT-style break, retest, confirmation, H1/H4 trend, killzone (2026-12-23) | 9 years of broker M5 bars, 735 to 1,373 trades | -0.16 to -0.20 R, same as random. **No edge.** |
 | Bottom and top of a one-hour M1 range, 15-minute holds (2026-12-23) | 9 years of broker M1 bars, 14,921 to 16,876 trades | -0.15 to -0.18 R; without costs about zero. **No edge.** |
+| `/simple` sweep guide, both windows (2026-12-23) | 9 years of broker M5 bars, 4,509 and 1,828 trades | -0.21 and -0.34 R, same as random. **No edge.** |
+| The calls in a rising market, BUY and SELL apart (2026-12-23) | 1-2 years of broker M5 bars, 4,202 calls | Lost either way. **No edge.** |
+| Buy a new five-day high, held up to 48 hours (2026-12-23) | 9 years of broker M5 bars, 248 trades | +0.26 R, t +3.3, **but +0.03 to +0.15 R if acted on 10 to 45 minutes later. A lead only.** |
 
 The 4-of-7 vote and the London zone are covered in the nine-year test below,
 and a year of the zone calls after it.
@@ -286,6 +293,83 @@ edge. Continue only with a larger verified MT5 M5 export with observed spread,
 a holdout chosen before reviewing results, and both a valid positive control
 and a passing sweep before any paper forward-test.
 
+### On nine years of bars: rules, written down before the results (2026-12-23)
+
+Written and committed before any result was seen. Data, costs, fills, random
+control and halves (split 1 January 2022) as in the nine-year test above.
+
+- **London-NY** is the test: `rule_eval.sweep` exactly as it stands, not changed.
+- **Asia Morning** (08:00-11:00 MYT, the tab's other window) is run beside it:
+  the same code with only the window swapped. It has never been tested.
+- A pass needs the nine-year test's bar: mean R above zero after costs, more than
+  3 standard errors above random, and both halves above zero and above random.
+  It then still needs bars recorded after 2026-12-22.
+
+Also checked on the year of zone calls (September 2025 to August 2026): how the
+journal's own scoring, which fills at the zone's middle with no slippage, compares
+with `journal_check`, which fills at the next bar's open. This is a check of the
+scoreboard, not a new rule.
+
+### Results
+
+Both windows failed. 656,385 bars, April 2017 to August 2026.
+
+| Window | Trades | Win | R | Random | t | Halves, R (random) |
+|---|---|---|---|---|---|---|
+| **London-NY** | 4,509 | 33.8% | **-0.211** | -0.222 | +0.6 | -0.224 (-0.268), -0.197 (-0.176) |
+| Asia Morning | 1,828 | 31.6% | -0.341 | -0.371 | +1.2 | -0.402 (-0.459), -0.288 (-0.294) |
+
+A target of twice the risk needs 33.3% wins to break even before costs. The M15,
+H1 and H4 check beside the guide was not tested as a filter.
+
+Run it again: `rule_eval --csv m5.csv --rules sweep --split 2022-01-01` (about an
+hour on one core). Asia Morning needs the `lny_overlap` test in `rule_eval.sweep`
+swapped for `asia_morning`.
+
+## The journal's scoreboard was too kind (2026-12-23, fixed)
+
+The journal booked a zone call at the **middle of the zone**
+(`zone_calls` plan `entry`). NOW lights only after price has already turned, so by
+then the price is worse: by $1.05 on average at the alert, in 88% of calls, and by
+$1.40 after spread and slippage. The same 470 calls (September 2025 to August
+2026, the year test above), scored four ways:
+
+| Filled at | Ended in profit | R per call | $ per oz, total |
+|---|---|---|---|
+| Zone middle, **as the journal did** | 52.1% | **+0.152** | +549 |
+| Mid price at the alert, no spread | 51.7% | -0.055 | +55 |
+| Real ask or bid at the alert | 51.5% | -0.115 | -89 |
+| Next bar's open, spread and slippage (`journal_check`) | 51.3% | **-0.13** | -133 |
+
+- **The win rate barely moves, so it hides the problem.** Wins get smaller and
+  losses bigger: the median TP1 is 1.12 stops away from the zone's middle, 0.68
+  from a real fill.
+- The journal showed a profit in 10 of 12 months. Real fills made one in 2.
+- Its +0.152 R has a 95% range of +0.05 to +0.26, so more calls would only make
+  the wrong answer look surer.
+- **A limit order at the zone's middle does not rescue it.** Looked at afterwards:
+  426 of 470 filled within the hour and lost 0.12 to 0.17 R each. The 44 that never
+  came back are the winners the journal counts, at +1.27 R each.
+- Checked with a second simulator that shares no scoring code: same figures.
+- Prior-day zone alerts (`ZONE_TRIGGER`) were also booked at the zone's price, so
+  the same fault is likely; not measured, but fixed the same way. The 4-of-7 vote is booked at the live ask
+  or bid, so it only misses slippage. The paper bot uses live quotes and is not
+  affected.
+
+**Fixed the same day** (the owner left the decision to the assistant). Zone signals
+are booked at the live ask or bid, with the zone's middle kept as `plan_entry`.
+Run through the fixed journal, the same 470 calls make -0.115 R, the third row
+above. Records without `plan_entry` were booked the old way: they stay in the file
+but out of `journal_report` and Net R, and `journal_check` still scores them. The
+signals, their messages and the paper bot did not change.
+
+## Published results run again (2026-12-23)
+
+From a fresh download of the nine-year file. Every verdict repeated: all rows of
+the nine-year table, the 4-of-7 vote (3,728 trades, -0.095 R, t +1.7), the year of
+zone calls (474, -0.13 R, t +1.3) and the range scalps. R was within 0.002 of the
+published figure everywhere. `retest_eval` and `level_eval` were not run again.
+
 ## Longer bridge window for the H4 check (2026-12-23)
 
 The owner asked for H4 to work on `/simple`. The bridge sent 1,200 M5 bars, and
@@ -506,3 +590,78 @@ with the test (`scalp_range.py`), so changing them makes the result above stale.
 Run it again: write the nine-year file as one CSV a year (M1, `spread` as in "Run
 it again" above, no resampling), then `python3 -m gold_bot.range_eval --csv
 m1_*.csv` (under a minute; `--no-costs` for the diagnosis).
+
+## Do the calls work better with a rising market? (2026-12-23)
+
+The first live `journal_check` had buys losing 6 of 6 and sells reaching TP1 in 9
+of 14, and the owner saw gold as very bullish that evening. The question: once gold
+has turned up, trust the BUY calls and skip the SELLs?
+
+### Rules, written down before the results
+
+Written and committed before any result was seen. Data, costs, fills and random
+control as in the nine-year test. Read at the close of the decision bar, with no
+later bar; a "day" is 276 M5 bars.
+
+- **New high:** the highest high of the last day is above that of the five days
+  before it.
+- **Strong bounce:** the close is at least 1% above the last day's low, and in the
+  top 20% of the last day's range.
+- Calls: the 4-of-7 vote (September 2024 to August 2026) and the zone calls
+  (September 2025 to August 2026), BUY and SELL apart, inside each state and
+  outside both. Trades are the ones already scored above, only sorted.
+- Also, on nine years: simply **buy** the first M5 close in each state after a day
+  without it. Stop 1.5 x H1 ATR, target 3 x, 48 hours at most, as B2.
+
+Ten cells, so one that looks good is expected by luck. A pass needs the nine-year
+test's bar: above zero after costs, more than 3 standard errors above random, both
+halves above zero and above random.
+
+### Results
+
+**No: the calls lost either way.** R per trade after costs (trades):
+
+| Calls | All | New high | Strong bounce | Neither |
+|---|---|---|---|---|
+| Vote BUY | -0.090 (1,890) | -0.074 (852) | -0.034 (673) | -0.111 (720) |
+| Vote SELL | -0.100 (1,838) | -0.110 (272) | +0.017 (52) | -0.101 (1,516) |
+| Zone BUY | -0.126 (206) | -0.120 (60) | -0.147 (58) | -0.172 (113) |
+| Zone SELL | -0.128 (268) | -0.050 (104) | -0.204 (51) | -0.193 (142) |
+
+None passed; the largest t was +1.9. Buys and sells do equally badly over time, so
+the live split (buys 0 of 6, sells 9 of 14) reflects a market that fell for those
+days, not a better side.
+
+| Plain buy, nine years | Trades | Win | R | Random | t | Halves, R |
+|---|---|---|---|---|---|---|
+| Strong bounce | 588 | 39.8% | +0.083 | -0.015 | +1.7 | +0.122, +0.050 |
+| **New high** | 248 | 47.2% | **+0.258** | -0.028 | **+3.3** | +0.173, +0.349 |
+
+### "Buy a new five-day high" passed the bar. Treat it as a lead, not an edge
+
+The first rule here to pass. Attacked afterwards, so none of this is predeclared:
+
+- **It depends on acting at once.** The same trigger acted on later: 5 minutes
+  +0.197, 10 minutes +0.107, 30 minutes +0.033, 60 minutes +0.101, at the hour's
+  close +0.117 R (each +-0.17). Holding for up to two days should not hang on ten
+  minutes, so a good part of the +0.258 is probably luck.
+- For it: every look-back from 2 to 20 days was positive (+0.06 to +0.36), as was
+  every stop and target tried, and a second simulator gave +0.255.
+- Against it: gold more than tripled in this file. The mirror (sell a new five-day
+  low) made +0.144 +-0.190, no pass. 2026 lost 0.33 R (19 trades). About 30 other
+  rules have been tried here.
+- Unseen data, `data/GOLD_1H.csv` from 18 August to 8 December 2026, acted on at the
+  hour's close: 6 trades, -0.03 R. Far too few to say anything.
+- It fires about 27 times a year. If the true figure is near +0.1 R, no realistic
+  wait would prove it.
+
+**Do not turn this into a signal.** The rule is frozen as written above; count only
+bars after 2026-12-22. Do not tune it: the look-backs above are already spent.
+
+### First live check (2026-12-23)
+
+`journal_check` on the server: 22 calls over 3 days, -0.08 R against -0.14 R for
+random, t +0.6. Vote +0.11 R (17), zone NOW -0.62 R (4), prior-day zone -1.02 R (1).
+Too early to judge; about 225 are needed. The journal's own scoring gave +0.01 R
+(20 calls) and -0.52 R for the zone calls, kinder in both cases, as expected. That
+was before the fix, so later reports will not match these totals.
