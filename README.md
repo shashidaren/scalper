@@ -46,7 +46,10 @@ No EA bridge or HTTP ingest is needed. Steps (run as the user that owns MT5):
 
 Terminal view on the same server: `wine python -m gold_bot`.
 
-The sandbox used to write this code cannot run Wine, so step 1 to 6 are untested
+Check the server is ready (read-only, places no orders):
+`WINEPREFIX=/path/to/mt5/prefix bash scripts/check_wine_mt5.sh`
+
+The sandbox used to write this code cannot run Wine, so these steps are untested
 until they are run on the server.
 
 ## Tests
