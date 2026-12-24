@@ -27,6 +27,15 @@ def _parse_floats(text: str) -> tuple[float, ...]:
     return tuple(float(part) for part in text.split(",") if part.strip())
 
 
+def _parse_bool(text: str) -> bool:
+    value = text.strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError("expected 1/0, true/false, yes/no or on/off")
+
+
 @dataclass(frozen=True)
 class Settings:
     """All tunable values. Field names map to ``GOLD_<FIELD>`` env vars where noted."""
@@ -41,12 +50,17 @@ class Settings:
 
     # --- Refresh, web view and history sizes -------------------------------
     poll_seconds: float = 5.0           # GOLD_POLL_SECONDS
+    stale_feed_seconds: float = 60.0    # GOLD_STALE_FEED_SECONDS: quote older than this is STALE FEED
     web_host: str = "127.0.0.1"         # GOLD_WEB_HOST (use 0.0.0.0 only behind a firewall)
     web_port: int = 8080                # GOLD_WEB_PORT
     d1_bars: int = 300                  # bars requested for D1 (>= sma_len + warm-up)
     h1_bars: int = 600                  # bars requested for H1
     m5_bars: int = 200                  # bars requested for M5 micro context
     m1_bars: int = 200                  # bars requested for M1 micro context
+
+    # --- Tracked-position persistence (optional) ---------------------------
+    persist_position: bool = False      # GOLD_PERSIST_POSITION (1/0)
+    position_state_path: str = "data/position_state.json"  # GOLD_POSITION_STATE_PATH
 
     # --- D1 macro bias gate ------------------------------------------------
     sma_len: int = 200                  # GOLD_SMA_LEN
@@ -102,6 +116,10 @@ class Settings:
             raise ConfigError("GOLD_MAX_POSITION_AGE_BARS must be at least 1")
         if self.poll_seconds <= 0:
             raise ConfigError("GOLD_POLL_SECONDS must be positive")
+        if self.stale_feed_seconds <= 0:
+            raise ConfigError("GOLD_STALE_FEED_SECONDS must be positive")
+        if self.persist_position and not self.position_state_path.strip():
+            raise ConfigError("GOLD_POSITION_STATE_PATH must not be empty when GOLD_PERSIST_POSITION is on")
         if not 1 <= self.web_port <= 65535:
             raise ConfigError("GOLD_WEB_PORT must be between 1 and 65535")
 
@@ -115,6 +133,9 @@ _FIELDS: tuple[tuple[str, str, Callable[[str], Any]], ...] = (
     ("mt5_path", "MT5_PATH", str.strip),
     ("server_utc_offset_hours", "MT5_SERVER_UTC_OFFSET_HOURS", int),
     ("poll_seconds", "GOLD_POLL_SECONDS", float),
+    ("stale_feed_seconds", "GOLD_STALE_FEED_SECONDS", float),
+    ("persist_position", "GOLD_PERSIST_POSITION", _parse_bool),
+    ("position_state_path", "GOLD_POSITION_STATE_PATH", str.strip),
     ("web_host", "GOLD_WEB_HOST", str.strip),
     ("web_port", "GOLD_WEB_PORT", int),
     ("d1_bars", "GOLD_D1_BARS", int),

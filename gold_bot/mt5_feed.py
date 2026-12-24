@@ -44,6 +44,14 @@ class Tick:
         return (self.bid + self.ask) / 2.0
 
 
+@dataclass(frozen=True)
+class SymbolInfo:
+    """Broker symbol precision: ``point`` is the price value of one point."""
+
+    point: float
+    digits: int | None
+
+
 def _import_mt5() -> ModuleType:
     try:
         import MetaTrader5 as mt5  # type: ignore[import-not-found]
@@ -129,13 +137,22 @@ class MT5Feed:
         )
         return Tick(bid=float(raw.bid), ask=float(raw.ask), time_utc=when)
 
-    def point(self) -> float:
-        """Price value of one point for the symbol (used for spread in points)."""
+    def symbol_info(self) -> SymbolInfo:
+        """Read ``point`` and ``digits`` for the configured symbol (read-only)."""
         self._require_connected()
         info = self._mt5.symbol_info(self._settings.symbol)
-        if info is None or not info.point:
+        if info is None:
             raise MT5Error(f"No symbol info for {self._settings.symbol!r}")
-        return float(info.point)
+        point = float(info.point) if getattr(info, "point", None) else 0.0
+        digits = getattr(info, "digits", None)
+        return SymbolInfo(point=point, digits=None if digits is None else int(digits))
+
+    def point(self) -> float:
+        """Price value of one point for the symbol (used for spread in points)."""
+        point = self.symbol_info().point
+        if not point:
+            raise MT5Error(f"No symbol info for {self._settings.symbol!r}")
+        return point
 
     # -- bars -------------------------------------------------------------
     def closed_bars(self, timeframe: str, count: int) -> pd.DataFrame:

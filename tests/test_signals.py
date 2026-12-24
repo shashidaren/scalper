@@ -17,11 +17,13 @@ from gold_bot.signals import (
     FLAT,
     LONG,
     SHORT,
+    MicroContext,
     Position,
     compute_h1,
     current_bias,
     evaluate,
     make_plan,
+    micro_trend_warning,
     replay,
     step,
 )
@@ -116,6 +118,16 @@ def test_no_buy_against_short_bias_even_with_breakout():
     cfg = small_cfg()
     d1 = make_bars([200 - i for i in range(40)], step_delta=timedelta(days=1))
     h1 = make_bars(ramp_then_breakout(), start=H1_START)
+    frame = compute_h1(h1, d1, cfg)
+    assert frame["bias"].iloc[-1] == BIAS_SHORT
+    assert not frame["long_ok"].any()
+
+
+def test_no_buy_against_short_bias_with_the_production_200_sma():
+    """The literal SMA200 gate (production default) also blocks a breakout BUY."""
+    cfg = small_cfg(sma_len=200)
+    d1 = make_bars([200 - i for i in range(250)], step_delta=timedelta(days=1))
+    h1 = make_bars(ramp_then_breakout(), start=START + timedelta(days=251))
     frame = compute_h1(h1, d1, cfg)
     assert frame["bias"].iloc[-1] == BIAS_SHORT
     assert not frame["long_ok"].any()
@@ -342,6 +354,27 @@ def test_invalid_number_is_a_config_error(tmp_path: pathlib.Path):
                       dotenv_path=tmp_path / "none.env")
 
 
+def test_persist_position_parses_bool_from_env(tmp_path: pathlib.Path):
+    on = load_settings(env={"GOLD_MT5_SYMBOL": "XAUUSD", "GOLD_PERSIST_POSITION": "1"},
+                       dotenv_path=tmp_path / "none.env")
+    assert on.persist_position is True
+    off = load_settings(env={"GOLD_MT5_SYMBOL": "XAUUSD", "GOLD_PERSIST_POSITION": "false"},
+                        dotenv_path=tmp_path / "none.env")
+    assert off.persist_position is False
+
+
+def test_persist_position_requires_a_state_path():
+    with pytest.raises(ConfigError, match="GOLD_POSITION_STATE_PATH"):
+        Settings(symbol="XAUUSD", persist_position=True,
+                 position_state_path="   ").validate()
+
+
+def test_invalid_bool_is_a_config_error(tmp_path: pathlib.Path):
+    with pytest.raises(ConfigError, match="GOLD_PERSIST_POSITION"):
+        load_settings(env={"GOLD_MT5_SYMBOL": "XAUUSD", "GOLD_PERSIST_POSITION": "maybe"},
+                      dotenv_path=tmp_path / "none.env")
+
+
 def test_package_contains_no_order_calls():
     root = pathlib.Path(__file__).resolve().parents[1] / "gold_bot"
     forbidden = ("order_" + "send", "order_" + "check")
@@ -373,3 +406,77 @@ def test_stale_replayed_position_is_ignored_for_display():
     fresh = evaluate(long_d1(), h1, small_cfg(max_position_age_bars=500))
     assert fresh.signal == "HOLD"
     assert fresh.position.side == LONG
+
+
+def test_tracked_position_survives_the_age_guard():
+    """A persisted (tracked) position is kept even when it is over the age limit."""
+    cfg = small_cfg(max_position_age_bars=2)
+    closes = ramp_then_breakout(jump=1.7) + [113.5] * 6  # breakout, then flat bars
+    h1 = make_bars(closes, start=H1_START)
+    opened_at = (H1_START + timedelta(hours=60)).replace(tzinfo=UTC)
+    tracked = Position(side=LONG, entry=113.5,
+                       plan=make_plan(LONG, 113.5, 0.5, cfg),
+                       tp_stage=0, hold_pct=100.0,
+                       opened_at=opened_at, tracked=True)
+    guide = evaluate(long_d1(), h1, cfg, tracked=tracked)
+    assert guide.position.side == LONG
+    assert guide.position.tracked is True
+    assert guide.signal == "HOLD"
+    assert "ignored" not in guide.status
+
+    # Control: without the tracked seed the same old setup is ignored.
+    dropped = evaluate(long_d1(), h1, cfg)
+    assert dropped.position.side == FLAT
+    assert "ignored" in dropped.status
+
+
+def test_tracked_position_is_replayed_forward_from_its_entry_bar():
+    """Only bars after the persisted entry bar are stepped, so the entry is not re-run."""
+    cfg = small_cfg(max_position_age_bars=2)
+    closes = ramp_then_breakout(jump=1.7) + [113.5] * 6
+    h1 = make_bars(closes, start=H1_START)
+    opened_at = (H1_START + timedelta(hours=60)).replace(tzinfo=UTC)
+    tracked = Position(side=LONG, entry=113.5,
+                       plan=make_plan(LONG, 113.5, 0.5, cfg),
+                       tp_stage=0, hold_pct=100.0,
+                       opened_at=opened_at, tracked=True)
+    guide = evaluate(long_d1(), h1, cfg, tracked=tracked)
+    # No TP/stop on the flat bars after entry, and the entry bar did not re-open.
+    assert guide.position.entry == 113.5
+    assert guide.position.tp_stage == 0
+    assert guide.position.hold_pct == 100.0
+    assert all(event.kind != "OPEN" for event in guide.last_events)
+
+
+# ---------------------------------------------------------------------------
+# M1 / M5 micro-trend conflict warning
+# ---------------------------------------------------------------------------
+def test_micro_trend_warning_flags_up_micros_against_short_bias():
+    m1 = MicroContext("M1", 100.0, 99.0, "UP", 1.0)
+    m5 = MicroContext("M5", 100.0, 99.0, "UP", 1.0)
+    assert micro_trend_warning(BIAS_SHORT, m1, m5) == (
+        "M1/M5 UP vs D1 SHORT ONLY — watch for squeeze near upper band")
+
+
+def test_micro_trend_warning_flags_down_micros_against_long_bias():
+    m1 = MicroContext("M1", 100.0, 101.0, "DOWN", 1.0)
+    m5 = MicroContext("M5", 100.0, 101.0, "DOWN", 1.0)
+    assert micro_trend_warning(BIAS_LONG, m1, m5) == (
+        "M1/M5 DOWN vs D1 LONG ONLY — watch for pullback toward lower band")
+
+
+def test_micro_trend_warning_names_only_the_conflicting_timeframe():
+    up = MicroContext("M1", 100.0, 99.0, "UP", 1.0)
+    down = MicroContext("M5", 100.0, 101.0, "DOWN", 1.0)
+    assert micro_trend_warning(BIAS_SHORT, up, down) == (
+        "M1 UP vs D1 SHORT ONLY — watch for squeeze near upper band")
+
+
+def test_micro_trend_warning_none_when_aligned_or_unavailable():
+    up = MicroContext("M1", 100.0, 99.0, "UP", 1.0)
+    down = MicroContext("M5", 100.0, 101.0, "DOWN", 1.0)
+    flat = MicroContext("M1", 100.0, 100.0, "FLAT", 1.0)
+    assert micro_trend_warning(BIAS_LONG, up, up) is None
+    assert micro_trend_warning(BIAS_SHORT, down, down) is None
+    assert micro_trend_warning(BIAS_LONG, flat, None) is None
+    assert micro_trend_warning(BIAS_WARMUP, up, down) is None
