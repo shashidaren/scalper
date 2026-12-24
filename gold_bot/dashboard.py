@@ -17,7 +17,8 @@ from typing import TextIO
 
 from .config import Settings
 from .mt5_feed import MT5Error, MT5Feed, Tick
-from .signals import Guide, MicroContext, evaluate, micro_context
+from .position_store import PositionStore, PositionStoreError
+from .signals import Guide, MicroContext, Position, evaluate, micro_context, micro_trend_warning
 
 MYT = timezone(timedelta(hours=8))
 DISCLAIMER = "Read-only guide. No orders are placed. Not financial advice."
@@ -36,6 +37,10 @@ class Snapshot:
     m5: MicroContext | None
     next_h1_close_utc: datetime
     error: str | None = None
+    point: float | None = None
+    digits: int | None = None
+    spread_value: float | None = None
+    last_tick_age_sec: float | None = None
 
 
 def next_h1_close(now_utc: datetime) -> datetime:
@@ -44,15 +49,23 @@ def next_h1_close(now_utc: datetime) -> datetime:
     return floored + timedelta(hours=1)
 
 
-def build_snapshot(feed: MT5Feed, cfg: Settings, now_utc: datetime | None = None) -> Snapshot:
-    """Read MT5 once and compute the guide. Raises :class:`MT5Error` on feed failure."""
+def build_snapshot(feed: MT5Feed, cfg: Settings, now_utc: datetime | None = None,
+                   tracked: Position | None = None) -> Snapshot:
+    """Read MT5 once and compute the guide. Raises :class:`MT5Error` on feed failure.
+
+    ``tracked`` is a position restored from persisted state; it is replayed
+    forward and exempt from the display age guard.
+    """
     now = now_utc or datetime.now(timezone.utc)
     tick = feed.tick()
-    point = feed.point()
-    spread = (tick.ask - tick.bid) / point if point else None
+    info = feed.symbol_info()
+    point = info.point
+    spread_value = tick.ask - tick.bid
+    spread = spread_value / point if point else None
+    last_tick_age_sec = (now - tick.time_utc).total_seconds()
     d1 = feed.closed_bars("D1", cfg.d1_bars)
     h1 = feed.closed_bars("H1", cfg.h1_bars)
-    guide = evaluate(d1, h1, cfg)
+    guide = evaluate(d1, h1, cfg, tracked=tracked)
     m1 = micro_context(feed.live_bars("M1", cfg.m1_bars), "M1", cfg)
     m5 = micro_context(feed.live_bars("M5", cfg.m5_bars), "M5", cfg)
     return Snapshot(
@@ -64,6 +77,10 @@ def build_snapshot(feed: MT5Feed, cfg: Settings, now_utc: datetime | None = None
         m1=m1,
         m5=m5,
         next_h1_close_utc=next_h1_close(now),
+        point=point,
+        digits=info.digits,
+        spread_value=spread_value,
+        last_tick_age_sec=last_tick_age_sec,
     )
 
 
@@ -114,10 +131,21 @@ def render(snapshot: Snapshot, cfg: Settings) -> str:
 
     tick = snapshot.tick
     assert tick is not None  # guaranteed when there is no error
-    spread = "—" if snapshot.spread_points is None else f"{snapshot.spread_points:.0f} pts"
+    if snapshot.spread_points is None or snapshot.spread_value is None:
+        spread = "—"
+    else:
+        spread = f"{snapshot.spread_points:.0f} pts / ${snapshot.spread_value:,.2f}"
+    point_text = "—" if snapshot.point is None else f"{snapshot.point:g}"
+    digits_text = "—" if snapshot.digits is None else str(snapshot.digits)
     add(f"Live {_fmt_price(tick.mid)}   bid {_fmt_price(tick.bid)} / ask {_fmt_price(tick.ask)}"
-        f"   spread {spread}")
-    add(f"Time {now_text}   next H1 close in "
+        f"   spread {spread}   point {point_text} (digits {digits_text})")
+    if (snapshot.last_tick_age_sec is not None
+            and snapshot.last_tick_age_sec > cfg.stale_feed_seconds):
+        add(f"  STALE FEED — last tick {snapshot.last_tick_age_sec:.0f}s old "
+            f"(limit {cfg.stale_feed_seconds:.0f}s). Quotes may be from a holiday/weekend session.")
+    age_text = ("" if snapshot.last_tick_age_sec is None
+                else f"   last tick {snapshot.last_tick_age_sec:.0f}s ago")
+    add(f"Time {now_text}{age_text}   next H1 close in "
         f"{_countdown(snapshot.next_h1_close_utc, snapshot.now_utc)} "
         f"({_fmt_myt(snapshot.next_h1_close_utc)})")
     add("")
@@ -132,7 +160,8 @@ def render(snapshot: Snapshot, cfg: Settings) -> str:
         add(f"  D1 bias    {guide.bias}")
     add(f"  H1 signal  {guide.signal}")
     hold = f"{guide.position.hold_pct:.0f}%" if guide.position.is_open else "—"
-    add(f"  HOLD %     {hold}   position {guide.position.side}"
+    position_label = guide.position.side + (" (persisted)" if guide.position.tracked else "")
+    add(f"  HOLD %     {hold}   position {position_label}"
         + (f" @ {_fmt_price(guide.position.entry)}" if guide.position.is_open else ""))
     if guide.bar_time is not None:
         add(f"  H1 bar     {_fmt_myt(guide.bar_time)}   close {_fmt_price(guide.close)}"
@@ -166,6 +195,9 @@ def render(snapshot: Snapshot, cfg: Settings) -> str:
     add("MICRO CONTEXT (live, display only)")
     add(f"  M1  {_micro_line(snapshot.m1)}")
     add(f"  M5  {_micro_line(snapshot.m5)}")
+    conflict = micro_trend_warning(guide.bias, snapshot.m1, snapshot.m5)
+    if conflict:
+        add(f"  WARNING  {conflict}")
     add("")
     add("Spread and micro are for timing only; they do not change the H1 signal.")
     return "\n".join(lines)
@@ -179,27 +211,60 @@ class Monitor:
     :attr:`latest` from request threads.
     """
 
-    def __init__(self, cfg: Settings, feed: MT5Feed | None = None) -> None:
+    def __init__(self, cfg: Settings, feed: MT5Feed | None = None,
+                 store: PositionStore | None = None) -> None:
         self.cfg = cfg
         self._feed = feed
+        if store is None and cfg.persist_position:
+            store = PositionStore(cfg.position_state_path)
+        self._store = store
         self._lock = threading.Lock()
         self._latest: Snapshot | None = None
 
     def poll_once(self) -> Snapshot:
         """Read MT5 once, store and return the snapshot. Never raises MT5Error."""
+        tracked = self._load_tracked()
         try:
             if self._feed is None:
                 self._feed = MT5Feed(self.cfg)
             if not self._feed.connected:
                 self._feed.connect()
-            snapshot = build_snapshot(self._feed, self.cfg)
+            snapshot = build_snapshot(self._feed, self.cfg, tracked=tracked)
         except MT5Error as exc:
             if self._feed is not None:
                 self._feed.shutdown()
             snapshot = error_snapshot(self.cfg, str(exc))
+        self._save_tracked(snapshot)
         with self._lock:
             self._latest = snapshot
         return snapshot
+
+    def _load_tracked(self) -> Position | None:
+        """Restore the persisted position, or ``None`` when persistence is off."""
+        if self._store is None:
+            return None
+        try:
+            position = self._store.load()
+        except PositionStoreError:
+            return None
+        return position if position is not None and position.is_open else None
+
+    def _save_tracked(self, snapshot: Snapshot) -> None:
+        """Persist the open tracked position; clear it once the guide is FLAT."""
+        if self._store is None or snapshot.guide is None:
+            return
+        # A too-short feed yields WARMING UP; keep the saved state until a real
+        # guide can be computed.
+        if snapshot.guide.status.startswith("WARMING UP"):
+            return
+        position = snapshot.guide.position
+        try:
+            if position.is_open:
+                self._store.save(position)
+            else:
+                self._store.clear()
+        except (OSError, PositionStoreError):
+            pass
 
     @property
     def latest(self) -> Snapshot | None:

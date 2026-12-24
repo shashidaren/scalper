@@ -222,7 +222,12 @@ class Event:
 
 @dataclass(frozen=True)
 class Position:
-    """Replay state. ``side`` is FLAT, LONG, or SHORT. ``hold_pct`` starts at 100."""
+    """Replay state. ``side`` is FLAT, LONG, or SHORT. ``hold_pct`` starts at 100.
+
+    ``tracked`` marks a position restored from persisted state. The display age
+    guard never drops a tracked position; untracked replayed setups older than
+    ``max_position_age_bars`` are still ignored.
+    """
 
     side: str = FLAT
     entry: float = float("nan")
@@ -230,6 +235,7 @@ class Position:
     tp_stage: int = 0
     hold_pct: float = 100.0
     opened_at: datetime | None = None
+    tracked: bool = False
 
     @property
     def is_open(self) -> bool:
@@ -321,12 +327,20 @@ class Replay:
     last_bar_events: list[Event] = field(default_factory=list)
 
 
-def replay(frame: pd.DataFrame, cfg: Settings) -> Replay:
-    """Run :func:`step` over every row of a :func:`compute_h1` frame, oldest first."""
-    pos = Position()
+def replay(frame: pd.DataFrame, cfg: Settings,
+           initial: Position | None = None) -> Replay:
+    """Run :func:`step` over a :func:`compute_h1` frame, oldest first.
+
+    When ``initial`` is given it replaces the starting ``Position()`` and bars
+    at or before its ``opened_at`` are skipped (the entry bar is not re-stepped).
+    """
+    pos = initial if initial is not None else Position()
     all_events: list[Event] = []
     last_events: list[Event] = []
     records = frame.to_dict("records")
+    if initial is not None and initial.opened_at is not None:
+        opened = pd.Timestamp(initial.opened_at)
+        records = [row for row in records if pd.Timestamp(row["time"]) > opened]
     for index, row in enumerate(records):
         pos, events = step(pos, row, cfg)
         all_events.extend(events)
@@ -360,12 +374,18 @@ class Guide:
     last_events: list[Event] = field(default_factory=list)
 
 
-def evaluate(d1: pd.DataFrame, h1: pd.DataFrame, cfg: Settings) -> Guide:
+def evaluate(d1: pd.DataFrame, h1: pd.DataFrame, cfg: Settings,
+             tracked: Position | None = None) -> Guide:
     """Compute the H1 guide from closed D1 and H1 bars.
 
     Returns WARMING UP when the bars are too short for the indicators. The
     signal is BUY/SELL only when it fires on the last closed H1 bar and opens a
     position on that bar. Otherwise it is HOLD while a position is open, or NO SETUP.
+
+    ``tracked`` is a position restored from persisted state. It is replayed
+    forward from its ``opened_at`` bar and is never dropped by the
+    ``max_position_age_bars`` display guard; only untracked (replayed) setups
+    are ignored when they are too old.
     """
     bias, d1_close, d1_sma = current_bias(d1, cfg)
     if h1.empty or bias == BIAS_WARMUP:
@@ -377,17 +397,19 @@ def evaluate(d1: pd.DataFrame, h1: pd.DataFrame, cfg: Settings) -> Guide:
     if any(pd.isna(last[name]) for name in needed):
         return _empty_guide("WARMING UP: need more closed H1 bars", bias, d1_close, d1_sma)
 
-    result = replay(frame, cfg)
+    initial = tracked if tracked is not None and tracked.is_open else None
+    result = replay(frame, cfg, initial=initial)
     bar_time = pd.Timestamp(last["time"])
     age_limit = pd.Timedelta(hours=cfg.max_position_age_bars)  # H1 bars
     too_old = lambda when: when is not None and bar_time - pd.Timestamp(when) > age_limit
 
-    # A position replayed from far back is not a live position. The window holds
-    # about 25 days, so an old open trade must not show as HOLD. Ignore it, and
-    # ignore exit reasons from the same stale period.
+    # An untracked position replayed from far back is not a live position. The
+    # window holds about 25 days, so an old open setup must not show as HOLD.
+    # Ignore it, and ignore exit reasons from the same stale period. A tracked
+    # (persisted) position is the user's active trade and is always kept.
     note = ""
     position = result.position
-    if position.is_open and too_old(position.opened_at):
+    if position.is_open and not position.tracked and too_old(position.opened_at):
         note = (f" | older {position.side} from {position.opened_at} ignored "
                 f"(over {cfg.max_position_age_bars} H1 bars)")
         position = Position()
@@ -463,3 +485,28 @@ def micro_context(bars: pd.DataFrame, timeframe: str, cfg: Settings) -> MicroCon
     else:
         trend = "FLAT"
     return MicroContext(timeframe, close, ema_value, trend, atr_value)
+
+
+def micro_trend_warning(bias: str, *contexts: MicroContext | None) -> str | None:
+    """One-line warning when a micro trend opposes the D1 bias (display only).
+
+    Returns ``None`` when nothing opposes the bias. The message names only the
+    timeframes that conflict, so a single M1/M5 disagreement is not overstated.
+    """
+    opposed: list[tuple[str, str, str]] = []
+    for ctx in contexts:
+        if ctx is None or ctx.trend not in ("UP", "DOWN"):
+            continue
+        if bias == BIAS_SHORT and ctx.trend == "UP":
+            opposed.append((ctx.timeframe, "UP", "upper band"))
+        elif bias == BIAS_LONG and ctx.trend == "DOWN":
+            opposed.append((ctx.timeframe, "DOWN", "lower band"))
+    if not opposed:
+        return None
+    names = "/".join(item[0] for item in opposed)
+    trend = opposed[0][1]
+    band = opposed[0][2]
+    side = "SHORT" if bias == BIAS_SHORT else "LONG"
+    if trend == "UP":
+        return f"{names} UP vs D1 {side} ONLY — watch for squeeze near {band}"
+    return f"{names} DOWN vs D1 {side} ONLY — watch for pullback toward {band}"

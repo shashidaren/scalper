@@ -3,20 +3,22 @@
 from __future__ import annotations
 
 import types
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
 
 from gold_bot.config import Settings
-from gold_bot.dashboard import build_snapshot, error_snapshot, render
+from gold_bot.dashboard import Monitor, build_snapshot, error_snapshot, render
 from gold_bot.mt5_feed import MT5Error, MT5Feed, bars_to_frame
+from gold_bot.signals import LONG
 
 RATE_DTYPE = [("time", "i8"), ("open", "f8"), ("high", "f8"), ("low", "f8"),
               ("close", "f8"), ("tick_volume", "i8"), ("spread", "i4"), ("real_volume", "i8")]
 
 
-def fake_module(calls: list, *, init_ok: bool = True, symbol_ok: bool = True):
+def fake_module(calls: list, *, init_ok: bool = True, symbol_ok: bool = True,
+                bid: float = 2650.10, ask: float = 2650.14):
     """Minimal stand-in for MetaTrader5. Records calls; exposes read functions only."""
     def initialize(**kwargs):
         calls.append(("initialize", kwargs))
@@ -39,9 +41,70 @@ def fake_module(calls: list, *, init_ok: bool = True, symbol_ok: bool = True):
         last_error=lambda: (1, "fake"),
         symbol_select=lambda symbol, enable: symbol_ok,
         symbol_info_tick=lambda symbol: types.SimpleNamespace(
-            bid=2650.10, ask=2650.14,
+            bid=bid, ask=ask,
             time=int(datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc).timestamp()) + 2 * 3600),
-        symbol_info=lambda symbol: types.SimpleNamespace(point=0.01),
+        symbol_info=lambda symbol: types.SimpleNamespace(point=0.01, digits=2),
+        copy_rates_from_pos=copy_rates_from_pos,
+    )
+
+
+def trend_module(calls: list, *, n_h1: int = 600, breakout: int = 599):
+    """Fake MT5 with a rising D1 and one H1 breakout near the end of the window."""
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    offset = 2 * 3600
+
+    d1 = np.zeros(300, dtype=RATE_DTYPE)
+    for i in range(300):
+        moment = int((start + timedelta(days=i)).timestamp()) + offset
+        close = 100.0 + i
+        d1[i] = (moment, close, close + 0.5, close - 0.5, close, 1, 0, 0)
+
+    closes: list[float] = []
+    previous = 100.0
+    for j in range(n_h1):
+        if j == breakout:
+            close = previous + 3.0
+        elif j > breakout:
+            close = previous
+        else:
+            # Slow enough that the ramp alone stays inside the band; only the
+            # jump bar closes beyond it.
+            close = 100.0 + 0.05 * j
+        closes.append(close)
+        previous = close
+
+    h1 = np.zeros(n_h1, dtype=RATE_DTYPE)
+    base = start + timedelta(days=300)
+    previous = 100.0
+    for j, close in enumerate(closes):
+        moment = int((base + timedelta(hours=j)).timestamp()) + offset
+        h1[j] = (moment, previous, max(previous, close) + 0.5,
+                 min(previous, close) - 0.5, close, 1, 0, 0)
+        previous = close
+
+    def copy_rates_from_pos(symbol, tf, start_pos, count):
+        calls.append(("copy_rates_from_pos", symbol, tf, start_pos, count))
+        if tf == 1440:  # D1
+            return d1[-count:]
+        if tf == 60:  # H1
+            return h1[-count:]
+        n = max(count, 60)
+        micro = np.zeros(n, dtype=RATE_DTYPE)
+        for i in range(n):
+            moment = int((base + timedelta(minutes=i)).timestamp()) + offset
+            micro[i] = (moment, 2600.0, 2600.5, 2599.5, 2600.0, 1, 0, 0)
+        return micro
+
+    return types.SimpleNamespace(
+        TIMEFRAME_D1=1440, TIMEFRAME_H1=60, TIMEFRAME_M5=5, TIMEFRAME_M1=1,
+        initialize=lambda **kwargs: calls.append(("initialize", kwargs)) or True,
+        shutdown=lambda: calls.append(("shutdown",)),
+        last_error=lambda: (1, "fake"),
+        symbol_select=lambda symbol, enable: True,
+        symbol_info_tick=lambda symbol: types.SimpleNamespace(
+            bid=2650.10, ask=2650.14,
+            time=int(datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc).timestamp()) + offset),
+        symbol_info=lambda symbol: types.SimpleNamespace(point=0.01, digits=2),
         copy_rates_from_pos=copy_rates_from_pos,
     )
 
@@ -105,17 +168,106 @@ def test_dashboard_renders_error_screen_without_data():
     assert "No replay or CSV" in text
 
 
+def test_symbol_info_reports_point_and_digits():
+    feed = MT5Feed(settings(), module=fake_module([]))
+    feed.connect()
+    info = feed.symbol_info()
+    assert info.point == 0.01
+    assert info.digits == 2
+    assert feed.point() == 0.01
+
+
 def test_dashboard_renders_live_snapshot_in_myt():
     calls: list = []
     feed = MT5Feed(settings(), module=fake_module(calls))
     feed.connect()
     snap = build_snapshot(feed, settings(d1_bars=300),
-                          now_utc=datetime(2026, 12, 24, 12, 30, tzinfo=timezone.utc))
+                          now_utc=datetime(2026, 12, 24, 12, 0, 30, tzinfo=timezone.utc))
+    assert snap.last_tick_age_sec == 30.0
+    assert snap.spread_value == pytest.approx(0.04)
     text = render(snap, settings())
     assert "MYT" in text
-    assert "spread 4 pts" in text  # (2650.14 - 2650.10) / 0.01
+    assert "spread 4 pts / $0.04" in text  # (2650.14 - 2650.10) / 0.01
+    assert "point 0.01 (digits 2)" in text
+    assert "last tick 30s ago" in text
+    assert "STALE FEED" not in text
     assert "next H1 close in" in text
     assert "NO SETUP" in text or "WARMING UP" in text
+
+
+def test_spread_shows_points_and_dollar_value():
+    """The reported 51-point spread on 3,646.41 / 3,646.92 is also $0.51."""
+    feed = MT5Feed(settings(), module=fake_module([], bid=3646.41, ask=3646.92))
+    feed.connect()
+    snap = build_snapshot(feed, settings(d1_bars=300),
+                          now_utc=datetime(2026, 12, 24, 12, 0, 30, tzinfo=timezone.utc))
+    assert snap.spread_points == pytest.approx(51.0)
+    assert snap.spread_value == pytest.approx(0.51)
+    text = render(snap, settings())
+    assert "spread 51 pts / $0.51" in text
+
+
+def test_dashboard_warns_when_tick_is_stale():
+    calls: list = []
+    feed = MT5Feed(settings(), module=fake_module(calls))
+    feed.connect()
+    snap = build_snapshot(feed, settings(d1_bars=300),
+                          now_utc=datetime(2026, 12, 24, 12, 2, 0, tzinfo=timezone.utc))
+    assert snap.last_tick_age_sec == 120.0
+    text = render(snap, settings())
+    assert "STALE FEED" in text
+    assert "last tick 120s ago" in text
+    assert "limit 60s" in text
+
+
+def test_monitor_persists_and_restores_tracked_position(tmp_path):
+    """With persistence on, an old tracked position is restored, not dropped."""
+    path = tmp_path / "position_state.json"
+    cfg = settings(persist_position=True, position_state_path=str(path),
+                   max_position_age_bars=2)
+    first = Monitor(cfg, feed=MT5Feed(cfg, module=trend_module([])))
+    snap1 = first.poll_once()
+    assert snap1.guide is not None
+    assert snap1.guide.position.side == LONG
+    assert snap1.guide.position.tracked is False
+    assert path.is_file()
+    first.close()
+
+    # A later session with ten more H1 bars: the saved position is now old.
+    second = Monitor(cfg, feed=MT5Feed(cfg, module=trend_module([], n_h1=610)))
+    snap2 = second.poll_once()
+    assert snap2.guide is not None
+    assert snap2.guide.position.side == LONG
+    assert snap2.guide.position.tracked is True
+    assert snap2.guide.signal == "HOLD"
+    assert "ignored" not in snap2.guide.status
+    assert "(persisted)" in render(snap2, cfg)
+    second.close()
+
+
+def test_monitor_keeps_persisted_state_when_guide_warms_up(tmp_path):
+    """A too-short feed (WARMING UP) must not erase the saved tracked position."""
+    path = tmp_path / "position_state.json"
+    cfg = settings(persist_position=True, position_state_path=str(path),
+                   max_position_age_bars=2)
+    first = Monitor(cfg, feed=MT5Feed(cfg, module=trend_module([])))
+    first.poll_once()
+    assert path.is_file()
+    first.close()
+
+    second = Monitor(cfg, feed=MT5Feed(cfg, module=trend_module([], n_h1=3, breakout=2)))
+    snap = second.poll_once()
+    assert snap.guide is not None and snap.guide.signal == "WARMING UP"
+    assert path.is_file()
+    second.close()
+
+
+def test_monitor_without_persistence_does_not_write_state(tmp_path):
+    cfg = settings(persist_position=False, position_state_path=str(tmp_path / "none.json"))
+    monitor = Monitor(cfg, feed=MT5Feed(cfg, module=trend_module([])))
+    monitor.poll_once()
+    assert not (tmp_path / "none.json").exists()
+    monitor.close()
 
 
 def test_web_page_and_health_serve_latest_snapshot():
