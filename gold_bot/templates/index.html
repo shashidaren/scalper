@@ -181,6 +181,18 @@
     background:rgba(245,181,68,.1);border:1px solid rgba(245,181,68,.4);color:#fbd38d}
   .warn[hidden]{display:none}
 
+  /* ---------- Pre-London / Asian range (read-only) ---------- */
+  .london-window{font-family:var(--mono);font-size:12px;color:var(--muted);margin-bottom:2px}
+  .london-refs{display:grid;grid-template-columns:minmax(0,1fr) repeat(2,minmax(110px,1fr));
+    gap:5px 12px;margin-top:10px;align-items:center}
+  .london-refs .lh{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;
+    color:var(--dim);text-align:right}
+  .london-refs .lk{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+    color:var(--muted);min-width:0}
+  .london-refs .lv{font-family:var(--mono);font-size:12.5px;font-variant-numeric:tabular-nums;
+    text-align:right;color:var(--text);overflow:hidden;text-overflow:ellipsis}
+  .london-refs .lc{text-align:right}
+
   footer{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--dim);padding:2px 4px 0}
   footer .status{font-family:var(--mono);color:var(--muted)}
   footer .note{color:var(--amber)}
@@ -300,6 +312,20 @@
     <div class="chart" id="chart"></div>
     <canvas class="chart" id="chart-fallback" hidden></canvas>
     <div class="chart-note" id="chart-note" hidden></div>
+  </section>
+
+  <!-- 3b. PRE-LONDON / ASIAN RANGE (read-only reference, no orders) -->
+  <section class="card" id="london-card">
+    <div class="card-head">
+      <h2>Pre-London / Asian Range <span class="mono" style="color:var(--dim);font-weight:500;letter-spacing:0;text-transform:none">(read-only reference)</span></h2>
+      <div class="pills-row" style="margin:0">
+        <span class="pill pill-lg tone-slate" id="london-status" title="">—</span>
+        <span class="pill tone-amber" id="london-runner" hidden>Runner</span>
+      </div>
+    </div>
+    <div class="london-window" id="london-window">—</div>
+    <div class="metrics" id="london-metrics" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div>
+    <div class="london-refs" id="london-refs"></div>
   </section>
 
   <!-- 4. THREE-COLUMN GRID -->
@@ -629,6 +655,90 @@
     } else {
       warn.hidden = true;
     }
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  PRE-LONDON / ASIAN RANGE — read-only card. Renders exactly what
+   *  s.london_range carries; it has no buttons and places no orders.
+   * ------------------------------------------------------------------ */
+  var LONDON_TONE = {
+    FORMING: 'amber', LOCKED_WAITING: 'blue', BREAK_UP: 'green',
+    BREAK_DOWN: 'red', UNAVAILABLE: 'slate'
+  };
+  var LONDON_RUNNER = {
+    TP1_HIT: 'Runner · TP1 hit', TP3_HIT: 'Runner · TP3 hit',
+    HOLD_PAST_TP3: 'Runner · holding past TP3'
+  };
+
+  function fmtPx(value) {
+    if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';
+    return Number(value).toLocaleString('en-US',
+      { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function renderLondon(s) {
+    var l = s.london_range;
+    if (!l) return;
+
+    var status = $('london-status');
+    if (status) {
+      status.textContent = l.status || '—';
+      toneEl(status, LONDON_TONE[l.status] || 'slate');
+      status.title = l.note || '';
+    }
+
+    var runner = $('london-runner');
+    if (runner) {
+      var runText = LONDON_RUNNER[l.runner_state] || '';
+      runner.hidden = !runText;
+      if (runText) {
+        runner.textContent = runText;
+        toneEl(runner, 'amber');
+      }
+    }
+
+    setText('london-window', (l.window_utc || '—') + ' UTC / ' + (l.window_myt || '—'));
+
+    setHTML('london-metrics', [
+      { k: 'High', v: fmtPx(l.range_high) },
+      { k: 'Low', v: fmtPx(l.range_low) },
+      { k: 'Range size', v: fmtPx(l.range_size) }
+    ].map(function (m) {
+      return '<div class="metric"><div class="k">' + esc(m.k) + '</div>' +
+             '<div class="v">' + esc(m.v) + '</div></div>';
+    }).join(''));
+
+    var buy = l.buy_ref || null, sell = l.sell_ref || null;
+    function cell(ref, key) { return ref ? fmtPx(ref[key]) : '—'; }
+    function tpCell(ref) {
+      if (!ref) return '—';
+      var parts = [];
+      for (var i = 1; i <= 3; i++) {
+        if (ref['tp' + i] !== undefined && ref['tp' + i] !== null) parts.push(fmtPx(ref['tp' + i]));
+      }
+      return parts.length ? parts.join(' · ') : '—';
+    }
+    function alignPill(ref) {
+      if (!ref) return '<span class="pill tone-slate">—</span>';
+      return ref.aligns_with_d1
+        ? '<span class="pill tone-green">D1 ALIGNED</span>'
+        : '<span class="pill tone-red">COUNTER D1</span>';
+    }
+    function row(label, buyValue, sellValue) {
+      return '<div class="lk">' + esc(label) + '</div>' +
+             '<div class="lv">' + esc(buyValue) + '</div>' +
+             '<div class="lv">' + esc(sellValue) + '</div>';
+    }
+
+    setHTML('london-refs',
+      '<div class="lh"></div><div class="lh">Buy ref</div><div class="lh">Sell ref</div>' +
+      row('Trigger', cell(buy, 'entry_trigger'), cell(sell, 'entry_trigger')) +
+      row('SL Ref', cell(buy, 'sl_ref'), cell(sell, 'sl_ref')) +
+      row('BE (Entry)', cell(buy, 'be_level'), cell(sell, 'be_level')) +
+      row('TP1 / TP2 / TP3', tpCell(buy), tpCell(sell)) +
+      '<div class="lk">D1</div>' +
+      '<div class="lc">' + alignPill(buy) + '</div>' +
+      '<div class="lc">' + alignPill(sell) + '</div>');
   }
 
   /* ------------------------------------------------------------------ *
@@ -1398,6 +1508,7 @@
     renderMacro(s);
     renderPlan(s);
     renderMicro(s);
+    renderLondon(s);
     renderFooter(s);
     syncClock(s);
   }

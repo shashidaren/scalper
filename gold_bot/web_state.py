@@ -9,6 +9,8 @@ signal, the plan levels and the HOLD % ladder all come straight from
 * session pills, the MYT clock and the countdown,
 * the chart payload (closed H1 candles, the forming candle, band overlays,
   plan price lines, and markers built from the replay events of closed bars),
+* the Pre-London / Asian range card (box status, reference levels and
+  deduplicated alarms from closed break-timeframe bars only),
 * card text and number formatting.
 
 Nothing in this module can place, modify or close an order, and it imports no
@@ -23,10 +25,10 @@ from typing import Any
 
 import pandas as pd
 
-from .config import Settings
+from .config import Settings, parse_hhmm
 from .dashboard import Snapshot
 from .news_windows import NewsSchedule, NewsStatus
-from .signals import LONG, SHORT, Plan, Position, micro_trend_warning
+from .signals import BIAS_LONG, BIAS_SHORT, LONG, SHORT, Plan, Position, micro_trend_warning
 from .timing import (
     AVOID,
     TONE_AMBER,
@@ -59,6 +61,25 @@ BIAS_TONE = {"LONG ONLY": TONE_GREEN, "SHORT ONLY": TONE_RED}
 SIGNAL_TONE = {"BUY": TONE_GREEN, "SELL": TONE_RED, "HOLD": "blue",
                "NO SETUP": TONE_SLATE, "WARMING UP": TONE_AMBER}
 TREND_TONE = {"UP": TONE_GREEN, "DOWN": TONE_RED, "FLAT": TONE_AMBER, "n/a": TONE_SLATE}
+
+# Pre-London / Asian range statuses (display only).
+LONDON_FORMING = "FORMING"
+LONDON_LOCKED = "LOCKED_WAITING"
+LONDON_BREAK_UP = "BREAK_UP"
+LONDON_BREAK_DOWN = "BREAK_DOWN"
+LONDON_UNAVAILABLE = "UNAVAILABLE"
+LONDON_LOCKED_STATES = (LONDON_LOCKED, LONDON_BREAK_UP, LONDON_BREAK_DOWN)
+
+# Alarm text, verbatim: the event_key and message pair is the contract the
+# browser dedupe relies on, so it must not drift with wording.
+LONDON_LOCK_MESSAGE = "Asian range locked — review pre-London plan & D1 alignment"
+LONDON_TP1_MESSAGE = "TP1 hit — take 50% partial & move SL to ENTRY (exact BE) manually on MT5"
+LONDON_TP3_MESSAGE = "TP3 hit — close position or leave small runner with trailed SL"
+LONDON_HOLD_MESSAGE = "Runner active past TP3 — hold while trailing SL holds (read-only)"
+
+
+def _london_break_message(direction: str) -> str:
+    return f"London range break {direction} — verify D1 bias, spread & SL (read-only)"
 
 
 # ---------------------------------------------------------------------------
@@ -494,7 +515,8 @@ def _price_lines(position: Position, plan: Plan | None, cfg: Settings) -> list[d
     return lines
 
 
-def _chart_block(snapshot: Snapshot, cfg: Settings, digits: int) -> dict[str, Any]:
+def _chart_block(snapshot: Snapshot, cfg: Settings, digits: int,
+                 london: dict[str, Any]) -> dict[str, Any]:
     guide = snapshot.guide
     frame = guide.frame if guide is not None else None
     empty = {
@@ -548,12 +570,14 @@ def _chart_block(snapshot: Snapshot, cfg: Settings, digits: int) -> dict[str, An
             }
 
     position = guide.position if guide is not None else Position()
+    price_lines = _price_lines(position, guide.plan if guide else None, cfg)
+    price_lines.extend(_london_price_lines(london))
     return {
         "candles": candles,
         "overlays": overlays,
         "live": live,
         "markers": _markers(guide, window),
-        "price_lines": _price_lines(position, guide.plan if guide else None, cfg),
+        "price_lines": price_lines,
         "count": len(candles),
         "last_closed_myt": _myt(pd.Timestamp(window["time"].iloc[-1]).to_pydatetime(), "%a %H:%M"),
         "live_myt": None if live is None else _myt(
@@ -608,6 +632,208 @@ def _footer_block(snapshot: Snapshot, cfg: Settings, now_utc: datetime,
         "updated_myt": _myt(now_utc),
         "error": snapshot.error,
     }
+
+
+# ---------------------------------------------------------------------------
+# Pre-London / Asian range (read-only display module)
+# ---------------------------------------------------------------------------
+def _shift_myt(hhmm: str) -> str:
+    """``"07:00"`` UTC becomes ``"15:00"`` MYT (UTC+8, no date part)."""
+    hour, minute = parse_hhmm(hhmm)
+    return f"{(hour + 8) % 24:02d}:{minute:02d}"
+
+
+def build_london_range(bars: pd.DataFrame | None, cfg: Settings, now_utc: datetime,
+                       *, digits: int = 2, bias: str = "", price: float | None = None,
+                       feed_ok: bool = True) -> dict[str, Any]:
+    """Compute the ``london_range`` block for ``/api/state``.
+
+    Pure display maths on **closed** bars (``start_pos=1``, pulled for the
+    current UTC trading day): nothing here can place, modify or close an
+    order, and no H1/D1 signal value is read or changed.
+
+    Status flow: ``FORMING`` while the clock is before
+    ``ASIA_RANGE_END_UTC``; then ``LOCKED_WAITING`` until the first closed
+    ``LONDON_BREAK_TF`` bar after the window closes outside the box, which
+    becomes ``BREAK_UP`` / ``BREAK_DOWN``. ``UNAVAILABLE`` covers a disabled
+    module, a missing or stale feed, and any day without bars.
+    """
+    now = now_utc.astimezone(timezone.utc)
+    day = now.date()
+    start_text = cfg.asia_range_start_utc
+    end_text = cfg.asia_range_end_utc
+    start_hour, start_minute = parse_hhmm(start_text)
+    end_hour, end_minute = parse_hhmm(end_text)
+
+    block: dict[str, Any] = {
+        "enabled": bool(cfg.london_range_enabled),
+        "date_utc": day.isoformat(),
+        "window_utc": f"{start_text}-{end_text}",
+        "window_myt": f"{_shift_myt(start_text)}-{_shift_myt(end_text)} MYT",
+        "status": LONDON_UNAVAILABLE,
+        "range_high": None,
+        "range_low": None,
+        "range_size": None,
+        "break_bar_epoch": None,
+        "buy_ref": None,
+        "sell_ref": None,
+        "runner_state": "NONE",
+        "note": "",
+    }
+
+    def unavailable(note: str) -> dict[str, Any]:
+        block["note"] = note
+        return block
+
+    if not cfg.london_range_enabled:
+        return unavailable("Pre-London module disabled (GOLD_LONDON_RANGE_ENABLED=0)")
+    if not feed_ok:
+        return unavailable("no live MT5 feed (missing or stale ticks)")
+    if bars is None or len(bars) == 0:
+        return unavailable(f"MT5 returned no closed {cfg.london_break_tf} bars")
+
+    frame = bars.copy()
+    frame["time"] = pd.to_datetime(frame["time"], utc=True)
+    day_start = pd.Timestamp(day, tz="UTC")
+    day_bars = frame[(frame["time"] >= day_start)
+                     & (frame["time"] < day_start + pd.Timedelta(days=1))]
+    if day_bars.empty:
+        return unavailable(f"no closed {cfg.london_break_tf} bars for this UTC day")
+
+    window_start = day_start + pd.Timedelta(hours=start_hour, minutes=start_minute)
+    window_end = day_start + pd.Timedelta(hours=end_hour, minutes=end_minute)
+    box = day_bars[(day_bars["time"] >= window_start) & (day_bars["time"] < window_end)]
+    if box.empty:
+        return unavailable("no closed bars inside the Asian window yet")
+
+    # The box is high/low of the window's closed bars; every price level is
+    # derived from these two numbers only.
+    range_high = round(float(box["high"].max()), int(digits))
+    range_low = round(float(box["low"].min()), int(digits))
+    range_size = range_high - range_low
+
+    end_moment = datetime(day.year, day.month, day.day, end_hour, end_minute,
+                          tzinfo=timezone.utc)
+    direction: str | None = None
+    break_epoch: int | None = None
+    break_ts: pd.Timestamp | None = None
+    if now < end_moment:
+        status = LONDON_FORMING
+        note = "Asian range still forming"
+    else:
+        status = LONDON_LOCKED
+        note = "Asian range locked; waiting for a closed bar outside the box"
+        # First *closed* bar (start_pos=1) opened at or after the window end:
+        # the forming bar is never in this frame, so no live price can break.
+        post = day_bars[day_bars["time"] >= window_end]
+        for record in post.to_dict("records"):
+            close = float(record["close"])
+            if close > range_high:
+                direction, status = "UP", LONDON_BREAK_UP
+            elif close < range_low:
+                direction, status = "DOWN", LONDON_BREAK_DOWN
+            else:
+                continue
+            break_ts = pd.Timestamp(record["time"])
+            break_epoch = int(break_ts.timestamp())
+            note = (f"first closed {cfg.london_break_tf} bar after the window "
+                    f"closed {direction.lower()} of the range")
+            break
+
+    # Reference levels: exact entry price as the BE mark, SL one buffer beyond
+    # the range edge, TPs at the configured multiples of the range size.
+    buffer = float(cfg.london_sl_buffer_price)
+    buy_ref: dict[str, Any] = {
+        "entry_trigger": range_high,
+        "sl_ref": range_low - buffer,
+        "be_level": range_high,
+    }
+    sell_ref: dict[str, Any] = {
+        "entry_trigger": range_low,
+        "sl_ref": range_high + buffer,
+        "be_level": range_low,
+    }
+    for index, multiple in enumerate(cfg.london_tp_multiples, start=1):
+        buy_ref[f"tp{index}"] = range_high + multiple * range_size
+        sell_ref[f"tp{index}"] = range_low - multiple * range_size
+    buy_ref["aligns_with_d1"] = bias == BIAS_LONG
+    sell_ref["aligns_with_d1"] = bias == BIAS_SHORT
+
+    # Runner state from the closed extremes after the break bar plus the live
+    # mid, measured in the active break direction.
+    runner_state = "NONE"
+    if direction is not None and break_ts is not None:
+        post_break = day_bars[day_bars["time"] >= break_ts]
+        tp1 = buy_ref.get("tp1")
+        tp3 = buy_ref.get("tp3")
+        if direction == "DOWN":
+            reach = float(post_break["low"].min())
+            if price is not None:
+                reach = min(reach, float(price))
+            tp1 = sell_ref.get("tp1")
+            tp3 = sell_ref.get("tp3")
+        else:
+            reach = float(post_break["high"].max())
+            if price is not None:
+                reach = max(reach, float(price))
+        if tp1 is not None and tp3 is not None:
+            if (direction == "UP" and reach >= tp3) or (direction == "DOWN" and reach <= tp3):
+                past = reach > tp3 if direction == "UP" else reach < tp3
+                runner_state = ("HOLD_PAST_TP3"
+                                if past and cfg.london_runner_hold_enabled
+                                else "TP3_HIT")
+            elif (direction == "UP" and reach >= tp1) or (direction == "DOWN" and reach <= tp1):
+                runner_state = "TP1_HIT"
+
+    block.update({
+        "status": status,
+        "range_high": range_high,
+        "range_low": range_low,
+        "range_size": range_size,
+        "break_bar_epoch": break_epoch,
+        "buy_ref": buy_ref,
+        "sell_ref": sell_ref,
+        "runner_state": runner_state,
+        "note": note,
+    })
+    return block
+
+
+def _london_block(snapshot: Snapshot, cfg: Settings, now_utc: datetime) -> dict[str, Any]:
+    """The ``london_range`` payload for one snapshot. Never raises."""
+    age = snapshot.last_tick_age_sec
+    feed_ok = (snapshot.error is None and age is not None
+               and age <= cfg.stale_feed_seconds)
+    tick = snapshot.tick
+    guide = snapshot.guide
+    try:
+        return build_london_range(
+            snapshot.london_bars, cfg, now_utc,
+            digits=snapshot.digits if snapshot.digits is not None else 2,
+            bias=guide.bias if guide is not None else "",
+            price=tick.mid if tick is not None else None,
+            feed_ok=feed_ok,
+        )
+    except Exception as exc:  # noqa: BLE001 — one card must never break /api/state
+        block = build_london_range(None, cfg, now_utc)
+        block["note"] = f"range unavailable: {exc}"
+        return block
+
+
+def _london_price_lines(london: dict[str, Any]) -> list[dict[str, Any]]:
+    """Subtle dashed chart lines for the locked box (display only)."""
+    if london.get("status") not in LONDON_LOCKED_STATES:
+        return []
+    high = london.get("range_high")
+    low = london.get("range_low")
+    if high is None or low is None:
+        return []
+    return [
+        {"id": "lon_high", "price": high, "title": "Asia High", "color": COLOR_E2,
+         "lineStyle": "dashed", "lineWidth": 1, "dim": True},
+        {"id": "lon_low", "price": low, "title": "Asia Low", "color": COLOR_E2,
+         "lineStyle": "dashed", "lineWidth": 1, "dim": True},
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -680,9 +906,84 @@ def _alert_items(guide: Any, now_utc: datetime, cfg: Settings) -> list[dict[str,
     return sorted(items, key=lambda item: (item["epoch"], item["event_key"]))
 
 
-def _alerts_block(snapshot: Snapshot, cfg: Settings, now_utc: datetime) -> dict[str, Any]:
+def _london_alert(kind: str, key: str, severity: str, message: str,
+                  when: datetime, detail: str = "") -> dict[str, Any]:
+    """One Pre-London alarm item: ``severity`` mirrors the frontend's level."""
+    return {
+        "event_key": key,
+        "kind": kind,
+        "level": severity,
+        "severity": severity,
+        "sound": True,
+        "title": message,
+        "message": message,
+        "detail": detail,
+        "time_utc": _iso(when),
+        "time_myt": _myt(when, "%a %d %b %H:%M"),
+        "epoch": int(when.timestamp()),
+    }
+
+
+def _london_alert_items(london: dict[str, Any], cfg: Settings) -> list[dict[str, Any]]:
+    """State-based alarms for the Pre-London card.
+
+    Every ``event_key`` is a pure function of the UTC date, the break
+    direction and the break bar time, so 2-5 s polls return byte-identical
+    items and the page's localStorage dedupe never re-rings them. Unlike the
+    replay alarms these are not aged out by ``alert_window_minutes``: they
+    describe the state of *today's* box, not a past event.
+    """
+    status = london.get("status")
+    if status in (LONDON_FORMING, LONDON_UNAVAILABLE) or not london.get("enabled", True):
+        return []
+    date = str(london["date_utc"])
+    items: list[dict[str, Any]] = []
+
+    # Box locked: one key per UTC day, timestamped at the window end.
+    end_hour, end_minute = parse_hhmm(cfg.asia_range_end_utc)
+    lock_when = datetime(int(date[0:4]), int(date[5:7]), int(date[8:10]),
+                         end_hour, end_minute, tzinfo=timezone.utc)
+    items.append(_london_alert(
+        "lon_lock", f"lon_lock:{date}", "INFO", LONDON_LOCK_MESSAGE, lock_when,
+        detail=(f"Range {_price(london['range_low'])}–{_price(london['range_high'])}"
+                f" · window {london['window_myt']}")))
+
+    if status in (LONDON_BREAK_UP, LONDON_BREAK_DOWN):
+        direction = "UP" if status == LONDON_BREAK_UP else "DOWN"
+        epoch = int(london["break_bar_epoch"])
+        when = datetime.fromtimestamp(epoch, tz=timezone.utc)
+        tf = cfg.london_break_tf
+        items.append(_london_alert(
+            "lon_break", f"lon_break:{direction}:{epoch}", "ACTION",
+            _london_break_message(direction), when,
+            detail=(f"Closed {tf} bar {when.astimezone(MYT).strftime('%a %H:%M')} MYT"
+                    f" · range {_price(london['range_low'])}–{_price(london['range_high'])}")))
+
+        ref = (london["buy_ref"] if direction == "UP" else london["sell_ref"]) or {}
+        runner = london.get("runner_state", "NONE")
+        if runner != "NONE":
+            items.append(_london_alert(
+                "lon_tp1", f"lon_tp1:{direction}:{date}", "ACTION", LONDON_TP1_MESSAGE, when,
+                detail=(f"TP1 {_price(ref.get('tp1'))} · move SL to ENTRY "
+                        f"{_price(ref.get('be_level'))} manually (read-only)")))
+        if runner in ("TP3_HIT", "HOLD_PAST_TP3"):
+            items.append(_london_alert(
+                "lon_tp3", f"lon_tp3:{direction}:{date}", "ACTION", LONDON_TP3_MESSAGE, when,
+                detail=f"TP3 {_price(ref.get('tp3'))} · runner state {runner}"))
+        if runner == "HOLD_PAST_TP3":
+            items.append(_london_alert(
+                "lon_hold", f"lon_hold:{direction}:{date}", "INFO", LONDON_HOLD_MESSAGE, when,
+                detail=(f"Price past TP3 {_price(ref.get('tp3'))} — trailing SL "
+                        "reminder (read-only)")))
+    return sorted(items, key=lambda item: (item["epoch"], item["event_key"]))
+
+
+def _alerts_block(snapshot: Snapshot, cfg: Settings, now_utc: datetime,
+                  london: dict[str, Any]) -> dict[str, Any]:
     # No live feed means no alarms: the page must not ring on stale replay data.
     items = [] if snapshot.error is not None else _alert_items(snapshot.guide, now_utc, cfg)
+    items.extend(_london_alert_items(london, cfg))
+    items.sort(key=lambda item: (item["epoch"], item["event_key"]))
     return {
         "window_minutes": float(cfg.alert_window_minutes),
         "items": items,
@@ -734,6 +1035,8 @@ def build_state(snapshot: Snapshot, cfg: Settings,
             "time_myt": _myt(guide.last_exit.time, "%a %d %b %H:%M"),
         }
 
+    london = _london_block(snapshot, cfg, now_utc)
+
     return {
         "ok": snapshot.error is None,
         "error": snapshot.error,
@@ -764,8 +1067,9 @@ def build_state(snapshot: Snapshot, cfg: Settings,
         "style_line": STYLE_LINE,
         "macro": _macro_block(snapshot, digits),
         "plan": _plan_block(position, plan, reference, exit_info, cfg),
-        "chart": _chart_block(snapshot, cfg, digits),
+        "london_range": london,
+        "chart": _chart_block(snapshot, cfg, digits, london),
         "micro": _micro_block(snapshot, guide, digits),
-        "alerts": _alerts_block(snapshot, cfg, now_utc),
+        "alerts": _alerts_block(snapshot, cfg, now_utc, london),
         "footer": _footer_block(snapshot, cfg, now_utc, schedule, session),
     }

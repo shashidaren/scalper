@@ -178,6 +178,7 @@ Times are ISO-8601 UTC plus MYT strings; the page formats the rest.
 | `style_line` | string | `Style: Short-term Swing (H1 signal / D1 bias) · Typical hold: Hours to 3 days · Check: Only at H1 close` |
 | `macro` | `{bias, bias_tone, signal, signal_tone, status, metrics[], band}` | Card A |
 | `plan` | object | Card B — see below |
+| `london_range` | object | Pre-London / Asian range card — see below |
 | `chart` | object | Chart payload — see below |
 | `micro` | `{rows[], warning}` | Card C; `warning` is `micro_trend_warning(...)` or `null` |
 | `footer` | `{status, note, lines[], disclaimer, updated_myt, error}` | `note` is the "older setup ignored" part, split out of `status` |
@@ -204,8 +205,33 @@ the page shows `No active plan — wait for H1 close`.
 | `overlays` | `baseline`, `upper`, `lower` as `{time, value}` aligned to candle times |
 | `live` | The forming H1 bar (`start_pos=0`) when it is newer than the last closed bar, else `null` |
 | `markers[]` | `{time, position, color, shape, text}`, ascending by time, from **closed-bar** replay events |
-| `price_lines[]` | `{id, price, title, color, lineStyle, lineWidth, dim}` — `e1`, `e2`, `e3`, `sl`, `tp1`–`tp3`; empty when FLAT |
+| `price_lines[]` | `{id, price, title, color, lineStyle, lineWidth, dim}` — `e1`, `e2`, `e3`, `sl`, `tp1`–`tp3`; empty when FLAT. When the Asian box is locked, `lon_high` / `lon_low` (dashed, dim) are appended |
 | `count`, `last_closed_myt`, `live_myt`, `digits`, `note` | Display helpers; `note` is shown when there are no candles |
+
+### `london_range`
+
+Read-only Pre-London / Asian range block, computed in
+`web_state.build_london_range()` from the closed `GOLD_LONDON_BREAK_TF` bars
+(`start_pos=1`) pulled for the current UTC trading day. It never touches the
+H1/D1 signal math and contains no order path.
+
+| Key | Type | Notes |
+|---|---|---|
+| `enabled` | bool | `GOLD_LONDON_RANGE_ENABLED` |
+| `date_utc` | string | ISO date of the UTC trading day, e.g. `2026-12-25` |
+| `window_utc`, `window_myt` | string | `00:00-07:00` and `08:00-15:00 MYT` (from the config) |
+| `status` | string | `FORMING` → `LOCKED_WAITING` → `BREAK_UP` / `BREAK_DOWN`; `UNAVAILABLE` when disabled, feed stale/dead, or no bars |
+| `range_high`, `range_low` | number \\| null | Box extremes rounded to symbol digits |
+| `range_size` | number \\| null | `range_high − range_low` |
+| `break_bar_epoch` | int \\| null | Epoch of the first closed break-TF bar that closed outside the box |
+| `buy_ref` / `sell_ref` | object \\| null | `{entry_trigger, sl_ref, be_level, tp1, tp2, tp3, aligns_with_d1}` — SL is one `GOLD_LONDON_SL_BUFFER_PRICE` beyond the edge, BE equals the entry price, TPs are `GOLD_LONDON_TP_MULTIPLES` × range size |
+| `runner_state` | string | `NONE` / `TP1_HIT` / `TP3_HIT` / `HOLD_PAST_TP3` from closed extremes after the break bar plus the live mid |
+| `note` | string | Human-readable reason for the status |
+
+The box is built from bars opened inside the window; a break needs the first
+**closed** bar opened at/after the window end whose close sits outside the box
+(a wick alone never breaks it). `alerts.items[]` carries the matching
+`lon_*` keys (see [browser alarms](#9-browser-alarms-display-and-sound-only)).
 
 ---
 
@@ -460,9 +486,17 @@ from the bar time of the replay event, so every 2–5 s poll returns the same ke
 | `hold` | the HOLD % after that trim | INFO | `hold:<epoch>:<n>` |
 | `sl` | `EXIT` with `stop hit` only | CRITICAL (repeats until Ack) | `sl:<epoch>` |
 | `exit` | `EXIT` flip (`opposite confirmed signal`) or `break-even` | INFO, **silent** (toast and summary only) | `exit:<epoch>` |
+| `lon_lock` | the Asian box locked (state-based, all day) | INFO | `lon_lock:<date_utc>` |
+| `lon_break` | first closed break-TF bar closes outside the box | ACTION | `lon_break:UP\|DOWN:<break_bar_epoch>` |
+| `lon_tp1` | runner reached TP1 (partial + exact-entry BE reminder) | ACTION | `lon_tp1:<direction>:<date_utc>` |
+| `lon_tp3` | runner reached TP3 | ACTION | `lon_tp3:<direction>:<date_utc>` |
+| `lon_hold` | runner holding past TP3 (`GOLD_LONDON_RUNNER_HOLD_ENABLED`) | INFO | `lon_hold:<direction>:<date_utc>` |
 
 Only events inside `GOLD_ALERT_WINDOW_MINUTES` (default 120) are listed. With no
-live feed, `items` is empty.
+live feed, `items` is empty. The `lon_*` items describe the state of *today's*
+Asian box, so they are **not** aged out by the window: their keys are pure
+functions of the date, direction and break bar, and every poll returns
+byte-identical items for the page's `localStorage` dedupe.
 
 **Summary pill.** `Unacked: N · Recent 120m: M` sits in the alarm bar. N counts CRITICAL alarms not yet acknowledged; M counts alerts in the window. On a first visit, a CRITICAL already in the window is listed as unacked but raises no sound, and a reload does not restart its loop until the user acknowledges it.
 

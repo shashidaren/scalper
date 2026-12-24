@@ -9,6 +9,53 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-24 · PR #251 — Read-only Pre-London / Asian Range Breakout module
+
+- **`/api/state` gains `london_range`:** `date_utc`, `window_utc` /
+  `window_myt` (default `00:00-07:00` UTC = `08:00-15:00 MYT`, shifted by
+  config for GMT/BST), `status` = `FORMING` → `LOCKED_WAITING` →
+  `BREAK_UP` / `BREAK_DOWN`, or `UNAVAILABLE` (disabled, stale/dead feed,
+  no bars for the UTC day), plus `range_high` / `range_low` (rounded to
+  symbol digits), `range_size`, `break_bar_epoch`, `buy_ref` / `sell_ref`
+  (`entry_trigger` at the box edge, `sl_ref` one `GOLD_LONDON_SL_BUFFER_PRICE`
+  beyond it, `be_level` = exact entry, `tp1..tp3` at
+  `GOLD_LONDON_TP_MULTIPLES` × range size, `aligns_with_d1` from the existing
+  `d1_bias`) and `runner_state` (`NONE` / `TP1_HIT` / `TP3_HIT` /
+  `HOLD_PAST_TP3`). *Why:* pre-London planning needs the Asian box and its
+  reference levels without touching the H1/D1 signal math.
+- **Breaks come from closed bars only (`start_pos=1`)** on
+  `GOLD_LONDON_BREAK_TF` (default `M15`, `H1` allowed), pulled for the
+  current UTC trading day through the existing MT5 connection: the first
+  closed bar opened at/after the window end whose *close* leaves the box
+  sets the direction and `break_bar_epoch`; a wick or a live print never
+  breaks it. A failed or skipped fetch degrades to `UNAVAILABLE` instead of
+  breaking the snapshot or `/api/state`.
+- **Deduplicated alarms in `alerts.items[]`:** `lon_lock:<date>` (INFO),
+  `lon_break:UP|DOWN:<epoch>` (ACTION), `lon_tp1` / `lon_tp3` (ACTION) and
+  `lon_hold` (INFO, only while `GOLD_LONDON_RUNNER_HOLD_ENABLED`), each with
+  the fixed spec message. Keys are pure functions of date/direction/break
+  bar, so 2–5 s polls return byte-identical items and the page's
+  localStorage dedupe never re-rings; they describe today's box state, so
+  `GOLD_ALERT_WINDOW_MINUTES` does not age them out.
+- **The page gets a compact read-only "Pre-London / Asian Range" card**
+  (status badge, session window, High/Low/Range size, BUY REF vs SELL REF
+  table with Trigger / SL Ref / BE / TP1-3, D1 ALIGNED / COUNTER D1 and
+  Runner badges) and subtle dashed `range_high` / `range_low` price lines on
+  the chart while the box is locked. No order or execution button exists
+  anywhere in the page.
+- **Config:** `GOLD_LONDON_RANGE_ENABLED`, `GOLD_ASIA_RANGE_START_UTC`,
+  `GOLD_ASIA_RANGE_END_UTC`, `GOLD_LONDON_BREAK_TF`,
+  `GOLD_LONDON_SL_BUFFER_PRICE`, `GOLD_LONDON_TP_MULTIPLES`,
+  `GOLD_LONDON_RUNNER_HOLD_ENABLED` — all validated (HH:MM window order,
+  M15/H1, non-negative buffer, three positive TP multiples).
+- Read-only: no order code; `signals.py` untouched. `pytest -q` → 153
+  passed (31 new synthetic-bar tests in `tests/test_london_range.py`
+  covering the transition, closed-bar breaks, exact level maths, runner
+  states, alarm-key dedupe and UNAVAILABLE handling). A live MT5/Wine demo
+  session was not run.
+
+---
+
 ## 2026-12-24 · PR #250 — Browser alarm manager (read-only, display and sound only)
 
 - **`/api/state` gains `alerts.items[]` with a stable `event_key` per event:**

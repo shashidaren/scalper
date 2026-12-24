@@ -49,12 +49,29 @@ class Snapshot:
     spread_value: float | None = None
     last_tick_age_sec: float | None = None
     h1_live: pd.DataFrame | None = None
+    # Closed bars (start_pos=1) on the configured London break timeframe for
+    # the current UTC trading day. Display only: the Pre-London / Asian range
+    # card reads them; no signal uses them. None when unavailable.
+    london_bars: pd.DataFrame | None = None
 
 
 def next_h1_close(now_utc: datetime) -> datetime:
     """The next top-of-hour in UTC after ``now_utc``."""
     floored = now_utc.replace(minute=0, second=0, microsecond=0)
     return floored + timedelta(hours=1)
+
+
+def _london_bar_count(cfg: Settings, now_utc: datetime) -> int:
+    """Closed bars on the break timeframe that cover the current UTC day.
+
+    The count runs from 00:00 UTC to ``now_utc`` plus a small margin; bars
+    outside the day are filtered out later in :mod:`gold_bot.web_state`.
+    """
+    tf_minutes = 15 if cfg.london_break_tf == "M15" else 60
+    day_start = now_utc.astimezone(timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    elapsed_minutes = max(0.0, (now_utc - day_start).total_seconds() / 60.0)
+    return int(elapsed_minutes // tf_minutes) + 6
 
 
 def build_snapshot(feed: MT5Feed, cfg: Settings, now_utc: datetime | None = None,
@@ -78,6 +95,16 @@ def build_snapshot(feed: MT5Feed, cfg: Settings, now_utc: datetime | None = None
     m5 = micro_context(feed.live_bars("M5", cfg.m5_bars), "M5", cfg)
     # The forming H1 candle is drawn on the chart only; signals stay closed-bar.
     h1_live = feed.live_bars("H1", 2)
+    # Pre-London / Asian range: closed bars only (start_pos=1). Optional
+    # display data — any failure degrades to an UNAVAILABLE card instead of
+    # breaking the snapshot.
+    london_bars: pd.DataFrame | None = None
+    if cfg.london_range_enabled:
+        try:
+            london_bars = feed.closed_bars(cfg.london_break_tf,
+                                           _london_bar_count(cfg, now))
+        except Exception:  # noqa: BLE001 — the range card must never kill the feed read
+            london_bars = None
     return Snapshot(
         now_utc=now,
         symbol=cfg.symbol,
@@ -92,6 +119,7 @@ def build_snapshot(feed: MT5Feed, cfg: Settings, now_utc: datetime | None = None
         spread_value=spread_value,
         last_tick_age_sec=last_tick_age_sec,
         h1_live=h1_live,
+        london_bars=london_bars,
     )
 
 

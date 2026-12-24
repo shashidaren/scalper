@@ -24,7 +24,7 @@ import pandas as pd
 from .config import Settings
 
 BAR_COLUMNS = ("time", "open", "high", "low", "close", "tick_volume")
-TIMEFRAMES = ("D1", "H1", "M5", "M1")
+TIMEFRAMES = ("D1", "H1", "M15", "M5", "M1")
 
 
 class MT5Error(RuntimeError):
