@@ -9,6 +9,51 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-24 · PR #241 — Cost-aware M1 control: the M1 programme closes on cost grounds
+
+- **Research only. Nothing is adopted.** No live wiring, no alerts, no journal,
+  no change to `E1`, `E2`, the original `peek` or the cost model. The published
+  fast reactive run reproduces byte-identically after this change.
+- **The `peek` control was never judged the way the M5 control was.** On the
+  nine-year M5 test the control scored -0.286R at t +5.4 and was recorded as
+  “the test can see a small edge”: the M5 bar was t > 3 against random, not a
+  positive R. On M1 the same control beats random by t +9.02 and its flip by
+  t +12.83, with both halves significant, so judged the M5 way it passes more
+  decisively than the M5 one did. It fails only on absolute R.
+- **The gap is arithmetic, not the fills.** `peek` is right 55% of the time, so
+  its gross edge is about 0.1 times the absolute move, while the round trip
+  costs 1.34 ATR in 2019 and 0.32 ATR in 2026 against a median 15-bar move of
+  only 1.6 to 2.0 ATR. The cost model was checked against the parquet's own
+  spread column: prices are exact multiples of 0.001, so one point is $0.001
+  and the recorded spread median is $0.20 to $0.26, in line with the harness
+  and tighter than it in 2024 to 2026.
+- **New `peekH(h, b)` control, rules committed before the run.** Three changes
+  to `rule_eval.peek` and nothing else: the 55% accuracy is measured over `h`
+  bars, the stop and target are `b` ATR, and the hold is `h` bars. Grid fixed
+  in advance at `h` in {12, 60, 240, 960} by `b` in {1, 4}, eight cells, all
+  reported. `--control-grid` replaces the events with those cells.
+- **Result: no cell is seen with costs, in either half, at any horizon or stake
+  tested.** Without costs six of the eight are seen, with a stable edge in every
+  one of the ten years (at `60/4`, +0.049R to +0.078R in each). Cell by cell the
+  round trip costs about 0.21R at a 4-ATR stake and 0.69R at a 1-ATR stake
+  against a gross edge of at most +0.06R, so the cost is 3.5 to 12 times the
+  entire edge. Raising the stake buys ~0.48R of drag; lengthening the hold from
+  12 to 960 bars buys nothing. Linear in accuracy, a control would need to be
+  right about 68% of the time rather than 55% to break even — an estimate, not a
+  result.
+- **What the verdict does not say, recorded so it is not read into it later.**
+  The harness is not broken: the control is seen without costs at t up to +26.
+  And the closure is a property of the nine-year bar, not of M1 bars as such —
+  the per-year diagnostic shows the drag falling with volatility, so in 2026 at
+  `12/4` the control is -0.036R with costs against +0.045R without, within
+  0.04R of break-even. Re-scoping the bar is the owner's decision and has not
+  been done.
+- Tests: 4 new in `tests/test_fast_m1.py`, including one that pins `peekH 12/1`
+  to `rule_eval.peek` signal for signal. That guard exists because the first
+  `peek_hold` did not mirror the stop and target for shorts, so every short was
+  silently dropped; the cell count came back at ~30k instead of 74,364, which
+  caught it before any result was recorded.
+
 ## 2026-12-24 · PR #239 — Render the five-day-high frozen lead on the dashboard
 
 - **Frontend half of the `new_high` block.** The `/api/consensus` block added
