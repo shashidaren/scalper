@@ -45,6 +45,29 @@ entry window to `AVOID`; an amber warning starts `GOLD_NEWS_AMBER_BEFORE_MINUTES
 (default 60) before it. A malformed list is reported in the footer and never
 stops the guide.
 
+### Telegram BUY/SELL range alerts (optional, read-only)
+
+Set in `.env` (never commit the token): `TELEGRAM_BOT_TOKEN` (from
+`@BotFather`), `TELEGRAM_CHAT_ID`, `TELEGRAM_TIMEZONE` (default
+`Asia/Kuala_Lumpur`) and `GOLD_TELEGRAM_ALERTS=1`, then restart the guide
+(`python3 -m gold_bot --web`). The dashboard's background reader watches
+each fresh snapshot and messages the chat **only when the confirmed ranges
+change** — the Asian range locking with its BUY/SELL references (trigger,
+SL ref, BE, TP1–TP3, D1 alignment), a London break or runner state, or the
+active H1 plan ladder — deduplicated across the 2–5 s polls, and never on a
+dead feed. These are notifications only: nothing here can place an order.
+One-off messages (token + chat id set; works with alerts off):
+
+```bash
+python3 -m gold_bot.telegram_notify --test      # connection test
+python3 -m gold_bot.telegram_notify --current   # send the ranges as they are now
+python3 -m gold_bot.telegram_notify --test --dry-run   # print the message, send nothing
+```
+
+`/health` reports `telegram_alerts_enabled` / `telegram_configured`
+(booleans only — never the token) so a server install can be checked with
+`curl http://127.0.0.1:8080/health`.
+
 Full reference — architecture, the `/api/state` contract, the colour rules, the
 chart refresh mechanics, troubleshooting and the follow-up backlog:
 **`docs/dashboard.md`**.

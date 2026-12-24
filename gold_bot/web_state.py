@@ -25,6 +25,17 @@ from typing import Any
 
 import pandas as pd
 
+from .asia_shadow import (
+    OUTCOME_FAILED,
+    OUTCOME_PENDING,
+    OUTCOME_SCRATCH_FLIP,
+    OUTCOME_SUCCESS,
+    SHADOW_BUY,
+    SHADOW_SELL,
+    AsiaShadowStore,
+    asia_box,
+    refresh_evaluations,
+)
 from .config import Settings, parse_hhmm
 from .dashboard import Snapshot
 from .news_windows import NewsSchedule, NewsStatus
@@ -991,11 +1002,207 @@ def _alerts_block(snapshot: Snapshot, cfg: Settings, now_utc: datetime,
 
 
 # ---------------------------------------------------------------------------
+# Asian Shadow Audit (read-only shadow logging; separate muted alarms)
+# ---------------------------------------------------------------------------
+SHADOW_OUTCOME_TONE = {
+    OUTCOME_SUCCESS: TONE_GREEN,
+    OUTCOME_FAILED: TONE_RED,
+    OUTCOME_SCRATCH_FLIP: TONE_AMBER,
+    OUTCOME_PENDING: "blue",
+}
+
+
+def _shadow_public_row(row: dict[str, Any]) -> dict[str, Any]:
+    """One audit row in the shape the card and ``/api/asia-shadow`` share."""
+    outcome = str(row.get("outcome_tag") or OUTCOME_PENDING)
+    return {
+        "id": row.get("id"),
+        "session_date_utc": row.get("session_date_utc"),
+        "call_epoch": row.get("call_epoch"),
+        "dedupe_key": (f"{row.get('session_date_utc')}:{row.get('call_epoch')}"
+                       f":{row.get('side')}"),
+        "logged_utc": row.get("logged_utc"),
+        "logged_myt": row.get("logged_myt"),
+        "side": row.get("side"),
+        "entry_ref": _round(row.get("entry_ref")),
+        "asia_high": _round(row.get("asia_high")),
+        "asia_low": _round(row.get("asia_low")),
+        "range_size": _round(row.get("range_size")),
+        "spread_at_entry": _round(row.get("spread_at_entry"), 4),
+        "d1_alignment": row.get("d1_alignment"),
+        "mfe_pre_lock": _round(row.get("mfe_pre_lock")),
+        "mae_pre_lock": _round(row.get("mae_pre_lock")),
+        "hit_tp1_r": bool(row.get("hit_tp1_r")),
+        "survived_lock": bool(row.get("survived_lock")),
+        "london_break_dir": row.get("london_break_dir") or "PENDING",
+        "outcome_tag": outcome,
+        "outcome_tone": SHADOW_OUTCOME_TONE.get(outcome, TONE_SLATE),
+        "notes": row.get("notes") or "",
+    }
+
+
+def _shadow_alert_items(rows: list[dict[str, Any]], cfg: Settings) -> list[dict[str, Any]]:
+    """Muted shadow alarms — deliberately separate from London ``ACTION`` ones.
+
+    Every item carries ``sound: False`` and ``level: INFO`` and lives under
+    ``asia_shadow.alerts`` (never ``alerts.items``), so a shadow log/eval can
+    never trigger the London execution chimes. Keys are pure functions of
+    ``(session_date_utc, call_epoch, side)`` (plus the outcome for evals), so
+    2-5 s polls return identical items and browser dedupe holds.
+    """
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        date = str(row["session_date_utc"])
+        epoch = int(row["call_epoch"])
+        side = str(row["side"])
+        when = datetime.fromtimestamp(epoch, tz=timezone.utc)
+        base = f"asia_shadow_log:{date}:{epoch}:{side}"
+        items.append({
+            "event_key": base,
+            "kind": "asia_shadow_log",
+            "level": "INFO",
+            "severity": "INFO",
+            "sound": False,
+            "title": f"Shadow call logged: {side} (read-only audit)",
+            "message": f"Shadow call logged: {side} (read-only audit)",
+            "detail": (f"Entry ref {_price(row.get('entry_ref'))} · "
+                       f"range {_price(row.get('range_size'))} · audit to "
+                       f"{cfg.asia_shadow_lock_utc} UTC / {_shift_myt(cfg.asia_shadow_lock_utc)} MYT"),
+            "time_utc": _iso(when),
+            "time_myt": _myt(when, "%a %d %b %H:%M"),
+            "epoch": epoch,
+        })
+        outcome = str(row.get("outcome_tag") or OUTCOME_PENDING)
+        if outcome != OUTCOME_PENDING:
+            lock_hour, lock_minute = parse_hhmm(cfg.asia_shadow_lock_utc)
+            lock_when = datetime(int(date[0:4]), int(date[5:7]), int(date[8:10]),
+                                 lock_hour, lock_minute, tzinfo=timezone.utc)
+            items.append({
+                "event_key": f"asia_shadow_eval:{date}:{epoch}:{side}:{outcome}",
+                "kind": "asia_shadow_eval",
+                "level": "INFO",
+                "severity": "INFO",
+                "sound": False,
+                "title": f"Shadow audit {outcome}: {side}",
+                "message": f"Shadow audit {outcome}: {side} (read-only)",
+                "detail": (f"MFE {_price(row.get('mfe_pre_lock'))} · "
+                           f"MAE {_price(row.get('mae_pre_lock'))} · "
+                           f"London break {row.get('london_break_dir')}"),
+                "time_utc": _iso(lock_when),
+                "time_myt": _myt(lock_when, "%a %d %b %H:%M"),
+                "epoch": int(lock_when.timestamp()),
+            })
+    return sorted(items, key=lambda item: (item["epoch"], item["event_key"]))
+
+
+def build_asia_shadow(snapshot: Snapshot, cfg: Settings,
+                      store: AsiaShadowStore | None,
+                      now_utc: datetime | None = None) -> dict[str, Any]:
+    """The ``asia_shadow`` block: today's audit rows, last 5, plus muted alerts.
+
+    Refreshes today's PENDING rows from closed shadow bars + the live mid
+    (idempotent across polls). Never raises: any store/feed problem
+    degrades to an empty history with a note, exactly like the London card.
+    """
+    now = (now_utc or snapshot.now_utc).astimezone(timezone.utc)
+    block: dict[str, Any] = {
+        "enabled": bool(cfg.asia_shadow_enabled),
+        "date_utc": now.date().isoformat(),
+        "lock_utc": cfg.asia_shadow_lock_utc,
+        "lock_myt": _shift_myt(cfg.asia_shadow_lock_utc),
+        "status": "DISABLED",
+        "active": None,
+        "history": [],
+        "alerts": [],
+        "note": "",
+    }
+    if not cfg.asia_shadow_enabled:
+        block["note"] = "Asian Shadow Audit disabled (GOLD_ASIA_SHADOW_ENABLED=0)"
+        return block
+    if store is None:
+        block["status"] = "NO_CALL"
+        block["note"] = "shadow store not attached to this view"
+        return block
+    tick = snapshot.tick
+    try:
+        rows = refresh_evaluations(
+            store, snapshot.shadow_bars, cfg,
+            live_mid=tick.mid if tick is not None else None, now=now)
+    except Exception as exc:  # noqa: BLE001 — one card must never break /api/state
+        block["status"] = "NO_CALL"
+        block["note"] = f"shadow audit unavailable: {exc}"
+        return block
+    history = [_shadow_public_row(row) for row in rows[:5]]
+    active = history[0] if history else None
+    if active is None:
+        status = "NO_CALL"
+    elif active["outcome_tag"] == OUTCOME_PENDING:
+        status = "TRACKING"
+    else:
+        status = str(active["outcome_tag"])
+    block.update({
+        "status": status,
+        "active": active,
+        "history": history,
+        "alerts": _shadow_alert_items(rows, cfg),
+        "note": ("tracking forward MFE/MAE to the "
+                 f"{cfg.asia_shadow_lock_utc} UTC / {_shift_myt(cfg.asia_shadow_lock_utc)} MYT lock"
+                 if active is not None else "no shadow call logged for this UTC day"),
+    })
+    return block
+
+
+def record_shadow_call(snapshot: Snapshot, cfg: Settings, store: AsiaShadowStore,
+                       side: str, entry_ref: float | None = None,
+                       notes: str = "") -> tuple[dict[str, Any], bool, dict[str, Any]]:
+    """Log one observed shadow call from the current snapshot. Read-only.
+
+    ``entry_ref`` defaults to the live mid. The Asian box is read from
+    closed shadow bars (``[00:00, lock)``), falling back to the London
+    card's locked range when available. Returns ``(row, created, block)``
+    with the row in public shape; re-posting the same deterministic key
+    returns the existing row with ``created=False``.
+    """
+    if side not in (SHADOW_BUY, SHADOW_SELL):
+        raise ValueError(f"side must be BUY or SELL, got {side!r}")
+    now = snapshot.now_utc.astimezone(timezone.utc)
+    date = now.date().isoformat()
+    tick = snapshot.tick
+    entry = float(entry_ref) if entry_ref is not None else (
+        float(tick.mid) if tick is not None else None)
+    high, low = asia_box(snapshot.shadow_bars, date, cfg.asia_shadow_lock_utc)
+    if high is None or low is None:
+        london = _london_block(snapshot, cfg, now)
+        if london.get("range_high") is not None and london.get("range_low") is not None:
+            high, low = float(london["range_high"]), float(london["range_low"])
+    range_size = (high - low) if (high is not None and low is not None) else None
+    guide = snapshot.guide
+    bias = guide.bias if guide is not None else ""
+    if bias == "LONG ONLY":
+        alignment = "ALIGNED" if side == SHADOW_BUY else "COUNTER"
+    elif bias == "SHORT ONLY":
+        alignment = "ALIGNED" if side == SHADOW_SELL else "COUNTER"
+    else:
+        alignment = "NEUTRAL"
+    row, created = store.log_call(
+        session_date_utc=date, call_epoch=int(now.timestamp()), side=side,
+        entry_ref=round(entry, 5) if entry is not None else None,
+        asia_high=high, asia_low=low,
+        range_size=round(range_size, 5) if range_size is not None else None,
+        spread_at_entry=(round(float(snapshot.spread_value), 4)
+                         if snapshot.spread_value is not None else None),
+        d1_alignment=alignment, logged_at=now, notes=(notes or "")[:500])
+    block = build_asia_shadow(snapshot, cfg, store, now)
+    return _shadow_public_row(row), created, block
+
+
+# ---------------------------------------------------------------------------
 # public entry point
 # ---------------------------------------------------------------------------
 def build_state(snapshot: Snapshot, cfg: Settings,
                 news: NewsSchedule | None = None, *,
-                now: datetime | None = None) -> dict[str, Any]:
+                now: datetime | None = None,
+                shadow_store: AsiaShadowStore | None = None) -> dict[str, Any]:
     """Build the whole ``/api/state`` payload for one snapshot."""
     schedule = news if news is not None else NewsSchedule.empty()
     now_utc = now or snapshot.now_utc
@@ -1036,6 +1243,20 @@ def build_state(snapshot: Snapshot, cfg: Settings,
         }
 
     london = _london_block(snapshot, cfg, now_utc)
+    try:
+        shadow = build_asia_shadow(snapshot, cfg, shadow_store, now_utc)
+    except Exception as exc:  # noqa: BLE001 — one card must never break /api/state
+        shadow = {
+            "enabled": bool(cfg.asia_shadow_enabled),
+            "date_utc": now_utc.date().isoformat(),
+            "lock_utc": cfg.asia_shadow_lock_utc,
+            "lock_myt": _shift_myt(cfg.asia_shadow_lock_utc),
+            "status": "NO_CALL" if cfg.asia_shadow_enabled else "DISABLED",
+            "active": None,
+            "history": [],
+            "alerts": [],
+            "note": f"shadow audit unavailable: {exc}",
+        }
 
     return {
         "ok": snapshot.error is None,
@@ -1068,6 +1289,7 @@ def build_state(snapshot: Snapshot, cfg: Settings,
         "macro": _macro_block(snapshot, digits),
         "plan": _plan_block(position, plan, reference, exit_info, cfg),
         "london_range": london,
+        "asia_shadow": shadow,
         "chart": _chart_block(snapshot, cfg, digits, london),
         "micro": _micro_block(snapshot, guide, digits),
         "alerts": _alerts_block(snapshot, cfg, now_utc, london),

@@ -13,6 +13,9 @@ data/mt5_import.csv
 data/alerts_state.json
 data/trials.json
 data/mt5_ingest_state.json
+data/asia_shadow.db
+data/asia_shadow.db-wal
+data/asia_shadow.db-shm
 data/position_state.json
 data/position_state.json.tmp
 data/zone_call_alerts.*
