@@ -814,3 +814,81 @@ before costs. E1 beats random by about 0.08R, and that gap is not enough to be
 profitable. The fast M1 mode is not adopted: it is not wired into the live server,
 the alerts, or the journal. Any new variant (different stop or target, a CHoCH or
 VWAP trigger, a session filter) needs its own rules written here before it is run.
+
+## A cost-aware positive control on M1 (2026-12-24, rules written before the run)
+
+The fast reactive verdict above rested on "`peek` must pass", and `peek` did not.
+This section settles *why* before any new M1 event is written, because until the
+control can pass, a "no pass" on a new event cannot be told apart from a harness
+that cannot see an edge at all.
+
+**Diagnosis, made before these rules were written.** `peek` on M1 beat random by
+t +9.02 and its flip by t +12.83, with both halves significant (t +5.4 and
++7.4). On the nine-year M5 test the same control scored -0.286R at t +5.4 and
+was recorded as "the positive control shows the test can see a small edge": the
+M5 control bar was **t > 3 against random**, not a positive R. Judged that way
+the M1 control passes, more decisively than the M5 one did. It fails only on
+absolute R, and the reason is arithmetic. `peek` is right 55% of the time, so
+its gross edge is about 0.1 times the absolute move; the round trip costs
+1.34 ATR in 2019 and 0.32 ATR in 2026, while the median 15-bar move is only
+1.6 to 2.0 ATR. The edge is smaller than the cost in every year. The barrier
+asymmetry makes 2019 worse: 2,692 of 9,520 signals (28%) are dropped outright
+because the target sits inside the spread, and the survivors win 26.4% at
+-0.996R. The cost model itself was checked and is fair: the parquet's prices
+are exact multiples of 0.001, so one point is $0.001 and the recorded Exness
+XAUUSDm spread has a median of $0.20 to $0.26, in line with the harness's
+$0.51-at-$3,675 scaling and tighter than it in 2024 to 2026.
+
+So the question is not whether the fill mechanics work. It is **at what
+horizon, if any, a known 10% edge can pay for these costs on M1 bars.**
+
+### Rules, written down before the run
+
+`peekH(h, b)` is `rule_eval.peek` with three changes and nothing else:
+
+1. the 55% accuracy is measured over `h` bars, not 12:
+   `long = (close[i+h] > close[i]) == (rng.random() < 0.55)`;
+2. the stop and target are `b` times the 14-bar ATR from the close, not 1 ATR;
+3. the hold is `h` bars, not 12.
+
+Same seed (2), same stride (37 bars), same guard that `i + h` exists. Data,
+spread scaling, slippage, fills, one position at a time, weekend flat, the gap
+and cooldown rules, the decision on the close of bar `i` and the fill at the
+open of bar `i+1` are all exactly as in the fast reactive section.
+
+**Grid, fixed now:** `h` in {12, 60, 240, 960} and `b` in {1, 4}. Eight cells.
+All eight are reported and none is dropped; no cell is chosen after the fact.
+
+**Controls:** random entries with the same side, stop and target distance
+scaled by ATR, the same hold, in the same month and hour; and `flip`, the
+opposite trade at the same moment with the same distances and costs. Both as
+`fast_m1` already computes them.
+
+**Split:** 1 January 2022, unchanged. Per-year mean R is printed as a
+diagnostic only and is not a pass criterion. A no-cost run of the same grid is
+diagnosis only.
+
+**Pass criterion for a cell ("seen"):** mean R above zero after costs, more
+than 3 standard errors above random, more than 3 standard errors above `flip`,
+and both halves with mean R above zero. That is the event bar from the fast
+reactive section applied unchanged to the control, and it is deliberately
+strict: the question is whether the harness can see an edge that *pays*, not
+merely an edge. The looser M5-style reading (t > 3 against random alone) is
+reported beside it, labelled, so the gap between the two standards is visible
+rather than argued about later.
+
+**What each outcome means, written before the run:**
+
+- If no cell is "seen", then under these costs the harness cannot see a
+  payable edge on M1 at any tested horizon, and no new M1 event (CHoCH retest,
+  VWAP/POC reclaim, any E1 or E2 variant) is worth pre-registering against the
+  existing bar. The M1 programme closes on cost grounds and this is where the
+  reason is recorded.
+- If a cell is "seen", that horizon is the only one at which an M1 event could
+  pay, and any future M1 event must be written at that horizon or longer.
+
+Either way nothing here is adopted: no live wiring, no alerts, no journal.
+
+**Not tested here:** any new entry event; any change to E1, E2 or the original
+`peek`; any change to the cost model; any forward live result. The event pass
+bar is unchanged by this section.
