@@ -44,7 +44,7 @@ def journal_enabled_from_env() -> bool:
 
 
 def old_booking(opened: dict) -> bool:
-    """A zone record from before 2026-12-23, booked at the zone's middle.
+    """A zone record from before the PR #237 fix, booked at the zone's middle.
 
     That price is usually gone when the call fires, so its R is too kind (by
     about 0.28 R: docs/research-notes.md). Reports leave these out.

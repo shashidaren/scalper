@@ -20,7 +20,7 @@ A timestamp comparison bug before the 2026-12-21 fix could leave signals open or
 
 ## Review results
 
-**Zone signals recorded before 2026-12-23 are left out.** The journal booked them
+**Zone signals recorded before the PR #237 update are left out.** The journal booked them
 at the middle of the zone, a price usually gone by the time NOW lights, which made
 them look about 0.28 R better than they were (`docs/research-notes.md`). They stay
 in the file, the report says how many there are, and the Today page marks them
