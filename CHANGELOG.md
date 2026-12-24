@@ -9,6 +9,30 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-24 · PR #239 — Render the five-day-high frozen lead on the dashboard
+
+- **Frontend half of the `new_high` block.** The `/api/consensus` block added
+  for the five-day-high lead (previous entry) now renders on the consensus
+  dashboard: a “New five-day high” card next to the London-zone card, badge
+  `RESEARCH ONLY · FROZEN LEAD`, showing the block's `status`
+  (`watching`/`no-state`/`trigger`), its `reason` when not ready, the frozen
+  `day_bars`/`lookback_days` window and stop/target H1 ATR multiples, and —
+  only when `ready` — entry / stop / target / H1 ATR / trigger time. Pure view
+  model `newHighModel` in `zone_visuals.js` plus `renderNewHigh` in
+  `consensus.js`, on the same poll as every other render* call; no new tab,
+  no new route.
+- **Fail-closed and honest.** A missing block, `enabled=false`, or a
+  stale/unavailable reason renders a plain UNAVAILABLE/off card with the
+  server's reason verbatim and no entry/stop/target invented. The card says
+  it is a frozen lead, not a proven edge and not a trade approval, and is
+  excluded from the 4-of-7 majority, the timing gate, the zone-call lifecycle
+  and any order path. Display only: `gold_bot/new_high.py`,
+  `gold_bot/server.py`, journal/paper/live-alerts logic, frozen constants and
+  all Telegram messages are untouched.
+- Tests: `tests/js/new_high.test.js` (8 tests: model fail-closed, ready
+  pass-through, renderer wiring, XSS escaping), added to the CI `node --test`
+  line; asset versions bumped (`?v=20261224-new-high`).
+
 ## 2026-12-24 · The five-day-high lead as a live reference signal
 
 - **New five-day-high buy, for reference, journaled and paper-eligible.** The

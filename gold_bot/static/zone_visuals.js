@@ -485,6 +485,90 @@
       hint: z.hint || ''};
   }
 
+  // New five-day-high frozen lead: a pure view model over the server's
+  // `new_high` block (gold_bot/new_high.py). It only describes what that
+  // block says — watching / no-state / trigger, or off/unavailable — and
+  // fails closed: a missing block, `enabled: false`, or a non-ready read
+  // never yields entry/stop/target levels, however malformed the payload.
+  // Display only: excluded from the 4-of-7 majority, the timing gate and
+  // the zone-call lifecycle, and on no order path.
+  const NEW_HIGH_STEPS = [
+    {key: 'no-state', label: '1 · No state'},
+    {key: 'watching', label: '2 · Watching'},
+    {key: 'trigger', label: '3 · Trigger'},
+  ];
+  const NEW_HIGH_HINT = 'Frozen lead, not a proven edge and not a trade approval: '
+    + 'the nine-year backtest only held up if acted on within minutes of the trigger, '
+    + 'and late/unseen samples were near or below zero (docs/research-notes.md, 2026-12-24). '
+    + 'This card is display only — it is excluded from the 4-of-7 majority, the entry-timing '
+    + 'gate, the zone-call lifecycle and any order path. The server-side signal is journaled '
+    + 'and paper-eligible like the other reference signals; nothing here places an order.';
+
+  function newHighModel(data) {
+    const b = data && data.new_high && typeof data.new_high === 'object' ? data.new_high : null;
+    const num = v => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+    const steps = NEW_HIGH_STEPS.map(step => ({...step, done: false, current: false}));
+    const base = {steps, state: 'off', status: null, label: 'UNAVAILABLE', tone: 'NEUTRAL',
+      headline: '', detail: '', block: null, enabled: false, ready: false, reason: '',
+      dayBars: null, lookbackDays: null, stopAtr: null, targetAtr: null,
+      maxHoldHours: null, plan: null, configText: '', hint: NEW_HIGH_HINT};
+    if (!b) {
+      return {...base, headline: 'New five-day-high block unavailable',
+        detail: 'The server did not include a new_high block; nothing is shown.'};
+    }
+    const dayBars = num(b.day_bars), lookbackDays = num(b.lookback_days);
+    const stopAtr = num(b.stop_atr), targetAtr = num(b.target_atr);
+    const maxHoldHours = num(b.max_hold_hours);
+    const configParts = [];
+    if (dayBars != null && lookbackDays != null)
+      configParts.push(`${dayBars} M5 bars/day · ${lookbackDays} prior days`);
+    if (stopAtr != null && targetAtr != null)
+      configParts.push(`stop ${stopAtr.toFixed(2)}× H1 ATR · target ${targetAtr.toFixed(2)}× H1 ATR`);
+    if (maxHoldHours != null) configParts.push(`max hold ${maxHoldHours}h`);
+    const configText = configParts.join(' · ');
+    const reason = typeof b.reason === 'string' ? b.reason : '';
+    const common = {...base, block: b, reason, dayBars, lookbackDays, stopAtr,
+      targetAtr, maxHoldHours, configText};
+    if (b.enabled !== true) {
+      return {...common, headline: 'New five-day-high block off / unavailable',
+        detail: reason || 'The server did not give a reason; the block stays off.'};
+    }
+    const status = ['watching', 'no-state', 'trigger'].includes(b.status) ? b.status : null;
+    const ready = b.ready === true;
+    const plan = ready ? {
+      entry: num(b.entry), stop: num(b.stop), target: num(b.target),
+      atr1h: num(b.atr_1h != null ? b.atr_1h : b.atr1h),
+      time: typeof b.time === 'string' && b.time ? b.time : null,
+    } : null;
+    if (!status) {
+      return {...common, enabled: true,
+        headline: 'New five-day-high block unavailable',
+        detail: reason || 'The server sent no recognisable new_high state; nothing is shown.'};
+    }
+    const index = NEW_HIGH_STEPS.findIndex(step => step.key === status);
+    steps.forEach((step, i) => {
+      step.done = i < index;
+      step.current = i === index;
+    });
+    let headline, detail, tone = 'NEUTRAL';
+    if (status === 'trigger') {
+      headline = ready ? 'Frozen lead triggered on the latest closed bar'
+        : 'Frozen lead state reported — plan withheld';
+      detail = reason || 'First M5 close in a new five-day high after a full day '
+        + 'without the state. Reference only — not a trade approval.';
+      tone = ready ? 'BUY' : 'NEUTRAL';
+    } else if (status === 'watching') {
+      headline = 'Watching — five-day-high state present, no fresh trigger';
+      detail = reason || 'The state is already active; the frozen rule triggers once per state.';
+    } else {
+      headline = 'No five-day-high state';
+      detail = reason || 'Not a five-day high yet.';
+    }
+    return {...common, enabled: true, ready, state: status, status, plan,
+      label: status === 'trigger' ? 'TRIGGER' : status === 'watching' ? 'WATCHING' : 'NO-STATE',
+      tone, headline, detail};
+  }
+
   // Buy/sell zone calls: a pure view model over the server's `zone_calls`
   // block (the two-step PAY ATTENTION -> IN ZONE -> BUY/SELL NOW lifecycle).
   // The server owns the state, the plan and the Callisto-style call text;
@@ -753,6 +837,6 @@
       suggestedVolume};
   }
 
-  return {chartZones, summary, structureMarks, pipeline, chochModel, londonZoneModel, zoneCallModel, tpLadderModel,
+  return {chartZones, summary, structureMarks, pipeline, chochModel, londonZoneModel, newHighModel, zoneCallModel, tpLadderModel,
     zoneFreshness, withholdOldCall};
 });

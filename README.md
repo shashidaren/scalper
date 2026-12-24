@@ -94,7 +94,10 @@ Never publish or share that token.
   a working strategy, and it is not trade approval. A fresh trigger is the
   first M5 close of the state, after a full day without it; the entry is the
   next bar's open (booked at the live ask), stop = entry − 1.5 × H1 ATR,
-  target = entry + 3 × H1 ATR, max hold 48 h.
+  target = entry + 3 × H1 ATR, max hold 48 h. Its `new_high` block now renders
+  as a read-only “New five-day high” card on the consensus dashboard (fail-closed
+  when off/stale; display only — not in the 4-of-7 majority, timing gate,
+  zone-call lifecycle or any order path).
 - A separate **Scalp range** tab at `/range`: the last hour's sideways range on M1
   candles against the live spread, or a range you type. It says when to skip. It is
   not a signal: trading the edges lost money in testing.

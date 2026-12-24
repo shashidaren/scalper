@@ -155,6 +155,18 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
       </div>
       <p class="struct-hint" id="london-zone-hint">Research-only approximation on closed M5 bars. A confirmed candle records a hypothetical reference entry at that close, a stop below the zone plus buffer, and a target only at the next confirmed structural resistance — never an invented target, never an order. It is not the promoter's method, carries no proven edge, and is excluded from the 4-of-7 majority, the entry-timing gate, journal and paper paths.</p>
     </section>
+    <section class="card structure choch-card" id="new-high-card" aria-live="polite">
+      <h2>New five-day high <span id="new-high-state" class="badge NEUTRAL">RESEARCH ONLY · FROZEN LEAD · UNAVAILABLE</span></h2>
+      <div class="zone-note" id="new-high-note">Waiting for a live MT5 snapshot.</div>
+      <div class="zone-note" id="new-high-config">Frozen rule — configuration not reported yet.</div>
+      <div class="choch-steps" id="new-high-steps"></div>
+      <div class="metrics struct-metrics" id="new-high-facts"></div>
+      <div class="struct-grid">
+        <div><h3>Reference plan at the trigger close · frozen lead only</h3><ul class="struct-list" id="new-high-plan"><li>No trigger — nothing to plan.</li></ul></div>
+        <div><h3>Reason / why not ready</h3><ul class="struct-list" id="new-high-missing"><li>Not reported yet.</li></ul></div>
+      </div>
+      <p class="struct-hint" id="new-high-hint">Frozen lead, not a proven edge and not a trade approval: the nine-year backtest only held up if acted on within minutes of the trigger, and late/unseen samples were near or below zero (docs/research-notes.md, 2026-12-24). This card is display only — it is excluded from the 4-of-7 majority, the entry-timing gate, the zone-call lifecycle and any order path. The server-side signal is journaled and paper-eligible like the other reference signals; nothing here places an order.</p>
+    </section>
     <section class="card method">
       <h2>How to read this guide</h2>
       <p><b style="color:var(--text)">TECHNICAL CHECKS PASSED · RISK UNVERIFIED</b> means only that a 4-of-7 majority, aligned strong close on the latest completed M5 candle, fresh quote, 50 complete closed H1 buckets without opposing trend, acceptable spread (≤ 0.25 ATR), and VWAP-distance check passed. The dashboard deliberately returns <b>WAIT — RISK NOT VERIFIED</b>, never an entry approval: it cannot establish your account equity, open exposure, broker contract, risk budget, or actual-fill loss. Reference levels use live ask/bid and chart structure where available, but are not validated targets. These are unproven technical heuristics, not a probability, a promise, or an instruction to trade.</p>
@@ -163,8 +175,8 @@ main{max-width:1400px;margin:auto;padding:22px clamp(14px,2.5vw,30px) 30px}.head
   <div class="footer"><span id="feed-note">Read-only feed · no trade execution</span><span id="build">Build —</span></div>
 </main>
 <script src="ui_helpers.js?v=20261217-beep"></script>
-<script src="zone_visuals.js?v=20261221-london-zone"></script>
+<script src="zone_visuals.js?v=20261224-new-high"></script>
 <script src="liquidity_beep.js?v=20261220-beep-v2"></script>
-<script src="consensus.js?v=20261221-london-zone"></script>
+<script src="consensus.js?v=20261224-new-high"></script>
 </body>
 </html>

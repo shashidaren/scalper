@@ -407,6 +407,71 @@
     if (hint) hint.textContent = [model.hint, model.alertText].filter(Boolean).join(" ");
   }
 
+  function renderNewHigh(data) {
+    const note = $("new-high-note");
+    if (!note) return;
+    const model = ZoneVisuals.newHighModel ? ZoneVisuals.newHighModel(data) : null;
+    if (!model) return;
+    const badge = $("new-high-state");
+    if (badge) {
+      badge.className = `badge ${model.tone || "NEUTRAL"}`;
+      badge.textContent = `RESEARCH ONLY · FROZEN LEAD · ${model.label || "UNAVAILABLE"}`;
+    }
+    note.textContent = model.detail
+      ? `${model.headline} · ${model.detail}` : model.headline;
+    const configEl = $("new-high-config");
+    if (configEl) {
+      configEl.textContent = model.configText
+        ? `Frozen rule · ${model.configText}`
+        : "Frozen rule — configuration not reported by the server.";
+    }
+    const stepsEl = $("new-high-steps");
+    if (stepsEl) {
+      stepsEl.innerHTML = model.steps.map(step =>
+        `<span class="choch-step${step.current ? " current" : step.done ? " done" : ""}">${esc(step.label)}</span>`
+      ).join("");
+    }
+    const plan = model.plan;
+    const fmtTime = v => v ? `${timeText(v)} UTC` : "—";
+    const mult = v => v == null ? "—" : `${number(v, 2)}× H1 ATR`;
+    const windowText = model.dayBars != null && model.lookbackDays != null
+      ? `${number(model.dayBars, 0)} M5 bars/day · ${number(model.lookbackDays, 0)} prior days` : "—";
+    $("new-high-facts").innerHTML = [
+      metric("State", model.status || model.label,
+        model.enabled ? "frozen lead · not a trade approval" : "off / unavailable"),
+      metric("Reason", model.ready ? "trigger bar" : (model.reason || "—"),
+        model.ready ? "latest closed M5 bar is the trigger" : "as reported by the server"),
+      metric("Rule window", windowText, "last day vs prior days"),
+      metric("Stop multiple", mult(model.stopAtr), "× H1 ATR below entry"),
+      metric("Target multiple", mult(model.targetAtr), "× H1 ATR above entry"),
+      metric("Max hold", model.maxHoldHours != null ? `${number(model.maxHoldHours, 0)}h` : "—", "frozen rule"),
+      metric("Entry reference", plan ? price(plan.entry) : "—",
+        plan ? "next bar open approx. · reference only, not a fill" : "no trigger — no entry invented"),
+      metric("Stop", plan ? price(plan.stop) : "—",
+        plan ? "entry − stop multiple × H1 ATR" : "no trigger — no stop invented"),
+      metric("Target", plan ? price(plan.target) : "—",
+        plan ? "entry + target multiple × H1 ATR" : "no trigger — no target invented"),
+      metric("H1 ATR", plan ? price(plan.atr1h) : "—",
+        plan ? "H1 ATR reported with the trigger" : "reported only with a trigger"),
+      metric("Trigger time", plan ? fmtTime(plan.time) : "—",
+        plan ? "trigger close (UTC)" : "no trigger bar"),
+    ].join("");
+    const planRows = [];
+    if (plan) {
+      planRows.push(`<li class="up"><b>Entry reference ${price(plan.entry)}</b> · next bar open approx. · reference only, not a fill</li>`);
+      planRows.push(`<li><b>Stop ${price(plan.stop)}</b>${model.stopAtr != null ? ` · ${mult(model.stopAtr)} below entry` : ""}</li>`);
+      planRows.push(`<li><b>Target ${price(plan.target)}</b>${model.targetAtr != null ? ` · ${mult(model.targetAtr)} above entry` : ""}</li>`);
+      planRows.push(`<li class="dim"><b>H1 ATR ${price(plan.atr1h)}</b> · trigger ${esc(fmtTime(plan.time))}</li>`);
+    }
+    $("new-high-plan").innerHTML = planRows.length ? planRows.join("")
+      : '<li>No frozen-lead trigger — no entry, stop or target is shown.</li>';
+    $("new-high-missing").innerHTML = model.ready
+      ? '<li class="dim">Nothing missing for the trigger bar.</li>'
+      : `<li class="dim">${esc(model.reason || "No reason reported by the server.")}</li>`;
+    const hint = $("new-high-hint");
+    if (hint) hint.textContent = model.hint || "";
+  }
+
   function renderZones(data) {
     const g = data.zone_guide;
     if (!g || !g.ok) {
@@ -480,6 +545,7 @@
     renderStructure(data);
     renderChoch(data);
     renderLondonZone(data);
+    renderNewHigh(data);
     maybeBeepSweep(data);
     drawChart(data);
   }
@@ -504,6 +570,7 @@
       renderStructure({structure: null});
       renderChoch({choch: null});
       renderLondonZone({london_zone: null});
+      renderNewHigh({new_high: null});
       renderGauge({live_status:{configured:true, active:false, connected:false, quote_fresh:false, market_data_stale:true},
                    timing:{status:"NO TRADE", reason:error.message},
                    zone_guide:{ok:false, reason:"Dashboard unavailable."},
