@@ -707,6 +707,17 @@ reference. What was built, and exactly what it does not claim:
   plumbing through the real LiveAlerts, journal hold override, paper acceptance).
   Full suite: 779 passed.
 
+2026-12-24 — the dashboard frontend now renders that block: a read-only
+"New five-day high" card (`RESEARCH ONLY · FROZEN LEAD`) next to the London-zone
+card, driven by the same `/api/consensus` poll (`newHighModel` in
+`zone_visuals.js`, `renderNewHigh` in `consensus.js`). Display only and
+fail-closed — missing/disabled/stale renders UNAVAILABLE with the server's
+reason and no invented levels; entry/stop/target/H1 ATR/trigger time appear
+only when the block itself says `ready`. No backend, journal, paper or
+Telegram change, and the card stays out of the majority, timing gate,
+zone-call lifecycle and every order path. Covered by
+`tests/js/new_high.test.js`.
+
 Its standing is unchanged: a lead, not an edge. It is journaled and papered for
 review only — never presented as working, never a trade approval. Count only
 bars after 2026-12-22; 2026 records so far are not evidence. Do not tune it.
