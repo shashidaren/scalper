@@ -20,7 +20,7 @@ import pandas as pd
 import pytest
 
 from gold_bot import news_windows, timing, web_state
-from gold_bot.config import Settings
+from gold_bot.config import ConfigError, Settings
 from gold_bot.dashboard import Snapshot, error_snapshot, next_h1_close
 from gold_bot.mt5_feed import Tick
 from gold_bot.news_windows import NewsEvent, NewsSchedule
@@ -692,3 +692,101 @@ def test_state_never_exposes_credentials(cfg, active_snapshot):
     secret_cfg = settings(mt5_password=secret)
     state = build_state(make_snapshot(secret_cfg, breakout_h1()), secret_cfg)
     assert secret not in json.dumps(state)
+
+
+# ---------------------------------------------------------------------------
+# browser alarms: stable event_key values, window and feed gate
+# ---------------------------------------------------------------------------
+from types import SimpleNamespace  # noqa: E402
+
+from gold_bot.signals import SHORT  # noqa: E402
+
+
+def _ev(kind: str, when: datetime, side: str = LONG, detail: str = "") -> Event:
+    return Event(pd.Timestamp(when), kind, detail, side)
+
+
+def test_sig_alert_has_a_stable_event_key_across_polls(cfg):
+    snapshot = make_snapshot(cfg, breakout_h1(), live=live_bar(61))
+    bar = snapshot.guide.events[0].time.to_pydatetime()
+    first = build_state(snapshot, cfg, now=bar + timedelta(minutes=2))["alerts"]
+    later = build_state(snapshot, cfg, now=bar + timedelta(minutes=2, seconds=5))["alerts"]
+    assert [i["event_key"] for i in first["items"]] == [i["event_key"] for i in later["items"]]
+    sig = first["items"][0]
+    assert sig["kind"] == "sig" and sig["level"] == "ACTION"
+    assert sig["event_key"] == f"sig:BUY:{int(bar.timestamp())}"
+    assert first["window_minutes"] == cfg.alert_window_minutes
+
+
+def test_alerts_expire_outside_the_window(cfg):
+    snapshot = make_snapshot(cfg, breakout_h1(), live=live_bar(61))
+    bar = snapshot.guide.events[0].time.to_pydatetime()
+    late = bar + timedelta(minutes=cfg.alert_window_minutes + 1)
+    assert build_state(snapshot, cfg, now=late)["alerts"]["items"] == []
+
+
+def test_no_alerts_without_a_live_feed(cfg):
+    snapshot = make_snapshot(cfg, breakout_h1(), live=live_bar(61))
+    dead = replace(snapshot, error="MT5 initialize() failed")
+    bar = snapshot.guide.events[0].time.to_pydatetime()
+    assert build_state(dead, cfg, now=bar + timedelta(minutes=1))["alerts"]["items"] == []
+
+
+def test_tp_hold_and_sl_keys_from_replay_events(cfg):
+    bar = datetime(2026, 12, 24, 10, 0, tzinfo=UTC)
+    guide = SimpleNamespace(events=[
+        _ev("OPEN", bar, LONG, "BUY at 100.00"),
+        _ev("TP1", bar + timedelta(hours=1), LONG, "TP1 hit"),
+        _ev("TP2", bar + timedelta(hours=2), LONG, "TP2 hit"),
+    ])
+    now = bar + timedelta(hours=2, minutes=3)
+    items = web_state._alert_items(guide, now, cfg)
+    keys = [i["event_key"] for i in items]
+    stamp1 = int((bar + timedelta(hours=1)).timestamp())
+    stamp2 = int((bar + timedelta(hours=2)).timestamp())
+    assert f"tp:{stamp1}:TP1" in keys and f"tp:{stamp2}:TP2" in keys
+    assert f"hold:{stamp1}:1" in keys and f"hold:{stamp2}:2" in keys
+    assert len(keys) == len(set(keys))
+    by_key = {i["event_key"]: i for i in items}
+    assert by_key[f"tp:{stamp1}:TP1"]["level"] == "INFO"
+    assert by_key[f"hold:{stamp1}:1"]["title"] == "Keep HOLD at 75%"
+
+
+def test_only_a_stop_hit_raises_sl_critical(cfg):
+    bar = datetime(2026, 12, 24, 10, 0, tzinfo=UTC)
+    now = bar + timedelta(minutes=5)
+    stop = _ev("EXIT", bar, LONG, "stop hit at 110.80")
+    other = _ev("EXIT", bar, LONG, "opposite confirmed signal")
+    items = web_state._alert_items(SimpleNamespace(events=[stop, other]), now, cfg)
+    assert [i["kind"] for i in items] == ["sl"]
+    assert items[0]["level"] == "CRITICAL"
+    assert items[0]["event_key"] == f"sl:{int(bar.timestamp())}"
+
+
+def test_sell_signal_key_uses_the_short_side(cfg):
+    bar = datetime(2026, 12, 24, 10, 0, tzinfo=UTC)
+    items = web_state._alert_items(
+        SimpleNamespace(events=[_ev("OPEN", bar, SHORT, "SELL at 100.00")]),
+        bar + timedelta(minutes=1), cfg)
+    assert items[0]["event_key"] == f"sig:SELL:{int(bar.timestamp())}"
+
+
+def test_page_carries_the_alarm_controls_and_dedupe_hooks():
+    page = read_template()
+    for element_id in ("btn-mute", "btn-test", "btn-ack", "btn-notify", "toasts"):
+        assert f'id="{element_id}"' in page
+    assert "localStorage" in page and "gold_guide_alarms_v1" in page
+    assert "AudioContext" in page
+    assert "tag: item.event_key" in page
+    assert "silent: true" in page
+    assert "requestPermission" in page
+    assert "SIG_STEPS" in page
+    assert "http-equiv=" not in page              # alarms never force a reload
+    # Alert text must be inserted as text, never as HTML.
+    assert "innerHTML" not in page.split("function toastEl", 1)[1].split("function showToast", 1)[0]
+
+
+def test_alert_window_is_validated():
+    with pytest.raises(ConfigError, match="GOLD_ALERT_WINDOW_MINUTES"):
+        settings(alert_window_minutes=0).validate()
+    settings(alert_window_minutes=120).validate()

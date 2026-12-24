@@ -58,6 +58,9 @@ class Settings:
     m5_bars: int = 200                  # bars requested for M5 micro context
     m1_bars: int = 200                  # bars requested for M1 micro context
     chart_bars: int = 120               # GOLD_CHART_BARS: closed H1 candles drawn on the chart
+    # Browser alarms: a sig/tp/hold/sl event older than this is not raised.
+    # Alarms are display-only; they never change a signal.
+    alert_window_minutes: float = 120.0  # GOLD_ALERT_WINDOW_MINUTES
 
     # --- Browser guide: entry window and high-impact news windows ----------
     # Spread above this many points turns the spread badge red and the entry
@@ -136,6 +139,8 @@ class Settings:
             raise ConfigError("GOLD_ENTRY_WINDOW_SECONDS must be between 1 and 1800")
         if not 40 <= self.chart_bars <= 500:
             raise ConfigError("GOLD_CHART_BARS must be between 40 and 500")
+        if not 1 <= self.alert_window_minutes <= 1440:
+            raise ConfigError("GOLD_ALERT_WINDOW_MINUTES must be between 1 and 1440")
         if self.news_red_minutes <= 0:
             raise ConfigError("GOLD_NEWS_RED_MINUTES must be positive")
         if self.news_amber_before_minutes < self.news_red_minutes:
@@ -166,6 +171,7 @@ _FIELDS: tuple[tuple[str, str, Callable[[str], Any]], ...] = (
     ("m5_bars", "GOLD_M5_BARS", int),
     ("m1_bars", "GOLD_M1_BARS", int),
     ("chart_bars", "GOLD_CHART_BARS", int),
+    ("alert_window_minutes", "GOLD_ALERT_WINDOW_MINUTES", float),
     ("max_spread_points", "GOLD_MAX_SPREAD_POINTS", float),
     ("entry_window_seconds", "GOLD_ENTRY_WINDOW_SECONDS", float),
     ("news_windows_path", "GOLD_NEWS_WINDOWS_PATH", str.strip),
