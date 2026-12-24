@@ -747,3 +747,70 @@ after 2026-12-22, e.g. once `data/journal.jsonl` on the server holds NEW_HIGH
 records, `journal_report` / `journal_check` on those records; nothing else.
 Expected one trigger per five-day-high state region (~27/year); the 0-record
 state today is the expected state, not a failure.
+
+## Fast reactive on M1: react to the change, no forecast (2026-12-24)
+
+The owner asked to drop the predictive part (the 1H alignment veto) and act only on
+an event that has just printed, on 1-minute bars. This is a test of two reactive
+events, written before any result was seen. Code: `gold_bot/fast_m1.py`. No
+higher-timeframe bias is read; the event alone gives the direction.
+
+### Rules, written down before the results
+
+Data: the same Exness M1 file as the M1 range test above (`xauusd_m1_full.parquet`,
+April 2017 to August 2026), used as bid bars, not resampled. Costs as in that test:
+spread $0.51 at $3,675, scaled with the close; market slippage $0.05; stop slippage
+$0.10. Same fills, one position at a time, weekend flat, cooldown and gap rules as
+`rule_eval.Market`. Buys are described; sells mirror them. Decision on the close of
+bar i, fill at the open of bar i+1.
+
+Levels: the high and low of the 30 closed M1 bars before bar i (`hi30`, `lo30`).
+ATR is the 14-bar M1 ATR.
+
+- **E1, sweep and reclaim (fade):** bar i's low is below `lo30`, and it closes above
+  `lo30`. Confirmation: the bar is bullish and closes in the top 40% of its own
+  height. Stop `low_i - $0.10`. Target at 1.5 times the risk, from the close.
+- **E2, structure break (continuation):** bar i closes more than 0.25 ATR above
+  `hi30`, and its body is at least half its range, bullish. Stop `hi30 - 0.25 ATR`.
+  Target at 1.5 times the risk, from the close.
+- **Cost guard:** skip any signal whose risk (close minus stop) is below 4 times the
+  round-trip spread plus slippage at that bar, or outside 0.3 to 2.0 ATR.
+- **Hold:** 15 M1 bars, then out at the market.
+
+Two controls, as in the range test: random entries with the same side, stop and
+target distance and hold, in the same month and hour; and `flip`, the opposite trade
+at the same moment with the same distances and costs. `peek` must pass.
+
+**Pass bar:** the same as the M1 range test. Mean R above zero after costs, more
+than 3 standard errors above random, and more than 3 standard errors above `flip`,
+with a split at 1 January 2022 where both halves have mean R above zero after
+costs. A run without costs is for diagnosis only.
+
+**Not tested here:** CHoCH retest, VWAP/POC reclaim, and any forward live result.
+These need their own rules before any run. The 2022 split is in-sample history, not
+a holdout; a forward result on live bars is still required before use.
+
+### Results (2026-12-24, rules unchanged)
+
+Run: `python3 -m gold_bot.fast_m1 --csv m1_2017.csv ... m1_2026.csv` (yearly CSVs
+from the same Exness file, not committed). Split 1 January 2022.
+
+| Event | n | Mean R after costs | Random | Win | t vs random | Flip R | 2017-21 / 2022-26 | Pass |
+|---|---|---|---|---|---|---|---|---|
+| E1 sweep and reclaim | 9,721 | -0.205 | -0.287 | 37.5% | 7.6 | -0.184 (t -1.1) | -0.191 / -0.210 | no |
+| E2 structure break | 9,931 | -0.231 | -0.286 | 35.5% | 4.8 | -0.154 (t -4.0) | -0.261 / -0.217 | no |
+
+Without costs (diagnosis only): E1 -0.013R against random +0.000R (t -1.3); E2
+-0.057R against random +0.015R (t -6.9). Neither event has an edge before costs.
+
+Positive control `peek` failed under costs (n 74,364, -0.659R), so this run does
+not meet the rule that `peek` must pass. Without costs `peek` is +0.036R (52% win,
+2019 only), so the fill logic is not what fails. The cost drag is what makes the
+control fail: median round-trip cost was about 1.1 ATR in 2019 (ATR $0.22) and
+about 0.3 ATR in 2026 (ATR $2.29).
+
+**Verdict: no pass.** Both reactive events lose money after costs and have no edge
+before costs. E1 beats random by about 0.08R, and that gap is not enough to be
+profitable. The fast M1 mode is not adopted: it is not wired into the live server,
+the alerts, or the journal. Any new variant (different stop or target, a CHoCH or
+VWAP trigger, a session filter) needs its own rules written here before it is run.
