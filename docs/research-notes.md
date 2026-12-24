@@ -747,3 +747,45 @@ after 2026-12-22, e.g. once `data/journal.jsonl` on the server holds NEW_HIGH
 records, `journal_report` / `journal_check` on those records; nothing else.
 Expected one trigger per five-day-high state region (~27/year); the 0-record
 state today is the expected state, not a failure.
+
+## Fast reactive on M1: react to the change, no forecast (2026-12-24)
+
+The owner asked to drop the predictive part (the 1H alignment veto) and act only on
+an event that has just printed, on 1-minute bars. This is a test of two reactive
+events, written before any result was seen. Code: `gold_bot/fast_m1.py`. No
+higher-timeframe bias is read; the event alone gives the direction.
+
+### Rules, written down before the results
+
+Data: the same Exness M1 file as the M1 range test above (`xauusd_m1_full.parquet`,
+April 2017 to August 2026), used as bid bars, not resampled. Costs as in that test:
+spread $0.51 at $3,675, scaled with the close; market slippage $0.05; stop slippage
+$0.10. Same fills, one position at a time, weekend flat, cooldown and gap rules as
+`rule_eval.Market`. Buys are described; sells mirror them. Decision on the close of
+bar i, fill at the open of bar i+1.
+
+Levels: the high and low of the 30 closed M1 bars before bar i (`hi30`, `lo30`).
+ATR is the 14-bar M1 ATR.
+
+- **E1, sweep and reclaim (fade):** bar i's low is below `lo30`, and it closes above
+  `lo30`. Confirmation: the bar is bullish and closes in the top 40% of its own
+  height. Stop `low_i - $0.10`. Target at 1.5 times the risk, from the close.
+- **E2, structure break (continuation):** bar i closes more than 0.25 ATR above
+  `hi30`, and its body is at least half its range, bullish. Stop `hi30 - 0.25 ATR`.
+  Target at 1.5 times the risk, from the close.
+- **Cost guard:** skip any signal whose risk (close minus stop) is below 4 times the
+  round-trip spread plus slippage at that bar, or outside 0.3 to 2.0 ATR.
+- **Hold:** 15 M1 bars, then out at the market.
+
+Two controls, as in the range test: random entries with the same side, stop and
+target distance and hold, in the same month and hour; and `flip`, the opposite trade
+at the same moment with the same distances and costs. `peek` must pass.
+
+**Pass bar:** the same as the M1 range test. Mean R above zero after costs, more
+than 3 standard errors above random, and more than 3 standard errors above `flip`,
+with a split at 1 January 2022 where both halves have mean R above zero after
+costs. A run without costs is for diagnosis only.
+
+**Not tested here:** CHoCH retest, VWAP/POC reclaim, and any forward live result.
+These need their own rules before any run. The 2022 split is in-sample history, not
+a holdout; a forward result on live bars is still required before use.
