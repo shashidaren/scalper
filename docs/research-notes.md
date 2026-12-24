@@ -964,3 +964,99 @@ drag is about 0.08R and the control is within 0.04R of break-even, while in
 2017 to 2019 the drag is 0.34R and the control is 0.3R short. Re-scoping the
 bar to the regime where the costs are payable is the owner's decision, not
 this one, and it has not been done here.
+
+## The cost drag by calendar month (2026-12-24, context only)
+
+The owner noticed that the market looks quiet nearing Christmas and that there is
+"not much info other than a graph showing the price". This section measures both
+halves of that. It is market description and a diagnosis of the cost finding
+above. **No rule is tested here and no seasonal filter is proposed** - a session
+or season filter is exactly the kind of variant the fast reactive section says
+needs its own rules written before it is run.
+
+Data: the same ten yearly CSVs. Round trip is the harness's price-scaled spread
+plus 2 x $0.05 slippage. The file ends 2026-08-18, so this covers Decembers 2017
+to 2025, not the one now in progress.
+
+### Volatility and the cost ratio by month
+
+| month | ATR p50 | vs annual | round trip | cost/ATR |
+|---|---|---|---|---|
+| Jan | 0.420 | -3.8% | 0.357 | 0.86 |
+| Feb | 0.427 | -2.3% | 0.355 | 0.83 |
+| Mar | 0.577 | +32.0% | 0.365 | 0.66 |
+| Apr | 0.604 | +38.2% | 0.368 | 0.63 |
+| May | 0.457 | +4.7% | 0.357 | 0.78 |
+| Jun | 0.436 | -0.2% | 0.355 | 0.81 |
+| Jul | 0.419 | -4.0% | 0.351 | 0.86 |
+| Aug | 0.420 | -3.7% | 0.350 | 0.85 |
+| Sep | 0.389 | -11.0% | 0.348 | 0.89 |
+| Oct | 0.403 | -7.8% | 0.347 | 0.86 |
+| Nov | 0.397 | -9.1% | 0.349 | 0.87 |
+| Dec | 0.383 | -12.4% | 0.351 | 0.93 |
+
+December is the quietest month of the year and carries the worst cost-to-move
+ratio of any month. The spread in dollars barely moves across the year, about
+$0.35 throughout; what changes is how far price has to move to pay for it. That
+is the same quantity that closed the M1 programme, and it is at its worst in the
+month the owner was looking at.
+
+The pre-Christmas week itself is a weaker and less reliable effect than the
+month. The five trading days up to Christmas Eve were quieter than their own
+December median in six of nine years, but more volatile in 2018 (+11.1%) and
+2020 (+11.7%):
+
+| year | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 |
+|---|---|---|---|---|---|---|---|---|---|
+| pre-Christmas ATR vs December | -12.0% | +11.1% | -18.3% | +11.7% | -9.9% | -3.4% | -11.1% | -0.3% | -5.5% |
+| pre-Christmas cost/ATR | 2.04 | 1.37 | 2.06 | 0.68 | 1.27 | 0.92 | 0.91 | 0.66 | 0.48 |
+
+### The calendar is a 10% effect; the volatility level is a 10x one
+
+At the same point in the calendar, the pre-Christmas cost ratio was 2.04 in 2017
+and 2.06 in 2019 against 0.66 in 2024 and 0.48 in 2025. December 2025's ATR
+($1.584) is ten times December 2017's ($0.154). The seasonal swing moves the cost
+ratio by roughly a tenth; the multi-year regime moves it by a factor of four or
+more. So the Christmas lull nudges the cost problem slightly harder and is not
+the explanation for it, and the break-even estimate in the section above gets
+marginally worse in December rather than dramatically so.
+
+### Why a quiet market shows less on the dashboard
+
+The E1 and E2 candle patterns fire at almost exactly the same rate in every
+month. E1 runs between 362 and 379 matches per 10,000 eligible bars and E2
+between 573 and 613, with December at 370 and 588 against annual averages of 369
+and 588. The market structure does not thin out in a quiet month.
+
+What thins out is the share that survives the cost guard, which requires risk of
+at least 4 round trips of spread and slippage and at least 0.3 ATR:
+
+| month | E1 per 10k | E1 kept | E2 per 10k | E2 kept |
+|---|---|---|---|---|
+| Jan | 366.0 | 7.6% | 593.8 | 5.8% |
+| Feb | 362.5 | 10.0% | 593.8 | 8.1% |
+| Mar | 362.0 | **16.7%** | 581.5 | **13.7%** |
+| Apr | 364.9 | 15.0% | 572.6 | 11.2% |
+| May | 367.9 | 8.7% | 580.4 | 6.6% |
+| Jun | 372.3 | 8.8% | 578.1 | 6.0% |
+| Jul | 379.2 | 6.5% | 577.6 | 4.8% |
+| Aug | 367.4 | 7.3% | 584.2 | 5.9% |
+| Sep | 373.4 | 5.7% | 608.7 | 4.2% |
+| Oct | 371.2 | 7.7% | 612.6 | 5.9% |
+| Nov | 370.7 | 6.6% | 588.3 | 5.0% |
+| Dec | 369.8 | **5.3%** | 587.5 | **3.6%** |
+| all | 369.1 | 8.8% | 588.0 | 6.7% |
+
+In December about one E1 pattern in nineteen and one E2 pattern in twenty-eight
+survive the guard, against one in six and one in seven in March. That is a
+three-fold difference in how much there is to look at, produced entirely by the
+cost guard rejecting small-risk setups in a quiet month rather than by the
+market offering fewer setups. It is the mechanical reason a quiet chart looks
+empty: the events are being printed at the normal rate and then filtered out
+because their risk is too small to pay for the round trip.
+
+**What this does not say.** Nothing here measures whether the kept trades do
+better or worse in any month, and no claim is made about one. A seasonal or
+session filter is a new variant and would need its own rules written here before
+it is run; none is proposed, and none of the numbers above should be read as
+support for one.
