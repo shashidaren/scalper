@@ -9,6 +9,31 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-24 · The five-day-high lead as a live reference signal
+
+- **New five-day-high buy, for reference, journaled and paper-eligible.** The
+  rule that passed the nine-year bar (buy on the first M5 close in a new
+  five-day high — highest high of the last day above the highest high of the five
+  days before it, after a full day without the state) is now implemented as a
+  live signal (`gold_bot/new_high.py`). Entry at the next bar's open (booked at
+  the live ask), stop = 1.5 x H1 ATR, target = 3 x H1 ATR, max hold 48 hours,
+  weekend-flat, H1 ATR exactly as the nine-year test used.
+- It is **a frozen lead, not a proven edge**: +0.26 R on nine years (t +3.3),
+  only if acted on within ~5-10 minutes (+0.03 to +0.15 R if 10-45 minutes late),
+  ~27 fires/year, -0.33 R in 2026, and 6 unseen 2026 trades at -0.03 R.
+  Frozen as written; no tuning. Off by default (`GOLD_NEW_HIGH`), enabled in
+  `scripts/restart_engine.sh` at the owner's request (2026-12-24), same standing
+  as the reference signals — never presented as working.
+- Journal records `source=NEW_HIGH` with the frozen 48-hour hold (a per-signal
+  override of the 12-bar journal cap), so `journal_report` and Today show it like
+  any other call; the paper bot takes it as first-eligible, same as the others.
+- Dashboard: a `new_high` block on `/api/consensus` (fail-closed, state /
+  ready / trigger / stop/target geometry), no tab, no order path. The block is
+  the one research-only path allowed to see bars older than SIGNAL_BARS (the
+  frozen rule needs ~6 days of history); `tests/test_server.py` guards that
+  nothing else may see them.
+- Tests: `tests/test_new_high.py` (22 tests).
+
 ## 2026-12-23 · The journal books zone signals at a price you could get
 
 - **Net R, `journal_report` and the Telegram journal messages now enter zone

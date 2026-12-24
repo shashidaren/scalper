@@ -188,7 +188,7 @@ class Journal:
         if not self.enabled or not isinstance(rec, dict):
             return None
         event = rec.get("event")
-        if event not in ("CONSENSUS_READY", "TRIGGER", "ZONE_CALL"):
+        if event not in ("CONSENSUS_READY", "TRIGGER", "ZONE_CALL", "NEW_HIGH"):
             return None
         try:
             entry = float(rec.get("entry") if rec.get("entry") is not None
@@ -235,6 +235,7 @@ class Journal:
             "mae_r": 0.0,
             "bars_held": 0,
             "last_bar_time": str(rec.get("time") or ""),
+            "max_hold_bars": int(rec.get("max_hold_bars") or self.max_hold_bars),
         }
         self.open_trades[jid] = record
         self.opened.append(record)
@@ -331,10 +332,11 @@ class Journal:
                         jid, outcome="tp1", exit_price=entry["tp1"],
                         when=str(b["time"]), reason="first hypothetical target reached"))
                     break
-                if entry["bars_held"] >= self.max_hold_bars:
+                max_hold = int(entry.get("max_hold_bars") or self.max_hold_bars)
+                if entry["bars_held"] >= max_hold:
                     closed_now.append(self._close(
                         jid, outcome="timeout", exit_price=close,
-                        when=str(b["time"]), reason=f"no TP1/stop in {self.max_hold_bars} bars"))
+                        when=str(b["time"]), reason=f"no TP1/stop in {max_hold} bars"))
                     break
         return closed_now
 

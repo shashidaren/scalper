@@ -27,7 +27,8 @@ from .live_alerts import LiveAlerts
 EDGE = 0.2     # R per call: the smallest advantage worth knowing about
 WARMUP = 600   # bars replayed before each month so the call memory is filled
 NAMES = {"ZONE_CALL": "zone BUY/SELL NOW", "CONSENSUS_READY": "4-of-7 vote",
-         "ZONE_TRIGGER": "prior-day zone alert"}
+         "ZONE_TRIGGER": "prior-day zone alert",
+         "NEW_HIGH": "new five-day high"}
 
 
 def captured_bars(directory: Path) -> list[dict]:

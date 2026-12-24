@@ -131,7 +131,7 @@ class PaperSimulator:
     def open_signal(self, rec, source, status):
         if not self.enabled or self.halted or self.position or self.balance < RISK_USD:
             return
-        if rec.get('event') not in ('CONSENSUS_READY', 'TRIGGER', 'ZONE_CALL'):
+        if rec.get('event') not in ('CONSENSUS_READY', 'TRIGGER', 'ZONE_CALL', 'NEW_HIGH'):
             return
         side = rec.get('side')
         if side not in ('long', 'short'):
