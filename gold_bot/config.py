@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +49,20 @@ def parse_hhmm(text: str) -> tuple[int, int]:
 
 def _parse_timeframe(text: str) -> str:
     return text.strip().upper()
+
+
+def _parse_secret(text: str) -> str:
+    """A secret/id env value: trim whitespace, one pair of quotes, trailing comma."""
+    value = text.strip().rstrip(",").strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+        value = value[1:-1]
+    return value.strip()
+
+
+def _parse_tz_name(text: str) -> str:
+    """An IANA timezone name, tolerant of a trailing comma from hand-edited .env."""
+    value = _parse_secret(text)
+    return value or "Asia/Kuala_Lumpur"
 
 
 @dataclass(frozen=True)
@@ -105,6 +119,16 @@ class Settings:
     asia_shadow_lock_utc: str = "07:00"     # GOLD_ASIA_SHADOW_LOCK_UTC (15:00 MYT)
     asia_shadow_tp1_r: float = 1.0          # GOLD_ASIA_SHADOW_TP1_R: TP1 in range-size units
     asia_shadow_db_path: str = "data/asia_shadow.db"  # GOLD_ASIA_SHADOW_DB_PATH (SQLite WAL)
+
+    # --- Telegram range alerts (read-only notifications, never orders) -----
+    # Sends the dashboard's confirmed BUY/SELL ranges (Asian-range refs and
+    # any active H1 plan) to a Telegram chat. Notifications only: this
+    # module cannot place, modify or close an order. The bot token is a
+    # secret (repr=False) and is never printed or logged.
+    telegram_bot_token: str = field(default="", repr=False)  # TELEGRAM_BOT_TOKEN (secret)
+    telegram_chat_id: str = ""                    # TELEGRAM_CHAT_ID
+    telegram_timezone: str = "Asia/Kuala_Lumpur"  # TELEGRAM_TIMEZONE (IANA name)
+    telegram_alerts_enabled: bool = False         # GOLD_TELEGRAM_ALERTS (1/0)
 
     # --- Tracked-position persistence (optional) ---------------------------
     persist_position: bool = False      # GOLD_PERSIST_POSITION (1/0)
@@ -208,6 +232,25 @@ class Settings:
         if self.asia_shadow_enabled and not self.asia_shadow_db_path.strip():
             raise ConfigError(
                 "GOLD_ASIA_SHADOW_DB_PATH must not be empty when GOLD_ASIA_SHADOW_ENABLED is on")
+        if self.telegram_alerts_enabled:
+            if not self.telegram_bot_token.strip():
+                raise ConfigError(
+                    "TELEGRAM_BOT_TOKEN is not set. Add it to .env (from "
+                    "@BotFather) when GOLD_TELEGRAM_ALERTS is on; never commit it")
+            if not self.telegram_chat_id.strip():
+                raise ConfigError(
+                    "TELEGRAM_CHAT_ID is not set. Add it to .env (the chat id "
+                    "that should receive range alerts) when GOLD_TELEGRAM_ALERTS is on")
+            try:
+                from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+                ZoneInfo(self.telegram_timezone)
+            except Exception:  # noqa: BLE001 — fall back to the known fixed-offset names
+                if self.telegram_timezone not in (
+                        "Asia/Kuala_Lumpur", "Asia/Singapore", "UTC"):
+                    raise ConfigError(
+                        "TELEGRAM_TIMEZONE must be an IANA timezone name, "
+                        f"for example Asia/Kuala_Lumpur (got {self.telegram_timezone!r})") from None
         if self.persist_position and not self.position_state_path.strip():
             raise ConfigError("GOLD_POSITION_STATE_PATH must not be empty when GOLD_PERSIST_POSITION is on")
         if not 1 <= self.web_port <= 65535:
@@ -251,6 +294,10 @@ _FIELDS: tuple[tuple[str, str, Callable[[str], Any]], ...] = (
     ("asia_shadow_lock_utc", "GOLD_ASIA_SHADOW_LOCK_UTC", str.strip),
     ("asia_shadow_tp1_r", "GOLD_ASIA_SHADOW_TP1_R", float),
     ("asia_shadow_db_path", "GOLD_ASIA_SHADOW_DB_PATH", str.strip),
+    ("telegram_bot_token", "TELEGRAM_BOT_TOKEN", _parse_secret),
+    ("telegram_chat_id", "TELEGRAM_CHAT_ID", _parse_secret),
+    ("telegram_timezone", "TELEGRAM_TIMEZONE", _parse_tz_name),
+    ("telegram_alerts_enabled", "GOLD_TELEGRAM_ALERTS", _parse_bool),
     ("sma_len", "GOLD_SMA_LEN", int),
     ("baseline_len", "GOLD_BASELINE_LEN", int),
     ("atr_len", "GOLD_ATR_LEN", int),
@@ -314,6 +361,17 @@ def load_settings(
             kwargs[field_name] = parse(raw)
         except ValueError as exc:
             raise ConfigError(f"{env_name} has an invalid value: {raw!r} ({exc})") from None
+    # GOLD_-prefixed aliases for the Telegram settings (the unprefixed
+    # TELEGRAM_* names above always win when both are set).
+    for field_name, alias, parse in (
+        ("telegram_bot_token", "GOLD_TELEGRAM_BOT_TOKEN", _parse_secret),
+        ("telegram_chat_id", "GOLD_TELEGRAM_CHAT_ID", _parse_secret),
+        ("telegram_timezone", "GOLD_TELEGRAM_TIMEZONE", _parse_tz_name),
+    ):
+        if field_name not in kwargs:
+            raw = merged.get(alias)
+            if raw is not None and raw.strip() != "":
+                kwargs[field_name] = parse(raw)
     settings = Settings(**kwargs)
     settings.validate()
     return settings

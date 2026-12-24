@@ -9,6 +9,28 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-24 · Telegram BUY/SELL range alerts from the dashboard
+
+- **Optional Telegram notifications** (`gold_bot/telegram_notify.py`,
+  stdlib `urllib` only): with `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` +
+  `GOLD_TELEGRAM_ALERTS=1` in `.env`, the web reader thread offers each
+  fresh snapshot to a watcher that sends one HTML message when the
+  confirmed ranges *change* — Asian range locked (BUY/SELL refs: trigger,
+  SL ref, BE, TP1–TP3, D1 alignment), London break/runner, or active H1
+  plan — deduplicated by a fingerprint of the range fields across 2–5 s
+  polls, never on a dead/stale feed, never while the box is merely forming.
+  `TELEGRAM_TIMEZONE` (default `Asia/Kuala_Lumpur`) stamps the messages;
+  `/health` gains value-free `telegram_*` booleans.
+- **One-off CLI:** `python3 -m gold_bot.telegram_notify --test|--current`
+  (also `--telegram-test` / `--telegram-current` on `python3 -m gold_bot`),
+  with `--dry-run` to print instead of sending. The token is never printed,
+  logged, or included in error messages (repr=False + sanitized errors).
+- Read-only: no MT5/order imports, `signals.py` and the Pre-London logic
+  untouched, web routes stay GET-only for content (the watcher is a
+  server-to-Telegram notification, not a route).
+
+---
+
 ## 2026-12-24 · PR #251 — Read-only Pre-London / Asian Range Breakout module
 
 - **`/api/state` gains `london_range`:** `date_utc`, `window_utc` /

@@ -39,6 +39,7 @@ from .asia_shadow import AsiaShadowStore
 from .config import Settings
 from .dashboard import Monitor, error_snapshot
 from .news_windows import load_from_settings
+from .telegram_notify import TelegramRangeWatcher
 from .web_state import build_asia_shadow, build_state, record_shadow_call
 
 TEMPLATE_PATH = Path(__file__).with_name("templates") / "index.html"
@@ -236,6 +237,9 @@ def make_handler(monitor: Monitor, cfg: Settings) -> type[BaseHTTPRequestHandler
                 "ok": True,
                 "read_only": True,
                 "mt5_connected": bool(snapshot and snapshot.error is None),
+                "telegram_alerts_enabled": bool(cfg.telegram_alerts_enabled),
+                "telegram_configured": bool(cfg.telegram_bot_token
+                                            and cfg.telegram_chat_id),
                 "last_error": snapshot.error if snapshot else "no read yet",
                 "updated_utc": snapshot.now_utc.isoformat() if snapshot else None,
             }
@@ -272,10 +276,23 @@ def serve(cfg: Settings, host: str | None = None, port: int | None = None,
     bind_port = port or cfg.web_port
     mon = monitor or Monitor(cfg)
     stop = threading.Event()
+    # Optional Telegram range watcher: the reader thread offers each fresh
+    # snapshot to the watcher, which messages the chat only when the
+    # confirmed BUY/SELL ranges actually change (deduplicated). This is a
+    # server-to-Telegram notification, not a web route, and it can never
+    # place an order — the routes above stay read-only.
+    watcher = TelegramRangeWatcher(cfg) if cfg.telegram_alerts_enabled else None
+    if watcher is not None and not watcher.enabled:
+        watcher = None
 
     def reader() -> None:
         while not stop.is_set():
-            mon.poll_once()
+            snapshot = mon.poll_once()
+            if watcher is not None:
+                try:
+                    watcher.observe_snapshot(snapshot, cfg)
+                except Exception as exc:  # noqa: BLE001 — alerts must never kill the reader
+                    print(f"GOLD guide: Telegram watch skipped: {exc}", file=sys.stderr)
             stop.wait(cfg.poll_seconds)
 
     thread = threading.Thread(target=reader, name="mt5-reader", daemon=True)
@@ -283,6 +300,9 @@ def serve(cfg: Settings, host: str | None = None, port: int | None = None,
     server = ThreadingHTTPServer((bind_host, bind_port), make_handler(mon, cfg))
     print(f"GOLD guide: http://{bind_host}:{bind_port}/  (read-only, Ctrl+C to stop)",
           file=sys.stderr)
+    if watcher is not None:
+        print("GOLD guide: Telegram BUY/SELL range alerts ON "
+              "(read-only notifications, no orders)", file=sys.stderr)
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
