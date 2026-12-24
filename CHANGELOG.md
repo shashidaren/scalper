@@ -9,7 +9,7 @@ corrected, when there was one).
 
 ---
 
-## 2026-12-24 · PR pending — Fresh start: read-only MT5 GOLD trade guide
+## 2026-12-24 · PR #243 — Fresh start: read-only MT5 GOLD trade guide
 
 - **Replaces the previous app.** The old web app, its tabs, indicators, tests
   and scripts were removed. The MT5 EA source in `mt5/` and the data CSVs are kept.
