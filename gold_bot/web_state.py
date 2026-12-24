@@ -26,7 +26,7 @@ import pandas as pd
 from .config import Settings
 from .dashboard import Snapshot
 from .news_windows import NewsSchedule, NewsStatus
-from .signals import LONG, Plan, Position, micro_trend_warning
+from .signals import LONG, SHORT, Plan, Position, micro_trend_warning
 from .timing import (
     AVOID,
     TONE_AMBER,
@@ -611,6 +611,85 @@ def _footer_block(snapshot: Snapshot, cfg: Settings, now_utc: datetime,
 
 
 # ---------------------------------------------------------------------------
+# browser alarms (display only)
+# ---------------------------------------------------------------------------
+# Each alert has a stable ``event_key`` built from the replay event's bar time,
+# so the same event keeps the same key on every 2-5 s poll. The page stores
+# the keys it has already raised in localStorage and never re-raises them.
+# Levels: sig -> ACTION (double chime, with the placement reminder),
+# tp -> ACTION (a manual partial trim is an action), hold -> INFO (single chime),
+# sl -> CRITICAL (repeats until acknowledged).
+# exit -> INFO and silent: a flip or break-even exit gets a toast and a badge
+# in the summary, never a sound, so a manual position is flagged without noise.
+ALERT_LEVEL = {"sig": "ACTION", "tp": "ACTION", "hold": "INFO", "sl": "CRITICAL",
+               "exit": "INFO"}
+SILENT_KINDS = frozenset({"exit"})
+
+
+def _alert(kind: str, key: str, title: str, detail: str, when: pd.Timestamp) -> dict[str, Any]:
+    return {
+        "event_key": key,
+        "kind": kind,
+        "level": ALERT_LEVEL[kind],
+        "sound": kind not in SILENT_KINDS,
+        "title": title,
+        "detail": detail,
+        "time_utc": _iso(when.to_pydatetime()),
+        "time_myt": _myt(when.to_pydatetime(), "%a %d %b %H:%M"),
+        "epoch": int(when.timestamp()),
+    }
+
+
+def _alert_items(guide: Any, now_utc: datetime, cfg: Settings) -> list[dict[str, Any]]:
+    """Alerts for the replay events inside the alert window. Pure: no state kept."""
+    if guide is None or not guide.events:
+        return []
+    window_start = now_utc - timedelta(minutes=cfg.alert_window_minutes)
+    ladder = _hold_ladder(cfg)
+    items: list[dict[str, Any]] = []
+    for event in guide.events:
+        when = pd.Timestamp(event.time)
+        if when.tzinfo is None:
+            when = when.tz_localize("UTC")
+        if when.to_pydatetime() < window_start:
+            continue
+        stamp = int(when.timestamp())
+        if event.kind == "OPEN" and event.side in (LONG, SHORT):
+            word = "BUY" if event.side == LONG else "SELL"
+            items.append(_alert("sig", f"sig:{word}:{stamp}",
+                                f"{word} signal on the closed H1 bar", event.detail, when))
+        elif event.kind.startswith("TP") and event.kind[2:].isdigit():
+            number = int(event.kind[2:])
+            items.append(_alert("tp", f"tp:{stamp}:TP{number}",
+                                f"TP{number} reached", event.detail, when))
+            if number < len(ladder):
+                items.append(_alert("hold", f"hold:{stamp}:{number}",
+                                    f"Keep HOLD at {ladder[number]:.0f}%",
+                                    f"TP{number} trim done", when))
+        elif event.kind == "EXIT" and event.detail.startswith("stop hit"):
+            items.append(_alert("sl", f"sl:{stamp}", "Stop hit: position closed",
+                                event.detail, when))
+        elif event.kind == "EXIT":
+            if event.detail.startswith("opposite"):
+                title = "Flip: opposite signal closes the position"
+            elif event.detail.startswith("break-even"):
+                title = "Break-even exit: H1 close back through entry"
+            else:
+                title = "Position closed"
+            items.append(_alert("exit", f"exit:{stamp}", title, event.detail, when))
+    return sorted(items, key=lambda item: (item["epoch"], item["event_key"]))
+
+
+def _alerts_block(snapshot: Snapshot, cfg: Settings, now_utc: datetime) -> dict[str, Any]:
+    # No live feed means no alarms: the page must not ring on stale replay data.
+    items = [] if snapshot.error is not None else _alert_items(snapshot.guide, now_utc, cfg)
+    return {
+        "window_minutes": float(cfg.alert_window_minutes),
+        "items": items,
+    }
+
+
+# ---------------------------------------------------------------------------
 # public entry point
 # ---------------------------------------------------------------------------
 def build_state(snapshot: Snapshot, cfg: Settings,
@@ -687,5 +766,6 @@ def build_state(snapshot: Snapshot, cfg: Settings,
         "plan": _plan_block(position, plan, reference, exit_info, cfg),
         "chart": _chart_block(snapshot, cfg, digits),
         "micro": _micro_block(snapshot, guide, digits),
+        "alerts": _alerts_block(snapshot, cfg, now_utc),
         "footer": _footer_block(snapshot, cfg, now_utc, schedule, session),
     }

@@ -200,6 +200,28 @@
   @media (max-width:420px){
     .price-main{font-size:30px}
   }
+  /* ---------- alarm bar + toasts (display and sound only) ---------- */
+  .alarm-bar{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding-top:12px;border-top:1px solid var(--line)}
+  .alarm-label{font-size:10.5px;font-weight:700;letter-spacing:.17em;text-transform:uppercase;color:var(--muted);margin-right:4px}
+  .btn{font:inherit;font-size:12.5px;font-weight:600;padding:6px 13px;border-radius:999px;cursor:pointer;color:var(--text);background:rgba(148,163,184,.10);border:1px solid rgba(148,163,184,.32)}
+  .btn:hover{border-color:var(--muted)}
+  .btn:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+  .btn[aria-pressed="true"]{background:var(--tone-soft,rgba(245,181,68,.13));border-color:var(--tone-line,rgba(245,181,68,.45));color:var(--tone,var(--amber))}
+  .btn.danger{color:#fecaca;background:rgba(239,68,68,.13);border-color:rgba(239,68,68,.45)}
+  .btn:disabled{opacity:.42;cursor:not-allowed}
+  .alarm-status{font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:auto}
+  .toasts{position:fixed;right:14px;bottom:14px;display:flex;flex-direction:column;gap:10px;width:min(390px,calc(100vw - 28px));z-index:50;pointer-events:none}
+  .toast{pointer-events:auto;position:relative;background:var(--panel);border:1px solid var(--tone-line,var(--line));border-left:5px solid var(--tone,#64748b);border-radius:12px;padding:11px 34px 11px 13px;box-shadow:0 12px 32px rgba(0,0,0,.5);font-size:13px;color:var(--text)}
+  .toast-level{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--tone,var(--muted));font-weight:700}
+  .toast-title{font-weight:700;margin-top:3px;font-size:14px}
+  .toast-body{color:var(--muted);margin-top:2px}
+  .toast ol{margin:8px 0 0;padding-left:20px;color:var(--text);display:flex;flex-direction:column;gap:4px}
+  .toast ol li::marker{color:var(--tone,var(--muted));font-weight:700}
+  .toast-note{margin-top:8px;font-size:11.5px;color:var(--dim)}
+  .toast-close{position:absolute;top:5px;right:7px;background:none;border:0;color:var(--muted);font-size:18px;line-height:1;cursor:pointer;padding:4px}
+  .toast-close:focus-visible{outline:2px solid var(--blue);border-radius:6px}
+  .toast.acked{opacity:.72}
+  .alarm-summary{font-family:var(--mono);font-size:12px;font-weight:700;padding:5px 11px;border-radius:999px;color:var(--tone,var(--muted));background:var(--tone-soft,rgba(148,163,184,.12));border:1px solid var(--tone-line,rgba(148,163,184,.3));white-space:nowrap}
 </style>
 </head>
 <body>
@@ -233,6 +255,15 @@
       <div class="clock-sub">H1 close in <b id="countdown">--</b></div>
       <div class="clock-sub" id="next-close-line">next close —</div>
       <div class="h1-progress" title="Progress through the forming H1 candle"><i id="h1-progress-fill"></i></div>
+    </div>
+    <div class="alarm-bar" id="alarm-bar" role="group" aria-label="Alarm controls">
+      <span class="alarm-label">Alarms</span>
+      <button type="button" class="btn" id="btn-mute" aria-pressed="false">Mute</button>
+      <button type="button" class="btn" id="btn-test">Test</button>
+      <button type="button" class="btn danger" id="btn-ack" disabled>Ack</button>
+      <button type="button" class="btn" id="btn-notify" aria-pressed="false">Notify: off</button>
+      <span class="alarm-summary tone-slate" id="alarm-summary" title="Unacknowledged CRITICAL alarms, and alerts in the recent window">Unacked: 0 · Recent —</span>
+      <span class="alarm-status" id="alarm-status">sound locked: press Test to enable</span>
     </div>
   </header>
 
@@ -332,6 +363,8 @@
 
   <noscript><div class="banner show">This dashboard needs JavaScript for the live refresh. It is still read-only.</div></noscript>
 </div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script src="/static/lightweight-charts.standalone.production.js"></script>
 <script>
@@ -989,6 +1022,355 @@
   }
 
   /* ------------------------------------------------------------------ *
+   *  ALARMS: display + sound only. Nothing here changes the guide.
+   *  Dedupe: each alert carries event_key (sig / tp / hold / sl). Keys
+   *  already raised are kept in localStorage, so 2-5 s polling never
+   *  re-triggers an alert. First visit in a browser marks what is on
+   *  screen as seen (silently), so an old setup does not ring on load.
+   * ------------------------------------------------------------------ */
+  var ALARM_STORE = 'gold_guide_alarms_v1';
+  var SEEN_LIMIT = 300;
+  var CRITICAL_EVERY_MS = 1800;
+  var TOAST_MS = { INFO: 12000, ACTION: 0, CRITICAL: 0 };      // 0 = stays until closed
+  var LEVEL_RANK = { INFO: 1, ACTION: 2, CRITICAL: 3 };
+  var LEVEL_TONE = { INFO: 'blue', ACTION: 'amber', CRITICAL: 'red' };
+  var SIG_STEPS = [
+    'Closed H1 bar only: work from the bar that just closed, not the forming candle.',
+    'Spread and news OK: check the spread badge and the news lock before acting.',
+    'D1 and H1 aligned: the D1 bias (LONG ONLY / SHORT ONLY) matches this side.',
+    'Set SL with entry: the stop goes in together with the entry, at the invalidation level.'
+  ];
+
+  var alarm = { ctx: null, store: null, loop: null, recent: null, windowMin: null };
+  function hasSoundOpen() {
+    return loadStore().open.some(function (o) { return o.sound; });
+  }
+
+  function loadStore() {
+    if (alarm.store) return alarm.store;
+    var store = { primed: false, muted: false, notify: false, seen: {}, open: [] };
+    try {
+      var raw = window.localStorage.getItem(ALARM_STORE);
+      if (raw) store = Object.assign(store, JSON.parse(raw));
+    } catch (err) { /* private mode or corrupt value: start clean, in memory */ }
+    if (!store.seen || typeof store.seen !== 'object') store.seen = {};
+    if (!Array.isArray(store.open)) store.open = [];
+    // open entries: {key, sound}. sound=false means it was primed silently on first visit.
+    store.open = store.open.map(function (o) {
+      return typeof o === 'string' ? { key: o, sound: true } : o;
+    }).filter(function (o) { return o && o.key; });
+    alarm.store = store;
+    return store;
+  }
+  function saveStore() {
+    var store = loadStore();
+    var keys = Object.keys(store.seen);
+    if (keys.length > SEEN_LIMIT) {
+      keys.sort(function (a, b) { return store.seen[a] - store.seen[b]; });
+      keys.slice(0, keys.length - SEEN_LIMIT).forEach(function (k) { delete store.seen[k]; });
+    }
+    try { window.localStorage.setItem(ALARM_STORE, JSON.stringify(store)); }
+    catch (err) { /* storage full or blocked: dedupe lasts for this page only */ }
+  }
+
+  /* ---- Web Audio: three patterns ------------------------------------ */
+  function audioContext(create) {
+    if (!alarm.ctx) {
+      if (!create) return null;
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      try { alarm.ctx = new AC(); } catch (err) { return null; }
+      alarm.ctx.onstatechange = updateAlarmBar;
+    }
+    if (create && alarm.ctx.state === 'suspended') {
+      alarm.ctx.resume().catch(function () { /* still locked: the next gesture retries */ });
+    }
+    return alarm.ctx;
+  }
+  function beep(ctx, at, freq, dur, wave, peak) {
+    var osc = ctx.createOscillator();
+    var gain = ctx.createGain();
+    osc.type = wave;
+    osc.frequency.setValueAtTime(freq, at);
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(peak, at + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(at);
+    osc.stop(at + dur + 0.05);
+  }
+  var PATTERNS = {
+    // INFO: one soft chime.
+    INFO: function (ctx, t) { beep(ctx, t, 880, 0.45, 'sine', 0.22); },
+    // ACTION: two rising chimes.
+    ACTION: function (ctx, t) {
+      beep(ctx, t, 660, 0.22, 'triangle', 0.26);
+      beep(ctx, t + 0.26, 990, 0.3, 'triangle', 0.26);
+    },
+    // CRITICAL: a three-beep burst. The loop repeats it until Ack.
+    CRITICAL: function (ctx, t) {
+      [0, 0.22, 0.44].forEach(function (d) { beep(ctx, t + d, 1320, 0.15, 'square', 0.12); });
+    }
+  };
+  function playLevel(level) {
+    var ctx = audioContext(false);
+    if (!ctx || ctx.state !== 'running') return false;   // autoplay-locked: visual only
+    PATTERNS[level](ctx, ctx.currentTime + 0.02);
+    return true;
+  }
+  function soundArmed() { return !!(alarm.ctx && alarm.ctx.state === 'running'); }
+  function startCritical() {
+    if (alarm.loop) return;
+    alarm.loop = setInterval(function () {
+      if (!loadStore().muted) playLevel('CRITICAL');
+    }, CRITICAL_EVERY_MS);
+    if (!loadStore().muted) playLevel('CRITICAL');
+  }
+  function stopCritical() {
+    if (alarm.loop) { clearInterval(alarm.loop); alarm.loop = null; }
+  }
+
+  /* ---- toasts (text only, built with textContent) -------------------- */
+  function toastEl(item, stopText) {
+    var el = document.createElement('div');
+    var tone = LEVEL_TONE[item.level] || 'slate';
+    el.className = 'toast tone-' + tone;
+    el.setAttribute('role', item.level === 'CRITICAL' ? 'alert' : 'status');
+    el.setAttribute('data-level', item.level || '');
+    el.setAttribute('data-key', item.event_key || '');
+
+    var level = document.createElement('div');
+    level.className = 'toast-level';
+    level.textContent = (item.level || 'INFO') + (item.time_myt ? ' · ' + item.time_myt + ' MYT' : '');
+    var title = document.createElement('div');
+    title.className = 'toast-title';
+    title.textContent = item.title || '';
+    el.appendChild(level);
+    el.appendChild(title);
+
+    if (item.detail) {
+      var body = document.createElement('div');
+      body.className = 'toast-body';
+      body.textContent = item.detail;
+      el.appendChild(body);
+    }
+    if (item.kind === 'sig') {
+      var list = document.createElement('ol');
+      SIG_STEPS.forEach(function (step) {
+        var li = document.createElement('li');
+        li.textContent = step;
+        list.appendChild(li);
+      });
+      el.appendChild(list);
+      if (stopText) {
+        var sl = document.createElement('div');
+        sl.className = 'toast-body';
+        sl.textContent = 'Invalidation (SL reference): ' + stopText;
+        el.appendChild(sl);
+      }
+      var note = document.createElement('div');
+      note.className = 'toast-note';
+      note.textContent = 'Reminder only. This page places no orders.';
+      el.appendChild(note);
+    }
+
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'toast-close';
+    close.setAttribute('aria-label', 'Dismiss alert');
+    close.textContent = '×';
+    close.addEventListener('click', function () { el.remove(); });
+    el.appendChild(close);
+    return el;
+  }
+  function showToast(item, stopText) {
+    var box = $('toasts');
+    if (!box) return;
+    var el = toastEl(item, stopText);
+    box.insertBefore(el, box.firstChild);
+    while (box.children.length > 5) box.removeChild(box.lastChild);
+    var ms = TOAST_MS[item.level];
+    if (ms) setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, ms);
+  }
+  function note(text) {
+    showToast({ kind: 'note', level: 'INFO', title: text, detail: '', time_myt: '' });
+  }
+
+  /* ---- browser notifications (opt-in, tag = event_key) --------------- */
+  function notificationsReady() {
+    return 'Notification' in window && Notification.permission === 'granted';
+  }
+  function notify(item) {
+    if (!loadStore().notify || !notificationsReady()) return;
+    try {
+      var n = new Notification(item.title, {
+        body: (item.detail || '') + (item.time_myt ? ' · ' + item.time_myt + ' MYT' : ''),
+        tag: item.event_key,      // same key replaces, never stacks
+        silent: true              // the page plays its own pattern
+      });
+      n.onclick = function () { window.focus(); n.close(); };
+    } catch (err) { /* some browsers need a service worker: page alerts still work */ }
+  }
+  function toggleNotify() {
+    var store = loadStore();
+    if (!('Notification' in window)) { note('Browser notifications are not supported here.'); return; }
+    if (Notification.permission === 'denied') {
+      note('Notifications are blocked. Allow them in the browser site settings.');
+      return;
+    }
+    if (store.notify && Notification.permission === 'granted') {
+      store.notify = false;
+      saveStore();
+      updateAlarmBar();
+      return;
+    }
+    // Permission is requested only from this click (a user gesture).
+    var ask = Notification.permission === 'granted'
+      ? Promise.resolve('granted')
+      : Promise.resolve(Notification.requestPermission());
+    ask.then(function (perm) {
+      store.notify = perm === 'granted';
+      saveStore();
+      updateAlarmBar();
+    }, function () { updateAlarmBar(); });
+  }
+
+  /* ---- header controls ---------------------------------------------- */
+  function updateAlarmBar() {
+    var store = loadStore();
+    var mute = $('btn-mute'), ack = $('btn-ack'), notifyBtn = $('btn-notify');
+    if (mute) {
+      mute.textContent = store.muted ? 'Unmute' : 'Mute';
+      mute.setAttribute('aria-pressed', store.muted ? 'true' : 'false');
+    }
+    if (ack) ack.disabled = store.open.length === 0;
+    var summary = $('alarm-summary');
+    if (summary) {
+      var unacked = store.open.length;
+      var recent = alarm.recent === null ? '—' : alarm.recent;
+      summary.textContent = 'Unacked: ' + unacked + ' · Recent ' +
+        (alarm.windowMin || 120) + 'm: ' + recent;
+      summary.title = unacked
+        ? 'Unacknowledged CRITICAL: press Ack to stop the repeat. Recent: alerts in the window.'
+        : 'No unacknowledged CRITICAL. Recent: alerts in the window.';
+      toneEl(summary, unacked ? 'red' : (recent ? 'amber' : 'slate'));
+    }
+    if (notifyBtn) {
+      var supported = 'Notification' in window;
+      var on = store.notify && notificationsReady();
+      notifyBtn.textContent = 'Notify: ' + (on ? 'on' : 'off');
+      notifyBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      notifyBtn.disabled = !supported;
+      notifyBtn.title = supported ? 'Browser notifications, tagged by event' : 'Not supported in this browser';
+    }
+    var parts = [];
+    if (store.muted) parts.push('muted');
+    else if (soundArmed()) parts.push('sound ready');
+    else if (!(window.AudioContext || window.webkitAudioContext)) parts.push('no Web Audio: visual only');
+    else parts.push('sound locked: press Test to enable');
+    if (store.open.length) parts.push(store.open.length + ' CRITICAL open');
+    setText('alarm-status', parts.join(' · '));
+  }
+
+  function runTest() {
+    var ctx = audioContext(true);
+    if (!ctx) { note('This browser has no Web Audio API: alerts are visual only.'); updateAlarmBar(); return; }
+    var t = ctx.currentTime + 0.05;
+    PATTERNS.INFO(ctx, t);
+    PATTERNS.ACTION(ctx, t + 1.1);
+    PATTERNS.CRITICAL(ctx, t + 2.7);
+    note('Test: INFO, ACTION, CRITICAL, each played once. Test ignores Mute.');
+    updateAlarmBar();
+  }
+
+  function toggleMute() {
+    var store = loadStore();
+    store.muted = !store.muted;
+    saveStore();
+    audioContext(true);                           // a click is a gesture: arms audio too
+    if (store.muted) stopCritical();
+    else if (hasSoundOpen()) startCritical();     // unmuting re-rings an audible unacknowledged CRITICAL
+    updateAlarmBar();
+  }
+
+  function ackAll() {
+    var store = loadStore();
+    store.open = [];
+    saveStore();
+    stopCritical();
+    document.querySelectorAll('.toast[data-level="CRITICAL"]').forEach(function (el) {
+      el.classList.add('acked');
+      var level = el.querySelector('.toast-level');
+      if (level && level.textContent.indexOf('acknowledged') < 0) level.textContent += ' · acknowledged';
+    });
+    updateAlarmBar();
+  }
+
+  function addOpen(key, sound) {
+    var store = loadStore();
+    var found = store.open.some(function (o) { return o.key === key; });
+    if (!found) store.open.push({ key: key, sound: !!sound });
+  }
+
+  /* ---- the poll hook: dedupe, then raise ----------------------------- */
+  function handleAlerts(s) {
+    var store = loadStore();
+    var items = (s.alerts && s.alerts.items) || [];
+    var firstVisit = !store.primed;
+    var fresh = [];
+    alarm.recent = items.length;
+    alarm.windowMin = s.alerts ? s.alerts.window_minutes : alarm.windowMin;
+    items.forEach(function (item) {
+      if (!item || !item.event_key) return;
+      if (store.seen[item.event_key] === undefined) {
+        store.seen[item.event_key] = Date.now();
+        if (!firstVisit) fresh.push(item);
+        else if (item.level === 'CRITICAL') addOpen(item.event_key, false);  // visible, silent
+      }
+    });
+    store.primed = true;
+    if (!fresh.length) {
+      if (firstVisit) saveStore();
+      updateAlarmBar();
+      return;
+    }
+
+    var stopText = s.plan && s.plan.stop ? s.plan.stop.text : null;
+    var top = null;
+    fresh.forEach(function (item) {
+      if (item.sound !== false) {
+        if (!top || LEVEL_RANK[item.level] > LEVEL_RANK[top]) top = item.level;
+      }
+      if (item.level === 'CRITICAL') addOpen(item.event_key, item.sound !== false);
+      showToast(item, item.kind === 'sig' ? stopText : null);
+      notify(item);
+    });
+    saveStore();
+
+    if (top && !store.muted) {
+      if (top === 'CRITICAL') startCritical();
+      else playLevel(top);
+    }
+    updateAlarmBar();
+  }
+
+  function initAlarms() {
+    var store = loadStore();
+    $('btn-mute').addEventListener('click', toggleMute);
+    $('btn-test').addEventListener('click', runTest);
+    $('btn-ack').addEventListener('click', ackAll);
+    $('btn-notify').addEventListener('click', toggleNotify);
+    // Browsers lock audio until a gesture: create/resume the context on the first one.
+    document.addEventListener('pointerdown', function () {
+      if (!alarm.ctx || alarm.ctx.state !== 'running') audioContext(true);
+    }, true);
+    // An unacknowledged CRITICAL survives a reload and keeps ringing until Ack.
+    if (hasSoundOpen() && !store.muted) startCritical();
+    updateAlarmBar();
+  }
+
+  /* ------------------------------------------------------------------ *
    *  RENDER + POLL LOOP
    * ------------------------------------------------------------------ */
   function render(s) {
@@ -1005,6 +1387,7 @@
     } else {
       banner.classList.remove('show');
     }
+    try { handleAlerts(s); } catch (err) { console.error('alarm error', err); }
     if (!s.price || !s.window || !s.macro) return;   // minimal error payload
 
     renderHeader(s);
@@ -1061,6 +1444,7 @@
   });
 
   window.addEventListener('load', function () {
+    initAlarms();
     initChart();
     tickClock();
     setInterval(tickClock, 1000);

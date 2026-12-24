@@ -9,6 +9,29 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-24 · PR #250 — Browser alarm manager (read-only, display and sound only)
+
+- **`/api/state` gains `alerts.items[]` with a stable `event_key` per event:**
+  `sig` (BUY/SELL on the closed H1 bar, ACTION), `tp` (TP1–3 reached, ACTION),
+  `hold` (HOLD % after a trim, INFO), `sl` (stop hit, CRITICAL), and `exit`
+  (opposite-signal flip or break-even, INFO and silent). *Why:* keys come from
+  replay bar times, so 2–5 s polling returns the same key and the page can
+  dedupe reliably.
+- **The page dedupes through `localStorage`** (`gold_guide_alarms_v1`), and
+  Web Audio plays INFO, ACTION and CRITICAL patterns. CRITICAL repeats until
+  Ack. Header controls: Mute, Test, Ack, Notify (permission is requested only
+  from a click; notifications use `tag: event_key`). A summary pill shows
+  Unacked and Recent 120m.
+- **First visit is silent.** Alerts already on screen are marked seen without
+  sound, so an old setup does not ring on load. A CRITICAL that is still open
+  stays visible as unacked and does not restart its loop on reload.
+- **Config:** `GOLD_ALERT_WINDOW_MINUTES` (default 120).
+- Read-only: no order code. `pytest -q` → 122 passed. Browser checks: 38/38
+  (alarm flow) and 22/22 (H1-close path through the real signal engine). A live
+  MT5 demo session was not run.
+
+---
+
 ## 2026-12-24 · PR #249 — Wine check selects the real Python, not a venv launcher
 
 - **`scripts/check_wine_mt5.sh` validates every `python.exe` candidate in the
