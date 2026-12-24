@@ -38,3 +38,53 @@ def test_quiet_market_gives_no_events():
     bars = _bars([4000.0 + (k % 2) * 0.1 for k in range(200)])
     found = fast_m1.find(Market(bars))
     assert found["E1"] == [] and found["E2"] == []
+
+
+def test_peek_hold_geometry_and_hold():
+    """A short mirrors the level: its stop is above the close, its target below."""
+    bars = _bars([4000.0 + (k % 7 - 3) * 1.5 for k in range(200)])
+    m = Market(bars)
+    found = fast_m1.peek_hold(m, hold=12, barrier=4)
+    assert found and any(s.long for s in found) and any(not s.long for s in found)
+    for s in found:
+        close, a = m.bars[s.i]["close"], m.atr[s.i]
+        assert s.hold == 12
+        if s.long:
+            assert s.stop < close < s.target
+            assert abs((close - s.stop) - 4 * a) < 1e-9
+            assert abs((s.target - close) - 4 * a) < 1e-9
+        else:
+            assert s.target < close < s.stop
+            assert abs((s.stop - close) - 4 * a) < 1e-9
+            assert abs((close - s.target) - 4 * a) < 1e-9
+
+
+def test_peek_hold_at_the_original_horizon_is_rule_eval_peek():
+    """The h=12, b=1 cell must be the published control, signal for signal."""
+    from gold_bot.rule_eval import peek
+
+    bars = _bars([4000.0 + (k % 7 - 3) * 1.5 for k in range(300)])
+    m = Market(bars)
+    assert fast_m1.peek_hold(m, hold=12, barrier=1) == peek(m)
+
+
+def test_peek_hold_accuracy_is_measured_over_the_hold():
+    """The control must know the direction `hold` bars ahead, not 12."""
+    bars = _bars([4000.0 + k * 0.5 for k in range(400)])   # always rising
+    m = Market(bars)
+    for hold in (12, 60):
+        sure = fast_m1.peek_hold(m, hold=hold, barrier=1, accuracy=1.0)
+        blind = fast_m1.peek_hold(m, hold=hold, barrier=1, accuracy=0.0)
+        assert sure and len(sure) == len(blind)
+        assert all(s.long for s in sure)          # it always rises, and it knows
+        assert all(not s.long for s in blind)     # and it always gets it wrong
+        assert all(s.hold == hold for s in sure)
+
+
+def test_control_grid_covers_every_pre_registered_cell():
+    bars = _bars([4000.0 + (k % 5 - 2) * 0.4 for k in range(300)])
+    grid = fast_m1.control_grid(Market(bars))
+    assert sorted(grid) == sorted(f"peekH {h}/{bar}"
+                                  for h in fast_m1.CONTROL_HOLDS
+                                  for bar in fast_m1.CONTROL_BARRIERS)
+    assert len(grid) == 8
