@@ -1,0 +1,669 @@
+"""Tests for the read-only browser dashboard.
+
+Covers the ``/api/state`` payload, the entry-window traffic light, session and
+news-window labels, and the HTTP routes. Synthetic OHLC data only: no MT5, no
+network, and nothing here can place an order.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from gold_bot import news_windows, timing, web_state
+from gold_bot.config import Settings
+from gold_bot.dashboard import Snapshot, error_snapshot, next_h1_close
+from gold_bot.mt5_feed import Tick
+from gold_bot.news_windows import NewsEvent, NewsSchedule
+from gold_bot.signals import LONG, Event, evaluate, micro_context
+from gold_bot.web import TEMPLATE_PATH, make_handler, read_template
+from gold_bot.web_state import build_state
+
+UTC = timezone.utc
+START = datetime(2026, 1, 1, tzinfo=UTC)
+H1_START = START + timedelta(days=41)
+NOW = datetime(2026, 12, 24, 12, 0, 30, tzinfo=UTC)  # a Thursday, 30s after an H1 close
+
+
+# ---------------------------------------------------------------------------
+# synthetic data helpers
+# ---------------------------------------------------------------------------
+def bars(closes, start=START, step=timedelta(hours=1), spread=0.5) -> pd.DataFrame:
+    """OHLC bars from closes: open is the previous close, high/low add ``spread``."""
+    closes = list(closes)
+    opens = [closes[0]] + closes[:-1]
+    rows = []
+    for index, (open_price, close) in enumerate(zip(opens, closes)):
+        rows.append({
+            "time": pd.Timestamp(start + index * step),
+            "open": float(open_price),
+            "high": float(max(open_price, close) + spread),
+            "low": float(min(open_price, close) - spread),
+            "close": float(close),
+            "tick_volume": 1,
+        })
+    frame = pd.DataFrame(rows)
+    frame["time"] = pd.to_datetime(frame["time"], utc=True)
+    return frame
+
+
+def settings(**overrides) -> Settings:
+    """Short lookbacks so the synthetic series warm up quickly."""
+    base = dict(symbol="XAUUSD", sma_len=20, d1_bars=60, baseline_len=10, atr_len=10,
+                slope_lookback=5, rsi_len=5, bb_len=10)
+    base.update(overrides)
+    return Settings(**base)
+
+
+def long_d1() -> pd.DataFrame:
+    return bars([100 + i for i in range(40)], step=timedelta(days=1))
+
+
+def breakout_h1() -> pd.DataFrame:
+    """Slow drift inside the band, then one bar that closes well above it."""
+    closes = [100 + 0.2 * i for i in range(60)]
+    closes.append(closes[-1] + 1.7)
+    return bars(closes, start=H1_START)
+
+
+def quiet_h1() -> pd.DataFrame:
+    """A drift that never clears the band, so the guide stays FLAT."""
+    return bars([100 + 0.05 * i for i in range(60)], start=H1_START)
+
+
+def make_snapshot(cfg: Settings, h1: pd.DataFrame, *, now: datetime = NOW,
+                  bid: float = 113.40, ask: float = 113.44, tick_age: float = 4.0,
+                  live: pd.DataFrame | None = None) -> Snapshot:
+    """Snapshot around the synthetic H1 frame, with a 4-point spread."""
+    guide = evaluate(long_d1(), h1, cfg)
+    tick = Tick(bid=bid, ask=ask, time_utc=now - timedelta(seconds=tick_age))
+    return Snapshot(
+        now_utc=now,
+        symbol=cfg.symbol,
+        tick=tick,
+        spread_points=(ask - bid) / 0.01,
+        guide=guide,
+        m1=micro_context(h1.tail(20), "M1", cfg),
+        m5=micro_context(h1.tail(20), "M5", cfg),
+        next_h1_close_utc=next_h1_close(now),
+        point=0.01,
+        digits=2,
+        spread_value=ask - bid,
+        last_tick_age_sec=tick_age,
+        h1_live=live,
+    )
+
+
+def live_bar(index: int, close: float = 114.10) -> pd.DataFrame:
+    """One forming H1 bar after the closed frame (``index`` bars after H1_START)."""
+    frame = bars([close], start=H1_START + timedelta(hours=index), spread=0.4)
+    return frame
+
+
+@pytest.fixture()
+def cfg() -> Settings:
+    return settings()
+
+
+@pytest.fixture()
+def active_snapshot(cfg: Settings) -> Snapshot:
+    snapshot = make_snapshot(cfg, breakout_h1(), live=live_bar(61))
+    assert snapshot.guide is not None and snapshot.guide.plan is not None
+    return snapshot
+
+
+# ---------------------------------------------------------------------------
+# /api/state payload
+# ---------------------------------------------------------------------------
+def test_state_has_every_required_section(cfg, active_snapshot):
+    state = build_state(active_snapshot, cfg)
+    for key in ("ok", "error", "price", "spread", "feed", "clock", "session", "news",
+                "window", "action", "style_line", "macro", "plan", "chart", "micro",
+                "footer"):
+        assert key in state, key
+    # The page must never receive NaN or infinity.
+    json.dumps(state, allow_nan=False)
+    assert state["ok"] is True
+    assert state["price"]["text"] == "113.42"        # mid of 113.40 / 113.44
+    assert state["price"]["bid_text"] == "113.40"
+    assert state["price"]["ask_text"] == "113.44"
+    assert state["spread"]["text"] == "4 pts / $0.04"
+    assert state["spread"]["over_limit"] is False
+    assert state["spread"]["tone"] == "slate"
+    assert state["footer"]["disclaimer"] == web_state.DISCLAIMER
+    assert "H1 close" in state["style_line"]
+
+
+def test_header_clock_and_feed_age(cfg, active_snapshot):
+    state = build_state(active_snapshot, cfg)
+    clock = state["clock"]
+    assert clock["now_myt"] == "2026-12-24 20:00:30"      # UTC+8
+    assert clock["next_h1_close_myt"] == "21:00"
+    assert clock["seconds_to_close"] == pytest.approx(3570.0)
+    assert clock["seconds_since_close"] == pytest.approx(30.0)
+    assert clock["countdown"] == "59m 30s"
+    assert 2.0 <= clock["refresh_seconds"] <= 5.0
+    assert state["feed"]["state"] == "live"
+    assert state["feed"]["label"] == "LIVE"
+
+
+def test_feed_turns_stale_after_the_limit(cfg):
+    snapshot = make_snapshot(cfg, breakout_h1(), tick_age=120.0)
+    state = build_state(snapshot, cfg)
+    assert state["feed"]["state"] == "stale"
+    assert state["feed"]["label"] == "STALE"
+    assert state["window"]["key"] == "AVOID"
+    assert any("stale" in reason for reason in state["window"]["reasons"])
+
+
+def test_spread_over_the_limit_is_red_and_avoids():
+    tight = settings(max_spread_points=40.0)
+    snapshot = make_snapshot(tight, breakout_h1(), bid=3646.41, ask=3646.92)  # 51 pts
+    state = build_state(snapshot, tight)
+    assert state["spread"]["points"] == pytest.approx(51.0)
+    assert state["spread"]["text"] == "51 pts / $0.51"
+    assert state["spread"]["over_limit"] is True
+    assert state["spread"]["tone"] == "red"
+    assert state["window"]["key"] == "AVOID"
+    assert "high spread 51 pts" in state["window"]["title"]
+    assert state["window"]["reasons"] == ["high spread 51 pts"]
+
+
+def test_spread_tone_is_amber_near_the_limit(cfg):
+    near = settings(max_spread_points=60.0)
+    snapshot = make_snapshot(near, breakout_h1(), bid=3646.41, ask=3646.92)  # 51 of 60
+    state = build_state(snapshot, near)
+    assert state["spread"]["over_limit"] is False
+    assert state["spread"]["tone"] == "amber"
+    assert state["window"]["key"] != "AVOID"
+
+
+def test_poll_interval_is_clamped_to_two_five_seconds(cfg):
+    slow = settings(poll_seconds=30.0)
+    assert build_state(make_snapshot(slow, breakout_h1()), slow)["clock"]["refresh_seconds"] == 5.0
+    fast = settings(poll_seconds=0.5)
+    assert build_state(make_snapshot(fast, breakout_h1()), fast)["clock"]["refresh_seconds"] == 2.0
+
+
+def test_active_plan_action_line_matches_the_spec(cfg, active_snapshot):
+    state = build_state(active_snapshot, cfg)
+    plan = state["plan"]
+    assert plan["active"] is True
+    assert plan["side"] == "LONG"
+    assert plan["hold_pct"] == 100.0
+    assert [step["label"] for step in plan["hold_steps"]] == ["100%", "75%", "56%", "42%", "0%"]
+    assert plan["hold_steps"][0]["state"] == "current"
+    assert len(plan["levels"]) == 4              # E1, E2, E3, invalidation
+    assert len(plan["tps"]) == 3
+    text = state["action"]["text"]
+    assert text.startswith("HOLD 100% (No TP hit yet) · Next TP1: ")
+    assert " away) · SL: " in text
+    assert state["action"]["position"] == "LONG"
+
+
+def test_after_tp1_the_labels_show_hit_and_remaining_hold(cfg, active_snapshot):
+    guide = active_snapshot.guide
+    assert guide is not None and guide.position.plan is not None
+    position = replace(guide.position, tp_stage=1, hold_pct=75.0)
+    guide = replace(guide, position=position, plan=position.plan, signal="HOLD")
+    state = build_state(replace(active_snapshot, guide=guide), cfg)
+
+    titles = {line["id"]: line["title"] for line in state["chart"]["price_lines"]}
+    assert titles["e1"] == "E1 · 50%"
+    assert titles["e2"] == "E2 · 25%"
+    assert titles["sl"] == "SL / Invalidation"
+    assert titles["tp1"] == "TP1 [HIT]"
+    assert titles["tp2"] == "TP2 · Close 25% (Keep 56%)"
+    assert "HOLD 75% (TP1 Hit)" in state["action"]["text"]
+    assert any(step["state"] == "current" and step["label"] == "75%"
+               for step in state["plan"]["hold_steps"])
+    assert state["plan"]["tps"][0]["hit"] is True
+    assert state["plan"]["tps"][0]["keep_after"] == 75.0
+
+
+def test_flat_guide_has_no_plan_no_price_lines(cfg):
+    snapshot = make_snapshot(cfg, quiet_h1())
+    assert snapshot.guide is not None and snapshot.guide.position.is_open is False
+    state = build_state(snapshot, cfg)
+    assert state["plan"]["active"] is False
+    assert state["plan"]["side"] == "FLAT"
+    assert state["plan"]["levels"] == []
+    assert state["plan"]["tps"] == []
+    assert state["plan"]["empty_text"] == "No active plan — wait for H1 close"
+    assert state["chart"]["price_lines"] == []
+    assert state["action"]["text"] == "NO ACTIVE PLAN — Wait for H1 close"
+
+
+# ---------------------------------------------------------------------------
+# chart payload
+# ---------------------------------------------------------------------------
+def test_chart_draws_closed_bars_plus_the_live_candle(cfg, active_snapshot):
+    state = build_state(active_snapshot, cfg)
+    chart = state["chart"]
+    frame = active_snapshot.guide.frame
+    assert chart["count"] <= 120
+    assert chart["count"] == min(cfg.chart_bars, len(frame))
+    # candles are the closed bars, in order, oldest first
+    assert chart["candles"][-1]["time"] == int(pd.Timestamp(frame["time"].iloc[-1]).timestamp())
+    assert [candle["time"] for candle in chart["candles"]] == sorted(
+        candle["time"] for candle in chart["candles"])
+    # the forming candle is separate from the closed bars
+    assert chart["live"] is not None
+    assert chart["live"]["time"] > chart["candles"][-1]["time"]
+    assert chart["live"]["close"] == pytest.approx(114.10)
+
+
+def test_chart_has_aligned_band_overlays(cfg, active_snapshot):
+    chart = build_state(active_snapshot, cfg)["chart"]
+    candle_times = {candle["time"] for candle in chart["candles"]}
+    for name in ("baseline", "upper", "lower"):
+        series = chart["overlays"][name]
+        assert series, name
+        assert all(point["time"] in candle_times for point in series)
+        assert all(isinstance(point["value"], float) for point in series)
+
+
+def test_markers_are_built_from_closed_bars_and_sorted(cfg, active_snapshot):
+    chart = build_state(active_snapshot, cfg)["chart"]
+    candle_times = {candle["time"] for candle in chart["candles"]}
+    markers = chart["markers"]
+    assert markers, "the breakout bar should produce a BUY marker"
+    assert [marker["time"] for marker in markers] == sorted(marker["time"] for marker in markers)
+    assert all(marker["time"] in candle_times for marker in markers)
+    assert all(marker["time"] != chart["live"]["time"] for marker in markers)
+    buy = markers[-1]
+    assert buy["text"] == "BUY"
+    assert buy["shape"] == "arrowUp"
+    assert buy["color"] == "#2dd4bf"
+
+
+def test_tp_sl_and_exit_markers(cfg, active_snapshot):
+    guide = active_snapshot.guide
+    assert guide is not None and guide.frame is not None
+    times = [pd.Timestamp(value).to_pydatetime()
+             for value in guide.frame["time"].tail(6)]
+    events = [
+        Event(times[0], "OPEN", "BUY at 113.10", LONG),
+        Event(times[2], "TP1", "hit 114.60, trim 25%, hold 75%", LONG),
+        Event(times[3], "TP2", "hit 115.10, trim 25%, hold 56%", LONG),
+        Event(times[4], "ALERT", "overheat reversion: consider extra trim", LONG),
+        Event(times[5], "EXIT", "stop hit at 111.20", LONG),
+    ]
+    guide = replace(guide, events=events)
+    state = build_state(replace(active_snapshot, guide=guide), cfg)
+    markers = state["chart"]["markers"]
+    by_text = {marker["text"]: marker for marker in markers}
+    assert by_text["BUY"]["color"] == "#2dd4bf"
+    assert by_text["TP1"]["color"] == "#f5c542"
+    assert by_text["TP2"]["color"] == "#f5c542"
+    assert by_text["TRIM"]["color"] == "#f5c542"
+    assert by_text["SL"]["color"] == "#ef4444"
+    assert by_text["SL"]["shape"] == "square"
+    assert by_text["SL"]["position"] == "belowBar"     # a long stop sits under the bar
+    assert [marker["time"] for marker in markers] == sorted(marker["time"] for marker in markers)
+
+
+def test_flip_exit_marker_is_not_labelled_sl(cfg, active_snapshot):
+    guide = active_snapshot.guide
+    times = [pd.Timestamp(value).to_pydatetime() for value in guide.frame["time"].tail(2)]
+    guide = replace(guide, events=[Event(times[0], "EXIT", "opposite confirmed signal", LONG)])
+    markers = build_state(replace(active_snapshot, guide=guide), cfg)["chart"]["markers"]
+    assert markers[0]["text"] == "EXIT"
+    assert markers[0]["color"] == "#94a3b8"
+
+
+# ---------------------------------------------------------------------------
+# cards
+# ---------------------------------------------------------------------------
+def test_macro_card_reports_bias_signal_and_band(cfg, active_snapshot):
+    macro = build_state(active_snapshot, cfg)["macro"]
+    assert macro["bias"] == "LONG ONLY"
+    assert macro["bias_tone"] == "green"
+    assert macro["signal"] in ("BUY", "HOLD")
+    band = macro["band"]
+    assert band["lower"] < band["baseline"] < band["upper"]
+    assert 0.0 <= band["position"] <= 1.0
+    assert band["zone"] in ("inside", "above", "below")
+    assert [metric["label"] for metric in macro["metrics"]] == ["Close", "Baseline", "ATR", "RSI"]
+
+
+def test_micro_card_and_counter_trend_warning(cfg):
+    snapshot = make_snapshot(cfg, quiet_h1())
+    # M1/M5 rising while the guide is LONG-bias: no warning. Flip the bias by hand.
+    guide = snapshot.guide
+    guide_down = replace(guide, bias="SHORT ONLY")
+    state = build_state(replace(snapshot, guide=guide_down), cfg)
+    assert [row["tf"] for row in state["micro"]["rows"]] == ["M1", "M5"]
+    assert state["micro"]["warning"] is not None
+    assert "SHORT ONLY" in state["micro"]["warning"]
+
+
+def test_footer_explains_expired_setup(cfg):
+    snapshot = make_snapshot(cfg, breakout_h1())
+    guide = snapshot.guide
+    stale_note = ("OK | older LONG from 2026-01-01 00:00:00 ignored "
+                  "(over 48 H1 bars)")
+    state = build_state(replace(snapshot, guide=replace(guide, status=stale_note)), cfg)
+    assert state["footer"]["status"] == stale_note
+    assert state["footer"]["note"].startswith("older LONG from")
+    assert state["footer"]["lines"]
+
+
+def test_error_snapshot_renders_avoid_and_no_chart(cfg):
+    snapshot = error_snapshot(cfg, "MT5 initialize() failed")
+    state = build_state(snapshot, cfg)
+    json.dumps(state, allow_nan=False)
+    assert state["ok"] is False
+    assert state["error"] == "MT5 initialize() failed"
+    assert state["window"]["key"] == "AVOID"
+    assert "no live data" in state["window"]["title"].lower()
+    assert state["chart"]["candles"] == []
+    assert state["plan"]["active"] is False
+    assert state["feed"]["label"] == "NO DATA"
+    assert state["footer"]["error"] == "MT5 initialize() failed"
+
+
+# ---------------------------------------------------------------------------
+# entry window traffic light
+# ---------------------------------------------------------------------------
+def window_for(cfg: Settings, now: datetime, **kwargs):
+    return timing.entry_window(now, next_h1_close(now), cfg, **kwargs)
+
+
+def test_ready_within_two_minutes_of_the_close(cfg):
+    window = window_for(cfg, NOW, spread_points=4.0, tick_age_sec=3.0)
+    assert window.key == "READY"
+    assert window.title == "READY TO CHECK"
+    assert window.tone == "green"
+
+
+def test_wait_mid_candle(cfg):
+    window = window_for(cfg, NOW + timedelta(minutes=20), spread_points=4.0, tick_age_sec=3.0)
+    assert window.key == "WAIT"
+    assert window.title == "WAIT (mid-candle)"
+    assert window.tone == "amber"
+    assert "Next H1 close in 39m 30s" in window.detail
+
+
+def test_avoid_on_wide_spread_stale_feed_and_news_lock(cfg):
+    wide = window_for(cfg, NOW, spread_points=90.0, tick_age_sec=3.0)
+    assert wide.key == "AVOID" and wide.tone == "red"
+    assert any("high spread" in reason for reason in wide.reasons)
+
+    stale = window_for(cfg, NOW, spread_points=4.0, tick_age_sec=300.0)
+    assert stale.key == "AVOID"
+    assert any("stale feed" in reason for reason in stale.reasons)
+
+    locked = window_for(cfg, NOW, spread_points=4.0, tick_age_sec=3.0, news_lock=True)
+    assert locked.key == "AVOID"
+    assert locked.title == "AVOID (news lock)"
+
+    closed = window_for(cfg, NOW, spread_points=4.0, tick_age_sec=3.0, market_open=False)
+    assert closed.key == "AVOID"
+    assert any("market closed" in reason for reason in closed.reasons)
+
+
+def test_avoid_wins_over_ready(cfg):
+    window = window_for(cfg, NOW, spread_points=4.0, tick_age_sec=3.0, news_lock=True)
+    assert window.key == "AVOID"
+
+
+# ---------------------------------------------------------------------------
+# session pills
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("hour,name", [
+    (3, "ASIAN"),
+    (9, "LONDON"),
+    (13, "LONDON-NY OVERLAP"),
+    (18, "NY LATE / ROLLOVER"),
+    (23, "ASIAN"),
+])
+def test_session_names_by_utc_hour(hour, name):
+    when = datetime(2026, 12, 23, hour, 5, tzinfo=UTC)  # a Wednesday
+    assert timing.session_info(when).name == name
+    assert timing.session_info(when).open is True
+
+
+def test_weekend_session_is_closed():
+    saturday = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
+    friday_late = datetime(2026, 12, 25, 21, 30, tzinfo=UTC)
+    sunday_late = datetime(2026, 12, 27, 23, 0, tzinfo=UTC)
+    assert timing.session_info(saturday).name == "MARKET CLOSED"
+    assert timing.session_info(saturday).open is False
+    assert timing.is_market_open(friday_late) is False
+    assert timing.is_market_open(sunday_late) is True
+
+
+# ---------------------------------------------------------------------------
+# news windows
+# ---------------------------------------------------------------------------
+def schedule_at(*times: str) -> NewsSchedule:
+    return NewsSchedule(tuple(NewsEvent(news_windows.parse_utc(time)) for time in times),
+                        source="test")
+
+
+def test_news_window_severity_around_an_event():
+    event = "2026-12-24T13:30:00Z"
+    block = schedule_at(event)
+    red_before = block.status(datetime(2026, 12, 24, 13, 20, tzinfo=UTC))
+    red_after = block.status(datetime(2026, 12, 24, 13, 40, tzinfo=UTC))
+    amber = block.status(datetime(2026, 12, 24, 12, 50, tzinfo=UTC))
+    quiet_before = block.status(datetime(2026, 12, 24, 12, 10, tzinfo=UTC))
+    quiet_after = block.status(datetime(2026, 12, 24, 14, 30, tzinfo=UTC))
+
+    assert red_before.state == "red" and red_before.is_lock
+    assert red_after.state == "red" and red_after.is_lock
+    assert amber.state == "amber" and amber.is_lock is False
+    assert amber.label == "NEWS IN 40m"
+    assert quiet_before.state == "none"
+    assert quiet_after.state == "none"
+    assert red_before.detail.endswith("— no new entries")
+
+
+def test_news_lock_turns_the_state_to_avoid(cfg, active_snapshot):
+    schedule = schedule_at("2026-12-24T12:05:00Z")  # 5 minutes before NOW
+    state = build_state(active_snapshot, cfg, schedule)
+    assert state["news"]["state"] == "red"
+    assert state["news"]["lock"] is True
+    assert state["window"]["key"] == "AVOID"
+    assert any("news" in reason for reason in state["window"]["reasons"])
+
+
+def test_news_windows_load_from_json_file(tmp_path, monkeypatch):
+    path = tmp_path / "news_windows.json"
+    path.write_text(json.dumps({"events": [
+        {"time_utc": "2026-12-25T13:30:00Z", "title": "US CPI"},
+        {"time": "2026-12-24T12:05:00", "title": "FOMC minutes"},
+    ]}), encoding="utf-8")
+    schedule = NewsSchedule.load(path, "")
+    assert schedule.error is None
+    assert [event.title for event in schedule.events] == ["FOMC minutes", "US CPI"]
+    assert schedule.events[1].when_utc.tzinfo is not None
+    status = schedule.status(NOW)
+    assert status.state == "red"
+    assert "FOMC minutes" in status.detail
+
+
+def test_news_windows_load_from_an_env_list():
+    schedule = NewsSchedule.load("does-not-exist.json", "2026-12-24T12:05Z, 2026-12-24T18:00Z")
+    assert schedule.source == "GOLD_NEWS_WINDOWS_UTC"
+    assert len(schedule.events) == 2
+    assert schedule.status(NOW).state == "red"
+
+
+def test_malformed_news_list_is_reported_not_raised(tmp_path):
+    path = tmp_path / "news_windows.json"
+    path.write_text("{not json", encoding="utf-8")
+    schedule = NewsSchedule.load(path, "")
+    assert schedule.events == ()
+    assert schedule.error
+    state_cfg = settings()
+    snapshot = make_snapshot(state_cfg, breakout_h1())
+    state = build_state(snapshot, state_cfg, schedule)
+    assert state["news"]["state"] == "none"
+    assert any("News windows ignored" in line for line in state["footer"]["lines"])
+
+
+def test_missing_news_file_means_no_windows(tmp_path):
+    schedule = NewsSchedule.load(tmp_path / "absent.json", "")
+    assert schedule.events == ()
+    assert schedule.error is None
+    assert schedule.status(NOW).state == "none"
+
+
+def test_news_cache_reloads_when_the_file_changes(tmp_path):
+    path = tmp_path / "news_windows.json"
+    path.write_text(json.dumps([{"time_utc": "2026-12-24T13:30:00Z"}]), encoding="utf-8")
+    first = news_windows.load_cached(path, "")
+    assert len(first.events) == 1
+    path.write_text(json.dumps([{"time_utc": "2026-12-24T13:30:00Z"},
+                                {"time_utc": "2026-12-25T13:30:00Z"}]), encoding="utf-8")
+    import os
+    stat = path.stat()
+    os.utime(path, (stat.st_atime, stat.st_mtime + 5))
+    second = news_windows.load_cached(path, "")
+    assert len(second.events) == 2
+
+
+def test_news_times_are_parsed_as_utc():
+    assert news_windows.parse_utc("2026-12-24T13:30:00Z") == datetime(2026, 12, 24, 13, 30, tzinfo=UTC)
+    assert news_windows.parse_utc("2026-12-24T13:30:00") == datetime(2026, 12, 24, 13, 30, tzinfo=UTC)
+    assert news_windows.parse_utc("2026-12-24T15:30:00+02:00") == datetime(2026, 12, 24, 13, 30, tzinfo=UTC)
+    with pytest.raises(news_windows.NewsWindowError):
+        news_windows.parse_utc("tomorrow lunchtime")
+
+
+# ---------------------------------------------------------------------------
+# HTTP routes
+# ---------------------------------------------------------------------------
+class FixedMonitor:
+    """Stands in for :class:`gold_bot.dashboard.Monitor` in the route tests."""
+
+    def __init__(self, snapshot):
+        self._snapshot = snapshot
+
+    @property
+    def latest(self):
+        return self._snapshot
+
+    def close(self):
+        pass
+
+
+def serve_for(monitor, cfg):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(monitor, cfg))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server
+
+
+def get(server, path: str) -> tuple[int, str, str]:
+    url = f"http://127.0.0.1:{server.server_address[1]}{path}"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:
+            return response.status, response.headers.get("Content-Type", ""), response.read().decode()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers.get("Content-Type", ""), exc.read().decode()
+
+
+def test_page_and_api_state_are_served(cfg, active_snapshot):
+    server = serve_for(FixedMonitor(active_snapshot), cfg)
+    try:
+        status, content_type, page = get(server, "/")
+        assert status == 200 and "text/html" in content_type
+        assert "GOLD TRADE GUIDE" in page
+        assert "Read-only" in page
+        assert 'id="chart"' in page
+        assert "lightweight-charts" in page
+        assert "/api/state" in page
+        assert "http-equiv=" not in page          # no full-page refresh, no flicker
+
+        status, content_type, body = get(server, "/api/state")
+        assert status == 200 and "application/json" in content_type
+        payload = json.loads(body)
+        assert payload["ok"] is True
+        assert payload["chart"]["candles"]
+        assert payload["plan"]["active"] is True
+        assert "no-store" not in body             # sanity: body is JSON, not headers
+
+        status, _, health = get(server, "/health")
+        assert status == 200
+        health_payload = json.loads(health)
+        assert health_payload["ok"] is True
+        assert health_payload["read_only"] is True
+        assert health_payload["mt5_connected"] is True
+
+        status, _, _ = get(server, "/favicon.ico")
+        assert status == 204
+        status, _, _ = get(server, "/nope")
+        assert status == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_api_state_reports_a_dead_feed(cfg):
+    server = serve_for(FixedMonitor(error_snapshot(cfg, "MT5 initialize() failed")), cfg)
+    try:
+        status, _, body = get(server, "/api/state")
+        assert status == 200
+        payload = json.loads(body)
+        assert payload["ok"] is False
+        assert "initialize" in payload["error"]
+        assert payload["window"]["key"] == "AVOID"
+        status, _, health = get(server, "/health")
+        assert json.loads(health)["mt5_connected"] is False
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_api_state_waits_for_the_first_read(cfg):
+    server = serve_for(FixedMonitor(None), cfg)
+    try:
+        status, _, body = get(server, "/api/state")
+        payload = json.loads(body)
+        assert status == 200
+        assert payload["ok"] is False
+        assert "waiting for the first MT5 read" in payload["error"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# ---------------------------------------------------------------------------
+# read-only guarantees
+# ---------------------------------------------------------------------------
+def test_template_is_one_static_file_with_no_build_step():
+    page = read_template()
+    assert page.count("<script src=") == 1          # one chart CDN tag
+    assert "unpkg.com/lightweight-charts" in page
+    assert "require(" not in page
+    assert "node_modules" not in page
+    assert TEMPLATE_PATH.is_file()
+
+
+def test_web_layer_contains_no_order_functions():
+    package = Path(web_state.__file__).resolve().parent
+    forbidden = ("order_" + "send", "order_" + "check", "order_" + "modify",
+                 "positions_" + "close", "trade_" + "request")
+    for path in sorted(package.rglob("*.py")) + sorted(package.rglob("*.html")):
+        source = path.read_text(encoding="utf-8")
+        for token in forbidden:
+            assert token not in source, f"{token} found in {path.name}"
+
+
+def test_state_never_exposes_credentials(cfg, active_snapshot):
+    secret = "hunter2-secret"
+    secret_cfg = settings(mt5_password=secret)
+    state = build_state(make_snapshot(secret_cfg, breakout_h1()), secret_cfg)
+    assert secret not in json.dumps(state)

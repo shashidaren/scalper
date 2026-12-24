@@ -25,4 +25,7 @@ jobs:
         run: python -m pytest -q
 
       - name: Import check (no MT5 needed)
-        run: python -c "import gold_bot.signals, gold_bot.config, gold_bot.dashboard"
+        run: python -c "import gold_bot.signals, gold_bot.config, gold_bot.dashboard, gold_bot.web, gold_bot.web_state, gold_bot.timing, gold_bot.news_windows"
+
+      - name: Dashboard template check
+        run: python -c "from gold_bot.web import read_template; page = read_template(); assert 'GOLD TRADE GUIDE' in page and '/api/state' in page"

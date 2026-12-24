@@ -20,5 +20,8 @@ data/*_real.csv
 
 data/paper_trades.jsonl
 
+# Local high-impact news list (news_windows.example.json is committed)
+news_windows.json
+
 # External signal raw records and market data (local analysis only)
 data/external_signals/

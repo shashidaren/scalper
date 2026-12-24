@@ -57,6 +57,18 @@ class Settings:
     h1_bars: int = 600                  # bars requested for H1
     m5_bars: int = 200                  # bars requested for M5 micro context
     m1_bars: int = 200                  # bars requested for M1 micro context
+    chart_bars: int = 120               # GOLD_CHART_BARS: closed H1 candles drawn on the chart
+
+    # --- Browser guide: entry window and high-impact news windows ----------
+    # Spread above this many points turns the spread badge red and the entry
+    # window to AVOID. Timing labels only; the H1 signal never uses spread.
+    max_spread_points: float = 60.0     # GOLD_MAX_SPREAD_POINTS
+    # "READY TO CHECK" is shown for this long after an H1 close.
+    entry_window_seconds: float = 120.0  # GOLD_ENTRY_WINDOW_SECONDS
+    news_windows_path: str = "news_windows.json"  # GOLD_NEWS_WINDOWS_PATH
+    news_windows_utc: str = ""          # GOLD_NEWS_WINDOWS_UTC: comma-separated ISO list
+    news_red_minutes: float = 15.0      # GOLD_NEWS_RED_MINUTES: hard lock around an event
+    news_amber_before_minutes: float = 60.0  # GOLD_NEWS_AMBER_BEFORE_MINUTES: warn from here
 
     # --- Tracked-position persistence (optional) ---------------------------
     persist_position: bool = False      # GOLD_PERSIST_POSITION (1/0)
@@ -118,6 +130,17 @@ class Settings:
             raise ConfigError("GOLD_POLL_SECONDS must be positive")
         if self.stale_feed_seconds <= 0:
             raise ConfigError("GOLD_STALE_FEED_SECONDS must be positive")
+        if self.max_spread_points <= 0:
+            raise ConfigError("GOLD_MAX_SPREAD_POINTS must be positive")
+        if not 1 <= self.entry_window_seconds <= 1800:
+            raise ConfigError("GOLD_ENTRY_WINDOW_SECONDS must be between 1 and 1800")
+        if not 40 <= self.chart_bars <= 500:
+            raise ConfigError("GOLD_CHART_BARS must be between 40 and 500")
+        if self.news_red_minutes <= 0:
+            raise ConfigError("GOLD_NEWS_RED_MINUTES must be positive")
+        if self.news_amber_before_minutes < self.news_red_minutes:
+            raise ConfigError(
+                "GOLD_NEWS_AMBER_BEFORE_MINUTES must be at least GOLD_NEWS_RED_MINUTES")
         if self.persist_position and not self.position_state_path.strip():
             raise ConfigError("GOLD_POSITION_STATE_PATH must not be empty when GOLD_PERSIST_POSITION is on")
         if not 1 <= self.web_port <= 65535:
@@ -142,6 +165,13 @@ _FIELDS: tuple[tuple[str, str, Callable[[str], Any]], ...] = (
     ("h1_bars", "GOLD_H1_BARS", int),
     ("m5_bars", "GOLD_M5_BARS", int),
     ("m1_bars", "GOLD_M1_BARS", int),
+    ("chart_bars", "GOLD_CHART_BARS", int),
+    ("max_spread_points", "GOLD_MAX_SPREAD_POINTS", float),
+    ("entry_window_seconds", "GOLD_ENTRY_WINDOW_SECONDS", float),
+    ("news_windows_path", "GOLD_NEWS_WINDOWS_PATH", str.strip),
+    ("news_windows_utc", "GOLD_NEWS_WINDOWS_UTC", str.strip),
+    ("news_red_minutes", "GOLD_NEWS_RED_MINUTES", float),
+    ("news_amber_before_minutes", "GOLD_NEWS_AMBER_BEFORE_MINUTES", float),
     ("sma_len", "GOLD_SMA_LEN", int),
     ("baseline_len", "GOLD_BASELINE_LEN", int),
     ("atr_len", "GOLD_ATR_LEN", int),

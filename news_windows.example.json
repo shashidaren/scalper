@@ -1,0 +1,8 @@
+{
+  "_comment": "Copy to news_windows.json (git-ignored) and list the high-impact releases you care about. Times are UTC. Red lock inside +/-15 minutes of an event, amber warning up to 60 minutes before it. The red lock only changes the AVOID banner and the NEWS LOCK badge; it never places or blocks an order.",
+  "events": [
+    {"time_utc": "2026-12-25T13:30:00Z", "title": "US CPI", "impact": "high"},
+    {"time_utc": "2026-12-26T15:00:00Z", "title": "FOMC minutes", "impact": "high"},
+    {"time_utc": "2026-12-27T12:30:00Z", "title": "US Non-Farm Payrolls", "impact": "high"}
+  ]
+}

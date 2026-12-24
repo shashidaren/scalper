@@ -1,11 +1,59 @@
 # GOLD (XAUUSD) read-only live trade guide
 
-A terminal dashboard that reads your **already-logged-in MT5 terminal** and shows
-a closed-bar guide for gold: D1 bias, an H1 breakout check, a split-entry plan,
+A read-only guide for gold that reads your **already-logged-in MT5 terminal**. It
+shows a closed-bar guide: D1 bias, an H1 breakout check, a split-entry plan,
 staged take-profit levels with a HOLD % state machine, and M1/M5 micro context.
+There are two views of the same guide: a terminal screen and a dark-mode browser
+dashboard.
 
 It is **read-only**. It never places, modifies, or closes orders. It is a
 reference tool, not financial advice. Read the plan levels as guidance only.
+
+## Browser dashboard
+
+```bash
+python3 -m gold_bot --web        # http://127.0.0.1:8080/ (GOLD_WEB_HOST/PORT)
+```
+
+One HTML page (`gold_bot/templates/index.html`, inline CSS) polls `/api/state`
+every 2-5 seconds and repaints in place: no meta refresh, no page reload, so the
+chart keeps its zoom and scroll. The only external asset is the TradingView
+Lightweight Charts CDN script, and if that cannot be loaded the page falls back
+to a built-in canvas chart, so the guide still works offline.
+
+What the page shows:
+
+| Section | Contents |
+|---|---|
+| Header | `GOLD TRADE GUIDE`, `READ-ONLY` badge, live mid plus bid/ask, spread in points **and** dollars (amber near the limit, red over it), MYT clock, countdown to the next H1 close, `LIVE`/`STALE` tick-age dot (stale over `GOLD_STALE_FEED_SECONDS`) |
+| Entry window | Traffic light: `READY TO CHECK` (green, first `GOLD_ENTRY_WINDOW_SECONDS` after an H1 close), `WAIT (mid-candle)` (amber), `AVOID` (red: high spread, stale feed, news lock, market closed). Session pill (`ASIAN`, `LONDON`, `LONDON-NY OVERLAP`, `NY LATE / ROLLOVER`, `MARKET CLOSED`) and an optional `NEWS LOCK` badge |
+| What to do now | `NO ACTIVE PLAN — Wait for H1 close`, or `HOLD 75% (TP1 Hit) · Next TP2: <price> ($<dist> away) · SL: <price>` |
+| H1 chart | Last `GOLD_CHART_BARS` closed H1 candles (`start_pos=1`) plus the forming candle (`start_pos=0`), faint baseline and band lines, plan price lines (`E1/E2/E3`, `SL / Invalidation`, `TP1-TP3` with the remaining HOLD %), and markers built from closed bars: `BUY`/`SELL`, `TP`, `TRIM`, `SL`/`EXIT` |
+| Macro & signal | D1 bias and H1 signal pills, a lower-band/baseline/upper-band bar showing where the last closed H1 close sits, and Close/Baseline/ATR/RSI |
+| Trade plan | HOLD % bar (100 → 75 → 56 → 42 → 0), aligned E1/E2/E3, invalidation, TP1-TP3 rows with hit state, and the last exit reason |
+| Micro context | M1 and M5 trend pills with EMA/ATR, plus a warning when the micro trend opposes the D1 bias |
+| Footer | Status line in MYT (including the "older setup ignored" note) and the read-only disclaimer |
+
+### High-impact news windows
+
+The guide cannot read an economic calendar by itself, so you keep a local list.
+Copy `news_windows.example.json` to `news_windows.json` (git-ignored) and list
+releases in UTC, or set `GOLD_NEWS_WINDOWS_UTC=2026-12-25T13:30Z,...`. A red lock
+(within `GOLD_NEWS_RED_MINUTES`, default 15, before or after an event) turns the
+entry window to `AVOID`; an amber warning starts `GOLD_NEWS_AMBER_BEFORE_MINUTES`
+(default 60) before it. A malformed list is reported in the footer and never
+stops the guide.
+
+Full reference — architecture, the `/api/state` contract, the colour rules, the
+chart refresh mechanics, troubleshooting and the follow-up backlog:
+**`docs/dashboard.md`**.
+
+Read-only guarantees for the browser view: `gold_bot/web.py` exposes only `GET`
+routes (`/`, `/api/state`, `/health`, `/favicon.ico`), imports no order function,
+and the tests grep the package and the template for `order_send`, `order_check`,
+`order_modify`, `positions_close` and `trade_request`. Spread, session, news and
+tick-age values are timing labels only: they never change the H1 signal, the D1
+bias gate, or the closed-bar (`start_pos=1`) rule.
 
 ## Setup
 
@@ -25,8 +73,8 @@ python3 -m gold_bot          # live screen, refreshes every GOLD_POLL_SECONDS
 python3 -m gold_bot --once   # print one screen and exit
 ```
 
-Missing settings or MT5 problems show a clear message on screen. The app
-never substitutes replay or CSV data.
+Missing settings or MT5 problems show a clear message on screen (and a red
+banner on the dashboard). The app never substitutes replay or CSV data.
 
 ## Run on the Linux server (MT5 under Wine)
 
@@ -52,6 +100,14 @@ Check the server is ready (read-only, places no orders):
 The sandbox used to write this code cannot run Wine, so these steps are untested
 until they are run on the server.
 
+## Docs
+
+| Doc | Contents |
+|---|---|
+| `docs/dashboard.md` | Browser dashboard reference, `/api/state` contract, follow-ups |
+| `docs/mt5-live-bridge.md` | Previous HTTP bridge / EA notes (reference only) |
+| `docs/mt5-tick-export.md` | Historical tick and M5 export scripts |
+
 ## Tests
 
 ```bash
@@ -59,6 +115,8 @@ python -m pytest -q
 ```
 
 Tests use synthetic OHLC data and a fake MT5 module, so they run without MT5.
+`tests/test_web_dashboard.py` covers the `/api/state` payload, the entry-window
+traffic light, session and news labels, the HTTP routes and the read-only greps.
 
 ## Layout
 
@@ -67,6 +125,11 @@ Tests use synthetic OHLC data and a fake MT5 module, so they run without MT5.
 | `gold_bot/config.py` | Every setting and indicator parameter, loaded from `.env` / env |
 | `gold_bot/mt5_feed.py` | Read-only MT5 access: connect, tick, spread, closed and live bars |
 | `gold_bot/signals.py` | Pure pandas/numpy logic: indicators, 3-check filter, ladder, TP state machine |
-| `gold_bot/dashboard.py` | Terminal screen and refresh loop (MYT times) |
+| `gold_bot/dashboard.py` | Terminal screen and refresh loop (MYT times), shared snapshots |
+| `gold_bot/timing.py` | Session, market-hours and entry-window labels (display only) |
+| `gold_bot/news_windows.py` | Local high-impact news windows (JSON file or env list) |
+| `gold_bot/web_state.py` | Builds the `/api/state` JSON payload from one snapshot |
+| `gold_bot/web.py` | Read-only HTTP server: page, `/api/state`, `/health` |
+| `gold_bot/templates/index.html` | The dashboard page (inline CSS, one CDN script, canvas fallback) |
 | `gold_bot/__main__.py` | Entry point for `python3 -m gold_bot` |
 | `mt5/` | MT5 source files kept from the earlier version |

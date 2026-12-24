@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import types
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -288,13 +290,33 @@ def test_web_page_and_health_serve_latest_snapshot():
     try:
         base = f"http://127.0.0.1:{server.server_address[1]}"
         page = urllib.request.urlopen(base + "/", timeout=5).read().decode()
-        assert "GOLD TRADE GUIDE" in page and 'http-equiv="refresh"' in page
+        assert "GOLD TRADE GUIDE" in page
+        # The dashboard polls /api/state; a meta refresh would reset the chart.
+        assert 'http-equiv="refresh"' not in page
+        assert "/api/state" in page
+        state = json.loads(urllib.request.urlopen(base + "/api/state", timeout=5).read())
+        assert state["ok"] is True
+        assert state["symbol"] == "XAUUSD"
+        assert state["clock"]["refresh_seconds"] >= 2
         health = urllib.request.urlopen(base + "/health", timeout=5).read().decode()
         assert '"mt5_connected": true' in health
     finally:
         server.shutdown()
         server.server_close()
         monitor.close()
+
+
+def test_snapshot_fetches_the_forming_h1_bar_for_the_chart_only():
+    """Signals read closed H1 bars (start_pos=1); the chart also gets the live bar."""
+    cfg = settings()
+    calls: list = []
+    feed = MT5Feed(cfg, module=fake_module(calls))
+    feed.connect()
+    build_snapshot(feed, cfg, now_utc=datetime(2026, 12, 24, 12, 0, 30, tzinfo=timezone.utc))
+    h1_calls = [c for c in calls if c[0] == "copy_rates_from_pos" and c[2] == 60]
+    assert [c[3] for c in h1_calls] == [1, 0]      # closed first, then the live bar
+    assert h1_calls[0][4] == cfg.h1_bars
+    assert "order_" + "send" not in Path("gold_bot/dashboard.py").read_text(encoding="utf-8")
 
 
 def test_web_page_shows_error_when_mt5_missing():

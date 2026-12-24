@@ -9,6 +9,67 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-24 · PR #247 — Dark-mode read-only HTML dashboard for the guide
+
+- **The `--web` view is now a dashboard, not a `<pre>` block.** One page
+  (`gold_bot/templates/index.html`, inline CSS, no build step) polls
+  `GET /api/state` every 2-5s and repaints in place: no `meta refresh`, no page
+  reload, so the chart keeps its zoom and scroll. `GET /` serves the page,
+  `GET /api/state` the JSON, `GET /health` is unchanged, `/favicon.ico` answers
+  204. *Why:* the old page was the terminal screen escaped into a `<pre>` with a
+  full-page refresh every few seconds.
+- **Header bar:** `GOLD TRADE GUIDE` + `READ-ONLY` badge, live mid with smaller
+  bid/ask, spread in points **and** dollars (red over `GOLD_MAX_SPREAD_POINTS`,
+  amber from 80% of it), MYT clock that ticks locally between polls, countdown
+  to the next H1 close, and a `LIVE`/`STALE` tick-age dot (stale over
+  `GOLD_STALE_FEED_SECONDS`).
+- **Entry-window traffic light** (`gold_bot/timing.py`): `READY TO CHECK` green
+  for `GOLD_ENTRY_WINDOW_SECONDS` (default 120) after an H1 close,
+  `WAIT (mid-candle)` amber otherwise, `AVOID` red when spread is over the
+  limit, the tick is stale, a news lock is active, or the market is closed.
+  Session pill (`ASIAN`, `LONDON`, `LONDON-NY OVERLAP`, `NY LATE / ROLLOVER`,
+  `MARKET CLOSED`) plus a one-line "what to do now":
+  `HOLD 75% (TP1 Hit) · Next TP2: <price> ($<dist> away) · SL: <price>`.
+- **Local news windows** (`gold_bot/news_windows.py`): a git-ignored
+  `news_windows.json` (see `news_windows.example.json`) or
+  `GOLD_NEWS_WINDOWS_UTC`, both UTC. Red lock inside ±15 minutes of an event,
+  amber up to 60 minutes before. Only the badge and the `AVOID` label use it; a
+  malformed list is reported in the footer instead of stopping the guide.
+- **Live H1 chart:** TradingView Lightweight Charts from one CDN `<script>` tag
+  (v4 pinned), with a built-in canvas chart if the CDN cannot load. Plots the
+  last `GOLD_CHART_BARS` (default 120) closed H1 candles (`start_pos=1`) plus
+  the forming candle (`start_pos=0`, fetched for the chart only), faint band and
+  baseline overlays, `E1/E2/E3`, `SL / Invalidation` and `TP1-TP3` price lines
+  (labelled with the remaining HOLD %, dimmed and marked `[HIT]`), and markers
+  from the replay events of closed bars: teal `BUY` / red `SELL`, yellow `TP`
+  and `TRIM`, `SL`/`EXIT`. Incremental `update()` for the forming candle and a
+  logical-range save/restore around `setData` keep the user's zoom.
+- **Three cards:** macro & signal (bias/signal pills, band bar with the last
+  closed close inside or outside it, Close/Baseline/ATR/RSI), trade plan (HOLD %
+  bar 100 → 75 → 56 → 42 → 0, aligned E1-E3/invalidation/TP rows with hit state,
+  last exit reason), and micro context (M1/M5 trend, EMA, ATR, counter-trend
+  warning). Footer carries the status line in MYT and the disclaimer.
+- **No signal changes.** `signals.py` only gained display plumbing: an `events`
+  list and the closed-bar `frame` on `Guide`, and a `side` on `Event`, so the
+  chart can draw markers without recomputing anything. `dashboard.py` now also
+  requests the forming H1 bar (`start_pos=0`) for the chart; the D1 bias gate,
+  the 3-check filter, the HOLD % ladder and every closed-bar read are untouched.
+- **Read-only still enforced:** the web layer has GET routes only and imports no
+  order function; a test greps `gold_bot/**.py` and the template for
+  `order_send`, `order_check`, `order_modify`, `positions_close` and
+  `trade_request`, and asserts the page has no `meta refresh`.
+- **Tests:** `pytest -q` 104 passed (was 61); new `tests/test_web_dashboard.py`
+  covers the payload, entry window, sessions, news parsing/severity, HTTP routes
+  and the read-only greps.
+- **Docs:** new `docs/dashboard.md` is the reference for the web view — data
+  flow, the full `/api/state` contract, the colour/precedence rules, the chart
+  refresh mechanics, how it was verified (and what was not: no real browser, no
+  MT5 in the build sandbox), a troubleshooting table, and a ten-item follow-up
+  list (vendor the chart script, DST-aware sessions, `/changelog` route,
+  non-local bind guard, calendar feed, accessibility, phone polish).
+
+---
+
 ## 2026-12-24 · PR #245 — Tracked-position persistence and dashboard data-quality warnings
 
 - **Optional tracked-position persistence (`GOLD_PERSIST_POSITION`)**: an open
