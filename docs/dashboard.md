@@ -456,12 +456,15 @@ from the bar time of the replay event, so every 2–5 s poll returns the same ke
 | kind | event | level | key |
 |---|---|---|---|
 | `sig` | `OPEN` on the closed H1 bar | ACTION (double chime + 4-step placement reminder) | `sig:BUY` or `sig:SELL`, then `:<epoch>` |
-| `tp` | `TP1..TP3` reached | INFO (single chime) | `tp:<epoch>:TP<n>` |
+| `tp` | `TP1..TP3` reached (a manual partial trim) | ACTION (double chime) | `tp:<epoch>:TP<n>` |
 | `hold` | the HOLD % after that trim | INFO | `hold:<epoch>:<n>` |
 | `sl` | `EXIT` with `stop hit` only | CRITICAL (repeats until Ack) | `sl:<epoch>` |
+| `exit` | `EXIT` flip (`opposite confirmed signal`) or `break-even` | INFO, **silent** (toast and summary only) | `exit:<epoch>` |
 
 Only events inside `GOLD_ALERT_WINDOW_MINUTES` (default 120) are listed. With no
 live feed, `items` is empty.
+
+**Summary pill.** `Unacked: N · Recent 120m: M` sits in the alarm bar. N counts CRITICAL alarms not yet acknowledged; M counts alerts in the window. On a first visit, a CRITICAL already in the window is listed as unacked but raises no sound, and a reload does not restart its loop until the user acknowledges it.
 
 **Dedupe.** The page keeps raised keys in `localStorage` (`gold_guide_alarms_v1`,
 the newest 300). A key already stored never re-triggers, across polls, reloads
@@ -481,5 +484,5 @@ permission from that click. Each notification uses `tag: event_key` and
 **Verified.** `tests/test_web_dashboard.py` covers the keys, the window, the
 feed gate, the stop-only SL rule and the page hooks. A headless-Chromium run
 against the real page (first visit, dedupe over polls, reload, sig/ACTION,
-CRITICAL until Ack, mute, Test, notification tags) passed 36/36 against a
+CRITICAL until Ack, mute, Test, notification tags, silent flip exit) passed 38/38. A second run used the real `evaluate()` on closed bars across one H1 close (a stop hit) and passed 22/22 against a
 synthetic fixture served by a local harness, not a live MT5 feed.

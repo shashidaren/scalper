@@ -748,7 +748,8 @@ def test_tp_hold_and_sl_keys_from_replay_events(cfg):
     assert f"hold:{stamp1}:1" in keys and f"hold:{stamp2}:2" in keys
     assert len(keys) == len(set(keys))
     by_key = {i["event_key"]: i for i in items}
-    assert by_key[f"tp:{stamp1}:TP1"]["level"] == "INFO"
+    assert by_key[f"tp:{stamp1}:TP1"]["level"] == "ACTION"   # manual partial trim = action
+    assert by_key[f"hold:{stamp1}:1"]["level"] == "INFO"
     assert by_key[f"hold:{stamp1}:1"]["title"] == "Keep HOLD at 75%"
 
 
@@ -758,9 +759,24 @@ def test_only_a_stop_hit_raises_sl_critical(cfg):
     stop = _ev("EXIT", bar, LONG, "stop hit at 110.80")
     other = _ev("EXIT", bar, LONG, "opposite confirmed signal")
     items = web_state._alert_items(SimpleNamespace(events=[stop, other]), now, cfg)
-    assert [i["kind"] for i in items] == ["sl"]
-    assert items[0]["level"] == "CRITICAL"
-    assert items[0]["event_key"] == f"sl:{int(bar.timestamp())}"
+    by_kind = {i["kind"]: i for i in items}
+    assert set(by_kind) == {"sl", "exit"}
+    assert by_kind["sl"]["level"] == "CRITICAL" and by_kind["sl"]["sound"] is True
+    assert by_kind["sl"]["event_key"] == f"sl:{int(bar.timestamp())}"
+    assert by_kind["exit"]["title"].startswith("Flip")
+
+
+def test_flip_and_break_even_exits_are_silent_info(cfg):
+    bar = datetime(2026, 12, 24, 10, 0, tzinfo=UTC)
+    now = bar + timedelta(minutes=5)
+    flip = _ev("EXIT", bar, LONG, "opposite confirmed signal")
+    be = _ev("EXIT", bar + timedelta(minutes=1), LONG,
+             "break-even: H1 close back through entry 100.00")
+    items = web_state._alert_items(SimpleNamespace(events=[flip, be]), now, cfg)
+    assert [i["kind"] for i in items] == ["exit", "exit"]
+    assert all(i["level"] == "INFO" and i["sound"] is False for i in items)
+    assert {i["title"][:9] for i in items} == {"Flip: opp", "Break-eve"}
+    assert items[0]["event_key"].startswith("exit:")
 
 
 def test_sell_signal_key_uses_the_short_side(cfg):

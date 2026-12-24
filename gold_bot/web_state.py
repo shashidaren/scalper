@@ -617,8 +617,13 @@ def _footer_block(snapshot: Snapshot, cfg: Settings, now_utc: datetime,
 # so the same event keeps the same key on every 2-5 s poll. The page stores
 # the keys it has already raised in localStorage and never re-raises them.
 # Levels: sig -> ACTION (double chime, with the placement reminder),
-# tp / hold -> INFO (single chime), sl -> CRITICAL (repeats until acknowledged).
-ALERT_LEVEL = {"sig": "ACTION", "tp": "INFO", "hold": "INFO", "sl": "CRITICAL"}
+# tp -> ACTION (a manual partial trim is an action), hold -> INFO (single chime),
+# sl -> CRITICAL (repeats until acknowledged).
+# exit -> INFO and silent: a flip or break-even exit gets a toast and a badge
+# in the summary, never a sound, so a manual position is flagged without noise.
+ALERT_LEVEL = {"sig": "ACTION", "tp": "ACTION", "hold": "INFO", "sl": "CRITICAL",
+               "exit": "INFO"}
+SILENT_KINDS = frozenset({"exit"})
 
 
 def _alert(kind: str, key: str, title: str, detail: str, when: pd.Timestamp) -> dict[str, Any]:
@@ -626,6 +631,7 @@ def _alert(kind: str, key: str, title: str, detail: str, when: pd.Timestamp) -> 
         "event_key": key,
         "kind": kind,
         "level": ALERT_LEVEL[kind],
+        "sound": kind not in SILENT_KINDS,
         "title": title,
         "detail": detail,
         "time_utc": _iso(when.to_pydatetime()),
@@ -663,6 +669,14 @@ def _alert_items(guide: Any, now_utc: datetime, cfg: Settings) -> list[dict[str,
         elif event.kind == "EXIT" and event.detail.startswith("stop hit"):
             items.append(_alert("sl", f"sl:{stamp}", "Stop hit: position closed",
                                 event.detail, when))
+        elif event.kind == "EXIT":
+            if event.detail.startswith("opposite"):
+                title = "Flip: opposite signal closes the position"
+            elif event.detail.startswith("break-even"):
+                title = "Break-even exit: H1 close back through entry"
+            else:
+                title = "Position closed"
+            items.append(_alert("exit", f"exit:{stamp}", title, event.detail, when))
     return sorted(items, key=lambda item: (item["epoch"], item["event_key"]))
 
 

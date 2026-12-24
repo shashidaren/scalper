@@ -221,6 +221,7 @@
   .toast-close{position:absolute;top:5px;right:7px;background:none;border:0;color:var(--muted);font-size:18px;line-height:1;cursor:pointer;padding:4px}
   .toast-close:focus-visible{outline:2px solid var(--blue);border-radius:6px}
   .toast.acked{opacity:.72}
+  .alarm-summary{font-family:var(--mono);font-size:12px;font-weight:700;padding:5px 11px;border-radius:999px;color:var(--tone,var(--muted));background:var(--tone-soft,rgba(148,163,184,.12));border:1px solid var(--tone-line,rgba(148,163,184,.3));white-space:nowrap}
 </style>
 </head>
 <body>
@@ -261,6 +262,7 @@
       <button type="button" class="btn" id="btn-test">Test</button>
       <button type="button" class="btn danger" id="btn-ack" disabled>Ack</button>
       <button type="button" class="btn" id="btn-notify" aria-pressed="false">Notify: off</button>
+      <span class="alarm-summary tone-slate" id="alarm-summary" title="Unacknowledged CRITICAL alarms, and alerts in the recent window">Unacked: 0 · Recent —</span>
       <span class="alarm-status" id="alarm-status">sound locked: press Test to enable</span>
     </div>
   </header>
@@ -1039,7 +1041,10 @@
     'Set SL with entry: the stop goes in together with the entry, at the invalidation level.'
   ];
 
-  var alarm = { ctx: null, store: null, loop: null };
+  var alarm = { ctx: null, store: null, loop: null, recent: null, windowMin: null };
+  function hasSoundOpen() {
+    return loadStore().open.some(function (o) { return o.sound; });
+  }
 
   function loadStore() {
     if (alarm.store) return alarm.store;
@@ -1050,6 +1055,10 @@
     } catch (err) { /* private mode or corrupt value: start clean, in memory */ }
     if (!store.seen || typeof store.seen !== 'object') store.seen = {};
     if (!Array.isArray(store.open)) store.open = [];
+    // open entries: {key, sound}. sound=false means it was primed silently on first visit.
+    store.open = store.open.map(function (o) {
+      return typeof o === 'string' ? { key: o, sound: true } : o;
+    }).filter(function (o) { return o && o.key; });
     alarm.store = store;
     return store;
   }
@@ -1236,6 +1245,17 @@
       mute.setAttribute('aria-pressed', store.muted ? 'true' : 'false');
     }
     if (ack) ack.disabled = store.open.length === 0;
+    var summary = $('alarm-summary');
+    if (summary) {
+      var unacked = store.open.length;
+      var recent = alarm.recent === null ? '—' : alarm.recent;
+      summary.textContent = 'Unacked: ' + unacked + ' · Recent ' +
+        (alarm.windowMin || 120) + 'm: ' + recent;
+      summary.title = unacked
+        ? 'Unacknowledged CRITICAL: press Ack to stop the repeat. Recent: alerts in the window.'
+        : 'No unacknowledged CRITICAL. Recent: alerts in the window.';
+      toneEl(summary, unacked ? 'red' : (recent ? 'amber' : 'slate'));
+    }
     if (notifyBtn) {
       var supported = 'Notification' in window;
       var on = store.notify && notificationsReady();
@@ -1270,7 +1290,7 @@
     saveStore();
     audioContext(true);                           // a click is a gesture: arms audio too
     if (store.muted) stopCritical();
-    else if (store.open.length) startCritical();  // unmuting re-rings an unacknowledged CRITICAL
+    else if (hasSoundOpen()) startCritical();     // unmuting re-rings an audible unacknowledged CRITICAL
     updateAlarmBar();
   }
 
@@ -1287,17 +1307,26 @@
     updateAlarmBar();
   }
 
+  function addOpen(key, sound) {
+    var store = loadStore();
+    var found = store.open.some(function (o) { return o.key === key; });
+    if (!found) store.open.push({ key: key, sound: !!sound });
+  }
+
   /* ---- the poll hook: dedupe, then raise ----------------------------- */
   function handleAlerts(s) {
     var store = loadStore();
     var items = (s.alerts && s.alerts.items) || [];
     var firstVisit = !store.primed;
     var fresh = [];
+    alarm.recent = items.length;
+    alarm.windowMin = s.alerts ? s.alerts.window_minutes : alarm.windowMin;
     items.forEach(function (item) {
       if (!item || !item.event_key) return;
       if (store.seen[item.event_key] === undefined) {
         store.seen[item.event_key] = Date.now();
         if (!firstVisit) fresh.push(item);
+        else if (item.level === 'CRITICAL') addOpen(item.event_key, false);  // visible, silent
       }
     });
     store.primed = true;
@@ -1308,18 +1337,18 @@
     }
 
     var stopText = s.plan && s.plan.stop ? s.plan.stop.text : null;
-    var top = 'INFO';
+    var top = null;
     fresh.forEach(function (item) {
-      if (LEVEL_RANK[item.level] > LEVEL_RANK[top]) top = item.level;
-      if (item.level === 'CRITICAL' && store.open.indexOf(item.event_key) < 0) {
-        store.open.push(item.event_key);
+      if (item.sound !== false) {
+        if (!top || LEVEL_RANK[item.level] > LEVEL_RANK[top]) top = item.level;
       }
+      if (item.level === 'CRITICAL') addOpen(item.event_key, item.sound !== false);
       showToast(item, item.kind === 'sig' ? stopText : null);
       notify(item);
     });
     saveStore();
 
-    if (!store.muted) {
+    if (top && !store.muted) {
       if (top === 'CRITICAL') startCritical();
       else playLevel(top);
     }
@@ -1337,7 +1366,7 @@
       if (!alarm.ctx || alarm.ctx.state !== 'running') audioContext(true);
     }, true);
     // An unacknowledged CRITICAL survives a reload and keeps ringing until Ack.
-    if (store.open.length && !store.muted) startCritical();
+    if (hasSoundOpen() && !store.muted) startCritical();
     updateAlarmBar();
   }
 
