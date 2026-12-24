@@ -36,6 +36,21 @@ def _parse_bool(text: str) -> bool:
     raise ValueError("expected 1/0, true/false, yes/no or on/off")
 
 
+def parse_hhmm(text: str) -> tuple[int, int]:
+    """Parse an ``HH:MM`` 24-hour clock string into ``(hour, minute)``."""
+    parts = text.strip().split(":")
+    if len(parts) != 2:
+        raise ValueError("expected HH:MM")
+    hour, minute = int(parts[0]), int(parts[1])
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ValueError("expected a 24-hour clock time between 00:00 and 23:59")
+    return hour, minute
+
+
+def _parse_timeframe(text: str) -> str:
+    return text.strip().upper()
+
+
 @dataclass(frozen=True)
 class Settings:
     """All tunable values. Field names map to ``GOLD_<FIELD>`` env vars where noted."""
@@ -72,6 +87,15 @@ class Settings:
     news_windows_utc: str = ""          # GOLD_NEWS_WINDOWS_UTC: comma-separated ISO list
     news_red_minutes: float = 15.0      # GOLD_NEWS_RED_MINUTES: hard lock around an event
     news_amber_before_minutes: float = 60.0  # GOLD_NEWS_AMBER_BEFORE_MINUTES: warn from here
+
+    # --- Pre-London / Asian range (read-only display module) --------------
+    london_range_enabled: bool = True    # GOLD_LONDON_RANGE_ENABLED (1/0)
+    asia_range_start_utc: str = "00:00"  # GOLD_ASIA_RANGE_START_UTC (08:00 MYT)
+    asia_range_end_utc: str = "07:00"    # GOLD_ASIA_RANGE_END_UTC (15:00 MYT; GMT/BST shift)
+    london_break_tf: str = "M15"         # GOLD_LONDON_BREAK_TF: closed-bar TF ("M15" or "H1")
+    london_sl_buffer_price: float = 1.0  # GOLD_LONDON_SL_BUFFER_PRICE: beyond the range edge
+    london_tp_multiples: tuple[float, ...] = (1.0, 1.5, 2.0)  # GOLD_LONDON_TP_MULTIPLES: TP1..TP3
+    london_runner_hold_enabled: bool = True  # GOLD_LONDON_RUNNER_HOLD_ENABLED: hold/runner cues
 
     # --- Tracked-position persistence (optional) ---------------------------
     persist_position: bool = False      # GOLD_PERSIST_POSITION (1/0)
@@ -146,6 +170,24 @@ class Settings:
         if self.news_amber_before_minutes < self.news_red_minutes:
             raise ConfigError(
                 "GOLD_NEWS_AMBER_BEFORE_MINUTES must be at least GOLD_NEWS_RED_MINUTES")
+        try:
+            asia_start = parse_hhmm(self.asia_range_start_utc)
+            asia_end = parse_hhmm(self.asia_range_end_utc)
+        except ValueError as exc:
+            raise ConfigError(
+                "GOLD_ASIA_RANGE_START_UTC / GOLD_ASIA_RANGE_END_UTC must be HH:MM "
+                f"(24-hour UTC clock): {exc}") from None
+        if asia_start >= asia_end:
+            raise ConfigError(
+                "GOLD_ASIA_RANGE_START_UTC must be before GOLD_ASIA_RANGE_END_UTC")
+        if self.london_break_tf not in ("M15", "H1"):
+            raise ConfigError("GOLD_LONDON_BREAK_TF must be M15 or H1")
+        if self.london_sl_buffer_price < 0:
+            raise ConfigError("GOLD_LONDON_SL_BUFFER_PRICE must not be negative")
+        if len(self.london_tp_multiples) != 3 or any(m <= 0 for m in self.london_tp_multiples):
+            raise ConfigError(
+                "GOLD_LONDON_TP_MULTIPLES must list exactly three positive values, "
+                "e.g. 1.0,1.5,2.0")
         if self.persist_position and not self.position_state_path.strip():
             raise ConfigError("GOLD_POSITION_STATE_PATH must not be empty when GOLD_PERSIST_POSITION is on")
         if not 1 <= self.web_port <= 65535:
@@ -178,6 +220,13 @@ _FIELDS: tuple[tuple[str, str, Callable[[str], Any]], ...] = (
     ("news_windows_utc", "GOLD_NEWS_WINDOWS_UTC", str.strip),
     ("news_red_minutes", "GOLD_NEWS_RED_MINUTES", float),
     ("news_amber_before_minutes", "GOLD_NEWS_AMBER_BEFORE_MINUTES", float),
+    ("london_range_enabled", "GOLD_LONDON_RANGE_ENABLED", _parse_bool),
+    ("asia_range_start_utc", "GOLD_ASIA_RANGE_START_UTC", str.strip),
+    ("asia_range_end_utc", "GOLD_ASIA_RANGE_END_UTC", str.strip),
+    ("london_break_tf", "GOLD_LONDON_BREAK_TF", _parse_timeframe),
+    ("london_sl_buffer_price", "GOLD_LONDON_SL_BUFFER_PRICE", float),
+    ("london_tp_multiples", "GOLD_LONDON_TP_MULTIPLES", _parse_floats),
+    ("london_runner_hold_enabled", "GOLD_LONDON_RUNNER_HOLD_ENABLED", _parse_bool),
     ("sma_len", "GOLD_SMA_LEN", int),
     ("baseline_len", "GOLD_BASELINE_LEN", int),
     ("atr_len", "GOLD_ATR_LEN", int),
