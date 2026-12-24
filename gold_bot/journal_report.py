@@ -38,6 +38,10 @@ def main(argv=None) -> int:
         return 0
     print("Hypothetical signal journal — descriptive, not proof of a trading edge")
     print(f"Opened {report['opened']} · closed {report['closed']} · still open {report['open']}")
+    if report["old_booking"]:
+        print(f"Left out: {report['old_booking']} older zone signal(s), booked at the zone's "
+              "middle,\n  a price usually gone by then. python3 -m gold_bot.journal_check "
+              "scores them at real prices.")
     print("Overall: " + _fmt(report["overall"]))
     for title, key in (("By side", "by_side"), ("By source", "by_source"),
                        ("By vote strength", "by_strength"),

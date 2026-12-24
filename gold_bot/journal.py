@@ -35,11 +35,21 @@ from .notify import Telegram, load_env
 ROOT = Path(__file__).resolve().parent.parent
 JOURNAL_FILE = ROOT / "data" / "journal.jsonl"
 MAX_HOLD_BARS = 12  # matches consensus_eval time exit
+ZONE_SOURCES = ("ZONE_CALL", "ZONE_TRIGGER")
 
 
 def journal_enabled_from_env() -> bool:
     load_env()
     return os.environ.get("GOLD_JOURNAL", "0") == "1"
+
+
+def old_booking(opened: dict) -> bool:
+    """A zone record from before 2026-12-23, booked at the zone's middle.
+
+    That price is usually gone when the call fires, so its R is too kind (by
+    about 0.28 R: docs/research-notes.md). Reports leave these out.
+    """
+    return opened.get("source") in ZONE_SOURCES and opened.get("plan_entry") is None
 
 
 def _money(x: float) -> str:
@@ -67,6 +77,9 @@ def format_open(entry: dict, tg_stamp: str) -> str:
         meta.append(escape(str(entry["confluence"])))
     if meta:
         lines.append(" · ".join(meta))
+    if entry.get("plan_entry") is not None:
+        lines.append(f"Entry is the live {'ask' if entry['side'] == 'long' else 'bid'}; "
+                     f"the zone plan's reference was {_money(entry['plan_entry'])}.")
     lines.append(f"Signal close {_money(entry['price'])} · hypothetical — no order placed. Outcome tracked on closed bars.")
     lines.append(f"<i>{escape(tg_stamp)}</i>")
     return "\n".join(lines)
@@ -165,6 +178,12 @@ class Journal:
         It is stored verbatim so later review can correlate conditions with
         outcomes — e.g. did BUY NOW signals fired under HIGH liquidity stop
         out more often? Unknown conditions are simply omitted, never guessed.
+
+        ``rec["fill"]`` is the live ask (buy) or bid (sell) when the signal
+        fired. A zone plan's own entry is the middle of the zone, a price
+        usually gone by then, so the trade is booked at the fill and the
+        plan's figure is kept as ``plan_entry``. A signal whose stop or TP1
+        is already behind the fill could not be taken and is skipped.
         """
         if not self.enabled or not isinstance(rec, dict):
             return None
@@ -184,6 +203,12 @@ class Journal:
         side = rec.get("side")
         if side not in ("long", "short"):
             return None
+        plan_entry = None
+        if rec.get("fill") is not None:
+            plan_entry, entry = entry, float(rec["fill"])
+            if not (stop < entry < tp1 if side == "long" else tp1 < entry < stop):
+                return None
+            risk = round(abs(entry - stop), 6)
         jid = self.next_id
         self.next_id += 1
         record = {
@@ -193,6 +218,7 @@ class Journal:
             "source": source,
             "side": side,
             "entry": entry,
+            "plan_entry": plan_entry,
             "stop": stop,
             "tp1": tp1,
             "tp2": float(rec["t2"]) if rec.get("t2") is not None else None,
@@ -340,6 +366,8 @@ def summarize(opens: list[dict], closes: list[dict]) -> dict:
     """Aggregate closed journals into learning stats (R-based, honest)."""
     by_id = {c["journal_id"]: c for c in closes}
     rows = []
+    old = [o for o in opens if old_booking(o)]
+    opens = [o for o in opens if not old_booking(o)]
     for o in opens:
         c = by_id.get(o["journal_id"])
         if c is None:
@@ -391,6 +419,7 @@ def summarize(opens: list[dict], closes: list[dict]) -> dict:
         "opened": len(opens),
         "closed": len(rows),
         "open": len(opens) - len(rows),
+        "old_booking": len(old),
         "overall": stats(rows),
         "by_side": split("side"),
         "by_source": split("source"),
@@ -434,7 +463,8 @@ def today_view(opens: list[dict], closes: list[dict], day: date,
         close = by_id.get(entry.get("journal_id"))
         outcome = str(close.get("outcome")) if close else "open"
         counts[outcome] += 1
-        r_value = close.get("r") if close else None
+        old = old_booking(entry)
+        r_value = close.get("r") if close and not old else None
         if r_value is not None:
             net_r += float(r_value)
             known_r += 1
@@ -449,6 +479,7 @@ def today_view(opens: list[dict], closes: list[dict], day: date,
             "tp1": entry.get("tp1"),
             "status": outcome,
             "r": r_value,
+            "old_booking": old,
             "exit": close.get("exit") if close else None,
             "close_time": close.get("time") if close else None,
             "bars_held": close.get("bars_held") if close else None,

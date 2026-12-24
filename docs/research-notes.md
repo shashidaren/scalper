@@ -7,11 +7,11 @@ over to the next session.
 
 ## Where things stand (2026-12-22)
 
-- **Nothing in this repository has shown an edge that holds up.** One lead is on
-  record, buying a new five-day high (last section); it is fragile. The rest includes nine years of
-  broker 5-minute bars, the 4-of-7 vote, the London zone, a year of the zone
-  BUY/SELL NOW calls, and break-retest-confirm with higher timeframes (results
-  below).
+- **Nothing in this repository has shown an edge that holds up.** That includes
+  nine years of broker 5-minute bars, the 4-of-7 vote, the London zone, a year of
+  the zone BUY/SELL NOW calls, and break-retest-confirm with higher timeframes
+  (results below). One fragile lead is on record: buying a new five-day high (last
+  section).
 - **Costs decide short trades** (below).
 - **Signals and the paper bot are on, for the owner's reference** (their
   request, 2026-12-23, after seeing the results below). `scripts/restart_engine.sh`
@@ -29,10 +29,10 @@ over to the next session.
   PDH/PDL or the prior-session high/low with the close back) can now be
   replayed with `rule_eval --rules sweep`. **It failed on nine years of bars, in
   both of the tab's windows** (below).
-- **The journal makes zone calls look about 0.28 R better than they are**, enough
-  to turn a loss into a profit. The Today page's Net R, `journal_report` and the
-  Telegram journal messages all use it. Judge the calls with `journal_check`
-  ("The journal's scoreboard is too kind", below).
+- **The journal used to make zone calls look about 0.28 R better than they are**,
+  enough to turn a loss into a profit. Fixed on 2026-12-23: zone signals are now
+  booked at the live ask or bid, and older ones are left out of the totals ("The
+  journal's scoreboard was too kind", below).
 - The server keeps recording prices, and the journal records every call.
 
 ## What was tested
@@ -326,9 +326,9 @@ Run it again: `rule_eval --csv m5.csv --rules sweep --split 2022-01-01` (about a
 hour on one core). Asia Morning needs the `lny_overlap` test in `rule_eval.sweep`
 swapped for `asia_morning`.
 
-## The journal's scoreboard is too kind (2026-12-23)
+## The journal's scoreboard was too kind (2026-12-23, fixed)
 
-The journal books a zone call at the **middle of the zone**
+The journal booked a zone call at the **middle of the zone**
 (`zone_calls` plan `entry`). NOW lights only after price has already turned, so by
 then the price is worse: by $1.05 on average at the alert, in 88% of calls, and by
 $1.40 after spread and slippage. The same 470 calls (September 2025 to August
@@ -336,7 +336,7 @@ $1.40 after spread and slippage. The same 470 calls (September 2025 to August
 
 | Filled at | Ended in profit | R per call | $ per oz, total |
 |---|---|---|---|
-| Zone middle, **as the journal does** | 52.1% | **+0.152** | +549 |
+| Zone middle, **as the journal did** | 52.1% | **+0.152** | +549 |
 | Mid price at the alert, no spread | 51.7% | -0.055 | +55 |
 | Real ask or bid at the alert | 51.5% | -0.115 | -89 |
 | Next bar's open, spread and slippage (`journal_check`) | 51.3% | **-0.13** | -133 |
@@ -351,13 +351,17 @@ $1.40 after spread and slippage. The same 470 calls (September 2025 to August
   426 of 470 filled within the hour and lost 0.12 to 0.17 R each. The 44 that never
   came back are the winners the journal counts, at +1.27 R each.
 - Checked with a second simulator that shares no scoring code: same figures.
-- Prior-day zone alerts (`ZONE_TRIGGER`) are also booked at the zone's price, so
-  the same fault is likely; not measured. The 4-of-7 vote is booked at the live ask
+- Prior-day zone alerts (`ZONE_TRIGGER`) were also booked at the zone's price, so
+  the same fault is likely; not measured, but fixed the same way. The 4-of-7 vote is booked at the live ask
   or bid, so it only misses slippage. The paper bot uses live quotes and is not
   affected.
 
-Not fixed: the journal still books this way. Fixing it changes the live server and
-the meaning of old records, so the owner decides.
+**Fixed the same day** (the owner left the decision to the assistant). Zone signals
+are booked at the live ask or bid, with the zone's middle kept as `plan_entry`.
+Run through the fixed journal, the same 470 calls make -0.115 R, the third row
+above. Records without `plan_entry` were booked the old way: they stay in the file
+but out of `journal_report` and Net R, and `journal_check` still scores them. The
+signals, their messages and the paper bot did not change.
 
 ## Published results run again (2026-12-23)
 
@@ -659,4 +663,5 @@ bars after 2026-12-22. Do not tune it: the look-backs above are already spent.
 `journal_check` on the server: 22 calls over 3 days, -0.08 R against -0.14 R for
 random, t +0.6. Vote +0.11 R (17), zone NOW -0.62 R (4), prior-day zone -1.02 R (1).
 Too early to judge; about 225 are needed. The journal's own scoring gave +0.01 R
-(20 calls) and -0.52 R for the zone calls, kinder in both cases, as expected.
+(20 calls) and -0.52 R for the zone calls, kinder in both cases, as expected. That
+was before the fix, so later reports will not match these totals.

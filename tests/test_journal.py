@@ -43,7 +43,8 @@ def test_open_close_persistence_and_report(tmp_path):
 def test_conservative_stop_precedence_and_unknown_excluded(tmp_path):
     j = Journal(FakeTelegram(), enabled=True, send_telegram=False, path=tmp_path / "j.jsonl")
     rec = {"event": "TRIGGER", "time": "2026-01-01T00:00:00", "price": 100,
-           "side": "short", "entry": 100, "stop": 102, "t1": 96, "risk": 2}
+           "side": "short", "entry": 100, "stop": 102, "t1": 96, "risk": 2,
+           "fill": 100}
     j.open_from_record(rec, "ZONE_TRIGGER")
     bars = [{"time": "2026-01-01T00:05:00", "high": 103, "low": 95, "close": 99}]
     assert j.check_outcomes(bars, 0)[0]["outcome"] == "stop"
@@ -265,7 +266,7 @@ def test_zone_call_records_open_outcome_and_report(tmp_path):
            "side": "short", "entry": 3666, "stop": 3673, "t1": 3652,
            "t2": 3648, "t3": 3638, "risk": 7, "kind": "Order block (M5)",
            "votes_for": 2, "total_votes": 7, "strength": "zone NOW",
-           "confluence": "4/6 zone checks"}
+           "confluence": "4/6 zone checks", "fill": 3666}
     opened = j.open_from_record(rec, "ZONE_CALL")
     assert opened and opened["source"] == "ZONE_CALL"
     assert opened["tp1"] == 3652 and opened["tp3"] == 3638
@@ -313,7 +314,7 @@ def test_open_records_market_context(tmp_path):
 def test_summarize_breaks_down_by_context(tmp_path):
     j = Journal(FakeTelegram(), enabled=True, path=tmp_path / "j.jsonl", max_hold_bars=2)
     base = {"event": "TRIGGER", "side": "long", "entry": 100, "stop": 98,
-            "t1": 104, "risk": 2}
+            "t1": 104, "risk": 2, "fill": 100}
     # HIGH liquidity signal hits TP1; LOW liquidity signal stops out.
     j.open_from_record({**base, "time": "2026-01-01T00:00:00"},
                        "ZONE_TRIGGER", {"liquidity_level": "HIGH"})
@@ -332,3 +333,70 @@ def test_summarize_breaks_down_by_context(tmp_path):
     assert report["by_liquidity"]["LOW"]["stop"] == 1
     # records without context land in "no data"
     assert "no data" in report["by_regime"]
+
+
+def _zone(side, fill, **extra):
+    """A zone from 3998 to 4002: its plan says 4000, the market is at `fill`."""
+    up = side == "long"
+    return {"event": "ZONE_CALL", "time": "2026-01-01T00:00:00", "side": side,
+            "entry": 4000, "stop": 3996 if up else 4004, "price": 4001,
+            "t1": 4006 if up else 3994, "risk": 4, "fill": fill, **extra}
+
+
+def test_zone_signals_are_booked_at_the_live_price_not_the_middle_of_the_zone(tmp_path):
+    j = Journal(FakeTelegram(), enabled=True, send_telegram=False, path=tmp_path / "j.jsonl")
+    buy = j.open_from_record(_zone("long", 4001.5), "ZONE_CALL")
+    sell = j.open_from_record(_zone("short", 3998.5), "ZONE_CALL")
+    assert [(t["entry"], t["plan_entry"], t["risk"]) for t in (buy, sell)] == [
+        (4001.5, 4000.0, 5.5), (3998.5, 4000.0, 5.5)]
+    j.check_outcomes([{"time": "2026-01-01T00:05:00", "high": 4003, "low": 3993,
+                       "close": 3995}], 0)
+    # The buy stops for a full loss; the sell makes 4.50 on 5.50, not 6 on 4.
+    assert [c["r"] for c in j.closed] == [-1.0, 0.818]
+    assert summarize(j.opened, j.closed)["old_booking"] == 0
+
+
+def test_a_zone_signal_already_past_its_target_or_stop_is_skipped(tmp_path):
+    j = Journal(FakeTelegram(), enabled=True, path=tmp_path / "j.jsonl")
+    for side, fill in (("long", 4006), ("long", 3996), ("short", 3994), ("short", 4004)):
+        assert j.open_from_record(_zone(side, fill), "ZONE_CALL") is None
+    assert not (tmp_path / "j.jsonl").exists() and j.next_id == 1
+
+
+def test_older_zone_records_are_left_out_of_the_totals(tmp_path, capsys):
+    from datetime import date
+
+    from gold_bot import journal_report
+
+    path = tmp_path / "j.jsonl"
+    j = Journal(FakeTelegram(), enabled=True, send_telegram=False, path=path)
+    old = _zone("long", None)
+    del old["fill"]
+    j.open_from_record(old, "ZONE_CALL")                        # before the fix
+    j.open_from_record(_zone("long", 4002), "ZONE_CALL")
+    j.open_from_record({**old, "event": "CONSENSUS_READY"}, "CONSENSUS_READY")
+    j.check_outcomes([{"time": "2026-01-01T00:05:00", "high": 4007, "low": 3999,
+                       "close": 4006}], 0)
+    assert [c["r"] for c in j.closed] == [1.5, 0.667, 1.5]
+
+    report = summarize(j.opened, j.closed)
+    assert report["old_booking"] == 1 and report["opened"] == report["closed"] == 2
+    assert report["by_source"]["ZONE_CALL"]["total_r"] == 0.67
+    assert report["by_source"]["CONSENSUS_READY"]["total_r"] == 1.5   # was at the ask
+
+    view = today_view(j.opened, j.closed, date(2026, 1, 1), 0)
+    assert [(t["old_booking"], t["r"]) for t in view["trades"]] == [
+        (True, None), (False, 0.667), (False, 1.5)]
+    assert view["summary"]["net_r"] == 2.17 and view["summary"]["closed"] == 3
+
+    journal_report.main(["--path", str(path)])
+    assert "Left out: 1 older zone signal(s)" in capsys.readouterr().out
+
+
+def test_telegram_names_the_live_price_and_the_plan_reference(tmp_path):
+    from gold_bot.journal import format_open
+
+    j = Journal(FakeTelegram(), enabled=True, send_telegram=False, path=tmp_path / "j.jsonl")
+    text = format_open(j.open_from_record(_zone("short", 3998.5), "ZONE_CALL"), "now")
+    assert "Entry $3,998.50" in text and "risk $5.50/oz" in text
+    assert "live bid; the zone plan's reference was $4,000.00" in text

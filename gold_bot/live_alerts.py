@@ -21,6 +21,12 @@ class _MemoryAlerter(alerts.Alerter):
         pass
 
 
+def _with_fill(record: dict, status: dict) -> dict:
+    """The record plus the price it could be taken at now: ask or bid."""
+    return {**record, "fill": status.get("ask" if record.get("side") == "long"
+                                         else "bid")}
+
+
 class LiveAlerts:
     def __init__(self, balance, risk_pct):
         self.balance, self.risk_pct = balance, risk_pct
@@ -338,7 +344,8 @@ class LiveAlerts:
                             bars, len(bars) - 1, g=g,
                             balance=self.balance, risk_pct=self.risk_pct)
                         self.journal.open_from_records(
-                            zone_records, "ZONE_TRIGGER",
+                            [_with_fill(r, status) for r in zone_records or []],
+                            "ZONE_TRIGGER",
                             self._signal_context(g, status))
                         if paper_fresh:
                             for record in zone_records or []:
@@ -460,7 +467,8 @@ class LiveAlerts:
                 "confluence": f"{passed}/{len(checks)} zone checks",
             }
             return self.journal.open_from_record(
-                rec, "ZONE_CALL", self._signal_context(guide, status))
+                _with_fill(rec, status), "ZONE_CALL",
+                self._signal_context(guide, status))
         except Exception:
             return None
 

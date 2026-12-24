@@ -258,15 +258,15 @@ SL modification, or partial close is ever sent by the dashboard.
 When journaling is enabled (`GOLD_JOURNAL=1`, the same opt-in as every
 other signal), the live-alert worker records the **first BUY/SELL NOW of
 each zone candidate exactly once** per server run (source `ZONE_CALL`) in
-`data/journal.jsonl` — entry reference, stop, TP1–TP3, risk, zone kind,
+`data/journal.jsonl` — entry, stop, TP1–TP3, risk, zone kind,
 votes and confluence count — and the existing outcome tracker closes it
 on later closed bars as TP1 hit / stop hit / 12-bar timeout / unknown
 across a feed gap. A SELL is checked at the ask (the bar price plus the
 bar's spread). Entries appear on the **Today** tab and in
 `python -m gold_bot.journal_report` under `by_source: ZONE_CALL`
 (`zone_calls_journal` counts are exposed in `/api/live-alerts`). It
-records the *hypothetical* call at the reference entry, not your MT5
-fills. Restarts do not replay unobserved NOWs.
+records the *hypothetical* call at the live ask (BUY) or bid (SELL) when NOW
+lights, not your MT5 fills; the zone's middle is kept as `plan_entry`. Restarts do not replay unobserved NOWs.
 
 With journaling and Telegram both on, the journal also sends its own
 open/close messages for these entries, after the NOW message above.
