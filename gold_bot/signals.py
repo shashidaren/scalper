@@ -378,19 +378,31 @@ def evaluate(d1: pd.DataFrame, h1: pd.DataFrame, cfg: Settings) -> Guide:
         return _empty_guide("WARMING UP: need more closed H1 bars", bias, d1_close, d1_sma)
 
     result = replay(frame, cfg)
+    bar_time = pd.Timestamp(last["time"])
+    age_limit = pd.Timedelta(hours=cfg.max_position_age_bars)  # H1 bars
+    too_old = lambda when: when is not None and bar_time - pd.Timestamp(when) > age_limit
+
+    # A position replayed from far back is not a live position. The window holds
+    # about 25 days, so an old open trade must not show as HOLD. Ignore it, and
+    # ignore exit reasons from the same stale period.
+    note = ""
+    position = result.position
+    if position.is_open and too_old(position.opened_at):
+        note = (f" | older {position.side} from {position.opened_at} ignored "
+                f"(over {cfg.max_position_age_bars} H1 bars)")
+        position = Position()
+    exits = [e for e in result.events if e.kind == "EXIT" and not too_old(e.time)]
+
     last_open = next((e for e in result.last_bar_events if e.kind == "OPEN"), None)
     if last_open is not None:
         signal = "BUY" if result.position.side == LONG else "SELL"
-    elif result.position.is_open:
+    elif position.is_open:
         signal = "HOLD"
     else:
         signal = "NO SETUP"
 
-    exits = [e for e in result.events if e.kind == "EXIT"]
-    plan = result.position.plan  # set while a position is open, else None
-
     return Guide(
-        status="OK",
+        status="OK" + note,
         bias=bias,
         d1_close=d1_close,
         d1_sma=d1_sma,
@@ -402,8 +414,8 @@ def evaluate(d1: pd.DataFrame, h1: pd.DataFrame, cfg: Settings) -> Guide:
         atr=float(last["atr"]),
         rsi=float(last["rsi"]),
         signal=signal,
-        position=result.position,
-        plan=plan,
+        position=position,
+        plan=position.plan,  # set while a fresh position is open, else None
         last_exit=exits[-1] if exits else None,
         last_events=result.last_bar_events,
     )

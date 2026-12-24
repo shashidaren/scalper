@@ -65,6 +65,7 @@ class Settings:
     stop_atr_mult: float = 2.0          # GOLD_STOP_ATR_MULT (invalidation from E1)
 
     # --- Staged take-profit and HOLD % ------------------------------------
+    max_position_age_bars: int = 48     # GOLD_MAX_POSITION_AGE_BARS: older replayed positions are ignored
     tp_atr_mults: tuple[float, ...] = (1.5, 3.0, 4.5)  # GOLD_TP_ATR_MULTS
     trim_fraction: float = 0.25         # GOLD_TRIM_FRACTION (each TP trims 25% of remaining)
 
@@ -97,6 +98,8 @@ class Settings:
             raise ConfigError("GOLD_TP_ATR_MULTS must list exactly three values, e.g. 1.5,3.0,4.5")
         if not 0 < self.trim_fraction < 1:
             raise ConfigError("GOLD_TRIM_FRACTION must be between 0 and 1")
+        if self.max_position_age_bars < 1:
+            raise ConfigError("GOLD_MAX_POSITION_AGE_BARS must be at least 1")
         if self.poll_seconds <= 0:
             raise ConfigError("GOLD_POLL_SECONDS must be positive")
         if not 1 <= self.web_port <= 65535:
@@ -130,6 +133,7 @@ _FIELDS: tuple[tuple[str, str, Callable[[str], Any]], ...] = (
     ("stop_atr_mult", "GOLD_STOP_ATR_MULT", float),
     ("tp_atr_mults", "GOLD_TP_ATR_MULTS", _parse_floats),
     ("trim_fraction", "GOLD_TRIM_FRACTION", float),
+    ("max_position_age_bars", "GOLD_MAX_POSITION_AGE_BARS", int),
     ("rsi_len", "GOLD_RSI_LEN", int),
     ("rsi_overbought", "GOLD_RSI_OVERBOUGHT", float),
     ("rsi_oversold", "GOLD_RSI_OVERSOLD", float),

@@ -358,3 +358,18 @@ def test_indicator_helpers_are_finite_after_warmup():
     assert signals.rsi(closes, 5).dropna().between(0, 100).all()
     upper, lower = signals.bollinger(closes, 10, 2.0)
     assert (upper.dropna() >= lower.dropna()).all()
+
+
+def test_stale_replayed_position_is_ignored_for_display():
+    """A position opened long before the last bar must not show as HOLD."""
+    closes = ramp_then_breakout(jump=1.7) + [113.5] * 6  # breakout, then price holds above it
+    h1 = make_bars(closes, start=H1_START)
+    old_limit = small_cfg(max_position_age_bars=2)
+    guide = evaluate(long_d1(), h1, old_limit)
+    assert guide.position.side == FLAT
+    assert guide.signal == "NO SETUP"
+    assert "ignored" in guide.status and guide.plan is None
+
+    fresh = evaluate(long_d1(), h1, small_cfg(max_position_age_bars=500))
+    assert fresh.signal == "HOLD"
+    assert fresh.position.side == LONG
