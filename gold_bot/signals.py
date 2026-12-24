@@ -213,11 +213,17 @@ def make_plan(side: str, close: float, atr_value: float, cfg: Settings) -> Plan:
 
 @dataclass(frozen=True)
 class Event:
-    """Something that happened on a bar: OPEN, TP1..TP3, ALERT, or EXIT."""
+    """Something that happened on a bar: OPEN, TP1..TP3, ALERT, or EXIT.
+
+    ``side`` is the position side while the event fired (``LONG``/``SHORT``), or
+    an empty string when no position was open. The chart uses it only to place
+    markers above or below the candle.
+    """
 
     time: datetime
     kind: str
     detail: str
+    side: str = ""
 
 
 @dataclass(frozen=True)
@@ -260,7 +266,8 @@ def _advance_targets(pos: Position, row: dict[str, Any], cfg: Settings,
         stage = pos.tp_stage + 1
         hold = pos.hold_pct * (1.0 - cfg.trim_fraction)
         events.append(Event(row["time"], f"TP{stage}",
-                            f"hit {target:.2f}, trim {cfg.trim_fraction:.0%}, hold {hold:.0f}%"))
+                            f"hit {target:.2f}, trim {cfg.trim_fraction:.0%}, hold {hold:.0f}%",
+                            pos.side))
         pos = replace(pos, tp_stage=stage, hold_pct=hold)
     return pos
 
@@ -293,10 +300,11 @@ def step(pos: Position, row: dict[str, Any], cfg: Settings) -> tuple[Position, l
         opposite = short_sig if is_long else long_sig
         stop_hit = (float(row["low"]) <= pos.plan.stop) if is_long else (float(row["high"]) >= pos.plan.stop)
         if opposite:
-            events.append(Event(row["time"], "EXIT", "opposite confirmed signal"))
+            events.append(Event(row["time"], "EXIT", "opposite confirmed signal", pos.side))
             pos = Position()
         elif stop_hit:
-            events.append(Event(row["time"], "EXIT", f"stop hit at {pos.plan.stop:.2f}"))
+            events.append(Event(row["time"], "EXIT", f"stop hit at {pos.plan.stop:.2f}",
+                                pos.side))
             pos = Position()
         else:
             pos = _advance_targets(pos, row, cfg, events)
@@ -304,17 +312,19 @@ def step(pos: Position, row: dict[str, Any], cfg: Settings) -> tuple[Position, l
                 crossed_back = (float(row["close"]) < pos.entry) if is_long else (float(row["close"]) > pos.entry)
                 if crossed_back:
                     events.append(Event(row["time"], "EXIT",
-                                        f"break-even: H1 close back through entry {pos.entry:.2f}"))
+                                        f"break-even: H1 close back through entry {pos.entry:.2f}",
+                                        pos.side))
                     pos = Position()
                 elif _overheat(row, pos.side, cfg):
-                    events.append(Event(row["time"], "ALERT", "overheat reversion: consider extra trim"))
+                    events.append(Event(row["time"], "ALERT",
+                                        "overheat reversion: consider extra trim", pos.side))
     if not pos.is_open:
         if long_sig:
             pos = _open_position(row, LONG, cfg)
-            events.append(Event(row["time"], "OPEN", f"BUY at {pos.entry:.2f}"))
+            events.append(Event(row["time"], "OPEN", f"BUY at {pos.entry:.2f}", LONG))
         elif short_sig:
             pos = _open_position(row, SHORT, cfg)
-            events.append(Event(row["time"], "OPEN", f"SELL at {pos.entry:.2f}"))
+            events.append(Event(row["time"], "OPEN", f"SELL at {pos.entry:.2f}", SHORT))
     return pos, events
 
 
@@ -354,7 +364,13 @@ def replay(frame: pd.DataFrame, cfg: Settings,
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class Guide:
-    """Dashboard-ready view. ``signal`` is BUY, SELL, HOLD, NO SETUP, or WARMING UP."""
+    """Dashboard-ready view. ``signal`` is BUY, SELL, HOLD, NO SETUP, or WARMING UP.
+
+    ``events`` and ``frame`` exist for the read-only chart: they carry the same
+    replay events and the same closed-bar indicator frame that produced the
+    guide, so the browser can draw markers and band lines without recomputing
+    anything. They never feed back into the signal.
+    """
 
     status: str
     bias: str
@@ -372,6 +388,8 @@ class Guide:
     plan: Plan | None
     last_exit: Event | None
     last_events: list[Event] = field(default_factory=list)
+    events: list[Event] = field(default_factory=list)
+    frame: pd.DataFrame | None = None
 
 
 def evaluate(d1: pd.DataFrame, h1: pd.DataFrame, cfg: Settings,
@@ -409,11 +427,16 @@ def evaluate(d1: pd.DataFrame, h1: pd.DataFrame, cfg: Settings,
     # (persisted) position is the user's active trade and is always kept.
     note = ""
     position = result.position
+    events = result.events
     if position.is_open and not position.tracked and too_old(position.opened_at):
         note = (f" | older {position.side} from {position.opened_at} ignored "
                 f"(over {cfg.max_position_age_bars} H1 bars)")
+        # The ignored setup is not a live plan, so its later trims and exits
+        # must not be drawn on the chart either. Keep only what came after it.
+        ignored_at = pd.Timestamp(position.opened_at)
+        events = [e for e in events if pd.Timestamp(e.time) > ignored_at]
         position = Position()
-    exits = [e for e in result.events if e.kind == "EXIT" and not too_old(e.time)]
+    exits = [e for e in events if e.kind == "EXIT" and not too_old(e.time)]
 
     last_open = next((e for e in result.last_bar_events if e.kind == "OPEN"), None)
     if last_open is not None:
@@ -440,6 +463,8 @@ def evaluate(d1: pd.DataFrame, h1: pd.DataFrame, cfg: Settings,
         plan=position.plan,  # set while a fresh position is open, else None
         last_exit=exits[-1] if exits else None,
         last_events=result.last_bar_events,
+        events=events,
+        frame=frame,
     )
 
 

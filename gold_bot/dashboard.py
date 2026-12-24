@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TextIO
 
+import pandas as pd
+
 from .config import Settings
 from .mt5_feed import MT5Error, MT5Feed, Tick
 from .position_store import PositionStore, PositionStoreError
@@ -26,7 +28,12 @@ DISCLAIMER = "Read-only guide. No orders are placed. Not financial advice."
 
 @dataclass(frozen=True)
 class Snapshot:
-    """Everything one screen needs. ``error`` set means MT5 data was unavailable."""
+    """Everything one screen needs. ``error`` set means MT5 data was unavailable.
+
+    ``h1_live`` holds the forming H1 bar (``start_pos=0``) for the chart only.
+    It is never used to compute the signal, which reads closed bars
+    (``start_pos=1``) exactly as before.
+    """
 
     now_utc: datetime
     symbol: str
@@ -41,6 +48,7 @@ class Snapshot:
     digits: int | None = None
     spread_value: float | None = None
     last_tick_age_sec: float | None = None
+    h1_live: pd.DataFrame | None = None
 
 
 def next_h1_close(now_utc: datetime) -> datetime:
@@ -68,6 +76,8 @@ def build_snapshot(feed: MT5Feed, cfg: Settings, now_utc: datetime | None = None
     guide = evaluate(d1, h1, cfg, tracked=tracked)
     m1 = micro_context(feed.live_bars("M1", cfg.m1_bars), "M1", cfg)
     m5 = micro_context(feed.live_bars("M5", cfg.m5_bars), "M5", cfg)
+    # The forming H1 candle is drawn on the chart only; signals stay closed-bar.
+    h1_live = feed.live_bars("H1", 2)
     return Snapshot(
         now_utc=now,
         symbol=cfg.symbol,
@@ -81,6 +91,7 @@ def build_snapshot(feed: MT5Feed, cfg: Settings, now_utc: datetime | None = None
         digits=info.digits,
         spread_value=spread_value,
         last_tick_age_sec=last_tick_age_sec,
+        h1_live=h1_live,
     )
 
 

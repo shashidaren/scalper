@@ -1,71 +1,131 @@
-"""Browser view of the same guide, served with the standard library only.
+"""Read-only browser dashboard for the GOLD guide (standard library only).
 
-Runs in the same process as the MT5 reader (for example under Wine with a
-Windows Python). One background thread reads MT5; request threads only read the
-latest snapshot, so MT5 is never called from two threads at once.
+Serves one small HTML page and a JSON snapshot of the same guide the terminal
+shows. Runs in the same process as the MT5 reader (for example under Wine with
+a Windows Python). One background thread reads MT5; request threads only read
+the latest immutable snapshot, so MT5 is never called from two threads at once.
 
-Routes: ``/`` the guide page (auto-refresh), ``/health`` JSON status.
-The server binds to ``GOLD_WEB_HOST`` (default 127.0.0.1). Put a reverse proxy
-with authentication in front of it before exposing it to a network.
+Routes
+------
+``/``             the dashboard (``templates/index.html``, no server-side templating)
+``/api/state``    the JSON payload the page polls every 2-5 seconds
+``/health``       small JSON status for scripts and uptime checks
+``/favicon.ico``  204, so browsers stop asking
+
+Read-only by construction: this module imports no order function and has no
+route that can change anything. The page renders values; it cannot trade.
+The server binds to ``GOLD_WEB_HOST`` (default ``127.0.0.1``). Put a reverse
+proxy with authentication in front of it before exposing it to a network.
 """
 
 from __future__ import annotations
 
-import html
 import json
 import sys
 import threading
-import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 from .config import Settings
-from .dashboard import Monitor, error_snapshot, render
+from .dashboard import Monitor, error_snapshot
+from .news_windows import load_from_settings
+from .web_state import build_state
 
-PAGE = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="{refresh}">
-<title>GOLD trade guide</title>
-<style>
-body {{ background:#0f1115; color:#e6e6e6; margin:0; padding:16px; }}
-pre {{ font: 14px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }}
-</style></head>
-<body><pre>{body}</pre></body></html>
-"""
+TEMPLATE_PATH = Path(__file__).with_name("templates") / "index.html"
+
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://unpkg.com https://cdn.jsdelivr.net; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "base-uri 'none'; "
+    "form-action 'none'"
+)
+
+_TEMPLATE_CACHE: dict[str, Any] = {"stamp": None, "text": ""}
+
+
+def read_template(path: Path = TEMPLATE_PATH) -> str:
+    """Return the dashboard HTML, re-reading it when the file changes."""
+    try:
+        stamp = path.stat().st_mtime
+    except OSError:
+        return ("<!doctype html><title>GOLD TRADE GUIDE</title>"
+                "<p>templates/index.html is missing from the install.</p>")
+    if _TEMPLATE_CACHE["stamp"] != stamp:
+        _TEMPLATE_CACHE["text"] = path.read_text(encoding="utf-8")
+        _TEMPLATE_CACHE["stamp"] = stamp
+    return _TEMPLATE_CACHE["text"]
 
 
 def make_handler(monitor: Monitor, cfg: Settings) -> type[BaseHTTPRequestHandler]:
     """Build a request handler class bound to one monitor and settings."""
-    refresh_seconds = max(2, int(round(cfg.poll_seconds)))
 
     class GuideHandler(BaseHTTPRequestHandler):
+        server_version = "GoldReadOnlyGuide"
+        sys_version = ""
+
         def do_GET(self) -> None:  # noqa: N802 (stdlib naming)
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
-                snapshot = monitor.latest or error_snapshot(
-                    cfg, "waiting for the first MT5 read")
-                body = html.escape(render(snapshot, cfg))
-                self._send(200, "text/html; charset=utf-8",
-                           PAGE.format(refresh=refresh_seconds, body=body))
+                self._send(200, "text/html; charset=utf-8", read_template(),
+                           extra={"Content-Security-Policy": CONTENT_SECURITY_POLICY})
+            elif path == "/api/state":
+                self._send(200, "application/json; charset=utf-8",
+                           json.dumps(self._state(), allow_nan=False))
             elif path == "/health":
-                snapshot = monitor.latest
-                payload: dict[str, Any] = {
-                    "ok": True,
-                    "mt5_connected": bool(snapshot and snapshot.error is None),
-                    "last_error": snapshot.error if snapshot else "no read yet",
-                    "updated_utc": snapshot.now_utc.isoformat() if snapshot else None,
-                }
-                self._send(200, "application/json", json.dumps(payload))
+                self._send(200, "application/json; charset=utf-8",
+                           json.dumps(self._health(), allow_nan=False))
+            elif path == "/favicon.ico":
+                self._send(204, "image/x-icon", b"")
             else:
                 self._send(404, "text/plain; charset=utf-8", "not found")
 
-        def _send(self, status: int, content_type: str, text: str) -> None:
-            data = text.encode("utf-8")
+        # -- payloads --------------------------------------------------
+        def _snapshot(self):
+            snapshot = monitor.latest
+            if snapshot is None:
+                return error_snapshot(cfg, "waiting for the first MT5 read")
+            return snapshot
+
+        def _state(self) -> dict[str, Any]:
+            try:
+                return build_state(self._snapshot(), cfg, load_from_settings(cfg))
+            except Exception as exc:  # keep the page alive and show the reason
+                print(f"GOLD guide: cannot build /api/state: {exc}", file=sys.stderr)
+                traceback.print_exc()
+                return {
+                    "ok": False,
+                    "error": f"cannot build the dashboard state: {exc}",
+                    "symbol": cfg.symbol,
+                    "poll_seconds": max(2.0, min(5.0, float(cfg.poll_seconds))),
+                }
+
+        def _health(self) -> dict[str, Any]:
+            snapshot = monitor.latest
+            return {
+                "ok": True,
+                "read_only": True,
+                "mt5_connected": bool(snapshot and snapshot.error is None),
+                "last_error": snapshot.error if snapshot else "no read yet",
+                "updated_utc": snapshot.now_utc.isoformat() if snapshot else None,
+            }
+
+        # -- plumbing ---------------------------------------------------
+        def _send(self, status: int, content_type: str, body: str | bytes,
+                  extra: dict[str, str] | None = None) -> None:
+            data = body.encode("utf-8") if isinstance(body, str) else body
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            for key, value in (extra or {}).items():
+                self.send_header(key, value)
             self.end_headers()
             self.wfile.write(data)
 
@@ -91,7 +151,8 @@ def serve(cfg: Settings, host: str | None = None, port: int | None = None,
     thread = threading.Thread(target=reader, name="mt5-reader", daemon=True)
     thread.start()
     server = ThreadingHTTPServer((bind_host, bind_port), make_handler(mon, cfg))
-    print(f"GOLD guide: http://{bind_host}:{bind_port}/  (Ctrl+C to stop)", file=sys.stderr)
+    print(f"GOLD guide: http://{bind_host}:{bind_port}/  (read-only, Ctrl+C to stop)",
+          file=sys.stderr)
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
