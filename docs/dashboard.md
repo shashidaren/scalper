@@ -7,8 +7,10 @@ next. The terminal view (`python3 -m gold_bot`) is unchanged and shares the same
 snapshot.
 
 **Status:** the dashboard shipped 2026-12-24 in PR #247; the Wine-discovery,
-server-setup and local-chart follow-ups were applied on 2026-12-24.
-`pytest -q` → 105 passed. Not verified in this environment: a real browser and
+server-setup and local-chart follow-ups were applied on 2026-12-24, including
+the follow-up that stops `scripts/check_wine_mt5.sh` from selecting a venv
+launcher template (`Lib\venv\scripts\nt\python.exe`) over the real Python.
+`pytest -q` → 113 passed. Not verified in this environment: a real browser and
 a real MT5 terminal (details in [Verification](#verification)). The vendored
 chart is checked over HTTP, but its browser rendering still needs a server-side
 smoke test.
@@ -78,7 +80,9 @@ On the MT5 server, with MT5 open and logged in in the same Wine session, run the
 read-only interpreter check and inspect/manage the service:
 
 ```bash
-# Search the whole prefix for the Windows Python used by the guide.
+# Search the whole prefix for the Windows Python used by the guide, skipping
+# venv launcher stubs (Lib\venv\scripts\nt\python.exe and Scripts\python.exe
+# with no pyvenv.cfg) so the real install is selected.
 WINEPREFIX=/root/.mt5 bash scripts/check_wine_mt5.sh
 
 sudo systemctl status gold-guide.service
@@ -319,7 +323,8 @@ are unchanged and documented in `.env.example`; two new validations were added
 
 | Check | Status |
 |---|---|
-| `pytest -q` | **105 passed** (104 before these follow-ups) |
+| `pytest -q` | **113 passed** (105 before the Wine-discovery follow-up) |
+| `check_wine_mt5.sh` Python discovery (real install vs venv launchers, deep nesting, defaults/errors) | unit tests against a temporary fake Wine prefix and fake `wine` executable (`tests/test_check_wine_mt5.py`); real Wine/MT5 still **not verified here** |
 | `/api/state` schema, tones, FLAT/active plan, markers, overlays | unit tests, synthetic OHLC |
 | Entry window, sessions, market hours, news severity/parsing/cache | unit tests |
 | HTTP routes, headers, 404/204, dead-feed and warm-up payloads | unit tests against a real `ThreadingHTTPServer` |
@@ -422,7 +427,7 @@ rules, and nothing here may add an order path.
 
 ```bash
 # Local tests (no MT5 or Wine required):
-python3 -m pytest -q                       # expect 105 passed
+python3 -m pytest -q                       # expect 113 passed
 
 # On the MT5 server, after pulling Python/template changes:
 WINEPREFIX=/root/.mt5 bash scripts/check_wine_mt5.sh
