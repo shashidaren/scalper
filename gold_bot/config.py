@@ -86,7 +86,8 @@ class Settings:
     h1_bars: int = 600                  # bars requested for H1
     m5_bars: int = 200                  # bars requested for M5 micro context
     m1_bars: int = 200                  # bars requested for M1 micro context
-    chart_bars: int = 120               # GOLD_CHART_BARS: closed H1 candles drawn on the chart
+    chart_bars: int = 120               # GOLD_CHART_BARS: candles drawn on the chart
+    chart_tf: str = "H1"                # GOLD_CHART_TF: chart candle timeframe (D1/H1/M15/M5/M1)
     # Browser alarms: a sig/tp/hold/sl event older than this is not raised.
     # Alarms are display-only; they never change a signal.
     alert_window_minutes: float = 120.0  # GOLD_ALERT_WINDOW_MINUTES
@@ -196,6 +197,9 @@ class Settings:
             raise ConfigError("GOLD_ENTRY_WINDOW_SECONDS must be between 1 and 1800")
         if not 40 <= self.chart_bars <= 500:
             raise ConfigError("GOLD_CHART_BARS must be between 40 and 500")
+        if self.chart_tf not in ("D1", "H1", "M15", "M5", "M1"):
+            raise ConfigError(
+                "GOLD_CHART_TF must be one of D1, H1, M15, M5, M1")
         if not 1 <= self.alert_window_minutes <= 1440:
             raise ConfigError("GOLD_ALERT_WINDOW_MINUTES must be between 1 and 1440")
         if self.news_red_minutes <= 0:
@@ -276,6 +280,7 @@ _FIELDS: tuple[tuple[str, str, Callable[[str], Any]], ...] = (
     ("m5_bars", "GOLD_M5_BARS", int),
     ("m1_bars", "GOLD_M1_BARS", int),
     ("chart_bars", "GOLD_CHART_BARS", int),
+    ("chart_tf", "GOLD_CHART_TF", _parse_timeframe),
     ("alert_window_minutes", "GOLD_ALERT_WINDOW_MINUTES", float),
     ("max_spread_points", "GOLD_MAX_SPREAD_POINTS", float),
     ("entry_window_seconds", "GOLD_ENTRY_WINDOW_SECONDS", float),

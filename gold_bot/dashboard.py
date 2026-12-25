@@ -30,9 +30,11 @@ DISCLAIMER = "Read-only guide. No orders are placed. Not financial advice."
 class Snapshot:
     """Everything one screen needs. ``error`` set means MT5 data was unavailable.
 
-    ``h1_live`` holds the forming H1 bar (``start_pos=0``) for the chart only.
-    It is never used to compute the signal, which reads closed bars
-    (``start_pos=1``) exactly as before.
+    ``chart_frame`` holds the closed candles actually drawn on the chart
+    (``start_pos=1``) on ``cfg.chart_tf`` — by default ``H1``. ``chart_live``
+    holds the forming candle on that same timeframe (``start_pos=0``) for the
+    chart only. Neither is used to compute the signal, which always reads the
+    closed H1 bars (``start_pos=1``) exactly as before.
     """
 
     now_utc: datetime
@@ -48,7 +50,8 @@ class Snapshot:
     digits: int | None = None
     spread_value: float | None = None
     last_tick_age_sec: float | None = None
-    h1_live: pd.DataFrame | None = None
+    chart_frame: pd.DataFrame | None = None
+    chart_live: pd.DataFrame | None = None
     # Closed bars (start_pos=1) on the configured London break timeframe for
     # the current UTC trading day. Display only: the Pre-London / Asian range
     # card reads them; no signal uses them. None when unavailable.
@@ -97,8 +100,15 @@ def build_snapshot(feed: MT5Feed, cfg: Settings, now_utc: datetime | None = None
     guide = evaluate(d1, h1, cfg, tracked=tracked)
     m1 = micro_context(feed.live_bars("M1", cfg.m1_bars), "M1", cfg)
     m5 = micro_context(feed.live_bars("M5", cfg.m5_bars), "M5", cfg)
-    # The forming H1 candle is drawn on the chart only; signals stay closed-bar.
-    h1_live = feed.live_bars("H1", 2)
+    # The chart is drawn on cfg.chart_tf (default H1). The signal stays on the
+    # closed H1 bars above; only the candles we *look at* change timeframe.
+    # When the chart timeframe IS H1 (the default) we reuse the frame already
+    # read for the signal, so the default poll costs exactly what it did before.
+    if cfg.chart_tf == "H1":
+        chart_frame = h1.tail(int(cfg.chart_bars)).reset_index(drop=True)
+    else:
+        chart_frame = feed.closed_bars(cfg.chart_tf, cfg.chart_bars)
+    chart_live = feed.live_bars(cfg.chart_tf, 2)
     # Pre-London / Asian range: closed bars only (start_pos=1). Optional
     # display data — any failure degrades to an UNAVAILABLE card instead of
     # breaking the snapshot.
@@ -134,7 +144,8 @@ def build_snapshot(feed: MT5Feed, cfg: Settings, now_utc: datetime | None = None
         digits=info.digits,
         spread_value=spread_value,
         last_tick_age_sec=last_tick_age_sec,
-        h1_live=h1_live,
+        chart_frame=chart_frame,
+        chart_live=chart_live,
         london_bars=london_bars,
         shadow_bars=shadow_bars,
     )

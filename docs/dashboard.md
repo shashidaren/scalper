@@ -148,7 +148,7 @@ throwaway HTML/CSS/JS with no build step.
 | `gold_bot/static/lightweight-charts.LICENSE` | Apache-2.0 license for the vendored chart library |
 | `gold_bot/config.py` | Every new knob (spread limit, entry window, chart bars, news windows) |
 | `gold_bot/signals.py` | Unchanged rules; `Event.side`, `Guide.events`, `Guide.frame` added for display only |
-| `gold_bot/dashboard.py` | `Snapshot.h1_live` (forming H1 bar, chart only) |
+| `gold_bot/dashboard.py` | `Snapshot.chart_frame` / `Snapshot.chart_live` (closed + forming bars on `GOLD_CHART_TF`, chart only) |
 | `tests/test_web_dashboard.py` | 42 tests: payload, traffic light, sessions, news, HTTP, read-only greps |
 
 ---
@@ -201,12 +201,20 @@ the page shows `No active plan — wait for H1 close`.
 
 | Key | Contents |
 |---|---|
-| `candles[]` | Last `GOLD_CHART_BARS` **closed** H1 bars (`start_pos=1`), oldest first, `time` = UTC epoch seconds |
-| `overlays` | `baseline`, `upper`, `lower` as `{time, value}` aligned to candle times |
-| `live` | The forming H1 bar (`start_pos=0`) when it is newer than the last closed bar, else `null` |
-| `markers[]` | `{time, position, color, shape, text}`, ascending by time, from **closed-bar** replay events |
+| `candles[]` | Last `GOLD_CHART_BARS` **closed** bars (`start_pos=1`) on `GOLD_CHART_TF`, oldest first, `time` = UTC epoch seconds |
+| `overlays` | `baseline`, `upper`, `lower` as `{time, value}` aligned to candle times. Always the **H1** signal band; when `GOLD_CHART_TF` is faster than H1 the values are step-forward-filled from the most recent closed H1 bar, so the H1 reference lines sit against faster candles |
+| `live` | The forming candle on `GOLD_CHART_TF` (`start_pos=0`) when it is newer than the last closed bar, else `null` |
+| `markers[]` | `{time, position, color, shape, text}`, ascending by time, from **closed-bar** replay events (H1 signal events, snapped to the covering chart candle) |
 | `price_lines[]` | `{id, price, title, color, lineStyle, lineWidth, dim}` — `e1`, `e2`, `e3`, `sl`, `tp1`–`tp3`; empty when FLAT. When the Asian box is locked, `lon_high` / `lon_low` (dashed, dim) are appended |
 | `count`, `last_closed_myt`, `live_myt`, `digits`, `note` | Display helpers; `note` is shown when there are no candles |
+| `tf` | The timeframe actually drawn (`GOLD_CHART_TF`), e.g. `H1`, `M5`, `M1`; the page heading reads it |
+| `span` | Wall-clock history the drawn candles cover, e.g. `4d 23h` or `9h 55m`, or `null` with fewer than two candles. `GOLD_CHART_BARS` counts candles, so a faster timeframe shows less history for the same setting — the heading shows it (`… · last 9h 55m`) |
+
+`GOLD_CHART_TF` changes **the displayed candles only**. The signal still reads
+closed H1 bars (`start_pos=1`), the D1 bias gate is untouched, and every other
+`/api/state` section is byte-identical for any chart timeframe. With the default
+`H1` the snapshot reuses the H1 frame already read for the signal, so a default
+poll costs no extra MT5 round-trip.
 
 ### `london_range`
 
@@ -333,7 +341,9 @@ and `clock.seconds_to_close`, so the display is smooth without extra requests.
 | `GOLD_STALE_FEED_SECONDS` | `60` | Tick age that turns the dot red and the window to AVOID |
 | `GOLD_MAX_SPREAD_POINTS` | `60` | Spread badge red / AVOID above this; amber above 80 % |
 | `GOLD_ENTRY_WINDOW_SECONDS` | `120` | How long `READY TO CHECK` lasts after an H1 close |
-| `GOLD_CHART_BARS` | `120` | Closed H1 candles drawn (40–500) |
+| `GOLD_CHART_BARS` | `120` | Closed candles drawn (40–500) |
+| `GOLD_CHART_TF` | `H1` | Chart candle timeframe: `D1`, `H1`, `M15`, `M5`, `M1`. Display only — the H1 signal engine and D1 bias never change. `M5` is a good scalping chart; `M1` is the fastest |
+| `GOLD_CHART_BARS` + `GOLD_CHART_TF` together | `120` × `H1` = 5 days | The bar count is in candles, so the visible history shrinks as the timeframe gets faster: 120 `H1` = 5 days, 120 `M15` = 30 hours, 120 `M5` = 10 hours, 120 `M1` = 2 hours. Raise `GOLD_CHART_BARS` (max 500) if you want more on an `M5`/`M1` chart. The heading always shows the span actually drawn |
 | `GOLD_NEWS_WINDOWS_PATH` | `news_windows.json` | Local news list |
 | `GOLD_NEWS_WINDOWS_UTC` | *(empty)* | Comma-separated ISO list; wins over the file |
 | `GOLD_NEWS_RED_MINUTES` | `15` | Half-width of the red lock |
@@ -341,7 +351,8 @@ and `clock.seconds_to_close`, so the display is smooth without extra requests.
 
 Indicator parameters (`GOLD_SMA_LEN`, `GOLD_BAND_MULT`, `GOLD_TP_ATR_MULTS`, …)
 are unchanged and documented in `.env.example`; two new validations were added
-(`entry_window_seconds` 1–1800, `chart_bars` 40–500, amber ≥ red).
+(`entry_window_seconds` 1–1800, `chart_bars` 40–500, `chart_tf` one of
+D1/H1/M15/M5/M1, amber ≥ red).
 
 ---
 

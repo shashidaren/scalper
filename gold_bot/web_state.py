@@ -529,7 +529,12 @@ def _price_lines(position: Position, plan: Plan | None, cfg: Settings) -> list[d
 def _chart_block(snapshot: Snapshot, cfg: Settings, digits: int,
                  london: dict[str, Any]) -> dict[str, Any]:
     guide = snapshot.guide
-    frame = guide.frame if guide is not None else None
+    # The chart shows cfg.chart_tf candles (default H1). The H1 signal and its
+    # band never move; we only change the candles we look at. When the chart
+    # timeframe differs from H1, the H1 band is forward-filled onto the faster
+    # candles so the same reference line is drawn against faster price action.
+    frame = snapshot.chart_frame if snapshot.chart_frame is not None else (
+        guide.frame if guide is not None else None)
     empty = {
         "candles": [],
         "overlays": {"baseline": [], "upper": [], "lower": []},
@@ -539,7 +544,9 @@ def _chart_block(snapshot: Snapshot, cfg: Settings, digits: int,
         "count": 0,
         "last_closed_myt": None,
         "digits": digits,
-        "note": "Waiting for closed H1 bars (start_pos=1) from MT5.",
+        "tf": cfg.chart_tf,
+        "span": None,
+        "note": "Waiting for closed bars (start_pos=1) from MT5.",
     }
     if frame is None or frame.empty:
         return empty
@@ -557,17 +564,12 @@ def _chart_block(snapshot: Snapshot, cfg: Settings, digits: int,
         for i in range(len(times))
     ]
 
-    overlays: dict[str, list[dict[str, Any]]] = {}
-    for name in ("baseline", "upper", "lower"):
-        series = window[name]
-        overlays[name] = [
-            {"time": times[i], "value": _round(series.iloc[i], digits + 3)}
-            for i in range(len(times))
-            if not pd.isna(series.iloc[i])
-        ]
+    # Band overlays come from the H1 signal (guide.frame); when the chart
+    # timeframe is faster, forward-fill the H1 band onto the chart candles.
+    overlays = _band_overlays(guide, times, digits)
 
     live = None
-    bars = snapshot.h1_live
+    bars = snapshot.chart_live
     if bars is not None and not bars.empty:
         row = bars.iloc[-1]
         stamp = int(pd.Timestamp(row["time"]).timestamp())
@@ -594,8 +596,64 @@ def _chart_block(snapshot: Snapshot, cfg: Settings, digits: int,
         "live_myt": None if live is None else _myt(
             datetime.fromtimestamp(live["time"], tz=timezone.utc), "%a %H:%M"),
         "digits": digits,
+        "tf": cfg.chart_tf,
+        "span": _chart_span(times),
         "note": "",
     }
+
+
+def _chart_span(times: list[int]) -> str | None:
+    """Human-readable wall-clock span covered by the drawn candles.
+
+    ``GOLD_CHART_BARS`` counts candles, so switching to a faster timeframe
+    shortens the history on screen (120 M1 candles is 2 hours, 120 M5 candles
+    is 10 hours, 120 H1 candles is 5 days). Shown under the heading so the
+    window being read is never ambiguous.
+    """
+    if len(times) < 2:
+        return None
+    seconds = int(times[-1]) - int(times[0])
+    if seconds <= 0:
+        return None
+    minutes = seconds // 60
+    days, rem = divmod(minutes, 1440)
+    hours, mins = divmod(rem, 60)
+    if days:
+        return f"{days}d {hours}h" if hours else f"{days}d"
+    if hours:
+        return f"{hours}h {mins}m" if mins else f"{hours}h"
+    return f"{mins}m"
+
+
+def _band_overlays(guide: Any, times: list[int], digits: int) -> dict[str, list[dict[str, Any]]]:
+    """Band overlays aligned to the chart candles.
+
+    The baseline/upper/lower come from the H1 signal in ``guide.frame``. When
+    the chart timeframe is faster than H1, each chart candle takes the band of
+    the most recent closed H1 bar (stepwise forward-fill), so the same H1
+    reference lines are drawn against faster price action. Returns empty lists
+    when no band is available (e.g. warming up).
+    """
+    names = ("baseline", "upper", "lower")
+    out: dict[str, list[dict[str, Any]]] = {name: [] for name in names}
+    if guide is None or guide.frame is None or guide.frame.empty or not times:
+        return out
+    fr = guide.frame
+    mask = fr[["baseline", "upper", "lower"]].notna().all(axis=1)
+    fr = fr.loc[mask, ["time"] + list(names)].sort_values("time")
+    if fr.empty:
+        return out
+    band_idx = pd.DatetimeIndex(pd.to_datetime(fr["time"].dt.tz_convert(None).to_numpy(), utc=True))
+    candle_idx = pd.DatetimeIndex(pd.to_datetime(list(times), unit="s", utc=True))
+    for name in names:
+        series = pd.Series(fr[name].values.astype("float64"), index=band_idx).sort_index()
+        filled = series.reindex(series.index.union(candle_idx)).ffill().reindex(candle_idx)
+        points = []
+        for t, value in zip(times, filled.values):
+            if pd.notna(value):
+                points.append({"time": int(t), "value": _round(float(value), digits + 3)})
+        out[name] = points
+    return out
 
 
 def _micro_block(snapshot: Snapshot, guide: Any, digits: int) -> dict[str, Any]:

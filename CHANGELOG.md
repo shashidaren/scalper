@@ -9,6 +9,39 @@ corrected, when there was one).
 
 ---
 
+## 2026-12-25 · Configurable chart timeframe (`GOLD_CHART_TF`)
+
+- **The chart candles are no longer hard-wired to H1.** New setting
+  `GOLD_CHART_TF` (`D1` / `H1` / `M15` / `M5` / `M1`, default **`H1`**) picks
+  the timeframe of the displayed candles only. The chart block in
+  `/api/state` gained `tf` and `span`, and the page heading now reads
+  `Live M5 · closed bars (start_pos=1) + forming candle · last 9h 55m` instead
+  of a fixed "Live H1". `Snapshot.h1_live` became `Snapshot.chart_frame` /
+  `Snapshot.chart_live`.
+- **The heading states the history on screen.** `GOLD_CHART_BARS` counts
+  candles, so a faster timeframe covers less ground — 120 `H1` bars is 5 days,
+  120 `M15` is 30 hours, 120 `M5` is 10 hours, 120 `M1` is 2 hours. `chart.span`
+  reports it (`9h 55m`) and the heading shows it, so the window being read is
+  never ambiguous; raise `GOLD_CHART_BARS` (max 500) for more.
+- **Nothing about the signal changed** (the whole point of the change): the
+  guide still evaluates closed H1 bars (`start_pos=1`) with the D1 bias gate,
+  the entry window still counts down to the next H1 close, and the M1/M5 micro
+  context is untouched. A test asserts every non-chart `/api/state` section is
+  identical for `H1`, `M5` and `M1` chart settings.
+- **The H1 band stays on the chart.** `baseline` / `upper` / `lower` are still
+  the H1 signal band; on a faster chart they are step-forward-filled from the
+  most recent closed H1 bar, so the same reference lines sit against faster
+  price action instead of vanishing. Plan price lines and markers are unchanged
+  (markers snap to the covering candle).
+- **Why:** an H1 candle can be an hour old before it says anything, which is too
+  slow to read for scalping. `M5` is the recommended setting for that — faster
+  candles without M1's noise — and `M1` is available as the literal fastest.
+  Default stays `H1`, so an unchanged `.env` behaves exactly as before and costs
+  no extra MT5 read (the H1 frame read for the signal is reused for the chart).
+  Set `GOLD_CHART_TF=M5` in `.env` to switch.
+
+---
+
 ## 2026-12-24 · Telegram BUY/SELL range alerts from the dashboard
 
 - **Optional Telegram notifications** (`gold_bot/telegram_notify.py`,

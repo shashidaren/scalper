@@ -106,7 +106,8 @@ def make_snapshot(cfg: Settings, h1: pd.DataFrame, *, now: datetime = NOW,
         digits=2,
         spread_value=ask - bid,
         last_tick_age_sec=tick_age,
-        h1_live=live,
+        chart_frame=h1,
+        chart_live=live,
     )
 
 
@@ -287,6 +288,185 @@ def test_markers_are_built_from_closed_bars_and_sorted(cfg, active_snapshot):
     assert [marker["time"] for marker in markers] == sorted(marker["time"] for marker in markers)
     assert all(marker["time"] in candle_times for marker in markers)
     assert all(marker["time"] != chart["live"]["time"] for marker in markers)
+
+
+# ---------------------------------------------------------------------------
+# chart timeframe (display only — the signal stays on H1)
+# ---------------------------------------------------------------------------
+def m5_bars(h1: pd.DataFrame) -> pd.DataFrame:
+    """A contiguous M5 frame covering the same span as the H1 frame.
+
+    Twelve M5 bars per H1 hour, each five minutes apart, so the result is a
+    genuine M5 series rather than five bars compressed into 25 minutes.
+    """
+    h1 = h1.sort_values("time").reset_index(drop=True)
+    first = pd.Timestamp(h1["time"].iloc[0])
+    last = pd.Timestamp(h1["time"].iloc[-1])
+    closes = h1.set_index("time")["close"]
+
+    rows = []
+    count = int((last - first).total_seconds() // 300) + 12
+    for i in range(count):
+        stamp = first + timedelta(minutes=5 * i)
+        # Take the H1 close in force at this moment and drift inside it.
+        hour = stamp.floor("h")
+        base = float(closes.get(hour, closes.iloc[-1]))
+        o = base + 0.01 * (i % 12)
+        c = o + 0.005
+        rows.append({
+            "time": stamp,
+            "open": o,
+            "high": max(o, c) + 0.1,
+            "low": min(o, c) - 0.1,
+            "close": c,
+            "tick_volume": 1,
+        })
+    frame = pd.DataFrame(rows)
+    frame["time"] = pd.to_datetime(frame["time"], utc=True)
+    return frame
+
+
+def test_chart_tf_defaults_to_h1_and_is_reported(cfg, active_snapshot):
+    assert cfg.chart_tf == "H1"
+    chart = build_state(active_snapshot, cfg)["chart"]
+    assert chart["tf"] == "H1"
+
+
+def test_chart_can_draw_a_faster_timeframe_with_h1_band_forward_filled():
+    cfg = settings(chart_tf="M5", chart_bars=200)
+    h1 = breakout_h1()
+    snapshot = make_snapshot(cfg, h1)
+    m5 = m5_bars(h1)
+    snapshot = replace(snapshot, chart_frame=m5, chart_live=None)
+    chart = build_state(snapshot, cfg)["chart"]
+    assert chart["tf"] == "M5"
+    # five M5 candles per H1 bar
+    assert chart["count"] == min(cfg.chart_bars, len(m5))
+    assert chart["count"] > len(h1)
+    # the H1 signal band is forward-filled onto the faster candles
+    candle_times = {candle["time"] for candle in chart["candles"]}
+    for name in ("baseline", "upper", "lower"):
+        series = chart["overlays"][name]
+        assert series, name
+        assert all(point["time"] in candle_times for point in series)
+
+
+def test_chart_tf_does_not_change_the_h1_signal(cfg):
+    h1 = breakout_h1()
+    default = build_state(make_snapshot(cfg, h1), cfg)
+    faster_cfg = settings(chart_tf="M5", chart_bars=200)
+    faster = build_state(make_snapshot(faster_cfg, h1), faster_cfg)
+    # The whole signal path is identical — only the displayed timeframe moves.
+    assert faster["macro"]["signal"] == default["macro"]["signal"] == "BUY"
+    assert faster["macro"]["bias"] == default["macro"]["bias"]
+    assert faster["macro"]["band"] == default["macro"]["band"]
+    assert faster["window"]["key"] == default["window"]["key"]
+    assert faster["action"]["text"] == default["action"]["text"]
+    assert faster["plan"]["side"] == default["plan"]["side"]
+    assert faster["plan"]["levels"] == default["plan"]["levels"]
+    assert faster["chart"]["tf"] == "M5"
+    assert default["chart"]["tf"] == "H1"
+
+
+def test_chart_tf_must_be_a_supported_timeframe():
+    with pytest.raises(ConfigError):
+        settings(chart_tf="H4").validate()
+    for tf in ("D1", "H1", "M15", "M5", "M1"):
+        assert settings(chart_tf=tf).chart_tf == tf
+        settings(chart_tf=tf).validate()
+
+
+def test_m5_chart_draws_five_minute_candles_with_a_forming_m5_candle():
+    """The forming candle must step by the chart timeframe, not by one hour."""
+    cfg = settings(chart_tf="M5", chart_bars=60)
+    h1 = breakout_h1()
+    guide = evaluate(long_d1(), h1, cfg)
+    closed = m5_bars(h1).tail(60).reset_index(drop=True)
+    last_closed = pd.Timestamp(closed["time"].iloc[-1])
+    forming = bars([114.20], start=last_closed + timedelta(minutes=5), spread=0.4)
+    snapshot = Snapshot(
+        now_utc=NOW, symbol=cfg.symbol,
+        tick=Tick(bid=113.40, ask=113.44, time_utc=NOW - timedelta(seconds=4)),
+        spread_points=4.0, guide=guide, m1=None, m5=None,
+        next_h1_close_utc=next_h1_close(NOW), point=0.01, digits=2,
+        spread_value=0.04, last_tick_age_sec=4.0,
+        chart_frame=closed, chart_live=forming)
+    chart = build_state(snapshot, cfg)["chart"]
+    assert chart["tf"] == "M5"
+    assert chart["count"] == 60
+    # every candle is five minutes after the previous one
+    assert all(chart["candles"][i + 1]["time"] - chart["candles"][i]["time"] == 300
+               for i in range(len(chart["candles"]) - 1))
+    # the forming candle sits one M5 slot after the last closed M5 bar
+    assert chart["live"] is not None
+    assert chart["live"]["time"] - chart["candles"][-1]["time"] == 300
+    assert all(chart["overlays"][name] for name in ("baseline", "upper", "lower"))
+
+
+def test_every_other_section_is_identical_whatever_the_chart_timeframe(cfg):
+    """GOLD_CHART_TF moves the candles only — nothing else may change."""
+    h1 = breakout_h1()
+    base = build_state(make_snapshot(cfg, h1), cfg)
+    for tf in ("D1", "H1", "M15", "M5", "M1"):
+        other_cfg = settings(chart_tf=tf, chart_bars=200)
+        other = build_state(make_snapshot(other_cfg, h1), other_cfg)
+        assert other["chart"]["tf"] == tf
+        for key in base:
+            if key == "chart":
+                continue
+            assert other[key] == base[key], f"{key} changed for chart_tf={tf}"
+
+
+def test_default_h1_chart_payload_is_unchanged(cfg, active_snapshot):
+    """Default config must behave exactly as before: H1 candles, H1 band."""
+    chart = build_state(active_snapshot, cfg)["chart"]
+    frame = active_snapshot.guide.frame
+    assert chart["tf"] == "H1"
+    assert chart["count"] == min(cfg.chart_bars, len(frame))
+    # candles are the H1 bars themselves, in order
+    assert [candle["close"] for candle in chart["candles"]] == [
+        pytest.approx(float(v)) for v in frame["close"].tail(cfg.chart_bars)]
+    # and the band is the H1 band, not a resampled one
+    for name in ("baseline", "upper", "lower"):
+        expected = [pytest.approx(float(v))
+                    for v in frame[name].tail(cfg.chart_bars) if not pd.isna(v)]
+        assert [point["value"] for point in chart["overlays"][name]] == expected
+
+
+def test_chart_span_reports_the_history_on_screen(cfg, active_snapshot):
+    """GOLD_CHART_BARS counts candles, so a faster chart shows less history."""
+    h1 = breakout_h1()
+    default = build_state(make_snapshot(cfg, h1), cfg)["chart"]
+    assert default["span"]                       # H1 chart reports a span
+    assert web_state._chart_span([0, 60]) == "1m"
+    assert web_state._chart_span([0, 300 * 119]) == "9h 55m"
+    assert web_state._chart_span([0, 3600 * 119]) == "4d 23h"
+    assert web_state._chart_span([0, 300]) == "5m"
+    assert web_state._chart_span([0]) is None
+    assert web_state._chart_span([]) is None
+    # the span is shorter on a faster timeframe for the same candle count
+    m5_cfg = settings(chart_tf="M5", chart_bars=60)
+    snapshot = replace(make_snapshot(m5_cfg, h1), chart_frame=m5_bars(h1).tail(60))
+    m5_span = build_state(snapshot, m5_cfg)["chart"]["span"]
+    assert m5_span is not None and m5_span != default["span"]
+
+
+def test_chart_tf_is_read_from_the_environment():
+    from gold_bot.config import load_settings
+
+    cfg = load_settings(
+        env={"GOLD_MT5_SYMBOL": "XAUUSD", "GOLD_CHART_TF": "m5"},
+        dotenv_path=Path("/nonexistent/.env"))
+    assert cfg.chart_tf == "M5"
+    with pytest.raises(ConfigError):
+        load_settings(env={"GOLD_MT5_SYMBOL": "XAUUSD", "GOLD_CHART_TF": "H4"},
+                      dotenv_path=Path("/nonexistent/.env"))
+
+
+def test_buy_marker_is_labelled_and_coloured(cfg, active_snapshot):
+    chart = build_state(active_snapshot, cfg)["chart"]
+    markers = chart["markers"]
+    assert markers, "the breakout bar should produce a BUY marker"
     buy = markers[-1]
     assert buy["text"] == "BUY"
     assert buy["shape"] == "arrowUp"

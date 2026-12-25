@@ -110,7 +110,8 @@ def make_snapshot(cfg: Settings, london_bars: pd.DataFrame | None, *,
         digits=2,
         spread_value=None if dead else ask - bid,
         last_tick_age_sec=None if dead else tick_age,
-        h1_live=None,
+        chart_live=None,
+        chart_frame=None,
         london_bars=london_bars,
     )
 
