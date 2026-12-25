@@ -418,8 +418,23 @@ def evaluate(d1: pd.DataFrame, h1: pd.DataFrame, cfg: Settings,
     initial = tracked if tracked is not None and tracked.is_open else None
     result = replay(frame, cfg, initial=initial)
     bar_time = pd.Timestamp(last["time"])
-    age_limit = pd.Timedelta(hours=cfg.max_position_age_bars)  # H1 bars
-    too_old = lambda when: when is not None and bar_time - pd.Timestamp(when) > age_limit
+    # Age is counted in H1 *bars*, not wall-clock hours: a Friday-evening
+    # setup is only a few bars old on Monday morning, but ~52 hours old on
+    # the clock. Measuring hours would silently drop every still-open Friday
+    # plan after a weekend/holiday gap (and each exit reason with it).
+    index_of = {pd.Timestamp(when): i for i, when in enumerate(frame["time"])}
+    last_index = len(frame) - 1
+
+    def too_old(when: Any) -> bool:
+        if when is None:
+            return False
+        stamp = pd.Timestamp(when)
+        index = index_of.get(stamp)
+        if index is None:
+            # Outside the replayed frame (e.g. a tracked seed): fall back to
+            # wall clock so the guard still applies.
+            return bar_time - stamp > pd.Timedelta(hours=cfg.max_position_age_bars)
+        return (last_index - index) > cfg.max_position_age_bars
 
     # An untracked position replayed from far back is not a live position. The
     # window holds about 25 days, so an old open setup must not show as HOLD.
@@ -432,9 +447,11 @@ def evaluate(d1: pd.DataFrame, h1: pd.DataFrame, cfg: Settings,
         note = (f" | older {position.side} from {position.opened_at} ignored "
                 f"(over {cfg.max_position_age_bars} H1 bars)")
         # The ignored setup is not a live plan, so its later trims and exits
-        # must not be drawn on the chart either. Keep only what came after it.
+        # must not be drawn on the chart either. Keep only what came *before*
+        # it; everything at/after its open belongs to the ignored setup (it
+        # never exited, so nothing newer can follow it in the replay).
         ignored_at = pd.Timestamp(position.opened_at)
-        events = [e for e in events if pd.Timestamp(e.time) > ignored_at]
+        events = [e for e in events if pd.Timestamp(e.time) < ignored_at]
         position = Position()
     exits = [e for e in events if e.kind == "EXIT" and not too_old(e.time)]
 

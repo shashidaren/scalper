@@ -19,6 +19,7 @@ order-sending function.
 
 from __future__ import annotations
 
+import bisect
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -34,6 +35,7 @@ from .asia_shadow import (
     SHADOW_SELL,
     AsiaShadowStore,
     asia_box,
+    lock_moment,
     refresh_evaluations,
 )
 from .config import Settings, parse_hhmm
@@ -46,6 +48,7 @@ from .timing import (
     TONE_GREEN,
     TONE_RED,
     TONE_SLATE,
+    MARKET_OPEN_REMINDER,
     EntryWindow,
     entry_window,
     session_info,
@@ -214,19 +217,28 @@ def _spread_block(snapshot: Snapshot, cfg: Settings, digits: int) -> dict[str, A
 
 def _feed_block(snapshot: Snapshot, cfg: Settings) -> dict[str, Any]:
     age = snapshot.last_tick_age_sec
-    stale = age is not None and age > cfg.stale_feed_seconds
+    # A tick timestamped well in the future (broker-clock offset wrong) is
+    # just as unusable as an old one: without this it reads LIVE forever.
+    stale = age is not None and (age > cfg.stale_feed_seconds
+                                 or age < -cfg.stale_feed_seconds)
     if age is None:
         state, label = "down", "NO DATA"
     elif stale:
         state, label = "stale", "STALE"
     else:
         state, label = "live", "LIVE"
+    if age is None:
+        text = "—"
+    elif age < 0:
+        text = "tick in future"
+    else:
+        text = f"{age:.0f}s old"
     return {
         "tick_age_sec": _round(age, 1),
         "stale_after_sec": float(cfg.stale_feed_seconds),
         "state": state,
         "label": label,
-        "text": "—" if age is None else f"{age:.0f}s old",
+        "text": text,
     }
 
 
@@ -437,16 +449,28 @@ def _plan_block(position: Position, plan: Plan | None, price: float | None,
 
 
 def _markers(guide: Any, frame: pd.DataFrame) -> list[dict[str, Any]]:
-    """Chart markers derived only from closed H1 bars and replay events."""
+    """Chart markers derived only from closed H1 bars and replay events.
+
+    Each event snaps to the chart candle that *covers* it (the last candle
+    opening at or before the event, provided the event falls inside that
+    candle's step). On H1/M5/M1 charts the event's H1 bar opens exactly on a
+    candle, so nothing moves; on a D1 chart an intra-day H1 event now lands
+    on its day candle instead of vanishing.
+    """
     if guide is None or not guide.events:
         return []
-    times = [int(pd.Timestamp(value).timestamp()) for value in frame["time"]]
-    known = set(times)
+    times = sorted(int(pd.Timestamp(value).timestamp()) for value in frame["time"])
+    diffs = [b - a for a, b in zip(times, times[1:]) if b > a]
+    step = min(diffs) if diffs else None
     markers: list[dict[str, Any]] = []
     for event in guide.events:
         stamp = int(pd.Timestamp(event.time).timestamp())
-        if stamp not in known:
+        index = bisect.bisect_right(times, stamp) - 1
+        if index < 0:
             continue
+        if step is not None and stamp - times[index] >= step:
+            continue
+        stamp = times[index]
         side = event.side
         is_long = side == LONG
         if event.kind == "OPEN":
@@ -687,6 +711,8 @@ def _footer_block(snapshot: Snapshot, cfg: Settings, now_utc: datetime,
     if guide is not None and guide.bar_time is not None:
         lines.append(f"Last closed H1 bar: {_myt(guide.bar_time, '%a %d %b %H:%M')} MYT")
     lines.append(f"Session: {session.name} · {session.detail}")
+    if getattr(session, "open", False):
+        lines.append(MARKET_OPEN_REMINDER)
     if schedule.error:
         lines.append(f"News windows ignored — {schedule.error}")
     elif schedule.events:
@@ -1182,10 +1208,16 @@ def build_asia_shadow(snapshot: Snapshot, cfg: Settings,
         block["note"] = "shadow store not attached to this view"
         return block
     tick = snapshot.tick
+    # A stale tick (yesterday's last quote on a holiday feed) must not extend
+    # the forward excursion: only a fresh live mid counts as observed now.
+    age = getattr(snapshot, "last_tick_age_sec", None)
+    live_mid = tick.mid if tick is not None else None
+    if age is not None and (age > cfg.stale_feed_seconds
+                            or age < -cfg.stale_feed_seconds):
+        live_mid = None
     try:
         rows = refresh_evaluations(
-            store, snapshot.shadow_bars, cfg,
-            live_mid=tick.mid if tick is not None else None, now=now)
+            store, snapshot.shadow_bars, cfg, live_mid=live_mid, now=now)
     except Exception as exc:  # noqa: BLE001 — one card must never break /api/state
         block["status"] = "NO_CALL"
         block["note"] = f"shadow audit unavailable: {exc}"
@@ -1220,14 +1252,30 @@ def record_shadow_call(snapshot: Snapshot, cfg: Settings, store: AsiaShadowStore
     card's locked range when available. Returns ``(row, created, block)``
     with the row in public shape; re-posting the same deterministic key
     returns the existing row with ``created=False``.
+
+    Raises ``ValueError`` for a call logged at/after the lock (its forward
+    window ``[call, lock)`` is empty, so it could only ever produce a bogus
+    audit) and for a default entry reference taken from a missing/stale
+    tick (an explicit ``entry_ref`` is always accepted).
     """
     if side not in (SHADOW_BUY, SHADOW_SELL):
         raise ValueError(f"side must be BUY or SELL, got {side!r}")
     now = snapshot.now_utc.astimezone(timezone.utc)
     date = now.date().isoformat()
+    lock_dt = lock_moment(date, cfg.asia_shadow_lock_utc)
+    if now >= lock_dt:
+        raise ValueError(
+            f"shadow calls must be logged before the {cfg.asia_shadow_lock_utc} "
+            f"UTC lock (now {now.strftime('%H:%M')} UTC)")
     tick = snapshot.tick
-    entry = float(entry_ref) if entry_ref is not None else (
-        float(tick.mid) if tick is not None else None)
+    if entry_ref is None:
+        age = getattr(snapshot, "last_tick_age_sec", None)
+        if tick is None or (age is not None
+                            and (age > cfg.stale_feed_seconds
+                                 or age < -cfg.stale_feed_seconds)):
+            raise ValueError(
+                "no live feed: pass entry_ref explicitly or wait for fresh ticks")
+    entry = float(entry_ref) if entry_ref is not None else float(tick.mid)
     high, low = asia_box(snapshot.shadow_bars, date, cfg.asia_shadow_lock_utc)
     if high is None or low is None:
         london = _london_block(snapshot, cfg, now)

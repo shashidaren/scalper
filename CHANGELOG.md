@@ -9,6 +9,83 @@ corrected, when there was one).
 
 ---
 
+## ⏰ Pending — at next market open: run through this file, work the pending issues, then merge
+
+- **Reminder is live in the app:** while the market is open, the dashboard
+  footer and the terminal screen show `⏰ Reminder — market open: run through
+  CHANGELOG.md pending issues (docs/dashboard.md §10) before merging`
+  (`gold_bot.timing.MARKET_OPEN_REMINDER`, gated on `timing.session_info().open`).
+  It first appears at the next open (Sun 22:00 UTC) and disappears whenever
+  the market closes. Delete this section once cleared.
+- **Work through the follow-up list** in `docs/dashboard.md` §10 (10 items:
+  real-browser chart check, DOM smoke test in CI, DST-aware sessions,
+  broker market hours/holidays, `/changelog` route, safe non-local binds,
+  optional calendar feed, accessibility, phone polish, longer marker
+  history) plus its open questions.
+- **Christmas-audit caveats still open:** (a) the holiday calendar only
+  hard-codes Christmas Day and New Year's Day — broker holidays/early
+  closes for the rest of the year are still approximated
+  (`docs/dashboard.md` §10 item 4); (b) yesterday's still-`PENDING` Asian
+  Shadow rows are not re-audited the next day (they remain in the CSV export).
+- **Verify on the live server at market open:** restart the guide, confirm
+  the chart heading reads `Live M5 · …`, the session pill/window behave,
+  and Telegram stays silent on any stale feed. **Then merge this branch.**
+
+---
+
+## 2026-12-25 · Christmas audit — holiday/weekend edge cases
+
+- **Verified `GOLD_CHART_TF=M5` end to end** (the setting a real `.env` now
+  carries): `.env` → `chart_tf=M5` → closed M5 candles (`start_pos=1`) plus
+  the forming M5 candle, H1 band forward-filled, heading span shown, and
+  every non-chart `/api/state` section (signal, plan, window) unchanged.
+  The timeframe parser is now tolerant of hand-edited values (`"M5"`,
+  `M5,` and `M5 # scalping` in `.env` all mean `M5`) instead of failing
+  validation.
+- **Position-age guard now counts bars, not wall-clock hours.** Measuring
+  `max_position_age_bars` as a `Timedelta` meant a still-open Friday plan
+  was silently dropped on Monday (and its exit reason with it) after any
+  weekend/holiday gap, despite being only a few H1 bars old. Age is now
+  the bar-index distance in the replayed frame.
+- **An ignored old setup no longer leaks its TP markers/alerts.** The
+  event filter kept everything *after* the ignored setup opened — exactly
+  its own trims — instead of everything before it. Chart markers and TP
+  alerts for a FLAT guide were the symptom.
+- **`Monitor.poll_once` can no longer kill the web reader thread.** Only
+  `MT5Error` was converted to an error snapshot; any other feed/parsing
+  error (or a corrupt position-state file) escaped, and in `--web` mode
+  that silently froze the dashboard on its last snapshot. Unexpected
+  errors now surface as the usual red-banner error snapshot; tracked
+  position load/save is best-effort.
+- **Telegram range watcher never sends on a stale/down feed.** It gated on
+  `ok` only, but a holiday feed snapshot still has `ok=True` with a
+  days-old last tick, so a restart on Christmas Day posted ranges at
+  yesterday's prices. The feed state (`stale`/`down`) now gates too, with
+  the same fingerprint reset as a dead feed.
+- **Christmas Day and New Year's Day are market-closed** in `timing`
+  (fixed COMEX/LBMA holidays): the session pill no longer says LONDON on
+  25 Dec, and the entry window lists "market closed". A tick timestamped
+  far in the future (broker offset/clock wrong) is treated as stale
+  everywhere (entry window, feed block, terminal) instead of reading LIVE
+  forever.
+- **Asian Shadow Audit hardened:** calls logged at/after the lock are
+  rejected (HTTP 400 — their forward window is empty, and a pre-call
+  London break could previously flip them to `SCRATCH_FLIP`); legacy
+  post-lock rows now stay `PENDING`; a missing/stale tick can no longer
+  supply the default entry reference (explicit `entry_ref` still works),
+  and a stale live mid no longer extends the forward MFE/MAE excursion.
+- **Chart markers snap to the covering candle**, as the chart-timeframe
+  entry below already promised: intra-day H1 events now land on their
+  D1 candle instead of vanishing when the exact-match time is absent.
+  H1/M5/M1 charts are unchanged (their events align exactly).
+- **Validation:** `GOLD_TP_ATR_MULTS` and `GOLD_LONDON_TP_MULTIPLES` must
+  now be three *positive, strictly increasing* values (negative/zero/
+  reversed ladders used to produce nonsense plan levels silently).
+- Tests: 216 → **229**, all passing offline (synthetic bars; markets were
+  closed for Christmas, so no live MT5 read was possible or needed).
+
+---
+
 ## 2026-12-25 · Configurable chart timeframe (`GOLD_CHART_TF`)
 
 - **The chart candles are no longer hard-wired to H1.** New setting

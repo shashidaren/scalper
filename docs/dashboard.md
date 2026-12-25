@@ -409,6 +409,11 @@ It asserted: price/spread/hero/action/band/HOLD/plan rows/micro/footer all fille
 Ordered by value; each item says where to start. Nothing here changes the signal
 rules, and nothing here may add an order path.
 
+> ⏰ **Market-open reminder:** while the market is open, the dashboard footer
+> and the terminal screen show a reminder to run through this list (and the
+> `Pending` section at the top of `CHANGELOG.md`) before merging. Work the
+> items, delete the CHANGELOG pending section, then merge.
+
 1. **Verify the vendored chart in a real browser.** Lightweight Charts 4.2.3 is
    now vendored locally and served same-origin; there is no CDN fallback. The
    remaining browser check is to confirm markers, price-line `applyOptions` and
@@ -474,7 +479,9 @@ curl -s http://192.168.0.148:8081/health
 curl -s http://192.168.0.148:8081/static/lightweight-charts.standalone.production.js | head -c 80
 ```
 
-Read this file first, then `git log -1 --stat`. The pieces to know by heart:
+Read this file first, then `git log -1 --stat`. If the market is open, also
+work the `Pending` section at the top of `CHANGELOG.md` (the footer/terminal
+reminder) before merging anything. The pieces to know by heart:
 `web_state.build_state()` produces every visible value; `timing.entry_window()`
 owns the traffic light; `templates/index.html` `renderChart()` owns the chart
 refresh rules; `tests/test_web_dashboard.py` is the contract.

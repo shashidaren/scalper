@@ -463,6 +463,17 @@ def test_chart_tf_is_read_from_the_environment():
                       dotenv_path=Path("/nonexistent/.env"))
 
 
+def test_chart_tf_tolerates_hand_edited_env_values():
+    """Quotes, a trailing comma or a trailing comment still mean M5."""
+    from gold_bot.config import load_settings
+
+    for raw in ("M5", "m5", " M5 ", "M5,", '"M5"', "M5 # scalping view"):
+        cfg = load_settings(
+            env={"GOLD_MT5_SYMBOL": "XAUUSD", "GOLD_CHART_TF": raw},
+            dotenv_path=Path("/nonexistent/.env"))
+        assert cfg.chart_tf == "M5", raw
+
+
 def test_buy_marker_is_labelled_and_coloured(cfg, active_snapshot):
     chart = build_state(active_snapshot, cfg)["chart"]
     markers = chart["markers"]
@@ -499,6 +510,25 @@ def test_tp_sl_and_exit_markers(cfg, active_snapshot):
     assert [marker["time"] for marker in markers] == sorted(marker["time"] for marker in markers)
 
 
+def test_marker_snaps_to_the_covering_candle_on_a_daily_chart(cfg):
+    """On a D1 chart an intra-day H1 event lands on its day candle.
+
+    The breakout bar opens mid-day (H1_START + 60h), which is not itself a
+    D1 candle time; exact-match markers used to vanish on this timeframe.
+    """
+    daily_cfg = settings(chart_tf="D1")
+    snapshot = make_snapshot(daily_cfg, breakout_h1())
+    daily = bars([110.0, 111.0, 112.0, 113.0, 114.0, 115.0],
+                 start=H1_START - timedelta(days=2), step=timedelta(days=1))
+    snapshot = replace(snapshot, chart_frame=daily, chart_live=None)
+    chart = build_state(snapshot, daily_cfg)["chart"]
+    assert chart["tf"] == "D1"
+    buy = [marker for marker in chart["markers"] if marker["text"] == "BUY"]
+    assert buy, "the breakout marker should snap to its covering D1 candle"
+    covering_day = H1_START + timedelta(days=2)  # the BUY bar is at +60h on this day
+    assert buy[0]["time"] == int(pd.Timestamp(covering_day).timestamp())
+
+
 def test_flip_exit_marker_is_not_labelled_sl(cfg, active_snapshot):
     guide = active_snapshot.guide
     times = [pd.Timestamp(value).to_pydatetime() for value in guide.frame["time"].tail(2)]
@@ -532,6 +562,19 @@ def test_micro_card_and_counter_trend_warning(cfg):
     assert [row["tf"] for row in state["micro"]["rows"]] == ["M1", "M5"]
     assert state["micro"]["warning"] is not None
     assert "SHORT ONLY" in state["micro"]["warning"]
+
+
+def test_market_open_reminder_shows_in_footer_only_while_open(cfg):
+    """The CHANGELOG reminder appears while the market is open, then goes."""
+    # NOW is Thursday midday UTC: market open.
+    open_lines = build_state(make_snapshot(cfg, breakout_h1()), cfg)["footer"]["lines"]
+    assert any("run through CHANGELOG" in line for line in open_lines)
+    # Saturday and Christmas Day: market closed, no reminder.
+    for closed_now in (datetime(2026, 12, 26, 12, 0, tzinfo=UTC),
+                       datetime(2026, 12, 25, 10, 0, tzinfo=UTC)):
+        state = build_state(make_snapshot(cfg, breakout_h1(), now=closed_now), cfg)
+        assert state["session"]["open"] is False
+        assert not any("run through CHANGELOG" in line for line in state["footer"]["lines"])
 
 
 def test_footer_explains_expired_setup(cfg):
@@ -628,6 +671,30 @@ def test_weekend_session_is_closed():
     assert timing.session_info(saturday).open is False
     assert timing.is_market_open(friday_late) is False
     assert timing.is_market_open(sunday_late) is True
+
+
+def test_christmas_day_and_new_year_are_closed():
+    """A weekday Christmas must not read as a normal London session."""
+    christmas = datetime(2026, 12, 25, 10, 0, tzinfo=UTC)  # a Friday
+    assert timing.is_market_open(christmas) is False
+    assert timing.session_info(christmas).name == "MARKET CLOSED"
+    assert timing.session_info(christmas).open is False
+    assert timing.is_market_open(datetime(2027, 1, 1, 10, 0, tzinfo=UTC)) is False
+    # Control: the day before Christmas is a normal trading day.
+    assert timing.is_market_open(datetime(2026, 12, 24, 10, 0, tzinfo=UTC)) is True
+
+
+def test_future_tick_timestamp_avoids_and_reads_stale(cfg):
+    """A tick far in the future (offset/clock wrong) is not a fresh tick."""
+    window = window_for(cfg, NOW, spread_points=4.0, tick_age_sec=-3600.0)
+    assert window.key == "AVOID"
+    assert "future" in window.title
+    # A couple of seconds of skew is fine and stays READY.
+    assert window_for(cfg, NOW, spread_points=4.0, tick_age_sec=-2.0).key == "READY"
+    snapshot = make_snapshot(cfg, breakout_h1(), tick_age=-3600.0)
+    state = build_state(snapshot, cfg)
+    assert state["feed"]["state"] == "stale"
+    assert state["feed"]["text"] == "tick in future"
 
 
 # ---------------------------------------------------------------------------
