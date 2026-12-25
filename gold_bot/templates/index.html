@@ -319,7 +319,7 @@
   <!-- 3. LIVE H1 CHART -->
   <section class="card">
     <div class="card-head">
-      <h2>Live H1 · closed bars (start_pos=1) + forming candle</h2>
+      <h2 id="chart-title">Live H1 · closed bars (start_pos=1) + forming candle</h2>
       <div class="legend" id="chart-legend"></div>
     </div>
     <div class="chart" id="chart"></div>
@@ -1108,8 +1108,11 @@
   }
 
   function renderChart(chartData) {
+    var tf = (chartData && chartData.tf) || 'H1';
+    var span = chartData && chartData.span ? ' · last ' + chartData.span : '';
+    setText('chart-title', 'Live ' + tf + ' · closed bars (start_pos=1) + forming candle' + span);
     if (!chartData || !chartData.candles || !chartData.candles.length) {
-      showChartNote((chartData && chartData.note) || 'Waiting for closed H1 bars from MT5.');
+      showChartNote((chartData && chartData.note) || 'Waiting for closed bars from MT5.');
       return;
     }
     showChartNote('');

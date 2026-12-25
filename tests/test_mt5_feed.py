@@ -37,7 +37,7 @@ def fake_module(calls: list, *, init_ok: bool = True, symbol_ok: bool = True,
         return rates
 
     return types.SimpleNamespace(
-        TIMEFRAME_D1=1440, TIMEFRAME_H1=60, TIMEFRAME_M5=5, TIMEFRAME_M1=1,
+        TIMEFRAME_D1=1440, TIMEFRAME_H1=60, TIMEFRAME_M15=15, TIMEFRAME_M5=5, TIMEFRAME_M1=1,
         initialize=initialize,
         shutdown=lambda: calls.append(("shutdown",)),
         last_error=lambda: (1, "fake"),
@@ -98,7 +98,7 @@ def trend_module(calls: list, *, n_h1: int = 600, breakout: int = 599):
         return micro
 
     return types.SimpleNamespace(
-        TIMEFRAME_D1=1440, TIMEFRAME_H1=60, TIMEFRAME_M5=5, TIMEFRAME_M1=1,
+        TIMEFRAME_D1=1440, TIMEFRAME_H1=60, TIMEFRAME_M15=15, TIMEFRAME_M5=5, TIMEFRAME_M1=1,
         initialize=lambda **kwargs: calls.append(("initialize", kwargs)) or True,
         shutdown=lambda: calls.append(("shutdown",)),
         last_error=lambda: (1, "fake"),
@@ -317,6 +317,63 @@ def test_snapshot_fetches_the_forming_h1_bar_for_the_chart_only():
     assert [c[3] for c in h1_calls] == [1, 0]      # closed first, then the live bar
     assert h1_calls[0][4] == cfg.h1_bars
     assert "order_" + "send" not in Path("gold_bot/dashboard.py").read_text(encoding="utf-8")
+
+
+def test_snapshot_reads_the_configured_chart_timeframe_for_the_chart_only():
+    """With GOLD_CHART_TF=M5 the chart reads M5; the signal still reads H1."""
+    cfg = settings(chart_tf="M5", chart_bars=120)
+    calls: list = []
+    module = fake_module(calls)
+    feed = MT5Feed(cfg, module=module)
+    feed.connect()
+    snapshot = build_snapshot(feed, cfg,
+                              now_utc=datetime(2026, 12, 24, 12, 0, 30, tzinfo=timezone.utc))
+    starts = {(c[2], c[3], c[4]) for c in calls if c[0] == "copy_rates_from_pos"}
+    # signal path: closed D1 and closed H1, exactly as before
+    assert (module.TIMEFRAME_D1, 1, cfg.d1_bars) in starts
+    assert (module.TIMEFRAME_H1, 1, cfg.h1_bars) in starts
+    # chart path: closed M5 (start_pos=1) then the forming M5 (start_pos=0)
+    assert (module.TIMEFRAME_M5, 1, cfg.chart_bars) in starts
+    assert (module.TIMEFRAME_M5, 0, 2) in starts
+    assert snapshot.chart_frame is not None
+    assert "order_" + "send" not in Path("gold_bot/dashboard.py").read_text(encoding="utf-8")
+
+
+def test_signal_bars_never_follow_the_chart_timeframe():
+    """Whatever GOLD_CHART_TF is, the guide is built from closed D1 + H1 bars."""
+    for tf in ("D1", "H1", "M15", "M5", "M1"):
+        cfg = settings(chart_tf=tf, chart_bars=120)
+        calls: list = []
+        module = fake_module(calls)
+        feed = MT5Feed(cfg, module=module)
+        feed.connect()
+        snapshot = build_snapshot(
+            feed, cfg, now_utc=datetime(2026, 12, 24, 12, 0, 30, tzinfo=timezone.utc))
+        starts = {(c[2], c[3], c[4]) for c in calls if c[0] == "copy_rates_from_pos"}
+        # the signal always reads closed D1 and closed H1, never the chart TF
+        assert (module.TIMEFRAME_D1, 1, cfg.d1_bars) in starts, tf
+        assert (module.TIMEFRAME_H1, 1, cfg.h1_bars) in starts, tf
+        assert snapshot.guide is not None
+        assert snapshot.chart_frame is not None, tf
+
+
+def test_default_h1_chart_reuses_the_h1_signal_frame():
+    """Default config must not add an extra MT5 round-trip for the chart."""
+    cfg = settings()                      # chart_tf defaults to H1
+    calls: list = []
+    module = fake_module(calls)
+    feed = MT5Feed(cfg, module=module)
+    feed.connect()
+    snapshot = build_snapshot(
+        feed, cfg, now_utc=datetime(2026, 12, 24, 12, 0, 30, tzinfo=timezone.utc))
+    h1_reads = [c for c in calls
+                if c[0] == "copy_rates_from_pos" and c[2] == module.TIMEFRAME_H1
+                and c[3] == 1]
+    # exactly one closed-H1 read: the signal's. The chart reuses it.
+    assert len(h1_reads) == 1
+    assert h1_reads[0][4] == cfg.h1_bars
+    assert snapshot.chart_frame is not None
+    assert len(snapshot.chart_frame) <= cfg.chart_bars
 
 
 def test_web_page_shows_error_when_mt5_missing():
