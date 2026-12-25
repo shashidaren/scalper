@@ -209,6 +209,20 @@ def test_spread_shows_points_and_dollar_value():
     assert "spread 51 pts / $0.51" in text
 
 
+def test_terminal_shows_market_open_reminder_only_while_open():
+    """Terminal mirror of the footer reminder: market open only."""
+    feed = MT5Feed(settings(), module=fake_module([]))
+    feed.connect()
+    open_snap = build_snapshot(
+        feed, settings(d1_bars=300),
+        now_utc=datetime(2026, 12, 24, 12, 0, 30, tzinfo=timezone.utc))  # Thursday
+    assert "run through CHANGELOG.md" in render(open_snap, settings())
+    closed_snap = build_snapshot(
+        feed, settings(d1_bars=300),
+        now_utc=datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc))  # Saturday
+    assert "run through CHANGELOG.md" not in render(closed_snap, settings())
+
+
 def test_dashboard_warns_when_tick_is_stale():
     calls: list = []
     feed = MT5Feed(settings(), module=fake_module(calls))

@@ -21,6 +21,7 @@ from .config import Settings
 from .mt5_feed import MT5Error, MT5Feed, Tick
 from .position_store import PositionStore
 from .signals import Guide, MicroContext, Position, evaluate, micro_context, micro_trend_warning
+from .timing import MARKET_OPEN_REMINDER, is_market_open
 
 MYT = timezone(timedelta(hours=8))
 DISCLAIMER = "Read-only guide. No orders are placed. Not financial advice."
@@ -219,6 +220,8 @@ def render(snapshot: Snapshot, cfg: Settings) -> str:
     add(f"Time {now_text}{age_text}   next H1 close in "
         f"{_countdown(snapshot.next_h1_close_utc, snapshot.now_utc)} "
         f"({_fmt_myt(snapshot.next_h1_close_utc)})")
+    if is_market_open(snapshot.now_utc):
+        add(MARKET_OPEN_REMINDER)
     add("")
 
     guide = snapshot.guide

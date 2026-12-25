@@ -9,6 +9,30 @@ corrected, when there was one).
 
 ---
 
+## ⏰ Pending — at next market open: run through this file, work the pending issues, then merge
+
+- **Reminder is live in the app:** while the market is open, the dashboard
+  footer and the terminal screen show `⏰ Reminder — market open: run through
+  CHANGELOG.md pending issues (docs/dashboard.md §10) before merging`
+  (`gold_bot.timing.MARKET_OPEN_REMINDER`, gated on `timing.session_info().open`).
+  It first appears at the next open (Sun 22:00 UTC) and disappears whenever
+  the market closes. Delete this section once cleared.
+- **Work through the follow-up list** in `docs/dashboard.md` §10 (10 items:
+  real-browser chart check, DOM smoke test in CI, DST-aware sessions,
+  broker market hours/holidays, `/changelog` route, safe non-local binds,
+  optional calendar feed, accessibility, phone polish, longer marker
+  history) plus its open questions.
+- **Christmas-audit caveats still open:** (a) the holiday calendar only
+  hard-codes Christmas Day and New Year's Day — broker holidays/early
+  closes for the rest of the year are still approximated
+  (`docs/dashboard.md` §10 item 4); (b) yesterday's still-`PENDING` Asian
+  Shadow rows are not re-audited the next day (they remain in the CSV export).
+- **Verify on the live server at market open:** restart the guide, confirm
+  the chart heading reads `Live M5 · …`, the session pill/window behave,
+  and Telegram stays silent on any stale feed. **Then merge this branch.**
+
+---
+
 ## 2026-12-25 · Christmas audit — holiday/weekend edge cases
 
 - **Verified `GOLD_CHART_TF=M5` end to end** (the setting a real `.env` now

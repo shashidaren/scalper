@@ -564,6 +564,19 @@ def test_micro_card_and_counter_trend_warning(cfg):
     assert "SHORT ONLY" in state["micro"]["warning"]
 
 
+def test_market_open_reminder_shows_in_footer_only_while_open(cfg):
+    """The CHANGELOG reminder appears while the market is open, then goes."""
+    # NOW is Thursday midday UTC: market open.
+    open_lines = build_state(make_snapshot(cfg, breakout_h1()), cfg)["footer"]["lines"]
+    assert any("run through CHANGELOG" in line for line in open_lines)
+    # Saturday and Christmas Day: market closed, no reminder.
+    for closed_now in (datetime(2026, 12, 26, 12, 0, tzinfo=UTC),
+                       datetime(2026, 12, 25, 10, 0, tzinfo=UTC)):
+        state = build_state(make_snapshot(cfg, breakout_h1(), now=closed_now), cfg)
+        assert state["session"]["open"] is False
+        assert not any("run through CHANGELOG" in line for line in state["footer"]["lines"])
+
+
 def test_footer_explains_expired_setup(cfg):
     snapshot = make_snapshot(cfg, breakout_h1())
     guide = snapshot.guide

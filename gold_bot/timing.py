@@ -42,6 +42,13 @@ _SESSIONS: tuple[tuple[int, int, str], ...] = (
     (22, 24, SESSION_ASIAN),
 )
 
+# Shown in the dashboard footer and the terminal screen while the market
+# is open: a standing prompt to work the CHANGELOG pending list
+# (docs/dashboard.md §10) — see the "Pending" section at the top of
+# CHANGELOG.md. Display only; it can never change a signal.
+MARKET_OPEN_REMINDER = ("⏰ Reminder — market open: run through CHANGELOG.md "
+                        "pending issues (docs/dashboard.md §10) before merging")
+
 SESSION_NOTE = {
     SESSION_ASIAN: "Thin book, wider spreads; the H1 close still rules.",
     SESSION_LONDON: "Active London hours; spreads usually tighten.",

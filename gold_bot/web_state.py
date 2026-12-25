@@ -48,6 +48,7 @@ from .timing import (
     TONE_GREEN,
     TONE_RED,
     TONE_SLATE,
+    MARKET_OPEN_REMINDER,
     EntryWindow,
     entry_window,
     session_info,
@@ -710,6 +711,8 @@ def _footer_block(snapshot: Snapshot, cfg: Settings, now_utc: datetime,
     if guide is not None and guide.bar_time is not None:
         lines.append(f"Last closed H1 bar: {_myt(guide.bar_time, '%a %d %b %H:%M')} MYT")
     lines.append(f"Session: {session.name} · {session.detail}")
+    if getattr(session, "open", False):
+        lines.append(MARKET_OPEN_REMINDER)
     if schedule.error:
         lines.append(f"News windows ignored — {schedule.error}")
     elif schedule.events:
