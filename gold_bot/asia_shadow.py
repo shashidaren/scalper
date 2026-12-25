@@ -234,6 +234,21 @@ def evaluate_entry(bars: pd.DataFrame | None, row: dict[str, Any], cfg: Settings
     moment = now or datetime.now(timezone.utc)
     call_dt = datetime.fromtimestamp(int(row["call_epoch"]), tz=timezone.utc)
     lock_dt = lock_moment(str(row["session_date_utc"]), cfg.asia_shadow_lock_utc)
+    if call_dt >= lock_dt:
+        # Logged at/after the lock (legacy rows; new posts are rejected in
+        # record_shadow_call): the forward window [call, lock) is empty and
+        # any "first London break" in [lock, lock+2h) may predate the call,
+        # so no objective conclusion exists. Stay PENDING rather than fail
+        # or flip a call on price action that happened before it was made.
+        return {
+            "mfe_pre_lock": None,
+            "mae_pre_lock": None,
+            "hit_tp1_r": 0,
+            "survived_lock": 0,
+            "london_break_dir": (BREAK_PENDING if moment < lock_dt + LONDON_BREAK_WINDOW
+                                 else BREAK_NONE),
+            "outcome_tag": OUTCOME_PENDING,
+        }
     entry = row.get("entry_ref")
     range_size = row.get("range_size")
     mfe, mae = forward_excursion(

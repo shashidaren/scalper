@@ -36,7 +36,7 @@ from gold_bot.asia_shadow import (
 from gold_bot.config import ConfigError, Settings, load_settings
 from gold_bot.dashboard import Snapshot, error_snapshot
 from gold_bot.web import TEMPLATE_PATH, make_handler
-from gold_bot.web_state import build_asia_shadow, build_state
+from gold_bot.web_state import build_asia_shadow, build_state, record_shadow_call
 
 UTC = timezone.utc
 DAY0 = datetime(2026, 12, 24, 0, 0, tzinfo=UTC)
@@ -361,6 +361,22 @@ def test_shadow_block_alerts_are_muted_and_separate(tmp_path):
     store.close()
 
 
+def test_shadow_audit_ignores_a_stale_live_mid(tmp_path):
+    """Yesterday's last quote must not extend today's forward excursion."""
+    cfg = shadow_settings(tmp_path)
+    store = AsiaShadowStore(cfg.asia_shadow_db_path)
+    stored_row(store, side="BUY")
+    bars = rows_to_frame(box_rows() + quiet_forward())
+    now = CALL + timedelta(minutes=45)
+    snapshot = shadow_snapshot(bars, now)
+    snapshot.tick = SimpleNamespace(mid=ENTRY + 100.0)  # would inflate MFE if used
+    snapshot.last_tick_age_sec = 3600.0  # stale: over the 60s limit
+    block = build_asia_shadow(snapshot, cfg, store, now)
+    # MFE comes from the closed bars only (quiet_forward peaks at ENTRY + 3).
+    assert block["active"]["mfe_pre_lock"] == 3.0
+    store.close()
+
+
 def test_shadow_alerts_never_enter_main_alert_stream(tmp_path):
     cfg = shadow_settings(tmp_path)
     store = AsiaShadowStore(cfg.asia_shadow_db_path)
@@ -382,6 +398,45 @@ def test_shadow_block_disabled_and_no_store(tmp_path):
     cfg_on = shadow_settings(tmp_path)
     block = build_asia_shadow(shadow_snapshot(None, CALL), cfg_on, None, CALL)
     assert block["status"] == "NO_CALL"
+
+
+def test_evaluate_entry_after_the_lock_stays_pending(tmp_path):
+    """A call logged after the lock cannot be failed by a pre-call break.
+
+    The first London break window opens at the lock; a call made hours later
+    was never exposed to it, so the audit must conclude nothing (PENDING)
+    rather than SCRATCH_FLIP on price action before the call existed.
+    """
+    bars = rows_to_frame([(LOCK + timedelta(minutes=15), ENTRY, ENTRY, BOX_HIGH + 5.0)])
+    row = {"call_epoch": int((LOCK + timedelta(hours=3)).timestamp()),
+           "session_date_utc": DATE, "side": "SELL", "entry_ref": ENTRY,
+           "asia_high": BOX_HIGH, "asia_low": BOX_LOW, "range_size": BOX_SIZE}
+    result = evaluate_entry(bars, row, settings(), live_mid=None,
+                            now=LOCK + timedelta(hours=4))
+    assert result["outcome_tag"] == "PENDING"
+    assert result["london_break_dir"] == "NONE"
+    assert result["mfe_pre_lock"] is None and result["mae_pre_lock"] is None
+
+
+def test_record_shadow_call_rejects_after_lock_and_stale_tick(tmp_path):
+    from dataclasses import replace
+
+    cfg = shadow_settings(tmp_path)
+    store = AsiaShadowStore(cfg.asia_shadow_db_path)
+    bars = rows_to_frame(box_rows())
+    # At the lock the forward window [call, lock) is already empty.
+    locked = live_snapshot(bars, now=LOCK)
+    with pytest.raises(ValueError, match="lock"):
+        record_shadow_call(locked, cfg, store, "BUY")
+    # A stale tick cannot supply the entry reference...
+    stale = replace(live_snapshot(bars), last_tick_age_sec=3600.0)
+    with pytest.raises(ValueError, match="live feed"):
+        record_shadow_call(stale, cfg, store, "BUY")
+    # ...but an explicitly observed entry reference still can be logged.
+    row, created, _block = record_shadow_call(
+        stale, cfg, store, "SELL", entry_ref=ENTRY)
+    assert created and row["entry_ref"] == ENTRY
+    store.close()
 
 
 # ---------------------------------------------------------------------------
@@ -487,6 +542,18 @@ def test_http_post_validation_and_disabled(tmp_path):
         assert status == 200
         assert json.loads(body)["status"] == "DISABLED"
         assert not Path(off.asia_shadow_db_path).exists()  # no file when disabled
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_http_post_after_lock_is_a_400(tmp_path):
+    cfg = shadow_settings(tmp_path)
+    server = serve(StubMonitor(live_snapshot(rows_to_frame(box_rows()), now=LOCK)), cfg)
+    try:
+        status, _, body = request(server, "/api/asia-shadow", "POST", {"side": "BUY"})
+        assert status == 400
+        assert "lock" in json.loads(body)["error"]
     finally:
         server.shutdown()
         server.server_close()

@@ -19,7 +19,7 @@ import pandas as pd
 
 from .config import Settings
 from .mt5_feed import MT5Error, MT5Feed, Tick
-from .position_store import PositionStore, PositionStoreError
+from .position_store import PositionStore
 from .signals import Guide, MicroContext, Position, evaluate, micro_context, micro_trend_warning
 
 MYT = timezone(timedelta(hours=8))
@@ -210,6 +210,10 @@ def render(snapshot: Snapshot, cfg: Settings) -> str:
             and snapshot.last_tick_age_sec > cfg.stale_feed_seconds):
         add(f"  STALE FEED — last tick {snapshot.last_tick_age_sec:.0f}s old "
             f"(limit {cfg.stale_feed_seconds:.0f}s). Quotes may be from a holiday/weekend session.")
+    elif (snapshot.last_tick_age_sec is not None
+            and snapshot.last_tick_age_sec < -cfg.stale_feed_seconds):
+        add(f"  CLOCK SKEW — tick timestamp is {-snapshot.last_tick_age_sec:.0f}s in the future "
+            f"(limit {cfg.stale_feed_seconds:.0f}s). Check MT5_SERVER_UTC_OFFSET_HOURS.")
     age_text = ("" if snapshot.last_tick_age_sec is None
                 else f"   last tick {snapshot.last_tick_age_sec:.0f}s ago")
     add(f"Time {now_text}{age_text}   next H1 close in "
@@ -289,7 +293,14 @@ class Monitor:
         self._latest: Snapshot | None = None
 
     def poll_once(self) -> Snapshot:
-        """Read MT5 once, store and return the snapshot. Never raises MT5Error."""
+        """Read MT5 once, store and return the snapshot. Never raises.
+
+        MT5 failures become an error snapshot (as before). Unexpected errors
+        (a malformed rates array, a corrupt position file) also become an
+        error snapshot: in ``--web`` mode this runs in the background reader
+        thread, and an exception escaping there would kill the thread and
+        freeze the dashboard on its last snapshot forever.
+        """
         tracked = self._load_tracked()
         try:
             if self._feed is None:
@@ -301,6 +312,9 @@ class Monitor:
             if self._feed is not None:
                 self._feed.shutdown()
             snapshot = error_snapshot(self.cfg, str(exc))
+        except Exception as exc:  # noqa: BLE001 — one bad poll must not kill the reader
+            snapshot = error_snapshot(
+                self.cfg, f"unexpected error reading the MT5 feed: {exc}")
         self._save_tracked(snapshot)
         with self._lock:
             self._latest = snapshot
@@ -312,7 +326,7 @@ class Monitor:
             return None
         try:
             position = self._store.load()
-        except PositionStoreError:
+        except Exception:  # noqa: BLE001 — a corrupt state file must not kill polling
             return None
         return position if position is not None and position.is_open else None
 
@@ -330,7 +344,7 @@ class Monitor:
                 self._store.save(position)
             else:
                 self._store.clear()
-        except (OSError, PositionStoreError):
+        except Exception:  # noqa: BLE001 — persistence is best-effort only
             pass
 
     @property

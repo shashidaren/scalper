@@ -187,6 +187,9 @@ def make_handler(monitor: Monitor, cfg: Settings) -> type[BaseHTTPRequestHandler
                 row, created, block = record_shadow_call(
                     self._snapshot(), cfg, store, side,
                     entry_ref=entry_ref, notes=notes)
+            except ValueError as exc:  # caller error (after lock, stale tick, ...)
+                self._send_json(400, {"ok": False, "error": str(exc)})
+                return
             except Exception as exc:  # keep the page alive and show the reason
                 print(f"GOLD guide: cannot record shadow call: {exc}", file=sys.stderr)
                 traceback.print_exc()

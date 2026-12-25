@@ -626,6 +626,10 @@ def test_config_rejects_invalid_london_values():
         settings(asia_range_start_utc="08:00", asia_range_end_utc="07:00").validate()
     with pytest.raises(ConfigError, match="TP_MULTIPLES"):
         settings(london_tp_multiples=(1.0, 2.0)).validate()
+    with pytest.raises(ConfigError, match="TP_MULTIPLES"):
+        settings(london_tp_multiples=(3.0, 2.0, 1.0)).validate()
+    with pytest.raises(ConfigError, match="TP_MULTIPLES"):
+        settings(london_tp_multiples=(1.0, 1.0, 2.0)).validate()
     with pytest.raises(ConfigError, match="BUFFER"):
         settings(london_sl_buffer_price=-1.0).validate()
 

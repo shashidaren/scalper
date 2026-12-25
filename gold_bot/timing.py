@@ -60,10 +60,23 @@ class SessionInfo:
     detail: str
 
 
+# Fixed exchange holidays (COMEX/LBMA gold is closed all day UTC): Christmas
+# Day and New Year's Day. Without this a weekday Christmas reads as a normal
+# London/New York session; the stale-tick guard still forces AVOID on a dead
+# feed, but the session pill and any fresh-quote feed would lie.
+_FIXED_HOLIDAYS: frozenset[tuple[int, int]] = frozenset({(12, 25), (1, 1)})
+
+
 def is_market_open(now_utc: datetime) -> bool:
-    """Approximate market hours: Mon 00:00 - Fri 21:00 UTC, then Sun from 22:00."""
-    weekday = now_utc.astimezone(timezone.utc).weekday()  # Monday is 0
-    hour = now_utc.astimezone(timezone.utc).hour
+    """Approximate market hours: Mon 00:00 - Fri 21:00 UTC, then Sun from 22:00.
+
+    Christmas Day and New Year's Day are treated as closed all day.
+    """
+    moment = now_utc.astimezone(timezone.utc)
+    if (moment.month, moment.day) in _FIXED_HOLIDAYS:
+        return False
+    weekday = moment.weekday()  # Monday is 0
+    hour = moment.hour
     if weekday == 5:  # Saturday
         return False
     if weekday == 4:  # Friday
@@ -134,6 +147,11 @@ def entry_window(now_utc: datetime, next_h1_close_utc: datetime, cfg: Any, *,
         reasons.append(f"high spread {spread_points:.0f} pts")
     if tick_age_sec is not None and tick_age_sec > cfg.stale_feed_seconds:
         reasons.append(f"stale feed {tick_age_sec:.0f}s")
+    elif tick_age_sec is not None and tick_age_sec < -cfg.stale_feed_seconds:
+        # A tick timestamped well in the future means the broker-clock offset
+        # (or the host clock) is wrong; its "age" would otherwise read as
+        # fresh forever and the window could show READY on garbage times.
+        reasons.append(f"tick timestamp {-tick_age_sec:.0f}s in future (clock skew)")
     if news_lock:
         reasons.append("news lock" if not news_label else f"{news_label.lower()}")
 

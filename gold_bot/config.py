@@ -48,7 +48,12 @@ def parse_hhmm(text: str) -> tuple[int, int]:
 
 
 def _parse_timeframe(text: str) -> str:
-    return text.strip().upper()
+    # Tolerant of a hand-edited .env: quotes, a trailing comma, and a trailing
+    # comment ("M5 # scalping") all mean the same timeframe. Only this enum
+    # field gets comment tolerance — never a secret, which may contain '#'.
+    value = _parse_secret(text)
+    parts = value.split()
+    return (parts[0] if parts else value).upper()
 
 
 def _parse_secret(text: str) -> str:
@@ -181,8 +186,12 @@ class Settings:
                 raise ConfigError(f"{name} must be at least 1")
         if self.d1_bars <= self.sma_len:
             raise ConfigError("d1_bars must be greater than sma_len")
-        if len(self.tp_atr_mults) != 3:
-            raise ConfigError("GOLD_TP_ATR_MULTS must list exactly three values, e.g. 1.5,3.0,4.5")
+        if (len(self.tp_atr_mults) != 3
+                or any(m <= 0 for m in self.tp_atr_mults)
+                or not (self.tp_atr_mults[0] < self.tp_atr_mults[1] < self.tp_atr_mults[2])):
+            raise ConfigError(
+                "GOLD_TP_ATR_MULTS must list exactly three positive values in "
+                "increasing order, e.g. 1.5,3.0,4.5")
         if not 0 < self.trim_fraction < 1:
             raise ConfigError("GOLD_TRIM_FRACTION must be between 0 and 1")
         if self.max_position_age_bars < 1:
@@ -221,10 +230,13 @@ class Settings:
             raise ConfigError("GOLD_LONDON_BREAK_TF must be M15 or H1")
         if self.london_sl_buffer_price < 0:
             raise ConfigError("GOLD_LONDON_SL_BUFFER_PRICE must not be negative")
-        if len(self.london_tp_multiples) != 3 or any(m <= 0 for m in self.london_tp_multiples):
+        if (len(self.london_tp_multiples) != 3
+                or any(m <= 0 for m in self.london_tp_multiples)
+                or not (self.london_tp_multiples[0] < self.london_tp_multiples[1]
+                        < self.london_tp_multiples[2])):
             raise ConfigError(
-                "GOLD_LONDON_TP_MULTIPLES must list exactly three positive values, "
-                "e.g. 1.0,1.5,2.0")
+                "GOLD_LONDON_TP_MULTIPLES must list exactly three positive values in "
+                "increasing order, e.g. 1.0,1.5,2.0")
         try:
             parse_hhmm(self.asia_shadow_lock_utc)
         except ValueError as exc:
@@ -246,7 +258,7 @@ class Settings:
                     "TELEGRAM_CHAT_ID is not set. Add it to .env (the chat id "
                     "that should receive range alerts) when GOLD_TELEGRAM_ALERTS is on")
             try:
-                from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+                from zoneinfo import ZoneInfo
 
                 ZoneInfo(self.telegram_timezone)
             except Exception:  # noqa: BLE001 — fall back to the known fixed-offset names

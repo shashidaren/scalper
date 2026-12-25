@@ -393,6 +393,12 @@ def test_indicator_helpers_are_finite_after_warmup():
     assert (upper.dropna() >= lower.dropna()).all()
 
 
+def test_tp_atr_mults_must_be_positive_and_increasing():
+    for bad in ((0.0, 1.0, 2.0), (-1.0, 2.0, 3.0), (3.0, 2.0, 1.0), (1.0, 1.0, 2.0)):
+        with pytest.raises(ConfigError, match="TP_ATR_MULTS"):
+            small_cfg(tp_atr_mults=bad).validate()
+
+
 def test_stale_replayed_position_is_ignored_for_display():
     """A position opened long before the last bar must not show as HOLD."""
     closes = ramp_then_breakout(jump=1.7) + [113.5] * 6  # breakout, then price holds above it
@@ -406,6 +412,42 @@ def test_stale_replayed_position_is_ignored_for_display():
     fresh = evaluate(long_d1(), h1, small_cfg(max_position_age_bars=500))
     assert fresh.signal == "HOLD"
     assert fresh.position.side == LONG
+
+
+def test_position_age_counts_bars_not_wall_clock_over_a_holiday_gap():
+    """A Friday setup is a few *bars* old on Monday, however many hours passed.
+
+    The guard used to measure wall-clock hours, so a still-open Friday plan
+    silently vanished after every weekend/holiday (status even claimed it was
+    "over N H1 bars" when it was only a handful of bars old).
+    """
+    closes = ramp_then_breakout(jump=1.7) + [113.5] * 6  # opens at bar 60 of 67
+    h1 = make_bars(closes, start=H1_START)
+    times = [H1_START + timedelta(hours=i) for i in range(61)]
+    times += [H1_START + timedelta(hours=61 + 72 + i) for i in range(6)]  # 72h closed gap
+    h1["time"] = pd.to_datetime(times, utc=True)
+    guide = evaluate(long_d1(), h1, small_cfg(max_position_age_bars=48))
+    assert guide.position.side == LONG
+    assert guide.signal == "HOLD"
+    assert "ignored" not in guide.status
+
+
+def test_ignored_position_trims_do_not_leak_into_events():
+    """An ignored old setup's TP trims must not draw markers or raise alerts.
+
+    The replay events of an ignored position are filtered to those *before*
+    it opened; a later spike through its TP levels belongs to the ignored
+    plan, not to the (flat) guide being displayed.
+    """
+    closes = ramp_then_breakout(jump=1.7) + [113.5] * 6
+    h1 = make_bars(closes, start=H1_START)
+    h1.loc[len(h1) - 2, "high"] = 130.0  # spike through TP1..TP3, closes unchanged
+    guide = evaluate(long_d1(), h1, small_cfg(max_position_age_bars=2))
+    assert guide.position.side == FLAT
+    assert guide.events == []
+    # Control: with a generous age limit the same spike really hits the TPs.
+    fresh = evaluate(long_d1(), h1, small_cfg(max_position_age_bars=500))
+    assert {"TP1", "TP2", "TP3"} <= {event.kind for event in fresh.events}
 
 
 def test_tracked_position_survives_the_age_guard():

@@ -371,9 +371,13 @@ class TelegramRangeWatcher:
         """Send a ranges message iff the confirmed ranges just changed."""
         if not self.enabled:
             return False
-        if state.get("ok") is False:
+        feed = state.get("feed") or {}
+        if state.get("ok") is False or feed.get("state") in ("stale", "down"):
             # No live feed: never notify on stale ranges, and forget the
             # last fingerprint so recovery re-confirms the ranges once.
+            # (``ok`` alone is not enough: a snapshot whose last tick is
+            # hours old — a holiday/weekend feed — still has ``ok`` true
+            # while its feed state reads ``stale``.)
             self._fingerprint = None
             return False
         fingerprint = ranges_fingerprint(state)

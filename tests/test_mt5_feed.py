@@ -272,6 +272,39 @@ def test_monitor_without_persistence_does_not_write_state(tmp_path):
     monitor.close()
 
 
+def test_monitor_poll_once_survives_unexpected_feed_errors():
+    """A non-MT5Error from the feed must become an error snapshot, not raise.
+
+    In --web mode poll_once runs in the background reader thread; an escaped
+    exception would kill that thread and freeze the dashboard forever.
+    """
+
+    class BoomFeed:
+        connected = True
+
+        def tick(self):
+            raise ValueError("boom")
+
+        def shutdown(self):
+            pass
+
+    monitor = Monitor(settings(), feed=BoomFeed())
+    snapshot = monitor.poll_once()
+    assert snapshot.error is not None and "boom" in snapshot.error
+    assert monitor.latest is snapshot
+
+
+def test_monitor_poll_once_survives_corrupt_position_file(tmp_path):
+    path = tmp_path / "position_state.json"
+    path.write_bytes(b"\xff\xfe not json at all")
+    cfg = settings(persist_position=True, position_state_path=str(path))
+    monitor = Monitor(cfg, feed=MT5Feed(cfg, module=trend_module([])))
+    snapshot = monitor.poll_once()
+    assert snapshot.error is None
+    assert snapshot.guide is not None and snapshot.guide.position.side == LONG
+    monitor.close()
+
+
 def test_web_page_and_health_serve_latest_snapshot():
     import threading
     import urllib.request

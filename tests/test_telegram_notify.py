@@ -16,7 +16,6 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
-from types import SimpleNamespace
 
 import pytest
 
@@ -279,6 +278,14 @@ def test_watcher_never_sends_while_forming_or_dead():
     watcher = TelegramRangeWatcher(telegram_settings(), notifier=fake)
     assert watcher.observe_state(make_state(status="FORMING")) is False
     assert watcher.observe_state(make_state(ok=False)) is False
+    # A stale feed (holiday/weekend: ok=True but the last tick is hours old)
+    # must not send either — its ranges are yesterday's prices.
+    stale_state = make_state()
+    stale_state["feed"] = {"state": "stale", "tick_age_sec": 46830.0}
+    assert watcher.observe_state(stale_state) is False
+    down_state = make_state()
+    down_state["feed"] = {"state": "down", "tick_age_sec": None}
+    assert watcher.observe_state(down_state) is False
     assert fake.sent == []
     # Recovery re-confirms the ranges once (fingerprint was cleared).
     assert watcher.observe_state(make_state()) is True
